@@ -2,6 +2,7 @@
 
 import { OpcodeTable } from '../opcode-table';
 import { registerControl } from './control';
+import { registerLoad16 } from './load16';
 import { registerLoad8 } from './load8';
 
 /**
@@ -13,5 +14,6 @@ export function createMainOpcodeTable(): OpcodeTable {
   const table = new OpcodeTable();
   registerControl(table);
   registerLoad8(table);
+  registerLoad16(table);
   return table;
 }

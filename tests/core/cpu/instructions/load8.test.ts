@@ -27,6 +27,15 @@ function hex(value: number): string {
   return value.toString(16).toUpperCase().padStart(2, '0');
 }
 
+/** 8bit 転送のニーモニックか（16bit の `LD HL,nn` などを除く）。 */
+function is8bitLoad(mnemonic: string): boolean {
+  return (
+    /^LD ([BCDEHLA]|\(HL\)),([BCDEHLA]|\(HL\)|n)$/.test(mnemonic) ||
+    /^LD A,\((BC|DE|nn)\)$/.test(mnemonic) ||
+    /^LD \((BC|DE|nn)\),A$/.test(mnemonic)
+  );
+}
+
 // ---------------------------------------------------------------------------
 // オペコードの割り当て
 // ---------------------------------------------------------------------------
@@ -81,8 +90,8 @@ describe('8bit 転送: オペコードの割り当て', () => {
     }
   });
 
-  it('LD で始まる命令は、このステップの時点でちょうど 77 個', () => {
-    const loads = table.defined().filter((definition) => definition.mnemonic.startsWith('LD '));
+  it('8bit 転送の命令は、ちょうど 77 個', () => {
+    const loads = table.defined().filter((definition) => is8bitLoad(definition.mnemonic));
     // LD r,r' 49 + LD r,(HL) 7 + LD (HL),r 7 + LD r,n 7 + LD (HL),n 1 + A と (BC)/(DE)/(nn) 6
     expect(loads).toHaveLength(77);
   });
@@ -524,7 +533,8 @@ describe('A と (nn) の間の転送', () => {
 describe('8bit 転送: フラグ', () => {
   it('このグループの全 77 命令が、F を変えない', () => {
     const table = createMainOpcodeTable();
-    const loads = table.defined().filter((definition) => definition.mnemonic.startsWith('LD '));
+    const loads = table.defined().filter((definition) => is8bitLoad(definition.mnemonic));
+    expect(loads).toHaveLength(77);
     const changed: string[] = [];
     for (const { opcode, mnemonic } of loads) {
       for (const flags of [0x00, 0xFF]) {
