@@ -1,0 +1,80 @@
+import { IO_PORT_COUNT, UNMAPPED_READ_VALUE } from './types';
+import type { IOBus } from './types';
+
+/**
+ * I/O ポートに割り当てるデバイス。
+ *
+ * 入力専用のデバイスは `read` だけ、出力専用のデバイスは `write` だけを実装すればよい。
+ * 複数のポートに割り当てたデバイスは、引数の `port` でどのポートかを区別する。
+ */
+export interface IODevice {
+  /** `port` は 0x00–0xFF。戻り値の下位 8bit がバスに出る。 */
+  read?(port: number): number;
+  /** `port` と `value` はどちらも 0x00–0xFF。 */
+  write?(port: number, value: number): void;
+}
+
+function hex(value: number): string {
+  return `0x${value.toString(16).toUpperCase().padStart(2, '0')}`;
+}
+
+/**
+ * 256 個の I/O ポートにデバイスを割り当てるバス。
+ *
+ * デバイスの無いポート、または `read` を持たないデバイスのポートを読むと 0xFF が返る。
+ * デバイスの無いポート、または `write` を持たないデバイスのポートへの書き込みは無視する。
+ *
+ * Z80 は I/O のときに 16bit のアドレスを出すが、このバスは下位 8bit だけをポート番号として使う。
+ */
+export class PortIOBus implements IOBus {
+  private readonly devices: (IODevice | undefined)[] = new Array<IODevice | undefined>(
+    IO_PORT_COUNT,
+  ).fill(undefined);
+
+  /**
+   * ポート（複数可）にデバイスを割り当てる。
+   *
+   * 例外を投げた場合、どのポートにも割り当てられていない。
+   *
+   * @throws ポート番号が 0x00–0xFF の整数でない、指定が空、同じ番号が重複している、
+   *         すでに別のデバイスが割り当て済みの場合。
+   */
+  attach(ports: number | readonly number[], device: IODevice): void {
+    const portList = typeof ports === 'number' ? [ports] : [...ports];
+    if (portList.length === 0) {
+      throw new RangeError('At least one I/O port is required');
+    }
+
+    const seen = new Set<number>();
+    for (const port of portList) {
+      if (!Number.isInteger(port) || port < 0 || port >= IO_PORT_COUNT) {
+        throw new RangeError(`I/O port must be an integer in 0x00-0xFF: ${port}`);
+      }
+      if (seen.has(port)) {
+        throw new Error(`I/O port ${hex(port)} is listed more than once`);
+      }
+      if (this.devices[port] !== undefined) {
+        throw new Error(`I/O port ${hex(port)} already has a device attached`);
+      }
+      seen.add(port);
+    }
+
+    for (const port of portList) {
+      this.devices[port] = device;
+    }
+  }
+
+  read(port: number): number {
+    const maskedPort = port & 0xFF;
+    const device = this.devices[maskedPort];
+    if (device?.read === undefined) {
+      return UNMAPPED_READ_VALUE;
+    }
+    return device.read(maskedPort) & 0xFF;
+  }
+
+  write(port: number, value: number): void {
+    const maskedPort = port & 0xFF;
+    this.devices[maskedPort]?.write?.(maskedPort, value & 0xFF);
+  }
+}
