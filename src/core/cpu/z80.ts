@@ -4,14 +4,14 @@
 
 import type { IOBus, MemoryBus } from '../bus/types';
 import { ExecutionContext } from './context';
-import { createMainOpcodeTable } from './instructions/index';
+import { MAIN_OPCODE_TABLE } from './instructions/index';
 import { assertValidStateValue, createResetState } from './state';
 import type { CpuState } from './state';
 import { StepRecorder, diffState } from './step-result';
 import type { StepResult, StepStatus } from './step-result';
 
 /** プレフィックスなし命令の表。組み立て後は変更しないので、全インスタンスで共有する。 */
-const MAIN_TABLE = createMainOpcodeTable();
+const MAIN_TABLE = MAIN_OPCODE_TABLE;
 
 /** 停止中（HALT）の 1 サイクルで消費する T ステート数。実機は NOP を実行し続ける。 */
 const HALT_CYCLE_T_STATES = 4;

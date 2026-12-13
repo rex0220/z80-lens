@@ -30,6 +30,8 @@ export {
   getHL,
 } from './cpu/state';
 export type { CpuState, CpuStateFieldType, CpuStateKey } from './cpu/state';
+export { getInstructionInfo } from './cpu/instruction-info';
+export type { InstructionInfo, InstructionOperand } from './cpu/instruction-info';
 export {
   CONDITIONS,
   FLAG_3,

@@ -29,3 +29,11 @@ export function createMainOpcodeTable(): OpcodeTable {
   registerAccumulator(table);
   return table;
 }
+
+/**
+ * プレフィックスなし命令の表。
+ *
+ * 組み立て後は変更しない。CPU（実行）と `getInstructionInfo`（逆アセンブラ用の情報）が、
+ * この 1 つの表を共有する。
+ */
+export const MAIN_OPCODE_TABLE: OpcodeTable = createMainOpcodeTable();
