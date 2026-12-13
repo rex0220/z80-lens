@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import {
+  CPU_STATE_FIELD_TYPES,
   CPU_STATE_KEYS,
   REGISTER_LABELS,
+  assertValidStateValue,
   createResetState,
   getAF,
   getBC,
@@ -141,5 +143,75 @@ describe('レジスタペア', () => {
       expect(getDE(state)).toBe(value);
       expect(getHL(state)).toBe(value);
     }
+  });
+});
+
+describe('CPU_STATE_FIELD_TYPES', () => {
+  it('全フィールドの種類を持つ', () => {
+    expect(Object.keys(CPU_STATE_FIELD_TYPES).sort()).toEqual([...CPU_STATE_KEYS].sort());
+  });
+
+  it('16bit は IX・IY・SP・PC、真偽値は IFF1・IFF2・halted、IM は専用、残りは 8bit', () => {
+    const keysOf = (type: string): string[] =>
+      CPU_STATE_KEYS.filter((key) => CPU_STATE_FIELD_TYPES[key] === type);
+    expect(keysOf('u16')).toEqual(['IX', 'IY', 'SP', 'PC']);
+    expect(keysOf('boolean')).toEqual(['IFF1', 'IFF2', 'halted']);
+    expect(keysOf('im')).toEqual(['IM']);
+    expect(keysOf('u8')).toHaveLength(18);
+  });
+
+  it('リセット時の値は、すべて自分の種類の検査を通る', () => {
+    for (const [key, value] of Object.entries(createResetState())) {
+      expect(() => assertValidStateValue(key, value)).not.toThrow();
+    }
+  });
+});
+
+describe('assertValidStateValue', () => {
+  it('8bit のフィールドは 0x00–0xFF の整数だけを受け付ける', () => {
+    expect(() => assertValidStateValue('A', 0x00)).not.toThrow();
+    expect(() => assertValidStateValue('A', 0xFF)).not.toThrow();
+    expect(() => assertValidStateValue('A', 0x100)).toThrow(RangeError);
+    expect(() => assertValidStateValue('A', -1)).toThrow(RangeError);
+    expect(() => assertValidStateValue('A', 1.5)).toThrow(RangeError);
+    expect(() => assertValidStateValue('A', Number.NaN)).toThrow(RangeError);
+    expect(() => assertValidStateValue('L_', 0x100)).toThrow(RangeError);
+    expect(() => assertValidStateValue('R', 0x100)).toThrow(RangeError);
+  });
+
+  it('16bit のフィールドは 0x0000–0xFFFF の整数だけを受け付ける', () => {
+    expect(() => assertValidStateValue('PC', 0x0000)).not.toThrow();
+    expect(() => assertValidStateValue('PC', 0xFFFF)).not.toThrow();
+    expect(() => assertValidStateValue('SP', 0x10000)).toThrow(RangeError);
+    expect(() => assertValidStateValue('IX', -1)).toThrow(RangeError);
+    expect(() => assertValidStateValue('IY', 0.5)).toThrow(RangeError);
+  });
+
+  it('IM は 0・1・2 だけを受け付ける', () => {
+    expect(() => assertValidStateValue('IM', 0)).not.toThrow();
+    expect(() => assertValidStateValue('IM', 1)).not.toThrow();
+    expect(() => assertValidStateValue('IM', 2)).not.toThrow();
+    expect(() => assertValidStateValue('IM', 3)).toThrow(RangeError);
+    expect(() => assertValidStateValue('IM', -1)).toThrow(RangeError);
+  });
+
+  it('真偽値のフィールドは真偽値だけを受け付ける', () => {
+    expect(() => assertValidStateValue('halted', true)).not.toThrow();
+    expect(() => assertValidStateValue('IFF1', false)).not.toThrow();
+    expect(() => assertValidStateValue('halted', 1)).toThrow(TypeError);
+    expect(() => assertValidStateValue('IFF2', 0)).toThrow(TypeError);
+  });
+
+  it('数値のフィールドは数値以外を受け付けない', () => {
+    expect(() => assertValidStateValue('A', true)).toThrow(TypeError);
+    expect(() => assertValidStateValue('A', '1')).toThrow(TypeError);
+    expect(() => assertValidStateValue('PC', null)).toThrow(TypeError);
+  });
+
+  it('存在しないフィールド名は受け付けない', () => {
+    expect(() => assertValidStateValue('BC', 0)).toThrow(TypeError);
+    expect(() => assertValidStateValue("A'", 0)).toThrow(TypeError);
+    expect(() => assertValidStateValue('toString', 0)).toThrow(TypeError);
+    expect(() => assertValidStateValue('', 0)).toThrow(TypeError);
   });
 });

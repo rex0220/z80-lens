@@ -1,0 +1,15 @@
+// プレフィックスなし命令のオペコード表を組み立てる。
+
+import { OpcodeTable } from '../opcode-table';
+import { registerControl } from './control';
+
+/**
+ * プレフィックスなしの命令をすべて登録した表を作る。
+ *
+ * 命令グループの担当オペコードが重なっていると、ここで例外になる。
+ */
+export function createMainOpcodeTable(): OpcodeTable {
+  const table = new OpcodeTable();
+  registerControl(table);
+  return table;
+}

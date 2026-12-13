@@ -114,6 +114,73 @@ export const REGISTER_LABELS: Readonly<Record<CpuStateKey, string>> = Object.fre
 });
 
 /**
+ * フィールドに入る値の種類。
+ *
+ * - `'u8'`: 0x00–0xFF の整数 / `'u16'`: 0x0000–0xFFFF の整数
+ * - `'boolean'`: 真偽値 / `'im'`: 割り込みモード（0・1・2）
+ */
+export type CpuStateFieldType = 'u8' | 'u16' | 'boolean' | 'im';
+
+export const CPU_STATE_FIELD_TYPES: Readonly<Record<CpuStateKey, CpuStateFieldType>> =
+  Object.freeze({
+    A: 'u8',
+    F: 'u8',
+    B: 'u8',
+    C: 'u8',
+    D: 'u8',
+    E: 'u8',
+    H: 'u8',
+    L: 'u8',
+    A_: 'u8',
+    F_: 'u8',
+    B_: 'u8',
+    C_: 'u8',
+    D_: 'u8',
+    E_: 'u8',
+    H_: 'u8',
+    L_: 'u8',
+    IX: 'u16',
+    IY: 'u16',
+    SP: 'u16',
+    PC: 'u16',
+    I: 'u8',
+    R: 'u8',
+    IFF1: 'boolean',
+    IFF2: 'boolean',
+    IM: 'im',
+    halted: 'boolean',
+  });
+
+function isCpuStateKey(key: string): key is CpuStateKey {
+  return Object.hasOwn(CPU_STATE_FIELD_TYPES, key);
+}
+
+/**
+ * `key` が `CpuState` のフィールドで、`value` がそこに入れてよい値であることを確かめる。
+ *
+ * @throws フィールド名が存在しない、型が違う（`TypeError`）、範囲外（`RangeError`）の場合。
+ */
+export function assertValidStateValue(key: string, value: unknown): void {
+  if (!isCpuStateKey(key)) {
+    throw new TypeError(`Unknown CPU state field: ${key}`);
+  }
+  const fieldType = CPU_STATE_FIELD_TYPES[key];
+  if (fieldType === 'boolean') {
+    if (typeof value !== 'boolean') {
+      throw new TypeError(`CPU state field ${key} must be a boolean: ${String(value)}`);
+    }
+    return;
+  }
+  if (typeof value !== 'number') {
+    throw new TypeError(`CPU state field ${key} must be a number: ${String(value)}`);
+  }
+  const max = fieldType === 'u8' ? 0xFF : fieldType === 'u16' ? 0xFFFF : 2;
+  if (!Number.isInteger(value) || value < 0 || value > max) {
+    throw new RangeError(`CPU state field ${key} must be an integer in 0-${max}: ${value}`);
+  }
+}
+
+/**
  * リセット直後の状態を作る。
  *
  * `PC`・`SP`・`AF`・`I`・`R`・`IFF1`・`IFF2`・`IM` は実機のリセットに合わせた値。

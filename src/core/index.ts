@@ -2,8 +2,6 @@
 //
 // src/core/ は純粋な TypeScript で、React・DOM・ブラウザ API・Node.js API・npm パッケージに
 // 依存しない（tsconfig.json と tests/core/purity.test.ts が検査する）。
-//
-// CPU 本体（Z80Cpu）は Phase 1 のステップ 3 で、ここから再公開する。
 
 export { IO_PORT_COUNT, MEMORY_SIZE, UNMAPPED_READ_VALUE } from './bus/types';
 export type { IOBus, MemoryBus, MemoryWriteStatus } from './bus/types';
@@ -12,7 +10,17 @@ export type { MemoryRegion, MemoryRegionKind } from './bus/mapped-memory';
 export { PortIOBus } from './bus/port-io-bus';
 export type { IODevice } from './bus/port-io-bus';
 
+export { Z80Cpu } from './cpu/z80';
+export type {
+  IOEvent,
+  MemoryRead,
+  MemoryWrite,
+  StateChange,
+  StepResult,
+  StepStatus,
+} from './cpu/step-result';
 export {
+  CPU_STATE_FIELD_TYPES,
   CPU_STATE_KEYS,
   REGISTER_LABELS,
   createResetState,
@@ -21,7 +29,7 @@ export {
   getDE,
   getHL,
 } from './cpu/state';
-export type { CpuState, CpuStateKey } from './cpu/state';
+export type { CpuState, CpuStateFieldType, CpuStateKey } from './cpu/state';
 export {
   CONDITIONS,
   FLAG_3,

@@ -98,10 +98,12 @@ src/core/
     ├── state.ts                # CpuState 型、初期値、レジスタペアの読み書き
     ├── flags.ts                # フラグのビット定数、条件 cc の判定、パリティの判定
     ├── alu.ts                  # 8bit / 16bit 演算の純粋関数（結果とフラグを返す）
-    ├── step-result.ts          # StepResult 型と記録係（StepRecorder）
+    ├── step-result.ts          # StepResult 型、状態の差分、記録係（StepRecorder）
+    ├── context.ts              # 命令から使う操作（InstructionContext とその実装）
     ├── opcode-table.ts         # オペコード表（定義の登録と重複検出）
-    ├── z80.ts                  # Z80Cpu 本体（reset / step / 命令から使う操作）
+    ├── z80.ts                  # Z80Cpu 本体（reset / step / getState / setState）
     └── instructions/           # 命令グループごとに 1 ファイル
+        ├── index.ts            # 各グループの登録を呼び、プレフィックスなしの表を組み立てる
         ├── load8.ts            # 8bit 転送
         ├── load16.ts           # 16bit 転送、PUSH / POP
         ├── arithmetic8.ts      # 8bit 算術・論理、INC / DEC
@@ -201,12 +203,14 @@ class Z80Cpu {
 }
 ```
 
+`setState` は `MappedMemory.load` と同じくホスト側の操作なので、値を黙ってマスクしない。フィールドの幅に収まらない値、型の違う値、存在しないフィールド名は例外にし、その場合は状態を一切変えない。フィールドごとの種類（8bit / 16bit / 真偽値 / `IM`）は `CPU_STATE_FIELD_TYPES` として公開する。
+
 #### 5.3 `step()` の処理順
 
 1. **（Phase 4 で追加）割り込みの受け付け。** NMI / INT を受け付けたら `halted` を解除して割り込み処理に入る。Phase 1 ではこの段は空。
 2. **停止中の処理。** `halted` が真なら命令を取り出さず、`R` を +1、4 T ステートを消費して `status: 'halted'` を返す。
-3. **取り出し。** `PC` のオペコードを読み、オペコード表を引く。定義が無ければ状態を何も変えずに `status: 'unimplemented'` を返す（5.4）。
-4. **実行。** `PC` と `R` を進め、命令の処理を呼ぶ。処理は消費した T ステート数を返す。
+3. **未実装の判定。** `PC` のオペコードを副作用のない `peek` で調べ、オペコード表を引く。定義が無ければ状態を何も変えずに `status: 'unimplemented'` を返す（5.4）。
+4. **実行。** オペコードをバスの `read` で取り出して `PC` と `R` を進め、命令の処理を呼ぶ。処理は消費した T ステート数を返す。
 5. **結果の組み立て。** 記録係が集めたアクセスと、実行前後の状態の差分から `StepResult` を作る。
 
 `HALT` 命令そのものは通常の命令として実行され（`status: 'executed'`）、`PC` は `HALT` の次のアドレスへ進み、`halted` が真になる。以後の `step()` は 2 の経路に入り、`reset()` まで続く。Phase 4 では 1 の段を足すだけで割り込み復帰につながり、復帰時にスタックへ積む `PC` も正しい値（`HALT` の次）になっている。
@@ -217,24 +221,26 @@ class Z80Cpu {
 
 1.1 の (b) に出会うと、`step()` は `status: 'unimplemented'` と該当アドレス・オペコードを返し、状態を一切変えない。`PC` はフェッチ前の値（そのオペコードのアドレス）のままで、`R` も進めない。例外は投げない。UI が「未対応の命令で停止」と表示できるようにするためで、同じ場所で `step()` を呼び直しても同じ結果になる。
 
+判定は `peek` だけで行うので、バスの `read` / `write` も起きない。`StepResult` の `bytes` にはそのオペコード 1 バイトが入り、`memoryReads` は空になる。
+
 #### 5.5 オペコード表と命令モジュール
 
 巨大な `switch` は作らない。256 要素の表に「命令の処理」を登録し、`step()` は表を引いて呼ぶだけにする。
 
 * 命令グループごとのモジュール（`instructions/*.ts`）が、自分の担当オペコードを表に登録する関数を 1 つ公開する。
 * 規則的な命令は、マニュアルと同じビットフィールドでループして登録する。たとえば `LD r,r'` は `01 ddd sss`、`ADD A,r` は `10 000 sss` の形で、`r` の符号は `B=0, C=1, D=2, E=3, H=4, L=5, (HL)=6, A=7`。
-* 登録時にニーモニックの雛形（`'LD r,r\''` など）も持たせ、テストの失敗表示や `unimplemented` の報告に使う。
+* 登録時に表示用のニーモニックも持たせる。レジスタと条件は具体的な名前、即値は記号のままにする（`'LD B,C'`、`'JP NZ,nn'` など）。重複登録のエラーメッセージや、表の網羅テストで使う。
 * 同じオペコードを二重に登録したら、表の構築時に例外にする（担当の重複を早期に検出する）。
 * Phase 4 のプレフィックス命令は、プレフィックスごとに別の表を足して対応する。その詳細は Phase 4 で設計する。
 
-命令の処理は、次の操作だけを通してメモリと I/O に触れる。マスク、リトルエンディアン、アクセスの記録をこの 1 か所に集めるため。
+命令の処理は `(cpu: InstructionContext) => number` の関数で、消費した T ステート数を返す。`InstructionContext` は CPU の状態（`state`）と次の操作を持ち、命令の処理はこの操作だけを通してメモリと I/O に触れる。マスク、リトルエンディアン、アクセスの記録をこの 1 か所（`context.ts` の `ExecutionContext`）に集めるため。`Z80Cpu` の公開 API にはこれらの操作を出さない。
 
 | 操作 | 内容 |
 | :--- | :--- |
 | `fetch8()` / `fetch16()` | `PC` の位置から即値を読み、`PC` を進める。16bit は下位バイトが先 |
 | `read8(addr)` / `write8(addr, value)` | メモリの 1 バイト読み書き |
-| `read16(addr)` / `write16(addr, value)` | 下位バイトを `addr`、上位バイトを `addr + 1` に置く |
-| `push16(value)` / `pop16()` | `PUSH` は `SP - 1` に上位、`SP - 2` に下位を書き、`SP` を 2 減らす。`POP` はその逆 |
+| `read16(addr)` / `write16(addr, value)` | 下位バイトを `addr`、上位バイトを `addr + 1` に置く。読み書きとも下位バイトが先 |
+| `push16(value)` / `pop16()` | `PUSH` は `SP - 1` に上位、`SP - 2` に下位をこの順に書き、`SP` を 2 減らす。`POP` はその逆 |
 | `ioRead(port)` / `ioWrite(port, value)` | I/O ポートの読み書き |
 
 アドレス計算は毎回 `& 0xFFFF` を通すので、`0xFFFF` をまたぐ読み書きや `SP` の一周も定義どおりに動く。`JR` の変位は符号付き 8bit として扱い、基準は変位バイトの次のアドレス。
@@ -302,13 +308,13 @@ export interface StepResult {
   status: 'executed' | 'halted' | 'unimplemented';
   /** この step の開始時の PC（実行した命令の先頭アドレス）。 */
   pc: number;
-  /** 取り出した命令のバイト列（オペコードと即値）。 */
+  /** 命令のバイト列（オペコードと即値）。'halted' では空、'unimplemented' ではそのオペコード 1 バイト。 */
   bytes: readonly number[];
   /** 消費した T ステート数。'unimplemented' では 0。 */
   tStates: number;
   /** step 後に CPU が停止状態か。連続実行ループの停止判定に使う。 */
   halted: boolean;
-  /** 値が変わった状態フィールド（PC・R・halted を含む）。真偽値は 0 / 1 で表す。 */
+  /** 値が変わった状態フィールド（PC・R・halted を含む）。真偽値は 0 / 1 で表す。CPU_STATE_KEYS の順に並ぶ。 */
   stateChanges: readonly { key: keyof CpuState; oldValue: number; newValue: number }[];
   /** F レジスタのうち変化したビット（旧 F XOR 新 F）。フラグバッジの強調用。 */
   changedFlags: number;
@@ -322,7 +328,9 @@ export interface StepResult {
 }
 ```
 
-* `stateChanges` は、実行前に取った状態の控えと実行後を比べて作る。命令の処理は記録を意識しなくてよい。
+* `stateChanges` は、実行前に取った状態の控えと実行後を比べて作る（`diffState`）。命令の処理は記録を意識しなくてよい。
+* `memoryWrites` の `newValue` は書き込もうとした値で、`status` が `'written'` 以外ならメモリは `oldValue` のまま。
+* 配列は step ごとに新しく作るので、以前の `StepResult` が後の step で書き換わることはない（履歴にそのまま積める）。
 * `memoryWrites` の `oldValue` は、書き込みの直前に `peek` で取る（`read` を使うと、将来のメモリマップド I/O で副作用が出るため）。
 * ROM への書き込みは `status: 'rom-protected'` の項目として残るので、UI は保護違反を表示できる。
 * Phase 1 では毎回すべてを記録する。高速実行時の記録の間引きは、連続実行ループを作る Phase 2 で実測してから決める。記録は記録係（`StepRecorder`）1 か所に閉じているので、命令の処理を変えずに切り替えられる。
@@ -331,9 +339,11 @@ export interface StepResult {
 
 アセンブラは Phase 2 なので、プログラムは機械語のバイト列で書く。`tests/helpers/machine.ts` が次を提供する。
 
-* `createTestMachine({ program, origin?, regions?, state? })`: メモリ・I/O・CPU を組み立て、`program` を `origin`（既定 `0x0000`）へロードし、必要なら初期状態を設定する。既定のメモリ構成は全域 RAM。
-* `stepN(n)`、`runUntilHalt(maxSteps)`: 上限つきの実行。上限に達したらテストを失敗させる（無限ループでテストが固まらないようにする）。
-* 記録用の I/O モックデバイス。
+* `createTestMachine({ program, origin?, regions?, state? })`: メモリ・I/O・CPU を組み立て、`program` を `origin`（既定 `0x0000`）へロードし、`PC` を `origin` にする。`state` で初期状態を上書きできる。既定のメモリ構成は全域 RAM。
+* `stepN(n)`: ちょうど `n` 回実行して結果を返す。
+* `runUntilHalt(maxSteps)`: `HALT` 命令を実行するまで繰り返し、回数と T ステートの合計を返す。上限（既定 1 万回）に達したら例外にする（無限ループでテストが固まらないようにする）。
+* どちらも、未実装のオペコードに出会ったらアドレスとオペコードを示して例外にする。
+* `RecordingIODevice`: 記録用の I/O モックデバイス。全ポートに割り当て済みで、読み出す値をポートごとに設定できる。
 
 | テスト対象 | 主な観点 |
 | :--- | :--- |
@@ -358,7 +368,7 @@ export interface StepResult {
 | 0 | 土台 | `git init`、`package.json`、`tsconfig.json`、`tests/tsconfig.json`、`vitest.config.ts`、`.gitignore`、純粋性テスト | 完了 |
 | 1 | バス層 | `MemoryBus` / `IOBus`、`MappedMemory`、`PortIOBus` とテスト | 完了 |
 | 2 | 状態と演算 | `CpuState`、フラグ定数、`alu.ts` と全数テスト | 完了 |
-| 3 | CPU の骨格 | `Z80Cpu`、オペコード表、`StepResult` と記録係、`NOP` / `HALT`、未実装オペコード、テストヘルパー | 未着手 |
+| 3 | CPU の骨格 | `Z80Cpu`、オペコード表、`StepResult` と記録係、`NOP` / `HALT`、未実装オペコード、テストヘルパー | 完了 |
 | 4 | 8bit 転送 | `load8.ts` | 未着手 |
 | 5 | 16bit 転送とスタック | `load16.ts` | 未着手 |
 | 6 | 算術・論理 | `arithmetic8.ts`、`arithmetic16.ts` | 未着手 |
