@@ -43,3 +43,46 @@ export {
   testCondition,
 } from './cpu/flags';
 export type { Condition } from './cpu/flags';
+
+export type { Device } from './devices/device';
+export {
+  PORT_DIP_SWITCH,
+  PORT_LED,
+  PORT_RESERVED_KEYPAD,
+  PORT_SEVEN_SEGMENT_BASE,
+  PORT_UART_DATA,
+  PORT_UART_STATUS,
+  SEVEN_SEGMENT_DIGIT_COUNT,
+} from './devices/ports';
+export {
+  UART_BREAK_CHARACTER,
+  UART_CONTROL_CLEAR_BREAK,
+  UART_CONTROL_CLEAR_RX,
+  UART_CONTROL_RX_INTERRUPT_ENABLE,
+  UART_DEFAULT_RX_CAPACITY,
+  UART_DEFAULT_TX_CAPACITY,
+  UART_STATUS_BREAK,
+  UART_STATUS_RX_READY,
+  UART_STATUS_TX_READY,
+  Uart,
+} from './devices/uart';
+export type { UartOptions, UartState } from './devices/uart';
+export { LedArray } from './devices/led-array';
+export type { LedArrayOptions, LedArrayState } from './devices/led-array';
+export { DipSwitch } from './devices/dip-switch';
+export type { DipSwitchOptions, DipSwitchState } from './devices/dip-switch';
+export {
+  SEGMENT_A,
+  SEGMENT_B,
+  SEGMENT_C,
+  SEGMENT_D,
+  SEGMENT_DP,
+  SEGMENT_E,
+  SEGMENT_F,
+  SEGMENT_G,
+  SevenSegmentDisplay,
+} from './devices/seven-segment-display';
+export type {
+  SevenSegmentDisplayOptions,
+  SevenSegmentDisplayState,
+} from './devices/seven-segment-display';
