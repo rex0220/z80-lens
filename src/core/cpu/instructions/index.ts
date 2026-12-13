@@ -4,6 +4,7 @@ import { OpcodeTable } from '../opcode-table';
 import { registerArithmetic16 } from './arithmetic16';
 import { registerArithmetic8 } from './arithmetic8';
 import { registerControl } from './control';
+import { registerJump } from './jump';
 import { registerLoad16 } from './load16';
 import { registerLoad8 } from './load8';
 
@@ -19,5 +20,6 @@ export function createMainOpcodeTable(): OpcodeTable {
   registerLoad16(table);
   registerArithmetic8(table);
   registerArithmetic16(table);
+  registerJump(table);
   return table;
 }
