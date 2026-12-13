@@ -6,7 +6,9 @@ import {
   extractModuleSpecifiers,
   findOutsideImports,
   isRelativeImportInside,
+  listImports,
   listTypeScriptFiles,
+  resolveRelativeImport,
 } from './import-scan';
 
 describe('extractModuleSpecifiers', () => {
@@ -119,6 +121,16 @@ describe('ファイルを読む検査（一時ディレクトリで確認）', (
     expect(findOutsideImports(root)).toEqual([]);
   });
 
+  it('listImports は、参照をファイルごとに書かれた順で列挙する', () => {
+    expect(
+      listImports(root).map(({ relativeFile, specifier }) => `${relativeFile} -> ${specifier}`),
+    ).toEqual(['cpu/z80.ts -> ./flags', 'index.ts -> ./cpu/z80']);
+    expect(listImports(root).map(({ file }) => file)).toEqual([
+      join(root, 'cpu', 'z80.ts'),
+      join(root, 'index.ts'),
+    ]);
+  });
+
   it('外への参照をファイル名つきで報告する', () => {
     writeFileSync(
       join(root, 'cpu', 'bad.ts'),
@@ -128,5 +140,25 @@ describe('ファイルを読む検査（一時ディレクトリで確認）', (
       `${join('cpu', 'bad.ts')} -> react`,
       `${join('cpu', 'bad.ts')} -> ../../ui/App`,
     ]);
+  });
+});
+
+describe('resolveRelativeImport', () => {
+  const file = join('/project', 'src', 'assembler', 'sub', 'file.ts');
+
+  it('相対パスを、書いたファイルの場所から解決する', () => {
+    expect(resolveRelativeImport(file, './types')).toBe(
+      join('/project', 'src', 'assembler', 'sub', 'types'),
+    );
+    expect(resolveRelativeImport(file, '../../core')).toBe(join('/project', 'src', 'core'));
+    expect(resolveRelativeImport(file, '../../core/index')).toBe(
+      join('/project', 'src', 'core', 'index'),
+    );
+  });
+
+  it('相対パスでなければ undefined', () => {
+    for (const specifier of ['react', '@asm80/core', 'node:fs', '/abs/path', '', '.hidden']) {
+      expect(resolveRelativeImport(file, specifier)).toBeUndefined();
+    }
   });
 });

@@ -1,5 +1,5 @@
 import { readdirSync, readFileSync } from 'node:fs';
-import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
+import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 
 /**
  * ソースコードから、ほかのモジュールへの参照先（モジュール指定子）をすべて取り出す。
@@ -63,16 +63,43 @@ export function listTypeScriptFiles(rootDir: string): string[] {
     .sort();
 }
 
-/** `rootDir` の外を参照している import を「ファイル -> 指定子」の形で列挙する。 */
-export function findOutsideImports(rootDir: string): string[] {
-  const violations: string[] = [];
+/** ソースファイル 1 つに書かれた、ほかのモジュールへの参照 1 つ。 */
+export interface ImportReference {
+  /** 参照を書いているファイルの絶対パス。 */
+  readonly file: string;
+  /** `rootDir` からの相対パス（区切りは `/`）。 */
+  readonly relativeFile: string;
+  /** 書かれているモジュール指定子（`'./types'`、`'react'` など）。 */
+  readonly specifier: string;
+}
+
+/** `rootDir` 以下の TypeScript ファイルに書かれた参照を、すべて列挙する。 */
+export function listImports(rootDir: string): ImportReference[] {
+  const references: ImportReference[] = [];
   for (const file of listTypeScriptFiles(rootDir)) {
     const source = readFileSync(file, 'utf8');
+    const relativeFile = relative(rootDir, file).split(sep).join('/');
     for (const specifier of extractModuleSpecifiers(source)) {
-      if (!isRelativeImportInside(rootDir, file, specifier)) {
-        violations.push(`${relative(rootDir, file)} -> ${specifier}`);
-      }
+      references.push({ file, relativeFile, specifier });
     }
   }
-  return violations;
+  return references;
+}
+
+/**
+ * `fromFile` に書かれた相対パスの `specifier` が指す先の絶対パス（拡張子なし）。
+ * 相対パスでなければ undefined。
+ */
+export function resolveRelativeImport(fromFile: string, specifier: string): string | undefined {
+  if (!specifier.startsWith('./') && !specifier.startsWith('../')) {
+    return undefined;
+  }
+  return resolve(dirname(fromFile), specifier);
+}
+
+/** `rootDir` の外を参照している import を「ファイル -> 指定子」の形で列挙する。 */
+export function findOutsideImports(rootDir: string): string[] {
+  return listImports(rootDir)
+    .filter(({ file, specifier }) => !isRelativeImportInside(rootDir, file, specifier))
+    .map(({ file, specifier }) => `${relative(rootDir, file)} -> ${specifier}`);
 }

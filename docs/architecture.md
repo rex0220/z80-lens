@@ -131,7 +131,7 @@ tests/
         └── programs.test.ts    # 結合テスト（7 節）
 ```
 
-`devices/` と `board/`（Phase 2。P2-3 / P2-4 節）、`history/`（Phase 3）は、その Phase で追加する。
+`devices/` と `board/`（Phase 2。P2-3 / P2-4 節）、`src/assembler/`（Phase 2。P2-5.3 節）、`history/`（Phase 3）は、その Phase で追加する。
 
 ### 4. バス層
 
@@ -660,18 +660,25 @@ function runBatch(board: Board, limits: RunLimits): RunSummary;
 * Phase 2 で足す 16 命令も、Phase 4 のプレフィックス命令（`LD A,(IX+5)`、`LDIR` など）もアセンブルできる。
 * エラーは例外で届き、行番号を含む。エラーの後にもう一度呼んでも正常に動く。
 
-弱点と、アダプタでの扱い:
+弱点と、アダプタでの扱い（ステップ 3 の実装で確かめた内容に更新済み）:
 
 | 弱点 | 扱い |
 | :--- | :--- |
-| TypeScript の型定義が無い | 使う範囲（`compile` と `dump` の 3 フィールドなど）だけの型宣言を `src/assembler/` に置く |
-| エラーの形が 3 通りあり、文書どおりでないものがある | アダプタが 1 つの形（行番号とメッセージ）にそろえる。行番号が取れなければ「行不明」として返す |
-| 一部のエラー（相対ジャンプの届かない飛び先、範囲外の変位）は、メッセージが汎用的で、**行番号がずれることがある**（1 行目の誤りが 3 行目として届く例を確認）。本当の理由はライブラリがコンソールに出すだけ | 許容する。アダプタは届いた行番号をそのまま返し、UI がエラーを表示するときに `1〜総行数` の範囲に収める（ソースに無い行を指さないようにする）。困る場面が多ければ、アダプタの差し替えで対応する |
-| 重なる `ORG` や `0xFFFF` を越える出力を検出しない | アダプタが検査し、エラーにする |
-| `INCLUDE` はファイルシステムを要求する | Phase 2 では対応しない（使うとエラーになる） |
-| 最初のエラーで止まる | エラーは 1 件ずつ表示する |
+| TypeScript の型定義が無い | 使う範囲（`compile` だけ）の型宣言を `src/assembler/asm80-core.d.ts` に置く。戻り値と例外は `unknown` として受け取り、アダプタが実行時に形を確かめてから使う |
+| エラーが `Error` ではないオブジェクトで届き、行番号の入り方が場合によって違う | アダプタが 1 つの形（行番号とメッセージ）にそろえる。誤りのあった行そのもの（`s`）を優先し、無ければ 1 パス目の現在行（`wline`）を使う。2 パス目の誤りでは `wline` が無関係な行を指すため。行番号が取れなければ「行不明」として返す |
+| 一部のエラー（届かない相対ジャンプ、範囲外のインデックス変位）は、本当の理由と行番号を失い、汎用のメッセージと最後の行の番号になる。理由はライブラリがコンソールに出すだけ | **アダプタが取り直す。** この場合に限り、誤りを集めるモード（`relaxed: true`）でもう一度アセンブルすると理由と行番号が残っているので、それを返す。取り直せなかった場合は、届いた行番号をそのまま返す。どちらの場合も、UI はエラーを表示するときに `1〜総行数` の範囲に収める（Gemini の決定どおり、安全策として残す） |
+| `relaxed` はライブラリの文書に無く、ラベルの二重定義を見逃す | 成功・失敗の判定には使わない。上の取り直しにだけ使う |
+| 範囲外のアドレス（`ORG 0x10000`、`ORG -1`、`0xFFFF` を越えて続く出力）、重なる `ORG`、範囲外の `.ENT` を検出しない | アダプタ（`program-builder.ts`）が検査し、その行のエラーにする |
+| 16bit に収まらない値（`LD HL,0x12345`、`DW 65536`）を、上位バイトが 255 を越えたまま返す。負の値は負のまま返すことがある（`DW -1` → `-1, -1`） | -128〜255 の整数だけを受け付け、負の値は 2 の補数の 1 バイトにする（`DB -1` → `0xFF`）。それ以外は「Value out of range」のエラーにする。ASCII でない文字の `DB "あ"` もこれで止まる |
+| 条件付きアセンブル（`.IF`）で飛ばした行にも、バイト列が付いて返る | `ifskip` の付いた行を読み飛ばす |
+| `.INCLUDE` / `.INCBIN` はファイルシステムを要求する | Phase 2 では対応しない。ファイルの読み出しを必ず失敗させ、「File inclusion is not supported」のエラーにする。ライブラリが行番号を返さない場合は、ソースから取り込みの行を探す |
+| 最初のエラーで止まる | エラーは 1 回に 1 件（`errors` は配列だが、要素は常に 1 つ） |
+| 8bit に収まらない `DB`（`DB 256` → `0x00`）と 0 除算（`1/0` → 0）を黙って通す | 検出できない（ライブラリの出力からは元の値が分からない）。許容する |
+| `END` の後の行もアセンブルする | 許容する |
 
-`dump` のフィールドは公開の文書に無い部分を含むので、バージョンは `package.json` で 1 つに固定し、アダプタのテストがその前提（3 フィールドの意味）を確かめる。
+`dump` のフィールドと `relaxed` は公開の文書に無い部分を含むので、バージョンは `package.json` で 1 つに固定（`"@asm80/core": "1.3.0"`）し、`tests/assembler/asm80-library.test.ts` がアダプタの前提（上の表の各行）を本物のライブラリで確かめる。版を上げてこのテストが落ちたら、アダプタの前提を見直す。
+
+**確かめた書き方**（アダプタのテストにある範囲）: ラベル（コロンあり・なし、ラベルだけの行）、前方参照、`ORG`、`EQU` / `=`、`DB`（数値・文字列・式）/ `DW` / `DS`（埋める値つきも）と `DEFB` / `DEFW` / `DEFS`、`.ENT`、`$`、`.IF` / `.ELSE` / `.ENDIF`、`.MACRO` / `.ENDM`、数値の `0x1F` / `$1F` / `1Fh` / `%1010` / 10 進 / `'A'`、大文字・小文字の混在、タブ、CRLF。これ以外の疑似命令（`.PHASE`、区画の `.CSEG` / `.DSEG`、`.PRAGMA` など）は、例外にならないことだけを確かめてあり、結果は保証しない。`DEFM` は使えない（ライブラリがエラーにする）。
 
 #### P2-5.2 `AssemblerAdapter`
 
@@ -679,20 +686,26 @@ function runBatch(board: Board, limits: RunLimits): RunSummary;
 export interface AssemblerAdapter {
   /** 表示用の名前（例: 'asm80'）。 */
   readonly name: string;
+  /** ソースの誤りは { ok: false } で返す。Promise は reject しない。 */
   assemble(source: string): Promise<AssembleResult>;
 }
 
 export type AssembleResult =
-  | { ok: true; program: AssembledProgram }
-  | { ok: false; errors: readonly AssembleError[] };
+  | { readonly ok: true; readonly program: AssembledProgram }
+  | { readonly ok: false; readonly errors: readonly AssembleError[] };
+
+export interface AssembledSegment {
+  readonly address: number;
+  readonly bytes: Uint8Array;
+}
 
 export interface AssembledProgram {
-  /** 連続したバイト列ごとのまとまり。アドレスの昇順で、重ならない。 */
-  readonly segments: readonly { address: number; bytes: Uint8Array }[];
+  /** 連続したバイト列ごとのまとまり。アドレスの昇順で、重ならず、隣り合わない。 */
+  readonly segments: readonly AssembledSegment[];
   /** 実行を始めるアドレス（`.ENT` の値。無ければ最初に命令を出力した行のアドレス、それも無ければ 0）。 */
   readonly entry: number;
   readonly sourceMap: SourceMap;
-  /** ラベル名 → 値。ライブラリの内部用の項目は除く。 */
+  /** ラベル・定数の名前（大文字）→ 値。ライブラリの内部用の項目は除く。 */
   readonly symbols: ReadonlyMap<string, number>;
 }
 
@@ -702,11 +715,12 @@ export interface SourceMapEntry {
   readonly address: number;
   /** この行が出力したバイト数（1 以上）。 */
   readonly length: number;
-  /** 'code': 命令 / 'data': DB・DW などのデータ定義。 */
+  /** 'code': Z80 の命令 / 'data': DB・DW などのデータ定義。 */
   readonly kind: 'code' | 'data';
 }
 
 export interface SourceMap {
+  /** アドレスの昇順。範囲は互いに重ならない。 */
   readonly entries: readonly SourceMapEntry[];
   /** その行が出力した先頭アドレス。バイトを出力しない行は undefined。 */
   addressOfLine(line: number): number | undefined;
@@ -719,12 +733,41 @@ export interface AssembleError {
   readonly line: number | undefined;
   readonly message: string;
 }
+
+export function createAsm80Adapter(): AssemblerAdapter;
+export function createSourceMap(entries: readonly SourceMapEntry[]): SourceMap;
 ```
 
-* UI と `Board` はこのインターフェースだけを使う。`@asm80/core` を import してよいのは `src/assembler/asm80-adapter.ts` の 1 ファイルだけとし、純粋性テストで守る（P2-9）。
+* UI と `Board` はこのインターフェースだけを使う。`@asm80/core` を import してよいのは `src/assembler/asm80-adapter.ts` の 1 ファイルだけとし、境界のテストで守る（P2-9）。
 * `src/assembler/` も DOM に依存しない純粋 TypeScript とし、Vitest でヘッドレスに動かす。
-* `DS`（領域の確保）はバイトを出力しないので、`segments` にもソースマップにも入らない。その範囲のメモリは `0x00` のまま。
-* `AssembledProgram` の `segments` と `entry` は、そのまま `Board.loadProgram` に渡せる形にしてある。
+* `DS`（領域の確保）はバイトを出力しないので、`segments` にもソースマップにも入らない。その範囲のメモリは `0x00` のまま。埋める値を付けた `DS 3,0xAA` は、その値のバイト列をデータとして出力する。
+* `AssembledProgram` の `segments` と `entry` は、そのまま `Board.loadProgram` に渡せる形にしてある（型の上でも `ProgramImage` に代入できる）。
+* エラーのメッセージは、ライブラリのもの（英語）をそのまま返す。アダプタが自分で見つけた誤りのメッセージも英語にそろえる。
+
+#### P2-5.3 アダプタの構成
+
+```
+src/assembler/
+├── index.ts                    # 公開 API（UI はここからだけ import する）
+├── types.ts                    # AssemblerAdapter、AssembleResult、SourceMap など
+├── source-map.ts               # createSourceMap（行 → アドレスの表、アドレス → 行の二分探索）
+├── z80-mnemonics.ts            # Z80 の命令のニーモニック 68 個（命令とデータの区別に使う）
+├── program-builder.ts          # 出力した行の並び → AssembledProgram。ライブラリが検査しない誤りの検出
+├── asm80-adapter.ts            # @asm80/core の呼び出し、出力の形の確認、エラーの整形
+└── asm80-core.d.ts             # @asm80/core の、使う部分だけの型宣言
+```
+
+`asm80-adapter.ts` はライブラリの出力を「バイトを出力した行の並び（行番号・アドレス・値・名前）」に直すだけで、プログラムの組み立てと検査は、ライブラリを知らない `program-builder.ts` が受け持つ。アセンブラを差し替えるときに書き直すのは前者だけで済む。
+
+* **改行**: `\r\n` と `\r` を `\n` にそろえてからライブラリに渡す（行番号は変わらない）。
+* **命令とデータの区別（`kind`）**: 行の名前が Z80 の命令のニーモニックなら `'code'`、それ以外でバイトを出力した行は `'data'`。表はアダプタ側に持ち、ライブラリの命令表と一致することをテストで確かめる。
+* **開始アドレス**: `.ENT` があればその値（複数あれば最後のもの。`.IF` で飛ばした側のものは無視）。無ければ、**ソースの順で**最初に命令を出力した行のアドレス。命令が無ければ `0x0000`。
+* **誤りの検査の順序**（`program-builder.ts`）: ソースの順に 1 行ずつ、値 → アドレス → 先に出力した行との重なり、を調べ、最初の 1 件を返す。その後で開始アドレスを調べる。重なりは、同じ値を重ねて書いた場合もエラーにする。
+* **マクロ**: 展開した命令は、マクロの**本体の行**に対応する（呼び出しの行ではない。ライブラリがそう返す）。本体の行は展開のたびにソースマップの項目が 1 つ増え、`addressOfLine` は最も小さいアドレスを返す。呼び出しの行は、バイトを出力した行として記録されない。Phase 2 のサンプルではマクロを使わない。
+* **シンボル**: 名前は大文字（ライブラリが大文字・小文字を区別しない）。`EQU` の定数も入るので、値がアドレスの範囲に収まるとは限らない。
+* **前提と違う出力**: ライブラリの出力が前提と違う形だった場合（バイト列に数値でないものが残っている、行番号が無い、など）は、黙って誤った結果を返さず、「Unexpected assembler output」のエラーにする。ライブラリが `Error` を投げた場合は「Assembler failed」のエラーにする。
+* **コンソールへの出力**: 上の「取り直す」場合に限り、1 回目の呼び出しでライブラリが理由を `console.error` に出す。`src/assembler/` は `console` を参照できない（DOM / Node.js の型を入れていない）ので、抑えない。
+* **同時の呼び出し**: ライブラリはモジュールの外に状態を持たないので、同時に呼んでも結果は変わらない（テストで確かめてある）。アダプタは呼び出しを直列にしない。
 
 ### P2-6. 逆アセンブラ（`src/assembler/disassembler.ts`）
 
@@ -876,7 +919,9 @@ Dracula 系の配色を CSS 変数として `theme.css` に置き、Tailwind か
 | `vitest.config.ts` | 既定は今までどおり `node` 環境。`tests/ui/panels/` だけ `happy-dom` 環境で動かす |
 | `index.html` | プロジェクト直下に置く（Vite の慣例） |
 
-**import の境界**を純粋性テストで守る（Phase 1 の検査を広げる）:
+このうち、ステップ 3 で済ませたのは `@asm80/core` の追加（`dependencies` に `1.3.0` を固定）だけで、設定ファイルは変えていない（`tsconfig.json` の対象は `src` のままで、`src/assembler/` も DOM と Node.js の型なしで検査される）。残りは UI の土台（ステップ 6）で行う。
+
+**import の境界**を純粋性テストで守る（Phase 1 の検査を広げる）。`src/core/` は `tests/core/purity.test.ts`、`src/assembler/` は `tests/assembler/boundaries.test.ts` が検査する:
 
 | 置き場所 | import してよいもの |
 | :--- | :--- |
@@ -896,7 +941,11 @@ Dracula 系の配色を CSS 変数として `theme.css` に置き、Tailwind か
 | デバイスと CPU の結合 | 手で結線したバスと CPU で機械語のプログラムを動かす: UART のエコー（見張りのループ、4096 バイトの一括受信、Break での終了）、DIP スイッチ → LED、7 セグの表引き、読めない / 書けないポート |
 | ボード | メモリマップと ROM / RAM の境界、ポートの結線（要件の表のとおり。割り当ての無いポートを含む）、`loadProgram`（ROM / RAM への配置、前のプログラムの消去、不正なプログラム 16 通りで何も変わらないこと）、`reset` が初期化するものとしないもの、ROM 上のプログラムが自分を書き換えられないこと |
 | 連続実行 | 上限の検査、`maxSteps` / `maxTStates` の境界（0、ちょうど、1 命令ぶんの超過）、4 つの停止理由、ブレークポイント（実行前に止まる、再開、上限との優先順位、命令の途中のアドレス）、分けて呼んでも 1 命令ずつ進めても結果が同じこと、フレームに分けた実行での UART の送受信 |
-| アセンブラのアダプタ | ソースマップ（行 ↔ アドレス・バイト数）、複数の `ORG`、`DS`、`.ENT`、ラベルの一覧、エラーの行番号、重なりと `0xFFFF` 越えの検出、ライブラリの出力の形が前提どおりであること |
+| ソースマップ | 行 → アドレス、アドレス → 行（先頭・途中・末尾・すき間・両端。2000 項目で総当たりと一致）、不正な項目 15 通りの拒否、渡した配列と独立していること |
+| プログラムの組み立て | セグメントの結合と分割（1 バイトのすき間、後から埋まるすき間、64KB の全域）、値の範囲（-128〜255）、アドレスの範囲、重なり、開始アドレスの決め方、誤りの順序 |
+| アセンブラのアダプタ（本物のライブラリ） | バイト列・ソースマップ・シンボルが 1 つのプログラムで期待どおりであること、数値と書式、負の値と上限、複数の `ORG`、`DS`、`.ENT`、68 個のニーモニックの種別、`.IF`、マクロ、CRLF、エラー 36 通りの行番号とメッセージ、繰り返し・同時の呼び出し、`Board` に載せて実行（PC がいつも「命令」の行を指す、行番号から引いたアドレスのブレークポイント） |
+| アセンブラのアダプタ（ライブラリを差し替え） | 前提と違う出力・例外のときにエラーにすること、汎用のメッセージの取り直しとその失敗、取り込みの行番号の探し方、ライブラリの呼び出し方 |
+| ライブラリの前提 | 版の固定、`dump` / `vars` / `opts.ENT` の形、ライブラリが検査しないこと（範囲外のアドレス・重なり・収まらない値）、エラーの形、`relaxed` の動きと弱点 |
 | 逆アセンブラ | 全オペコードの「逆アセンブル → アセンブル → 一致」、未実装オペコードの `DB` 表示、`0xFFFF` をまたぐ命令、切れ目の決め方 |
 | サンプル | アセンブル → 配置 → 実行して、デバイスの最終状態を検証 |
 | UI のロジック（`model/`） | 速度ごとの 1 フレームの実行量（偽の時計）、停止理由の反映、スナップショットが 1 フレーム 1 回であること、ターミナルの改行・エコー・行数の上限、表示の書式 |
@@ -912,7 +961,7 @@ Phase 1 と同じく、各ステップが Codex レビューの 1 単位・1 コ
 | 0 | 残りの命令 | `exchange.ts`、`accumulator.ts`、`jump.ts` への追加（16 オペコード）。網羅テストの更新 | 完了 |
 | 1 | 仮想デバイス | `Uart`、`LedArray`、`DipSwitch`、`SevenSegmentDisplay` とテスト | 完了 |
 | 2 | ボードと連続実行 | `Board`、`MappedMemory.clear()`、`Z80Cpu` の `pc` / `halted`、`runBatch`。機械語のプログラムでデバイスを動かす結合テスト | 完了 |
-| 3 | アセンブラの組み込み | `@asm80/core` の追加、`AssemblerAdapter`、ソースマップ、import の境界の検査 | 未着手 |
+| 3 | アセンブラの組み込み | `@asm80/core` の追加、`AssemblerAdapter`、ソースマップ、import の境界の検査 | 完了 |
 | 4 | 逆アセンブラ | `getInstructionInfo`、`disassemble`、全オペコードの往復テスト | 未着手 |
 | 5 | サンプル | 8 本のサンプルと、そのヘッドレス実行テスト | 未着手 |
 | 6 | UI の土台 | Vite / React / Tailwind / ESLint の導入、設定の分割、テーマ、`Workbench`、実行ループ、実行コントロール、レジスタとフラグのパネル。ブラウザでの速度の実測 | 未着手 |
@@ -953,5 +1002,12 @@ Phase 2 の完了条件: 上記のテストがすべて通り、`npm run typeche
 | UI のテスト | ロジックは `model/` に寄せて Node.js 上でテストし、コンポーネントは煙テストと実ブラウザでの確認にとどめる（P2-10） |
 | ESLint | UI の土台と同時に入れる（React のフックの規則を検査するため）。整形ツールは入れない |
 | `INCLUDE` | Phase 2 では対応しない（P2-5.1） |
+
+**(c) 実装の中で、合意した内容から変えたこと**
+
+| 項目 | 内容 |
+| :--- | :--- |
+| アセンブラのエラーの行番号（ステップ 3） | 設計では「ずれる場合があるが許容し、UI が `1〜総行数` に収める」としていた。実装中に、ライブラリの文書に無いオプション（`relaxed`）を使うと、ずれる場合（届かない相対ジャンプ、範囲外のインデックス変位）でも本当の理由と行番号が取れることが分かったので、アダプタがその場合に限って取り直すようにした（P2-5.1）。`JR` が届かないのは学習者がよく出会う誤りで、汎用のメッセージと無関係な行番号では原因が分からないため。UI が範囲に収める決定は、安全策としてそのまま残す |
+| アセンブラの出力の検査（ステップ 3） | 設計では「重なる `ORG` と `0xFFFF` 越え」だけを挙げていた。ライブラリを調べると、16bit に収まらない値、負のアドレス、範囲外の `.ENT`、`.IF` で飛ばした行のバイト列もそのまま返ることが分かったので、これらもアダプタで受け止める（P2-5.1） |
 
 **進め方**: ステップ 0〜5 のヘッドレス層（特にステップ 0 の残りの命令と、ステップ 1〜2 のデバイス・ボード層）の区切りで Codex レビューが入る。各ステップの完了時に、変更ファイルとテスト結果を報告する。

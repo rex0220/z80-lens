@@ -1,0 +1,244 @@
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { compile } from '@asm80/core';
+import { Z80_MNEMONICS } from '../../src/assembler';
+
+// @asm80/core について、アダプタ（src/assembler/asm80-adapter.ts）が前提にしていることを確かめる。
+//
+// このライブラリは型定義が無く、アダプタは文書に無いフィールドやオプションも使っている。
+// 版を上げてここのテストが落ちたら、アダプタの前提を見直すこと。
+// 「ライブラリが検査しない」ことを確かめるテストが落ちた場合は、ライブラリ側が直ったということなので、
+// アダプタの検査（src/assembler/program-builder.ts）と重複していないかを見直す。
+
+const fileSystem = {
+  readFile: (name: string): Promise<string> =>
+    Promise.reject({ msg: `no file: ${name}`, s: 'test' }),
+};
+
+interface DumpRow {
+  numline?: number;
+  addr?: number;
+  lens?: unknown[];
+  opcode?: string;
+  ifskip?: boolean;
+  macro?: string | null;
+}
+
+interface CompileResult {
+  dump: DumpRow[];
+  vars: Record<string, unknown>;
+  opts: { ENT: number | null };
+}
+
+interface LibraryLine {
+  numline?: number;
+}
+
+interface LibraryError {
+  msg?: string;
+  s?: LibraryLine | string;
+  wline?: LibraryLine;
+}
+
+async function compileOk(source: string): Promise<CompileResult> {
+  return (await compile(source, fileSystem, { assembler: 'z80' })) as CompileResult;
+}
+
+async function compileThrown(source: string, relaxed = false): Promise<unknown> {
+  try {
+    await compile(source, fileSystem, { assembler: 'z80', relaxed });
+  } catch (thrown) {
+    return thrown;
+  }
+  throw new Error('unexpected success');
+}
+
+/** バイトを出力する行だけを、[行, アドレス, バイト列] にする。 */
+function emitted(result: CompileResult): [number | undefined, number | undefined, unknown[]][] {
+  return result.dump
+    .filter((row) => Array.isArray(row.lens) && row.lens.length > 0)
+    .map((row) => [row.numline, row.addr, row.lens!]);
+}
+
+function readJson(relativePath: string): Record<string, unknown> {
+  const path = fileURLToPath(new URL(relativePath, import.meta.url));
+  return JSON.parse(readFileSync(path, 'utf8')) as Record<string, unknown>;
+}
+
+describe('@asm80/core: 版の固定', () => {
+  it('package.json は、範囲ではなく 1 つの版を指定している', () => {
+    const dependencies = readJson('../../package.json')['dependencies'] as Record<string, string>;
+    expect(dependencies['@asm80/core']).toMatch(/^\d+\.\d+\.\d+$/);
+  });
+
+  it('入っている版は、package.json の指定と同じ', () => {
+    const dependencies = readJson('../../package.json')['dependencies'] as Record<string, string>;
+    const installed = readJson('../../node_modules/@asm80/core/package.json');
+    expect(installed['version']).toBe(dependencies['@asm80/core']);
+    expect(installed['license']).toBe('MIT');
+  });
+});
+
+describe('@asm80/core: 成功したときの形', () => {
+  it('dump の行は numline（1 始まり）・addr・lens を持つ', async () => {
+    const result = await compileOk('; comment\n ORG 0x10\nGO: LD A,1\n\n HALT\n');
+    expect(emitted(result)).toEqual([
+      [3, 0x10, [0x3E, 0x01]],
+      [5, 0x12, [0x76]],
+    ]);
+  });
+
+  it('バイトを出力しない行（ORG・EQU・DS・ラベルだけ）は、lens を持たない', async () => {
+    const result = await compileOk(' ORG 0x10\nX: EQU 5\nBUF: DS 3\nL:\n');
+    expect(emitted(result)).toEqual([]);
+  });
+
+  it('opcode は大文字のニーモニック。DEFB / DEFW は DB / DW になる', async () => {
+    const result = await compileOk(' ld a,1\n defb 1\n defw 1\n db 1\n');
+    expect(result.dump.filter((row) => row.lens).map((row) => row.opcode)).toEqual([
+      'LD',
+      'DB',
+      'DW',
+      'DB',
+    ]);
+  });
+
+  it('.ENT の値は opts.ENT に入り、行の opcode は .ENT。無ければ null', async () => {
+    const withEntry = await compileOk(' ORG 0x8000\n NOP\n .ENT $\n');
+    expect(withEntry.opts.ENT).toBe(0x8001);
+    expect(withEntry.dump.find((row) => row.opcode === '.ENT')?.numline).toBe(3);
+    expect((await compileOk(' NOP\n')).opts.ENT).toBeNull();
+  });
+
+  it('vars は、ラベルの値のほかに内部用の項目（_PC、__PRAGMAS、NAME$、NAME$$seg）を持つ', async () => {
+    const { vars } = await compileOk('START: NOP\nTEN: EQU 10\n');
+    expect(vars).toMatchObject({ START: 0, TEN: 10 });
+    expect(Object.keys(vars).sort()).toEqual(
+      ['__PRAGMAS', '_PC', 'START', 'START$', 'START$$seg', 'TEN', 'TEN$'].sort(),
+    );
+  });
+
+  it('条件付きアセンブルで飛ばした行にも lens が付き、ifskip が真になる', async () => {
+    const result = await compileOk(' .IF 0\n NOP\n .ENDIF\n HALT\n');
+    expect(result.dump.filter((row) => row.lens).map((row) => [row.numline, row.ifskip === true])).toEqual([
+      [2, true],
+      [4, false],
+    ]);
+  });
+
+  it('マクロを展開した行の numline は、マクロの本体の行', async () => {
+    const result = await compileOk('M: .MACRO\n INC A\n .ENDM\n M\n M\n');
+    expect(emitted(result)).toEqual([
+      [2, 0, [0x3C]],
+      [2, 1, [0x3C]],
+    ]);
+  });
+
+  it('Z80 の命令表のニーモニックは、アダプタ側の表と一致する', async () => {
+    const library = (await import('@asm80/core')) as unknown as {
+      asm: { cpus: { cpu: string; set: object; set2: object }[] };
+    };
+    const z80 = library.asm.cpus.find(({ cpu }) => cpu === 'z80')!;
+    // CAL2 / JP2 / JR2 は、ライブラリの内部用の項目
+    const names = [...Object.keys(z80.set), ...Object.keys(z80.set2)].filter(
+      (name) => !/2$/.test(name),
+    );
+    expect(names.sort()).toEqual([...Z80_MNEMONICS].sort());
+  });
+});
+
+describe('@asm80/core: ライブラリが検査しないこと（アダプタが検査する理由）', () => {
+  it('0xFFFF を越えるアドレス・負のアドレスを、そのまま返す', async () => {
+    expect(emitted(await compileOk(' ORG 0x10000\n NOP\n'))).toEqual([[2, 0x10000, [0x00]]]);
+    expect(emitted(await compileOk(' ORG -1\n NOP\n'))).toEqual([[2, -1, [0x00]]]);
+  });
+
+  it('重なる出力を、そのまま返す', async () => {
+    expect(emitted(await compileOk(' ORG 0\n DB 1,2,3\n ORG 1\n DB 9\n'))).toEqual([
+      [2, 0, [1, 2, 3]],
+      [4, 1, [9]],
+    ]);
+  });
+
+  it('16bit に収まらない値は、上位バイトが 255 を越えたまま返る', async () => {
+    expect(emitted(await compileOk(' LD HL,0x12345\n'))).toEqual([[1, 0, [0x21, 0x45, 0x123]]]);
+    expect(emitted(await compileOk(' DW 65536\n'))).toEqual([[1, 0, [0x00, 0x100]]]);
+  });
+
+  it('負の値は、負のまま返ることがある（-128〜-1 は 2 の補数として受け取る）', async () => {
+    expect(emitted(await compileOk(' DB -1\n DW -1\n LD HL,-1\n'))).toEqual([
+      [1, 0, [-1]],
+      [2, 1, [-1, -1]],
+      [3, 3, [0x21, 0xFF, -1]],
+    ]);
+  });
+
+  it('範囲外の .ENT を、そのまま返す', async () => {
+    expect((await compileOk(' .ENT 0x12345\n NOP\n')).opts.ENT).toBe(0x12345);
+  });
+});
+
+describe('@asm80/core: 失敗したときの形', () => {
+  beforeEach(() => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+  });
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it('{ error: { msg, s, wline } } を投げる（Error ではない）。s は誤りのあった行', async () => {
+    const thrown = (await compileThrown(' NOP\n FOO\n NOP\n')) as { error: LibraryError };
+    expect(thrown).not.toBeInstanceOf(Error);
+    expect(thrown.error.msg).toBe('Unrecognized instruction FOO');
+    expect((thrown.error.s as LibraryLine).numline).toBe(2);
+  });
+
+  it('2 パス目の誤りでは、wline は無関係な行（1 パス目の最後の行）を指す。s が正しい', async () => {
+    const thrown = (await compileThrown(' NOP\n JP NOWHERE\n NOP\n NOP\n')) as { error: LibraryError };
+    expect(thrown.error.msg).toBe('undefined variable: NOWHERE');
+    expect((thrown.error.s as LibraryLine).numline).toBe(2);
+    expect(thrown.error.wline?.numline).toBe(4);
+  });
+
+  it('届かない相対ジャンプは、汎用のメッセージと無関係な行番号になり、理由はコンソールに出る', async () => {
+    const thrown = (await compileThrown(' JR FAR\n DS 300\nFAR: HALT\n')) as { error: LibraryError };
+    expect(thrown.error.msg).toMatch(/^Cannot evaluate line 3,/);
+    expect(thrown.error.s).toBeUndefined();
+    expect(thrown.error.wline?.numline).toBe(3);
+    expect(console.error).toHaveBeenCalledTimes(1);
+  });
+
+  it('relaxed では { errors: [...] } を投げ、届かない相対ジャンプの理由と行番号が残る', async () => {
+    const thrown = (await compileThrown(' JR FAR\n DS 300\nFAR: HALT\n', true)) as {
+      errors: LibraryError[];
+    };
+    expect(thrown.errors).toHaveLength(1);
+    expect(thrown.errors[0]!.msg).toBe('Target is out of relative jump reach');
+    expect(thrown.errors[0]!.wline?.numline).toBe(1);
+    expect(console.error).not.toHaveBeenCalled();
+  });
+
+  it('relaxed はラベルの二重定義を見逃す（だから成功・失敗の判定には使わない）', async () => {
+    const source = 'X: NOP\nX: NOP\n';
+    const strict = (await compileThrown(source)) as { error: LibraryError };
+    expect(strict.error.msg).toBe('Redefine label X at line 2');
+    await expect(compile(source, fileSystem, { assembler: 'z80', relaxed: true })).resolves.toBeDefined();
+  });
+
+  it('.INCLUDE と .INCBIN は readFile を呼び、その失敗の msg がエラーになる', async () => {
+    const include = (await compileThrown(' NOP\n .INCLUDE a.asm\n')) as { error: LibraryError };
+    expect(include.error.msg).toBe('no file: a.asm');
+    // .INCLUDE はパスの前に処理されるので、行番号が付かない
+    expect(include.error.wline).toBeUndefined();
+
+    const incbin = (await compileThrown(' NOP\n .INCBIN b.bin\n')) as { error: LibraryError };
+    expect(incbin.error.msg).toBe('no file: b.bin');
+    expect(incbin.error.wline?.numline).toBe(2);
+  });
+
+  it('エラーの後も、次の呼び出しは正常に動く', async () => {
+    await compileThrown(' FOO\n');
+    expect(emitted(await compileOk(' NOP\n'))).toEqual([[1, 0, [0x00]]]);
+  });
+});
