@@ -240,6 +240,62 @@ const MEMORY_FILL = [
   0x76, //             000E: HALT
 ] as const;
 
+/** RST 0x10 に置いた 1 文字出力ルーチンを、DJNZ のループから呼ぶ（Phase 2 の命令）。 */
+function restartPrintProgram(): number[] {
+  const program = new Array<number>(0x2B).fill(0x00);
+  const boot = [
+    0x31, 0x00, 0x00, // 0000: LD SP,0x0000
+    0xC3, 0x20, 0x00, // 0003: JP 0x0020
+  ];
+  const putChar = [
+    0xD3, 0x00, //       0010: OUT (0x00),A    ← RST 0x10 の飛び先
+    0xC9, //             0012: RET
+  ];
+  const main = [
+    0x21, 0x40, 0x00, // 0020: LD HL,0x0040
+    0x06, 0x05, //       0023: LD B,5
+    0x7E, //             0025: LD A,(HL)       ← loop
+    0xD7, //             0026: RST 0x10
+    0x23, //             0027: INC HL
+    0x10, 0xFB, //       0028: DJNZ 0x0025
+    0x76, //             002A: HALT
+  ];
+  program.splice(0x0000, boot.length, ...boot);
+  program.splice(0x0010, putChar.length, ...putChar);
+  program.splice(0x0020, main.length, ...main);
+  return program;
+}
+
+/** サブルーチンの中で、表のレジスタを裏へ退避して作業する（Phase 2 の命令）。 */
+function shadowRegisterProgram(): number[] {
+  const program = new Array<number>(0x31).fill(0x00);
+  const main = [
+    0x31, 0x00, 0x00, // 0000: LD SP,0x0000
+    0x01, 0x11, 0x11, // 0003: LD BC,0x1111
+    0x11, 0x22, 0x22, // 0006: LD DE,0x2222
+    0x21, 0x33, 0x33, // 0009: LD HL,0x3333
+    0x3E, 0x44, //       000C: LD A,0x44
+    0xCD, 0x20, 0x00, // 000E: CALL 0x0020
+    0x76, //             0011: HALT
+  ];
+  const subroutine = [
+    0x08, //             0020: EX AF,AF'
+    0xD9, //             0021: EXX
+    0x01, 0xAA, 0xAA, // 0022: LD BC,0xAAAA
+    0x11, 0xBB, 0xBB, // 0025: LD DE,0xBBBB
+    0x21, 0x00, 0x40, // 0028: LD HL,0x4000
+    0xAF, //             002B: XOR A           ; A = 0x00、フラグが変わる
+    0x2F, //             002C: CPL             ; A = 0xFF
+    0x77, //             002D: LD (HL),A
+    0xD9, //             002E: EXX
+    0x08, //             002F: EX AF,AF'
+    0xC9, //             0030: RET
+  ];
+  program.splice(0x0000, main.length, ...main);
+  program.splice(0x0020, subroutine.length, ...subroutine);
+  return program;
+}
+
 // ---------------------------------------------------------------------------
 
 describe('結合: ROM の表を合計する', () => {
@@ -501,6 +557,44 @@ describe('結合: 16bit のカウンタでメモリを埋める', () => {
   });
 });
 
+describe('結合: RST のルーチンを DJNZ のループから呼ぶ', () => {
+  it('5 文字をポート 0x00 へ出す', () => {
+    const machine = createStandardMachine(restartPrintProgram(), { 0x0040: ascii('HELLO') });
+
+    const summary = machine.runUntilHalt();
+
+    expect(machine.ioDevice.writes).toEqual(
+      ascii('HELLO').map((value) => ({ port: 0x00, value })),
+    );
+    expect(machine.state()).toMatchObject({ B: 0x00, H: 0x00, L: 0x45, SP: 0x0000 });
+    // LD SP / JP / LD HL / LD B、1 文字あたり 6 命令（LD A / RST / OUT / RET / INC HL / DJNZ）、HALT
+    expect(summary.steps).toBe(4 + 6 * 5 + 1);
+    const perCharacter = 7 + 11 + 11 + 10 + 6;
+    expect(summary.tStates).toBe(
+      10 + 10 + 10 + 7 + (perCharacter + 13) * 4 + (perCharacter + 8) + 4,
+    );
+  });
+});
+
+describe('結合: 裏レジスタへ退避して作業するサブルーチン', () => {
+  it('呼び出し側のレジスタとフラグは保たれ、作業の跡は裏レジスタに残る', () => {
+    const machine = createStandardMachine(shadowRegisterProgram());
+    const flagsBefore = machine.state().F;
+
+    machine.runUntilHalt();
+
+    expect(machine.state()).toMatchObject({
+      A: 0x44, F: flagsBefore,
+      B: 0x11, C: 0x11, D: 0x22, E: 0x22, H: 0x33, L: 0x33,
+      // 裏: XOR A（Z と P/V が立つ）の後に CPL（H と N が立ち、ビット 5 / 3 は 0xFF から写る）
+      A_: 0xFF, F_: 0x40 | 0x04 | 0x10 | 0x02 | 0x28,
+      B_: 0xAA, C_: 0xAA, D_: 0xBB, E_: 0xBB, H_: 0x40, L_: 0x00,
+      SP: 0x0000,
+    });
+    expect(machine.memory.peek(0x4000)).toBe(0xFF);
+  });
+});
+
 // ---------------------------------------------------------------------------
 // StepResult の差分だけで、実行を巻き戻し・やり直しできること（Phase 3 の履歴の前提）
 // ---------------------------------------------------------------------------
@@ -552,6 +646,14 @@ describe('結合: StepResult の差分による巻き戻しとやり直し', () 
     {
       name: '掛け算（16bit の加算）',
       create: () => createStandardMachine(multiplyProgram(12, 13)),
+    },
+    {
+      name: 'RST と DJNZ',
+      create: () => createStandardMachine(restartPrintProgram(), { 0x0040: ascii('HELLO') }),
+    },
+    {
+      name: '裏レジスタとの入れ替え（EXX / EX AF,AF\'）',
+      create: () => createStandardMachine(shadowRegisterProgram()),
     },
   ];
 

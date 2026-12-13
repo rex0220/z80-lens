@@ -5,7 +5,8 @@
 | Phase | 状態 |
 | :--- | :--- |
 | Phase 1: コア基盤（MVP） | **実装完了**（8 節の全ステップが完了。Codex レビュー待ち） |
-| Phase 2〜4 | 未着手（各 Phase の着手時に節を追加する） |
+| Phase 2: 周辺 I/O・アセンブラ統合・基本 UI | **設計合意済み・実装中**（進み具合は P2-11 節、決定事項は P2-12 節） |
+| Phase 3〜4 | 未着手（各 Phase の着手時に節を追加する） |
 
 ---
 
@@ -109,9 +110,11 @@ src/core/
         ├── load16.ts           # 16bit 転送、PUSH / POP
         ├── arithmetic8.ts      # 8bit 算術・論理、INC / DEC
         ├── arithmetic16.ts     # INC ss / DEC ss / ADD HL,ss
-        ├── jump.ts             # JP / JR / CALL / RET
+        ├── jump.ts             # JP / JR / CALL / RET、DJNZ / RST（Phase 2）
         ├── control.ts          # NOP / HALT
-        └── io.ts               # IN A,(n) / OUT (n),A
+        ├── io.ts               # IN A,(n) / OUT (n),A
+        ├── exchange.ts         # EX DE,HL / EX AF,AF' / EXX / EX (SP),HL（Phase 2）
+        └── accumulator.ts      # CPL / SCF / CCF（Phase 2）
 tests/
 ├── tsconfig.json               # テスト用の型チェック設定（2 節）
 ├── helpers/
@@ -427,3 +430,455 @@ Phase 1 の完了条件: 上記すべてのテストが通り、`npm run typeche
 | T ステート（5.7） | 承認。Phase 1 から数え、条件付き命令は成立・不成立に応じた値を計上する |
 | 未割り当て領域の読み出し（4.1、4.2） | 承認。`0xFF` を返す |
 | 未実装オペコード（5.4） | 承認。状態を変えず、`PC` もフェッチ前の値のまま `status: 'unimplemented'` を返す |
+
+---
+
+## Phase 2: 周辺 I/O・既存アセンブラ統合・基本 UI
+
+節番号は Phase 1 と区別するため `P2-` を付ける。Phase 1 の節は「Phase 1 の 5.4 節」のように書く。
+
+### P2-1. 範囲
+
+Phase 2 で作るものは次の 6 つ。ヘッドレスで検証できるもの（1〜5）を先に作り、UI（6）はその上に載せる。
+
+1. 残りの非プレフィックス命令 16 オペコード（`src/core/cpu/`）
+2. 仮想デバイス: UART、8bit LED、DIP スイッチ、7 セグメント LED（`src/core/devices/`）
+3. ボード（メモリ・I/O・デバイス・CPU の結線）と、ブレークポイントつきの連続実行（`src/core/board/`）
+4. アセンブラの組み込みと逆アセンブラ（`src/assembler/`）
+5. プリセットのサンプルプログラム（`src/roms/samples/`）
+6. ダークテーマのダッシュボード UI（`src/ui/`）
+
+Phase 2 では作らないもの: `Step Back`・履歴スライダー・履歴の記録（Phase 3）、表裏レジスタの入れ替わりやスタック増減の演出（Phase 3）、プレフィックス命令と割り込み（Phase 4）、BASIC ROM（Phase 4）。
+
+### P2-2. 残りの非プレフィックス命令
+
+16 オペコードを足し、定義済みは 245、未定義は Phase 4 の 11（`RLCA` `RRCA` `RLA` `RRA` `DAA` `DI` `EI` とプレフィックス 4 つ）になる。
+
+| 命令 | オペコード | T | 動作とフラグ | 置き場所 |
+| :--- | :--- | :--- | :--- | :--- |
+| `DJNZ e` | `10` | 成立 13 / 不成立 8 | `B` を 1 減らし、0 でなければ相対ジャンプ。フラグは不変。変位の扱いは `JR` と同じ | `jump.ts` |
+| `RST p` | `C7,CF,…,FF` | 11 | 次の命令のアドレスを積み、`PC = p`（`0x00, 0x08, …, 0x38`）。フラグは不変 | `jump.ts` |
+| `EX DE,HL` | `EB` | 4 | `DE` と `HL` を入れ替える。フラグは不変 | `exchange.ts`（新規） |
+| `EX AF,AF'` | `08` | 4 | `AF` と `AF'` を入れ替える（`F` は `F'` の値になる） | `exchange.ts` |
+| `EXX` | `D9` | 4 | `BC` `DE` `HL` を裏レジスタと入れ替える。フラグは不変 | `exchange.ts` |
+| `EX (SP),HL` | `E3` | 19 | `L` ↔ `(SP)`、`H` ↔ `(SP+1)`。メモリアクセスは、下位を読む → 上位を読む → 上位を書く → 下位を書く、の順。`SP` とフラグは不変 | `exchange.ts` |
+| `CPL` | `2F` | 4 | `A` を反転。`H = 1`、`N = 1`、`S` `Z` `P/V` `C` は不変 | `accumulator.ts`（新規） |
+| `SCF` | `37` | 4 | `C = 1`、`H = 0`、`N = 0`、`S` `Z` `P/V` は不変 | `accumulator.ts` |
+| `CCF` | `3F` | 4 | `H` = 元の `C`、`C` を反転、`N = 0`、`S` `Z` `P/V` は不変 | `accumulator.ts` |
+
+* `CPL` / `SCF` / `CCF` のフラグ計算は、Phase 1 の演算と同じく `alu.ts` の純粋関数（`cpl8(a, flags)` / `scf(a, flags)` / `ccf(a, flags)`）に置き、`A` と `F` の全組み合わせ（256 × 256）を参照実装と突き合わせる。
+* 未定義ビット 3 / 5 は、3 命令とも実行後の `A` から写す。実機の `SCF` / `CCF` は直前の命令に依存する内部状態（Q レジスタ）の影響を受けるが、要件が対象外としているので再現しない。
+* `EX AF,AF'` は `F` を `F'` の値に入れ替えるので、`StepResult` の `changedFlags` には入れ替え前後の差が現れる。`EXX` は `stateChanges` に 12 個のレジスタすべてが現れる（Phase 3 の入れ替え演出はこれを使う）。
+* `EX (SP),HL` でスタックが ROM を指している場合、書き込みは無視されるが `HL` には読んだ値が入る（Phase 1 の `INC (HL)` と同じ考え方）。
+* `DJNZ` は `B = 0x00` から始めると `0xFF` になって成立するので、256 回まわる。`B` が 0 になっても Z フラグは立てない。
+* `accumulator.ts` は「`A` とフラグだけを操作する命令」の置き場所で、Phase 4 の `RLCA` / `RRCA` / `RLA` / `RRA` / `DAA` もここに入れる。
+* `RST` のニーモニックは、逆アセンブル結果をそのままアセンブルできるよう `RST 0x38` の形にする。
+
+### P2-3. 仮想デバイス（`src/core/devices/`）
+
+デバイスはすべて純粋 TypeScript で、Phase 1 の `IODevice`（`read?(port)` / `write?(port, value)`）を実装する。加えて、どのデバイスも次の 2 つを持つ。
+
+* `reset()`: 電源投入時の状態に戻す。
+* `getState()`: UI の描画と Phase 3 の履歴に使う、素のデータのコピーを返す。状態の復元（書き戻し）は Phase 3 で設計する。
+
+ポート番号は `devices/ports.ts` に定数として置く。`0x20`（予約）にはデバイスを割り当てないので、読むと `0xFF` が返る。
+
+#### P2-3.1 UART（ポート `0x00` / `0x01`）
+
+| 操作 | 動作 |
+| :--- | :--- |
+| `0x00` を読む | 受信 FIFO の先頭を 1 バイト取り出す。空なら `0x00` |
+| `0x00` へ書く | 送信バッファの末尾に 1 バイト足す（UI が引き取ってターミナルに表示する） |
+| `0x01` を読む | bit0 = 受信 FIFO が空でない、bit1 = 送信可能（常に 1）、bit2 = Break フラグ、bit3–7 = 0。読んでも何も変わらない |
+| `0x01` へ書く | bit0 と bit1 は、1 を書いたときだけ作用するワンショット（0 は何もしない）: bit0 = 1 で受信 FIFO を空にし、bit1 = 1 で Break フラグを消す。bit2 は受信割り込みの許可で、書いた値をそのまま保持する（1 で有効・0 で解除。Phase 2 では保持だけ）。bit3–7 は無視する |
+
+ホスト側（UI・テスト）から呼ぶ操作:
+
+* `receive(bytes)`: 受信 FIFO に入れる。入った数を返す。容量は既定 4096 バイト（構築時に変更可）。
+* `sendBreak()`: Break フラグを立て、`0x03` を受信 FIFO に入れる。
+* `takeOutput()`: 送信バッファの中身をすべて取り出して空にする。
+
+決めておくこと:
+
+* **受信 FIFO があふれたとき**は、入りきらない分（新しい側）を捨て、捨てた数を `getState()` の `droppedCount` に積む。UI はこの数が増えたら警告を出す。
+* **送信バッファ**は上限 64KB で、超えたら古い側を捨てる（ヘッドレス実行で誰も引き取らない場合に際限なく増えないようにするため）。
+* 送信は即時に完了するものとし、「送信可能」は常に 1。
+* 出力を「コールバックで通知する」形にしないのは、4MHz 相当の実行中に 1 バイトごとに UI 側のコードを呼ばないため。UI は 1 フレームに 1 回 `takeOutput()` を呼ぶ。
+
+改行の変換とローカルエコーは UART ではなくターミナル（UI 側、P2-8.5）の役目とする。UART は 8bit の値をそのまま運ぶ。
+
+#### P2-3.2 LED・DIP スイッチ・7 セグメント LED
+
+| デバイス | ポート | 動作 |
+| :--- | :--- | :--- |
+| `LedArray` | `0x10`（W） | 書いた値を保持する。bit0 が LED 0。初期値 `0x00`。読むと `0xFF`（`read` を持たない） |
+| `DipSwitch` | `0x11`（R） | ホスト側の `setValue(value)` / `toggle(bit)` で決めた値を返す。初期値 `0x00`。書き込みは無視する |
+| `SevenSegmentDisplay` | `0x12`–`0x15`（W） | ポートごとに 1 桁のセグメントビットを保持する（`bit0=a … bit6=g, bit7=DP`、1 で点灯）。初期値はすべて `0x00`。**`0x12` が左端の桁**、`0x15` が右端 |
+
+### P2-4. ボードと実行制御（`src/core/board/`）
+
+CPU・バス・デバイスを組み合わせた「仮想ワンボードマイコン」そのものを置く場所。UI にもテストにも同じ組み立てを使わせるために設ける（`CLAUDE.md` の構成図にも追記済み）。
+
+#### P2-4.1 `Board`
+
+```ts
+interface Board {
+  readonly memory: MappedMemory;   // ROM 0x0000–0x3FFF / RAM 0x4000–0xFFFF
+  readonly io: PortIOBus;
+  readonly cpu: Z80Cpu;
+  readonly uart: Uart;
+  readonly leds: LedArray;
+  readonly dip: DipSwitch;
+  readonly sevenSegment: SevenSegmentDisplay;
+
+  /** メモリを消してからプログラムを置き、reset() する。 */
+  loadProgram(image: ProgramImage): void;
+  /** CPU とデバイスを初期化し、PC を開始アドレスにする。メモリは変えない。 */
+  reset(): void;
+}
+
+interface ProgramImage {
+  readonly segments: readonly { address: number; bytes: ArrayLike<number> }[];
+  /** 実行を始めるアドレス。 */
+  readonly entry: number;
+}
+```
+
+* `loadProgram` は ROM 領域にも書く（ROM を焼くのと同じ扱い）。`ORG 0x0000` で始まるプログラムは ROM に入るので、自分自身を書き換える命令は無視され、変数は RAM（`0x4000` 以降）に置く必要がある。ROM 保護を体験できる既定の構成になる。
+* メモリを消すために、`MappedMemory` にホスト側の操作 `clear()` を足す（RAM と ROM の内容を `0x00` に戻す。`MemoryBus` には含めない）。
+* **`reset()` が初期化するもの**: CPU の全レジスタ、UART（受信 FIFO・送信バッファ・Break・制御ビット）、LED、7 セグ。**初期化しないもの**: メモリ（RAM の内容も残る）、DIP スイッチ（物理スイッチなので人が動かすまで変わらない）。
+* **開始アドレス**: リセット後の `PC` は `ProgramImage.entry`。アセンブラ側では、ソースに `.ENT` 指定があればその値、無ければ最初に命令を出力した行のアドレスにする（P2-5.2）。プログラムを置いていないボードでは `0x0000`。
+
+#### P2-4.2 連続実行
+
+```ts
+function runBatch(board: Board, limits: {
+  maxSteps?: number;                    // 命令数の上限
+  maxTStates?: number;                  // T ステートの上限（超える直前で止めず、超えた命令で止まる）
+  breakpoints?: ReadonlySet<number>;    // 実行前の PC と照合する
+  ignoreBreakpointAtStart?: boolean;    // ブレークポイント上から再開するとき用
+}): {
+  steps: number;
+  tStates: number;
+  stopReason: 'limit' | 'breakpoint' | 'halted' | 'unimplemented';
+  last: StepResult | undefined;         // 最後に実行した step（ハイライト用）
+};
+```
+
+* 上限を必ず 1 つは渡す（どちらも無ければ例外）。無限ループで戻ってこない呼び出しを作らないため。
+* `'halted'` は `HALT` 命令を実行した時点で返す。Phase 2 には割り込みが無いので、停止した CPU は `reset()` まで動かない。
+* 時刻や `requestAnimationFrame` はここでは扱わない。「1 フレームに何命令ぶん進めるか」は UI 側（P2-8.3）が決め、この関数は言われた分だけ進める。
+
+### P2-5. アセンブラの組み込み（`src/assembler/`）
+
+#### P2-5.1 ライブラリの選定
+
+2026-12-13 に npm で候補を調べ、一時フォルダーで動かして確かめた。**`@asm80/core` を採用する**（Gemini 承認済み）。
+
+| 候補 | ライセンス | 確認した内容 | 判定 |
+| :--- | :--- | :--- | :--- |
+| `@asm80/core` 1.3.0 | MIT | `"type": "module"`、外部への import なし（Node.js の `fs` なども使わない）、最終更新 2026-10。Vite 8.4.2 の本番ビルドが警告なしで通り、129KB（gzip 33KB） | **採用** |
+| `z80-asm` 2.3.0 | MIT | ESM だが `fs` / `path` を import している。npm が「公開を終了した」と警告する | 不採用 |
+| `maz` 0.6.1 | MIT | CommonJS で、CLI 用の依存（`chalk` など）を持つ。動作は試していない | 不採用 |
+| `@andrivet/z80-assembler` 2.0.0 | GPLv3 | — | ライセンス条件を満たさない |
+| `@jhlagado/azm` 0.4.0 | GPL-3.0-only | — | ライセンス条件を満たさない |
+
+`@asm80/core` で確かめたこと:
+
+* `compile(source, fileSystem, { assembler: 'z80' })` が Promise を返し、結果の `dump` に行ごとの `numline`（1 始まりの行番号）、`addr`（アドレス）、`lens`（バイト列）が入る。**ソースマップはこの 3 つから作れる。**
+* ラベル、前方参照、`ORG`、`EQU`、`DB`（文字列を含む）、`DW`、`DS`、`.ENT` が使える。数値は `0x1F`、`$1F`、`1Fh`、`%1010`、10 進が通り、ニーモニックは大文字・小文字を問わない。
+* Phase 2 で足す 16 命令も、Phase 4 のプレフィックス命令（`LD A,(IX+5)`、`LDIR` など）もアセンブルできる。
+* エラーは例外で届き、行番号を含む。エラーの後にもう一度呼んでも正常に動く。
+
+弱点と、アダプタでの扱い:
+
+| 弱点 | 扱い |
+| :--- | :--- |
+| TypeScript の型定義が無い | 使う範囲（`compile` と `dump` の 3 フィールドなど）だけの型宣言を `src/assembler/` に置く |
+| エラーの形が 3 通りあり、文書どおりでないものがある | アダプタが 1 つの形（行番号とメッセージ）にそろえる。行番号が取れなければ「行不明」として返す |
+| 一部のエラー（相対ジャンプの届かない飛び先、範囲外の変位）は、メッセージが汎用的で、**行番号がずれることがある**（1 行目の誤りが 3 行目として届く例を確認）。本当の理由はライブラリがコンソールに出すだけ | 許容する。アダプタは届いた行番号をそのまま返し、UI がエラーを表示するときに `1〜総行数` の範囲に収める（ソースに無い行を指さないようにする）。困る場面が多ければ、アダプタの差し替えで対応する |
+| 重なる `ORG` や `0xFFFF` を越える出力を検出しない | アダプタが検査し、エラーにする |
+| `INCLUDE` はファイルシステムを要求する | Phase 2 では対応しない（使うとエラーになる） |
+| 最初のエラーで止まる | エラーは 1 件ずつ表示する |
+
+`dump` のフィールドは公開の文書に無い部分を含むので、バージョンは `package.json` で 1 つに固定し、アダプタのテストがその前提（3 フィールドの意味）を確かめる。
+
+#### P2-5.2 `AssemblerAdapter`
+
+```ts
+export interface AssemblerAdapter {
+  /** 表示用の名前（例: 'asm80'）。 */
+  readonly name: string;
+  assemble(source: string): Promise<AssembleResult>;
+}
+
+export type AssembleResult =
+  | { ok: true; program: AssembledProgram }
+  | { ok: false; errors: readonly AssembleError[] };
+
+export interface AssembledProgram {
+  /** 連続したバイト列ごとのまとまり。アドレスの昇順で、重ならない。 */
+  readonly segments: readonly { address: number; bytes: Uint8Array }[];
+  /** 実行を始めるアドレス（`.ENT` の値。無ければ最初に命令を出力した行のアドレス、それも無ければ 0）。 */
+  readonly entry: number;
+  readonly sourceMap: SourceMap;
+  /** ラベル名 → 値。ライブラリの内部用の項目は除く。 */
+  readonly symbols: ReadonlyMap<string, number>;
+}
+
+export interface SourceMapEntry {
+  /** ソースの行番号（1 始まり）。 */
+  readonly line: number;
+  readonly address: number;
+  /** この行が出力したバイト数（1 以上）。 */
+  readonly length: number;
+  /** 'code': 命令 / 'data': DB・DW などのデータ定義。 */
+  readonly kind: 'code' | 'data';
+}
+
+export interface SourceMap {
+  readonly entries: readonly SourceMapEntry[];
+  /** その行が出力した先頭アドレス。バイトを出力しない行は undefined。 */
+  addressOfLine(line: number): number | undefined;
+  /** そのアドレスを含む行。どの行の出力でもなければ undefined。 */
+  entryAt(address: number): SourceMapEntry | undefined;
+}
+
+export interface AssembleError {
+  /** 1 始まり。分からなければ undefined。 */
+  readonly line: number | undefined;
+  readonly message: string;
+}
+```
+
+* UI と `Board` はこのインターフェースだけを使う。`@asm80/core` を import してよいのは `src/assembler/asm80-adapter.ts` の 1 ファイルだけとし、純粋性テストで守る（P2-9）。
+* `src/assembler/` も DOM に依存しない純粋 TypeScript とし、Vitest でヘッドレスに動かす。
+* `DS`（領域の確保）はバイトを出力しないので、`segments` にもソースマップにも入らない。その範囲のメモリは `0x00` のまま。
+* `AssembledProgram` の `segments` と `entry` は、そのまま `Board.loadProgram` に渡せる形にしてある。
+
+### P2-6. 逆アセンブラ（`src/assembler/disassembler.ts`）
+
+逆アセンブラは自作する（自作を禁じているのはアセンブラだけ）。ただし命令の表を二重に持たず、**CPU のオペコード表を唯一の情報源にする**。
+
+* core の公開 API に、オペコード 1 つの情報を返す関数を足す: `getInstructionInfo(opcode)` → `{ mnemonic, length, operand }`（`operand` は `'none' | 'n' | 'nn' | 'e'`。Phase 1 の表が持つ `'LD B,n'`、`'JP NZ,nn'`、`'JR e'` の記号から決める）。未実装のオペコードは `undefined`。
+* 逆アセンブラは記号を実際の値に置き換える: `LD B,0x12`、`JP NZ,0x1234`、`JR 0x0009`（`JR` / `DJNZ` は飛び先の絶対アドレスで表示する）。数値は `0x` と大文字の 16 進で、`@asm80/core` がそのまま読める書式にそろえる。
+* **未実装のオペコードは `DB 0xNN`（1 バイト）として表示し、「未実装」の印を付ける。** CPU がその場所で止まる動作と表示が一致し、Phase 4 で命令を足せば逆アセンブラも自動的に対応する。
+
+```ts
+interface DisassembledLine {
+  readonly address: number;
+  readonly bytes: readonly number[];
+  readonly text: string;          // 'LD B,0x12' / 'DB 0xCB'
+  readonly implemented: boolean;
+}
+function disassemble(peek: (address: number) => number, address: number): DisassembledLine;
+```
+
+**命令の切れ目の決め方**（先頭から順に解読すると、データを命令として読んで切れ目がずれるため）:
+
+1. ソースマップがあるアドレスは、それに従う。`'code'` の行は命令として、`'data'` の行は `DB` として表示する。
+2. ソースマップが無いアドレスは、起点から順に解読する。起点は表示範囲の先頭とし、現在の `PC` が切れ目に乗らない場合は `PC` を起点にやり直す（実行中の命令は必ず正しく表示する）。
+
+**検証**: 定義済みの全オペコードについて「逆アセンブル → `@asm80/core` でアセンブル → 元のバイト列に戻る」ことを確かめる。オペコード表のニーモニックを、第三者のアセンブラで裏付けるテストにもなる。
+
+### P2-7. サンプルプログラム（`src/roms/samples/`）
+
+アセンブリのソースを文字列として持つ（`{ id, title, description, source }`）。UI の一覧から 1 クリックで、エディタへ読み込み → アセンブル → ボードへ配置、まで行う。
+
+| サンプル | 見せるもの |
+| :--- | :--- |
+| LED カウンタ | `OUT`、`INC`、`DJNZ` による待ち時間 |
+| DIP スイッチ → LED | `IN`、`CPL`、ポーリングのループ |
+| 足し算・引き算とフラグ | `ADD` / `SUB` / `CP` とフラグの変化、ROM への書き込みが無視される様子 |
+| UART へ文字列を出力 | 0 終端の文字列、`OR A` と `JR Z` |
+| UART エコー | 状態ポートの見張り、`Ctrl+C`（Break）で終了 |
+| スタックとサブルーチン | `PUSH` / `POP` / `CALL` / `RET` の入れ子 |
+| 7 セグメントのカウンタ | 表引き（`DB` の表と `ADD HL,DE`） |
+| 表と裏のレジスタ | `EX AF,AF'` / `EXX` / `EX DE,HL` |
+
+すべてのサンプルは Phase 2 までの命令だけで書き、テストで「アセンブルが通る・未実装の命令に当たらない・期待した出力になる」ことを確かめる。
+
+### P2-8. UI（`src/ui/`）
+
+#### P2-8.1 依存と構成
+
+| 用途 | パッケージ（2026-12-13 時点の版） |
+| :--- | :--- |
+| 画面 | `react` / `react-dom` 19.3、`vite` 8.4、`@vitejs/plugin-react` 6.3 |
+| スタイル | `tailwindcss` / `@tailwindcss/vite` 4.3 |
+| コードエディタ | CodeMirror 6（`@codemirror/state` / `view` / `commands`、MIT） |
+| テスト | `happy-dom`、`@testing-library/react`（コンポーネントの煙テストだけに使う） |
+| 静的検査 | `eslint`、`typescript-eslint`、`eslint-plugin-react-hooks` |
+
+状態管理のライブラリは入れない。React 標準の `useSyncExternalStore` で足りる。
+
+```
+src/ui/
+├── main.tsx                 # エントリーポイント
+├── App.tsx                  # 画面全体のレイアウト
+├── model/                   # React に依存しない UI のロジック（Vitest で直接テストする）
+│   ├── workbench.ts         # ボード・アセンブル結果・ブレークポイント・実行状態を束ねる
+│   ├── run-scheduler.ts     # フレームごとの実行量の計算（時計は外から渡す）
+│   ├── terminal.ts          # ターミナルの画面バッファ、改行の変換、ローカルエコー
+│   └── format.ts            # 16 進・10 進・2 進の表示
+├── hooks/                   # useWorkbench など
+├── panels/                  # パネルごとのコンポーネント
+└── theme.css                # 配色（CSS 変数）と Tailwind の読み込み
+```
+
+#### P2-8.2 状態の持ち方と描画の間引き
+
+* ボード（CPU・メモリ・デバイス）は React の外にある `Workbench` が持つ。変更可能なオブジェクトで、React の state には入れない。
+* `Workbench` は「スナップショット」（その時点のレジスタ、直前の `StepResult`、デバイスの状態、実行状態、版番号）を作り、`subscribe` / `getSnapshot` で React に渡す。
+* **スナップショットを作るのは、連続実行中は 1 フレームに 1 回だけ。** 1 命令ごとに React を再描画しない。停止中は操作（Step、Reset、スイッチの切り替えなど）のたびに作る。
+* 64KB のメモリはスナップショットに複製しない。メモリダンプは表示中の行だけを `peek` で読む。
+* ハイライトは、スナップショットが持つ直前の `StepResult` から作る: `stateChanges`（変化したレジスタ）、`changedFlags`、`memoryReads` / `memoryWrites`（読み書きしたアドレス）。
+
+#### P2-8.3 実行ループと速度
+
+`run-scheduler.ts` が、フレームごとに経過時間から「今回進める量」を計算し、`runBatch`（P2-4.2）を呼ぶ。時計と `requestAnimationFrame` は外から渡すので、テストでは偽の時計で動かせる。
+
+| 速度 | 単位 | 1 フレームの上限 |
+| :--- | :--- | :--- |
+| 1 / 10 / 100 / 1k / 10k | **命令 / 秒** | 経過時間 × 速度（端数は次のフレームへ繰り越す） |
+| 4MHz（実機相当） | **T ステート / 秒** | 経過時間 × 4,000,000 T ステート |
+| 最高速 | — | 1 フレームの処理時間が約 8 ミリ秒になるまで |
+
+* 単位が 2 種類あることが画面で分かるよう、速度の選択肢と現在値には単位を付けて表示する（`100 inst/s`、`4 MHz (T-states/s)` など）。
+* タブが裏に回って長く止まった後に一気に進まないよう、1 フレームの経過時間は 100 ミリ秒までとして計算する。
+* 連続実行は、ブレークポイント、`HALT`、未実装の命令、`Pause` のいずれかで止まる。止まった理由を画面に出す。
+* **記録の間引き**（Phase 1 の 6 節で保留した件）: ヘッドレスでは全記録のまま 4MHz の約 3 倍の速度が出ているので、まず全記録のままブラウザで実測する。4MHz に届かない場合だけ、連続実行中の記録を軽くする切り替えを足す。
+
+#### P2-8.4 画面構成
+
+```
+┌──────────────────────────────────────────────────────────────────────────┐
+│ Z80 Lens   [▶ Run] [⏸ Pause] [Step] [Reset]   速度 [100/s ▼]   サンプル ▼ │
+├──────────────────────────┬──────────────────────┬────────────────────────┤
+│ ソース（エディタ）         │ 逆アセンブル           │ レジスタ                │
+│  ● 12  LOOP: LD A,(HL)   │ ▶ 0006  7E  LD A,(HL)│  A F B C D E H L       │
+│    13        OR A        │   0007  B7  OR A     │  A' … L'  IX IY SP PC  │
+│  [Assemble]  エラー表示    │                      │ フラグ  S Z H P/V N C   │
+├──────────────────────────┴──────────────────────┼────────────────────────┤
+│ メモリダンプ（16 進 + ASCII、ROM / RAM の色分け）    │ スタック（SP の周辺）     │
+├─────────────────────────────────────────────────┴────────────────────────┤
+│ デバイス: [UART ターミナル]  [LED ●●○○●○●○]  [DIP スイッチ]  [7 セグ 8.8.8.8.] │
+└──────────────────────────────────────────────────────────────────────────┘
+```
+
+幅の狭い画面では縦に積む。
+
+#### P2-8.5 各パネル
+
+| パネル | Phase 2 で作る内容 |
+| :--- | :--- |
+| 実行コントロール | `Run` / `Pause` / `Step` / `Reset`、速度の選択、停止理由・実行した命令数・T ステートの表示。`Step Back` は Phase 3 |
+| レジスタ | 主レジスタ・裏レジスタ・`IX` `IY` `SP` `PC` `I` `R` を 16 進・10 進・2 進で表示。直前の命令で変化したものを強調。`IFF1` / `IFF2` / `IM` / `HALT` も表示 |
+| フラグ | `S` `Z` `H` `P/V` `N` `C` を独立したバッジで表示し、変化したものを強調 |
+| ソース | 編集、`Assemble` ボタン、エラーの行表示（行番号は `1〜総行数` に収める）、実行中の行の強調、行番号の横をクリックしてブレークポイントを設定・解除 |
+| 逆アセンブル | `PC` の周辺を表示し、実行中の行を強調。行をクリックしてアドレス単位のブレークポイントを設定・解除。ソースの行と連動する |
+| メモリダンプ | 64KB を 16 バイト × 4096 行で表示（見えている行だけを描画する）。アドレスを入力して移動。ROM / RAM / 未割り当てを色分け。直前に読んだバイトと書いたバイトを別の色で強調 |
+| スタック | `SP` の周辺を 16bit 単位で表示し、`SP` の位置を示す |
+| デバイス | UART ターミナル、LED 8 個、DIP スイッチ 8 個（クリックで切り替え）、7 セグ 4 桁 |
+
+ソースを編集してからアセンブルし直すまでは、メモリの内容とソースが食い違う。その間は「未反映の変更あり」と表示し、ソース側の実行行の強調とブレークポイントは古いソースマップのまま使わず、無効として扱う。
+
+**ターミナル**（`model/terminal.ts`。DOM に依存しないロジックとしてテストする）:
+
+* キー入力と貼り付けを ASCII のバイト列にして `uart.receive()` へ渡す。ASCII（`0x00`–`0x7F`）以外の文字は送らない。
+* `Ctrl+C` は `uart.sendBreak()` を呼ぶ。
+* 設定: Enter キーが送るもの（`CR` / `LF` / `CR+LF`、既定は `CR`）、受信した `CR` と `LF` の扱い（既定は「`LF` で次の行へ、`CR` で行頭へ」。`CR` だけで改行する設定も選べる）、ローカルエコー（既定は OFF）。
+* 表示は `CR`、`LF`、`BS`（1 文字戻る）、`TAB` を解釈し、ほかの制御文字と `0x80` 以上は `·` で表示する。保持するのは直近 1,000 行。
+
+#### P2-8.6 テーマ
+
+Dracula 系の配色を CSS 変数として `theme.css` に置き、Tailwind からはその変数を参照する。背景は `#282A36`（純黒は使わない）。強調の色は役割で固定する: 変化したレジスタ・フラグ、メモリの読み出し、メモリの書き込み、実行中の行、ブレークポイント、ROM 領域、エラー。
+
+### P2-9. 開発環境の変更
+
+| 項目 | 変更 |
+| :--- | :--- |
+| 依存 | 実行時: `react`、`react-dom`、`@asm80/core`（版を固定）、CodeMirror。開発時: `vite`、`@vitejs/plugin-react`、`tailwindcss`、`@tailwindcss/vite`、`@types/react`、`@types/react-dom`、`happy-dom`、`@testing-library/react`、ESLint 一式 |
+| `tsconfig.json` | 対象を `src/core`、`src/assembler`、`src/roms` に絞る。DOM の型も Node.js の型も入れない状態を保つ |
+| `src/ui/tsconfig.json`（新規） | 上を継承し、`lib` に `DOM` を足し、`jsx` を `react-jsx` にする |
+| `tests/tsconfig.json` | UI のテスト用に `DOM` と `jsx` を足す |
+| npm scripts | `dev`（Vite）、`build`、`preview`、`lint` を足す。`typecheck` は 3 つの設定を順に検査する |
+| `vitest.config.ts` | 既定は今までどおり `node` 環境。`tests/ui/panels/` だけ `happy-dom` 環境で動かす |
+| `index.html` | プロジェクト直下に置く（Vite の慣例） |
+
+**import の境界**を純粋性テストで守る（Phase 1 の検査を広げる）:
+
+| 置き場所 | import してよいもの |
+| :--- | :--- |
+| `src/core/` | `src/core/` の中だけ（今までどおり） |
+| `src/assembler/` | `src/core/index.ts`、`src/assembler/` の中。`@asm80/core` は `asm80-adapter.ts` だけ |
+| `src/roms/` | 何も import しない（データだけ） |
+| `src/ui/` | `src/core/index.ts`、`src/assembler/index.ts`、`src/roms/`、UI 用のパッケージ。core と assembler の内部ファイルは直接 import しない |
+
+### P2-10. テスト方針
+
+| テスト対象 | 主な観点 |
+| :--- | :--- |
+| 追加の 16 命令 | Phase 1 と同じ方法（オペコード 1 つずつ、状態を丸ごと比較）。`DJNZ` の成立 / 不成立と `B = 0x01` / `0x00`（256 回まわる）、`RST` の 8 つの飛び先、`EX (SP),HL` のアクセス順と ROM 上のスタック、`EXX` が `AF` と `IX` `IY` に触れないこと。網羅テストの期待値を 245 / 11 に更新 |
+| UART | FIFO の境界（空のときの読み出し、ちょうど満杯、あふれ、クリア後）、状態の読み出しが非破壊であること、Break が制御ビット 1 でだけ消えること、制御ビットの組み合わせ、送信バッファの上限 |
+| LED・DIP・7 セグ | 値の保持、マスク、`reset()` で戻るものと戻らないもの |
+| ボード | ポートの結線（要件の表のとおり）、`loadProgram` と `reset` が初期化する範囲、`runBatch` の 4 つの停止理由、ブレークポイント上からの再開 |
+| アセンブラのアダプタ | ソースマップ（行 ↔ アドレス・バイト数）、複数の `ORG`、`DS`、`.ENT`、ラベルの一覧、エラーの行番号、重なりと `0xFFFF` 越えの検出、ライブラリの出力の形が前提どおりであること |
+| 逆アセンブラ | 全オペコードの「逆アセンブル → アセンブル → 一致」、未実装オペコードの `DB` 表示、`0xFFFF` をまたぐ命令、切れ目の決め方 |
+| サンプル | アセンブル → 配置 → 実行して、デバイスの最終状態を検証 |
+| UI のロジック（`model/`） | 速度ごとの 1 フレームの実行量（偽の時計）、停止理由の反映、スナップショットが 1 フレーム 1 回であること、ターミナルの改行・エコー・行数の上限、表示の書式 |
+| UI のコンポーネント | 主要な操作の煙テスト（Step でレジスタ表示が変わる、DIP スイッチのクリックが値に反映される、など）。見た目は実際のブラウザで確かめる |
+| import の境界 | P2-9 の表のとおりであること |
+
+### P2-11. 実装計画
+
+Phase 1 と同じく、各ステップが Codex レビューの 1 単位・1 コミットで、ステップごとに `npm run typecheck` と `npm run test` を通して報告する。0〜5 はヘッドレスで完結し、6 以降が UI。
+
+| # | ステップ | 内容 | 状態 |
+| :--- | :--- | :--- | :--- |
+| 0 | 残りの命令 | `exchange.ts`、`accumulator.ts`、`jump.ts` への追加（16 オペコード）。網羅テストの更新 | 完了 |
+| 1 | 仮想デバイス | `Uart`、`LedArray`、`DipSwitch`、`SevenSegmentDisplay` とテスト | 未着手 |
+| 2 | ボードと連続実行 | `Board`、`MappedMemory.clear()`、`runBatch`。機械語のプログラムでデバイスを動かす結合テスト | 未着手 |
+| 3 | アセンブラの組み込み | `@asm80/core` の追加、`AssemblerAdapter`、ソースマップ、import の境界の検査 | 未着手 |
+| 4 | 逆アセンブラ | `getInstructionInfo`、`disassemble`、全オペコードの往復テスト | 未着手 |
+| 5 | サンプル | 8 本のサンプルと、そのヘッドレス実行テスト | 未着手 |
+| 6 | UI の土台 | Vite / React / Tailwind / ESLint の導入、設定の分割、テーマ、`Workbench`、実行ループ、実行コントロール、レジスタとフラグのパネル。ブラウザでの速度の実測 | 未着手 |
+| 7 | コードのパネル | エディタ、アセンブルとエラー表示、逆アセンブル、実行行の連動、ブレークポイント、サンプルの読み込み | 未着手 |
+| 8 | メモリとスタック | メモリダンプ（移動、色分け、読み書きの強調）、スタック | 未着手 |
+| 9 | デバイス | UART ターミナル、LED、DIP スイッチ、7 セグ | 未着手 |
+| 10 | 仕上げ | 全サンプルを実際のブラウザで通して確認、この文書を実装に合わせて更新 | 未着手 |
+
+Phase 2 の完了条件: 上記のテストがすべて通り、`npm run typecheck` と `npm run build` がエラーゼロで、全サンプルがブラウザ上で動き、この文書がコードと一致していること。
+
+### P2-12. 決定事項
+
+設計の提示後に Gemini が確定した内容。本文の各節と `docs/requirements.md` には反映済みで、ここは経緯の記録として残す。
+
+**(a) 確認事項への回答**
+
+| # | 論点 | 決定 |
+| :--- | :--- | :--- |
+| 1 | アセンブラのライブラリ | `@asm80/core`（MIT）で確定。行番号がずれる弱点は、UI のエラー表示で `1〜総行数` に収める前提で許容する（P2-5.1、P2-8.5） |
+| 2 | 逆アセンブラの対象範囲 | 実装済みの命令だけを解読し、未実装は `DB` 表示で確定（P2-6） |
+| 3 | 速度の単位 | 1Hz〜10kHz は「命令 / 秒」、4MHz は「T ステート / 秒」で確定。UI 上で単位の違い（inst/s と T-states/s）が見えるようにする（P2-8.3） |
+| 4 | プログラムの置き場所と開始アドレス | 案どおり確定。ROM `0x0000`–`0x3FFF` / RAM `0x4000`–`0xFFFF` で固定、ローダー経由で ROM にも置ける、開始は `.ENT` 優先・無ければ最初の命令の位置（P2-4.1） |
+| 5 | Reset が初期化する範囲 | 案どおり確定。CPU・UART・LED・7 セグを初期化し、メモリと DIP スイッチは保持する。Reset 後の `PC` はロード済みプログラムの開始アドレス（未ロード時は `0x0000`）（P2-4.1） |
+| 6 | UART の細部 | 案どおり確定。FIFO があふれたら新しい側を捨てて警告、送信可能は常に 1。制御レジスタは「bit0 / bit1 は 1 を書いたときだけ作用するワンショット、bit2 は書いた値を保持（1 で有効・0 で解除）」（P2-3.1） |
+| 7 | 7 セグの桁の並び | `0x12` が左端、`0x15` が右端で確定（P2-3.2） |
+| 8 | コードエディタ | CodeMirror 6（MIT）で確定（P2-8.1） |
+| 9 | `src/core/board/` の追加 | 承認。`CLAUDE.md` の構成図にも追記した（P2-4） |
+
+**(b) 設計側で決め、承認されたこと**
+
+| 項目 | 内容 |
+| :--- | :--- |
+| デバイスの出力の受け渡し | コールバックではなく、UI が 1 フレームに 1 回引き取る（P2-3.1） |
+| 改行の変換とローカルエコー | UART ではなくターミナル（UI 側）の役目とする（P2-8.5） |
+| `SCF` / `CCF` の未定義ビット | `A` から写す。Q レジスタは再現しない（P2-2） |
+| 状態管理 | ライブラリを入れず、`useSyncExternalStore` を使う（P2-8.2） |
+| 記録の間引き | まず全記録のままブラウザで実測し、足りない場合だけ入れる（P2-8.3） |
+| UI のテスト | ロジックは `model/` に寄せて Node.js 上でテストし、コンポーネントは煙テストと実ブラウザでの確認にとどめる（P2-10） |
+| ESLint | UI の土台と同時に入れる（React のフックの規則を検査するため）。整形ツールは入れない |
+| `INCLUDE` | Phase 2 では対応しない（P2-5.1） |
+
+**進め方**: ステップ 0〜5 のヘッドレス層（特にステップ 0 の残りの命令と、ステップ 1〜2 のデバイス・ボード層）の区切りで Codex レビューが入る。各ステップの完了時に、変更ファイルとテスト結果を報告する。

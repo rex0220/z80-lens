@@ -5,7 +5,8 @@
 //
 // フラグの規則（Z80 マニュアル準拠）は docs/architecture.md の 5.6 を参照。
 // 未定義ビット 5 / 3 には、実機と同じく結果の bit5 / bit3 を写す
-// （CP だけはオペランドから、ADD HL,ss は結果の上位バイトから）。
+// （CP だけはオペランドから、ADD HL,ss は結果の上位バイトから、
+//   CPL / SCF / CCF は実行後の A から）。
 
 import {
   FLAG_3,
@@ -174,4 +175,45 @@ export function add16(a: number, b: number, flags: number): AluResult {
     (halfCarry ? FLAG_H : 0) |
     (sum > 0xFFFF ? FLAG_C : 0);
   return { value, flags: newFlags };
+}
+
+/**
+ * `CPL`: A の全ビットを反転する。
+ *
+ * H: 1 / N: 1 / S・Z・P/V・C: 不変（`flags` から引き継ぐ）。ビット 5 / 3 は結果から写す。
+ *
+ * @param flags 現在の F レジスタ。
+ */
+export function cpl8(a: number, flags: number): AluResult {
+  const value = ~a & 0xFF;
+  const kept = flags & (FLAG_S | FLAG_Z | FLAG_PV | FLAG_C);
+  return { value, flags: kept | FLAG_H | FLAG_N | (value & FLAGS_53) };
+}
+
+/**
+ * `SCF`: キャリーフラグを立てる。戻り値は演算後の F レジスタ。
+ *
+ * C: 1 / H: 0 / N: 0 / S・Z・P/V: 不変。ビット 5 / 3 は A から写す
+ * （実機は直前の命令にも左右されるが、そこまでは再現しない）。
+ *
+ * @param a 現在の A レジスタ（変化しない）。
+ * @param flags 現在の F レジスタ。
+ */
+export function scf(a: number, flags: number): number {
+  const kept = flags & (FLAG_S | FLAG_Z | FLAG_PV);
+  return kept | FLAG_C | (a & FLAGS_53);
+}
+
+/**
+ * `CCF`: キャリーフラグを反転する。戻り値は演算後の F レジスタ。
+ *
+ * C: 反転 / H: 反転前の C / N: 0 / S・Z・P/V: 不変。ビット 5 / 3 は A から写す。
+ *
+ * @param a 現在の A レジスタ（変化しない）。
+ * @param flags 現在の F レジスタ。
+ */
+export function ccf(a: number, flags: number): number {
+  const kept = flags & (FLAG_S | FLAG_Z | FLAG_PV);
+  const carryWasSet = (flags & FLAG_C) !== 0;
+  return kept | (carryWasSet ? FLAG_H : FLAG_C) | (a & FLAGS_53);
 }

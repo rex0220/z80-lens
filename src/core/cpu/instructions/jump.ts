@@ -1,9 +1,9 @@
-// 分岐命令: JP / JR / CALL / RET
+// 分岐命令: JP / JR / DJNZ / CALL / RET / RST
 //
 // どの命令もフラグを変えない。
 //
 // 条件付きの命令は、即値（飛び先 nn・変位 e）を条件によらず必ず読み飛ばす。
-// JR cc / CALL cc / RET cc は、条件が成立したか否かで T ステート数が違う。
+// JR cc / DJNZ / CALL cc / RET cc は、条件が成立したか否かで T ステート数が違う。
 
 import { CONDITIONS, testCondition } from '../flags';
 import type { OpcodeTable } from '../opcode-table';
@@ -14,6 +14,7 @@ export function registerJump(table: OpcodeTable): void {
   registerRelativeJump(table);
   registerCall(table);
   registerReturn(table);
+  registerRestart(table);
 }
 
 /** 変位バイト `e` を符号付き 8bit（-128〜+127）として読む。 */
@@ -64,6 +65,18 @@ function registerRelativeJump(table: OpcodeTable): void {
       return 7;
     });
   }
+
+  // DJNZ e: B を 1 減らし、0 でなければ相対ジャンプ。成立 13 / 不成立 8 T ステート。
+  // B = 0x00 から始めると 0xFF になって成立するので、256 回まわる。
+  table.define(0x10, 'DJNZ e', (cpu) => {
+    const displacement = toSignedDisplacement(cpu.fetch8());
+    cpu.state.B = (cpu.state.B - 1) & 0xFF;
+    if (cpu.state.B !== 0) {
+      cpu.state.PC = (cpu.state.PC + displacement) & 0xFFFF;
+      return 13;
+    }
+    return 8;
+  });
 }
 
 function registerCall(table: OpcodeTable): void {
@@ -103,6 +116,19 @@ function registerReturn(table: OpcodeTable): void {
         return 11;
       }
       return 5;
+    });
+  }
+}
+
+function registerRestart(table: OpcodeTable): void {
+  // RST p: `11 ttt 111`。1 バイトの CALL で、飛び先は p = ttt × 8（0x00, 0x08, …, 0x38）。
+  for (let code = 0; code < 8; code++) {
+    const target = code << 3;
+    const label = target.toString(16).toUpperCase().padStart(2, '0');
+    table.define(0xC7 | (code << 3), `RST 0x${label}`, (cpu) => {
+      cpu.push16(cpu.state.PC);
+      cpu.state.PC = target;
+      return 11;
     });
   }
 }

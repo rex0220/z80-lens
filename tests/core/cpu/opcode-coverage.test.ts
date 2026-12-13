@@ -7,42 +7,42 @@ import { createTestMachine } from '../../helpers/machine';
 // プレフィックスなしの 256 オペコードの一覧（Z80 のオペコード表を書き写したもの）
 //
 // 実装と同じ式で作ると誤りを見逃すので、規則的でない 0x00–0x3F と 0xC0–0xFF は
-// 1 つずつ手で書く。null は Phase 1 では実装しないオペコード。
+// 1 つずつ手で書く。null はまだ実装していないオペコード（Phase 4 で実装する 11 個）。
 // ---------------------------------------------------------------------------
 
 type Row = readonly (string | null)[];
 
 const ROW_00: Row = [
   'NOP', 'LD BC,nn', 'LD (BC),A', 'INC BC', 'INC B', 'DEC B', 'LD B,n', null,
-  null, 'ADD HL,BC', 'LD A,(BC)', 'DEC BC', 'INC C', 'DEC C', 'LD C,n', null,
+  "EX AF,AF'", 'ADD HL,BC', 'LD A,(BC)', 'DEC BC', 'INC C', 'DEC C', 'LD C,n', null,
 ];
 const ROW_10: Row = [
-  null, 'LD DE,nn', 'LD (DE),A', 'INC DE', 'INC D', 'DEC D', 'LD D,n', null,
+  'DJNZ e', 'LD DE,nn', 'LD (DE),A', 'INC DE', 'INC D', 'DEC D', 'LD D,n', null,
   'JR e', 'ADD HL,DE', 'LD A,(DE)', 'DEC DE', 'INC E', 'DEC E', 'LD E,n', null,
 ];
 const ROW_20: Row = [
   'JR NZ,e', 'LD HL,nn', 'LD (nn),HL', 'INC HL', 'INC H', 'DEC H', 'LD H,n', null,
-  'JR Z,e', 'ADD HL,HL', 'LD HL,(nn)', 'DEC HL', 'INC L', 'DEC L', 'LD L,n', null,
+  'JR Z,e', 'ADD HL,HL', 'LD HL,(nn)', 'DEC HL', 'INC L', 'DEC L', 'LD L,n', 'CPL',
 ];
 const ROW_30: Row = [
-  'JR NC,e', 'LD SP,nn', 'LD (nn),A', 'INC SP', 'INC (HL)', 'DEC (HL)', 'LD (HL),n', null,
-  'JR C,e', 'ADD HL,SP', 'LD A,(nn)', 'DEC SP', 'INC A', 'DEC A', 'LD A,n', null,
+  'JR NC,e', 'LD SP,nn', 'LD (nn),A', 'INC SP', 'INC (HL)', 'DEC (HL)', 'LD (HL),n', 'SCF',
+  'JR C,e', 'ADD HL,SP', 'LD A,(nn)', 'DEC SP', 'INC A', 'DEC A', 'LD A,n', 'CCF',
 ];
 const ROW_C0: Row = [
-  'RET NZ', 'POP BC', 'JP NZ,nn', 'JP nn', 'CALL NZ,nn', 'PUSH BC', 'ADD A,n', null,
-  'RET Z', 'RET', 'JP Z,nn', null, 'CALL Z,nn', 'CALL nn', 'ADC A,n', null,
+  'RET NZ', 'POP BC', 'JP NZ,nn', 'JP nn', 'CALL NZ,nn', 'PUSH BC', 'ADD A,n', 'RST 0x00',
+  'RET Z', 'RET', 'JP Z,nn', null, 'CALL Z,nn', 'CALL nn', 'ADC A,n', 'RST 0x08',
 ];
 const ROW_D0: Row = [
-  'RET NC', 'POP DE', 'JP NC,nn', 'OUT (n),A', 'CALL NC,nn', 'PUSH DE', 'SUB n', null,
-  'RET C', null, 'JP C,nn', 'IN A,(n)', 'CALL C,nn', null, 'SBC A,n', null,
+  'RET NC', 'POP DE', 'JP NC,nn', 'OUT (n),A', 'CALL NC,nn', 'PUSH DE', 'SUB n', 'RST 0x10',
+  'RET C', 'EXX', 'JP C,nn', 'IN A,(n)', 'CALL C,nn', null, 'SBC A,n', 'RST 0x18',
 ];
 const ROW_E0: Row = [
-  'RET PO', 'POP HL', 'JP PO,nn', null, 'CALL PO,nn', 'PUSH HL', 'AND n', null,
-  'RET PE', 'JP (HL)', 'JP PE,nn', null, 'CALL PE,nn', null, 'XOR n', null,
+  'RET PO', 'POP HL', 'JP PO,nn', 'EX (SP),HL', 'CALL PO,nn', 'PUSH HL', 'AND n', 'RST 0x20',
+  'RET PE', 'JP (HL)', 'JP PE,nn', 'EX DE,HL', 'CALL PE,nn', null, 'XOR n', 'RST 0x28',
 ];
 const ROW_F0: Row = [
-  'RET P', 'POP AF', 'JP P,nn', null, 'CALL P,nn', 'PUSH AF', 'OR n', null,
-  'RET M', 'LD SP,HL', 'JP M,nn', null, 'CALL M,nn', null, 'CP n', null,
+  'RET P', 'POP AF', 'JP P,nn', null, 'CALL P,nn', 'PUSH AF', 'OR n', 'RST 0x30',
+  'RET M', 'LD SP,HL', 'JP M,nn', null, 'CALL M,nn', null, 'CP n', 'RST 0x38',
 ];
 
 /** 0x40–0x7F: `LD 行,列`。ただし 0x76 は HALT。 */
@@ -72,24 +72,8 @@ const EXPECTED: Row = [
   ...ROW_F0,
 ];
 
-/** Phase 1 では実装しない 27 オペコードと、実装する Phase（requirements.md の 6 節）。 */
-const DEFERRED: readonly { opcode: number; mnemonic: string; phase: 2 | 4 }[] = [
-  { opcode: 0x10, mnemonic: 'DJNZ e', phase: 2 },
-  { opcode: 0xC7, mnemonic: 'RST 00H', phase: 2 },
-  { opcode: 0xCF, mnemonic: 'RST 08H', phase: 2 },
-  { opcode: 0xD7, mnemonic: 'RST 10H', phase: 2 },
-  { opcode: 0xDF, mnemonic: 'RST 18H', phase: 2 },
-  { opcode: 0xE7, mnemonic: 'RST 20H', phase: 2 },
-  { opcode: 0xEF, mnemonic: 'RST 28H', phase: 2 },
-  { opcode: 0xF7, mnemonic: 'RST 30H', phase: 2 },
-  { opcode: 0xFF, mnemonic: 'RST 38H', phase: 2 },
-  { opcode: 0x08, mnemonic: "EX AF,AF'", phase: 2 },
-  { opcode: 0xD9, mnemonic: 'EXX', phase: 2 },
-  { opcode: 0xEB, mnemonic: 'EX DE,HL', phase: 2 },
-  { opcode: 0xE3, mnemonic: 'EX (SP),HL', phase: 2 },
-  { opcode: 0x2F, mnemonic: 'CPL', phase: 2 },
-  { opcode: 0x37, mnemonic: 'SCF', phase: 2 },
-  { opcode: 0x3F, mnemonic: 'CCF', phase: 2 },
+/** まだ実装していない 11 オペコード。すべて Phase 4 で実装する（requirements.md の 6 節）。 */
+const DEFERRED: readonly { opcode: number; mnemonic: string; phase: 4 }[] = [
   { opcode: 0x07, mnemonic: 'RLCA', phase: 4 },
   { opcode: 0x0F, mnemonic: 'RRCA', phase: 4 },
   { opcode: 0x17, mnemonic: 'RLA', phase: 4 },
@@ -101,6 +85,14 @@ const DEFERRED: readonly { opcode: number; mnemonic: string; phase: 2 | 4 }[] = 
   { opcode: 0xDD, mnemonic: 'プレフィックス DD', phase: 4 },
   { opcode: 0xED, mnemonic: 'プレフィックス ED', phase: 4 },
   { opcode: 0xFD, mnemonic: 'プレフィックス FD', phase: 4 },
+];
+
+/** Phase 2 の冒頭で足した 16 オペコード（それまでは未実装だった）。 */
+const ADDED_IN_PHASE_2: readonly number[] = [
+  0x10, // DJNZ e
+  0xC7, 0xCF, 0xD7, 0xDF, 0xE7, 0xEF, 0xF7, 0xFF, // RST p
+  0x08, 0xD9, 0xEB, 0xE3, // EX AF,AF' / EXX / EX DE,HL / EX (SP),HL
+  0x2F, 0x37, 0x3F, // CPL / SCF / CCF
 ];
 
 function hex(value: number): string {
@@ -125,20 +117,23 @@ describe('期待値の表そのものの確認', () => {
     expect(EXPECTED).toHaveLength(256);
   });
 
-  it('実装する命令は 229 個、実装しないオペコードは 27 個', () => {
-    expect(EXPECTED.filter((mnemonic) => mnemonic !== null)).toHaveLength(229);
-    expect(EXPECTED.filter((mnemonic) => mnemonic === null)).toHaveLength(27);
+  it('実装済みの命令は 245 個、まだ実装していないオペコードは 11 個', () => {
+    expect(EXPECTED.filter((mnemonic) => mnemonic !== null)).toHaveLength(245);
+    expect(EXPECTED.filter((mnemonic) => mnemonic === null)).toHaveLength(11);
   });
 
-  it('実装しないオペコードの一覧（27 個）と、表の null の位置が一致する', () => {
-    expect(DEFERRED).toHaveLength(27);
+  it('まだ実装していないオペコードの一覧（11 個）と、表の null の位置が一致する', () => {
+    expect(DEFERRED).toHaveLength(11);
     const nullOpcodes = EXPECTED.flatMap((mnemonic, opcode) => (mnemonic === null ? [opcode] : []));
     expect(DEFERRED.map((entry) => entry.opcode).sort((a, b) => a - b)).toEqual(nullOpcodes);
   });
 
-  it('Phase 2 冒頭に回すのは 16 個、Phase 4 に回すのは 11 個', () => {
-    expect(DEFERRED.filter((entry) => entry.phase === 2)).toHaveLength(16);
-    expect(DEFERRED.filter((entry) => entry.phase === 4)).toHaveLength(11);
+  it('Phase 2 の冒頭で足した 16 個は、すべて実装済みの側に入っている', () => {
+    expect(ADDED_IN_PHASE_2).toHaveLength(16);
+    expect(new Set(ADDED_IN_PHASE_2).size).toBe(16);
+    for (const opcode of ADDED_IN_PHASE_2) {
+      expect(EXPECTED[opcode], hex(opcode)).not.toBeNull();
+    }
   });
 
   it('同じニーモニックが 2 つのオペコードに割り当たっていない', () => {
@@ -162,11 +157,11 @@ describe('オペコード表の網羅', () => {
     expect(mismatches).toEqual([]);
   });
 
-  it('登録済みの命令は、ちょうど 229 個', () => {
-    expect(table.defined()).toHaveLength(229);
+  it('登録済みの命令は、ちょうど 245 個', () => {
+    expect(table.defined()).toHaveLength(245);
   });
 
-  it('グループごとの数: 8bit 転送 77 / 16bit 転送とスタック 15 / 算術・論理 100 / 分岐 33 / I/O 2 / 制御 2', () => {
+  it('グループごとの数: 8bit 転送 77 / 16bit 転送とスタック 15 / 算術・論理 100 / 分岐 42 / I/O 2 / 制御 2 / 交換 4 / A とフラグ 3', () => {
     const count = (pattern: RegExp): number =>
       table.defined().filter((definition) => pattern.test(definition.mnemonic)).length;
 
@@ -174,14 +169,16 @@ describe('オペコード表の網羅', () => {
     expect(count(/^LD /) - count(load16)).toBe(77);
     expect(count(load16) + count(/^(PUSH|POP) /)).toBe(15);
     expect(count(/^(ADD|ADC|SUB|SBC|AND|XOR|OR|CP|INC|DEC) /)).toBe(100);
-    expect(count(/^(JP|JR|CALL|RET)\b/)).toBe(33);
+    expect(count(/^(JP|JR|DJNZ|CALL|RET|RST)\b/)).toBe(42);
     expect(count(/^(IN|OUT) /)).toBe(2);
     expect(count(/^(NOP|HALT)$/)).toBe(2);
-    expect(77 + 15 + 100 + 33 + 2 + 2).toBe(229);
+    expect(count(/^(EX|EXX)\b/)).toBe(4);
+    expect(count(/^(CPL|SCF|CCF)$/)).toBe(3);
+    expect(77 + 15 + 100 + 42 + 2 + 2 + 4 + 3).toBe(245);
   });
 });
 
-describe('実装済みの 229 命令を 1 つずつ実行する', () => {
+describe('実装済みの 245 命令を 1 つずつ実行する', () => {
   const table = createMainOpcodeTable();
 
   it('すべて executed になり、ニーモニックの即値の記号どおりの長さだけバイトを読む', () => {
@@ -207,7 +204,7 @@ describe('実装済みの 229 命令を 1 つずつ実行する', () => {
     expect(problems).toEqual([]);
   });
 
-  it('T ステートは 4〜17 の整数で、R はちょうど 1 進む', () => {
+  it('T ステートは 4〜19 の整数で、R はちょうど 1 進む', () => {
     const problems: string[] = [];
     for (const { opcode, mnemonic } of table.defined()) {
       const machine = createTestMachine({
@@ -219,7 +216,8 @@ describe('実装済みの 229 命令を 1 つずつ実行する', () => {
       const result = machine.step();
       const after = machine.state();
 
-      if (!Number.isInteger(result.tStates) || result.tStates < 4 || result.tStates > 17) {
+      // 最大は EX (SP),HL の 19
+      if (!Number.isInteger(result.tStates) || result.tStates < 4 || result.tStates > 19) {
         problems.push(`${mnemonic}: tStates=${result.tStates}`);
       }
       if (after.R !== before.R + 1) {
@@ -262,7 +260,7 @@ describe('実装済みの 229 命令を 1 つずつ実行する', () => {
   });
 });
 
-describe('実装しない 27 オペコード', () => {
+describe('まだ実装していない 11 オペコード', () => {
   it.each(DEFERRED)(
     '$mnemonic（Phase $phase で実装）: unimplemented を返し、状態を一切変えない',
     ({ opcode }) => {

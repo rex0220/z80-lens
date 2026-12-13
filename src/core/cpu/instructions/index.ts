@@ -1,9 +1,11 @@
 // プレフィックスなし命令のオペコード表を組み立てる。
 
 import { OpcodeTable } from '../opcode-table';
+import { registerAccumulator } from './accumulator';
 import { registerArithmetic16 } from './arithmetic16';
 import { registerArithmetic8 } from './arithmetic8';
 import { registerControl } from './control';
+import { registerExchange } from './exchange';
 import { registerIO } from './io';
 import { registerJump } from './jump';
 import { registerLoad16 } from './load16';
@@ -23,5 +25,7 @@ export function createMainOpcodeTable(): OpcodeTable {
   registerArithmetic16(table);
   registerJump(table);
   registerIO(table);
+  registerExchange(table);
+  registerAccumulator(table);
   return table;
 }

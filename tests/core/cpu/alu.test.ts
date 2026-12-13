@@ -1,5 +1,18 @@
 import { describe, expect, it } from 'vitest';
-import { add16, add8, and8, cp8, dec8, inc8, or8, sub8, xor8 } from '../../../src/core/cpu/alu';
+import {
+  add16,
+  add8,
+  and8,
+  ccf,
+  cp8,
+  cpl8,
+  dec8,
+  inc8,
+  or8,
+  scf,
+  sub8,
+  xor8,
+} from '../../../src/core/cpu/alu';
 import type { AluResult } from '../../../src/core/cpu/alu';
 import {
   FLAG_3,
@@ -566,5 +579,157 @@ describe('結果の範囲', () => {
       }
     }
     expect(outOfRange).toEqual([]);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// CPL / SCF / CCF
+//
+// 参照実装は、フラグ 1 つずつを真偽値で決めてから F を組み立てる。
+// ---------------------------------------------------------------------------
+
+interface FlagSet {
+  S: boolean;
+  Z: boolean;
+  H: boolean;
+  PV: boolean;
+  N: boolean;
+  C: boolean;
+}
+
+function unpackFlags(flags: number): FlagSet {
+  return {
+    S: (flags & FLAG_S) !== 0,
+    Z: (flags & FLAG_Z) !== 0,
+    H: (flags & FLAG_H) !== 0,
+    PV: (flags & FLAG_PV) !== 0,
+    N: (flags & FLAG_N) !== 0,
+    C: (flags & FLAG_C) !== 0,
+  };
+}
+
+/** 6 つのフラグと、未定義ビット 5 / 3 の写し元から F を組み立てる。 */
+function packFlags(set: FlagSet, undocumentedSource: number): number {
+  return (
+    (set.S ? 0x80 : 0) |
+    (set.Z ? 0x40 : 0) |
+    (undocumentedSource & 0x20) |
+    (set.H ? 0x10 : 0) |
+    (undocumentedSource & 0x08) |
+    (set.PV ? 0x04 : 0) |
+    (set.N ? 0x02 : 0) |
+    (set.C ? 0x01 : 0)
+  );
+}
+
+describe('cpl8（CPL）', () => {
+  it.each([
+    { a: 0x00, value: 0xFF },
+    { a: 0xFF, value: 0x00 },
+    { a: 0xA5, value: 0x5A },
+    { a: 0x0F, value: 0xF0 },
+    { a: 0x80, value: 0x7F },
+  ])('$a を反転すると $value', ({ a, value }) => {
+    expect(cpl8(a, 0x00).value).toBe(value);
+  });
+
+  it('H と N を立て、S・Z・P/V・C は元のまま（結果が 0x00 でも Z は立たない）', () => {
+    expect(cpl8(0xFF, 0x00)).toEqual({ value: 0x00, flags: F('H', 'N') });
+    expect(cpl8(0xFF, F('S', 'Z', 'PV', 'C'))).toEqual({
+      value: 0x00,
+      flags: F('S', 'Z', 'PV', 'C', 'H', 'N'),
+    });
+  });
+
+  it('未定義ビット 5 / 3 は、反転後の A から写す', () => {
+    expect(cpl8(0x00, 0x00).flags).toBe(F('H', 'N', '5', '3')); // 結果 0xFF
+    expect(cpl8(0x28, F('5', '3')).flags).toBe(F('H', 'N')); //    結果 0xD7
+  });
+
+  it('全入力（A 256 通り × F 256 通り）が参照実装と一致する', () => {
+    const mismatches: string[] = [];
+    for (let a = 0; a <= 0xFF; a++) {
+      let inverted = 0;
+      for (let bit = 0; bit < 8; bit++) {
+        inverted |= (1 - ((a >> bit) & 1)) << bit;
+      }
+      for (let flags = 0; flags <= 0xFF; flags++) {
+        const expected = packFlags({ ...unpackFlags(flags), H: true, N: true }, inverted);
+        const actual = cpl8(a, flags);
+        if (actual.value !== inverted || actual.flags !== expected) {
+          mismatches.push(`A=${hex(a)} F=${hex(flags)}`);
+        }
+      }
+    }
+    expect(mismatches).toEqual([]);
+  });
+});
+
+describe('scf（SCF）', () => {
+  it('C を立て、H と N を消し、S・Z・P/V は元のまま', () => {
+    expect(scf(0x00, 0x00)).toBe(F('C'));
+    expect(scf(0x00, F('H', 'N'))).toBe(F('C'));
+    expect(scf(0x00, F('S', 'Z', 'PV', 'H', 'N', 'C'))).toBe(F('S', 'Z', 'PV', 'C'));
+  });
+
+  it('未定義ビット 5 / 3 は、F の元の値ではなく A から写す', () => {
+    expect(scf(0x28, 0x00)).toBe(F('C', '5', '3'));
+    expect(scf(0x00, F('5', '3'))).toBe(F('C'));
+    expect(scf(0x20, F('3'))).toBe(F('C', '5'));
+  });
+
+  it('全入力（A 256 通り × F 256 通り）が参照実装と一致する', () => {
+    const mismatches: string[] = [];
+    for (let a = 0; a <= 0xFF; a++) {
+      for (let flags = 0; flags <= 0xFF; flags++) {
+        const expected = packFlags({ ...unpackFlags(flags), H: false, N: false, C: true }, a);
+        if (scf(a, flags) !== expected) {
+          mismatches.push(`A=${hex(a)} F=${hex(flags)}`);
+        }
+      }
+    }
+    expect(mismatches).toEqual([]);
+  });
+});
+
+describe('ccf（CCF）', () => {
+  it('C が 0 なら C を立て、H は 0', () => {
+    expect(ccf(0x00, 0x00)).toBe(F('C'));
+    expect(ccf(0x00, F('H'))).toBe(F('C'));
+  });
+
+  it('C が 1 なら C を消し、H に元の C（1）が入る', () => {
+    expect(ccf(0x00, F('C'))).toBe(F('H'));
+    expect(ccf(0x00, F('C', 'H'))).toBe(F('H'));
+  });
+
+  it('N を消し、S・Z・P/V は元のまま', () => {
+    expect(ccf(0x00, F('S', 'Z', 'PV', 'N'))).toBe(F('S', 'Z', 'PV', 'C'));
+    expect(ccf(0x00, F('S', 'Z', 'PV', 'N', 'C'))).toBe(F('S', 'Z', 'PV', 'H'));
+  });
+
+  it('2 回続けると C は元に戻る', () => {
+    for (const flags of [0x00, F('C')]) {
+      expect(ccf(0x00, ccf(0x00, flags)) & FLAG_C).toBe(flags & FLAG_C);
+    }
+  });
+
+  it('未定義ビット 5 / 3 は A から写す', () => {
+    expect(ccf(0x28, 0x00)).toBe(F('C', '5', '3'));
+    expect(ccf(0x00, F('5', '3', 'C'))).toBe(F('H'));
+  });
+
+  it('全入力（A 256 通り × F 256 通り）が参照実装と一致する', () => {
+    const mismatches: string[] = [];
+    for (let a = 0; a <= 0xFF; a++) {
+      for (let flags = 0; flags <= 0xFF; flags++) {
+        const before = unpackFlags(flags);
+        const expected = packFlags({ ...before, H: before.C, N: false, C: !before.C }, a);
+        if (ccf(a, flags) !== expected) {
+          mismatches.push(`A=${hex(a)} F=${hex(flags)}`);
+        }
+      }
+    }
+    expect(mismatches).toEqual([]);
   });
 });
