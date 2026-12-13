@@ -69,7 +69,7 @@ Phase 1 は UI を持たないので、Vite / React / Tailwind は入れない�
 
 | 項目 | 方針 |
 | :--- | :--- |
-| Git | `git init`、既定ブランチは `main`。最初のコミットは文書（`CLAUDE.md`、`docs/requirements.md`、`docs/architecture.md`）と下記の設定ファイル。`docs/codex-review-prompt.md` は Gemini 側が用意して初期構成に加える |
+| Git | `git init`、既定ブランチは `main`。最初のコミットは文書（`CLAUDE.md`、`docs/requirements.md`、`docs/architecture.md`）と下記の設定ファイル。`docs/codex-review-prompt.md` は Gemini 側が用意する（Phase 2 のステップ 2 の後に配置済み） |
 | `.gitignore` | `node_modules/`、`dist/`、`coverage/`、`.DS_Store` |
 | Node.js | 22.12 以上または 24 系（Vitest 5 の要求。開発機は 24 系）。`package.json` の `engines` に書く |
 | `package.json` | `"private": true`、`"type": "module"`。開発依存は `typescript`、`vitest`、`@types/node` の 3 つ（バージョンは `package-lock.json` で固定する） |
@@ -429,7 +429,7 @@ Phase 1 の完了条件: 上記すべてのテストが通り、`npm run typeche
 | `IN A,(n)` / `OUT (n),A` | Phase 1 に含める |
 | `DJNZ`、`RST`、`EX` 系、`EXX`、`CPL`、`SCF`、`CCF` | Phase 2 の冒頭で実装する |
 | `DI` / `EI` | Phase 4 で割り込みと一緒に実装する |
-| `docs/codex-review-prompt.md` | Gemini 側が用意し、初期構成に加える（Phase 1 完了時点で未配置） |
+| `docs/codex-review-prompt.md` | Gemini 側が用意する。Phase 1 完了時点では未配置で、Phase 2 のステップ 2 の後に配置した |
 | リセット時の値（5.1） | 承認。実機に合わせて `A = F = 0xFF`、`SP = 0xFFFF` |
 | 未定義ビット 3 / 5（5.6） | 承認。演算結果から写す |
 | T ステート（5.7） | 承認。Phase 1 から数え、条件付き命令は成立・不成立に応じた値を計上する |
