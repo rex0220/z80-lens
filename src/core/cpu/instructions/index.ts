@@ -2,6 +2,7 @@
 
 import { OpcodeTable } from '../opcode-table';
 import { registerControl } from './control';
+import { registerLoad8 } from './load8';
 
 /**
  * プレフィックスなしの命令をすべて登録した表を作る。
@@ -11,5 +12,6 @@ import { registerControl } from './control';
 export function createMainOpcodeTable(): OpcodeTable {
   const table = new OpcodeTable();
   registerControl(table);
+  registerLoad8(table);
   return table;
 }

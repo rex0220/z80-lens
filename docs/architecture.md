@@ -104,6 +104,7 @@ src/core/
     ├── z80.ts                  # Z80Cpu 本体（reset / step / getState / setState）
     └── instructions/           # 命令グループごとに 1 ファイル
         ├── index.ts            # 各グループの登録を呼び、プレフィックスなしの表を組み立てる
+        ├── operands.ts         # オペコード中のオペランドのコード（r など）と名前の対応
         ├── load8.ts            # 8bit 転送
         ├── load16.ts           # 16bit 転送、PUSH / POP
         ├── arithmetic8.ts      # 8bit 算術・論理、INC / DEC
@@ -115,7 +116,8 @@ tests/
 ├── tsconfig.json               # テスト用の型チェック設定（2 節）
 ├── helpers/
 │   ├── import-scan.ts          # import 先の取り出し（純粋性テスト用）
-│   └── machine.ts              # テスト用マシンの組み立て、機械語ロード、実行ヘルパー
+│   ├── machine.ts              # テスト用マシンの組み立て、機械語ロード、実行ヘルパー
+│   └── instruction.ts          # 命令 1 つを実行して前後の状態を比べる道具
 └── core/                       # src/core/ と同じ階層でテストを置く
 ```
 
@@ -228,7 +230,8 @@ class Z80Cpu {
 巨大な `switch` は作らない。256 要素の表に「命令の処理」を登録し、`step()` は表を引いて呼ぶだけにする。
 
 * 命令グループごとのモジュール（`instructions/*.ts`）が、自分の担当オペコードを表に登録する関数を 1 つ公開する。
-* 規則的な命令は、マニュアルと同じビットフィールドでループして登録する。たとえば `LD r,r'` は `01 ddd sss`、`ADD A,r` は `10 000 sss` の形で、`r` の符号は `B=0, C=1, D=2, E=3, H=4, L=5, (HL)=6, A=7`。
+* 規則的な命令は、マニュアルと同じビットフィールドでループして登録する。たとえば `LD r,r'` は `01 ddd sss`、`ADD A,r` は `10 000 sss` の形で、`r` の符号は `B=0, C=1, D=2, E=3, H=4, L=5, (HL)=6, A=7`。この対応は `instructions/operands.ts` に置き、命令グループ間で共有する。
+* 登録の時点でオペランドを決め、オペコードごとに専用の処理（クロージャ）を作る。実行時にオペコードのビットを解読し直すことはしない。
 * 登録時に表示用のニーモニックも持たせる。レジスタと条件は具体的な名前、即値は記号のままにする（`'LD B,C'`、`'JP NZ,nn'` など）。重複登録のエラーメッセージや、表の網羅テストで使う。
 * 同じオペコードを二重に登録したら、表の構築時に例外にする（担当の重複を早期に検出する）。
 * Phase 4 のプレフィックス命令は、プレフィックスごとに別の表を足して対応する。その詳細は Phase 4 で設計する。
@@ -345,6 +348,11 @@ export interface StepResult {
 * どちらも、未実装のオペコードに出会ったらアドレスとオペコードを示して例外にする。
 * `RecordingIODevice`: 記録用の I/O モックデバイス。全ポートに割り当て済みで、読み出す値をポートごとに設定できる。
 
+命令ごとのテストには `tests/helpers/instruction.ts` を使う。
+
+* `executeOne(options)`: 命令を 1 つだけ実行し、前後の状態と `StepResult` を返す。初期状態は、全レジスタが互いに違う値を持つ `DISTINCT_STATE`（レジスタの取り違えが結果に現れるようにするため）。
+* `expectedAfter(before, length, changes)`: 実行前の状態から `PC` と `R` を進め、期待する変化を重ねた状態を作る。実行後の状態と丸ごと比べることで、「指定したもの以外は何も変わっていない」（フラグを含む）ことまで確かめる。
+
 | テスト対象 | 主な観点 |
 | :--- | :--- |
 | `MappedMemory` | ROM への書き込みが無視され `'rom-protected'` が返る。ROM / RAM 境界（`0x3FFF` と `0x4000`）。未割り当て領域。`load` は ROM に書ける。構成誤りの例外。アドレス・値のマスク |
@@ -369,7 +377,7 @@ export interface StepResult {
 | 1 | バス層 | `MemoryBus` / `IOBus`、`MappedMemory`、`PortIOBus` とテスト | 完了 |
 | 2 | 状態と演算 | `CpuState`、フラグ定数、`alu.ts` と全数テスト | 完了 |
 | 3 | CPU の骨格 | `Z80Cpu`、オペコード表、`StepResult` と記録係、`NOP` / `HALT`、未実装オペコード、テストヘルパー | 完了 |
-| 4 | 8bit 転送 | `load8.ts` | 未着手 |
+| 4 | 8bit 転送 | `load8.ts`（77 オペコード） | 完了 |
 | 5 | 16bit 転送とスタック | `load16.ts` | 未着手 |
 | 6 | 算術・論理 | `arithmetic8.ts`、`arithmetic16.ts` | 未着手 |
 | 7 | 分岐 | `jump.ts` | 未着手 |
