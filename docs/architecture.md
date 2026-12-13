@@ -131,7 +131,7 @@ tests/
         └── programs.test.ts    # 結合テスト（7 節）
 ```
 
-`devices/`（Phase 2）と `history/`（Phase 3）は、その Phase で追加する。
+`devices/` と `board/`（Phase 2。P2-3 / P2-4 節）、`history/`（Phase 3）は、その Phase で追加する。
 
 ### 4. バス層
 
@@ -168,6 +168,7 @@ export interface IOBus {
 * `load(address, data)` は ROM にも書けるホスト側の操作で、ROM イメージやテスト用プログラムの配置に使う。`MemoryBus` には含めないので CPU からは呼べない。
   * CPU 向けの `write` と違って値をマスクせず、誤りは例外にする: アドレスや値が範囲外、`0xFFFF` を越える、未割り当て領域にかかる。プログラムのバイト列の書き間違いを黙って通さないため。
   * 例外を投げた場合、メモリは一切変更しない。
+* `clear()` は RAM と ROM の内容をすべて `0x00`（構築直後の状態）に戻すホスト側の操作で、Phase 2 のボードがプログラムを置き直すときに使う。`MemoryBus` には含めない。メモリマップと未割り当て領域（`0xFF`）は変わらない。
 * `regions()` で構成を先頭アドレスの昇順で返す（Phase 2 のメモリダンプで ROM / RAM を色分けするため）。構築時にコピーを取るので、渡した配列を後から書き換えても影響しない。
 * `read` / `peek` / `write` に渡されたアドレスは `& 0xFFFF`、値は `& 0xFF` でマスクする。
 
@@ -212,8 +213,12 @@ class Z80Cpu {
   step(): StepResult;                       // 1 命令（または停止中の 1 サイクル）を実行
   getState(): CpuState;                     // コピーを返す
   setState(patch: Partial<CpuState>): void; // テストの初期値設定、Phase 3 の状態復元用
+  get pc(): number;                         // 状態を複製しない読み出し（Phase 2 で追加）
+  get halted(): boolean;                    // 同上
 }
 ```
+
+`pc` と `halted` は `getState().PC` / `getState().halted` と同じ値を返す。連続実行（P2-4.2）が 1 命令ごとにブレークポイントと停止状態を調べるとき、全レジスタのコピーを作らずに済ませるためのもの。
 
 `setState` は `MappedMemory.load` と同じくホスト側の操作なので、値を黙ってマスクしない。フィールドの幅に収まらない値、型の違う値、存在しないフィールド名は例外にし、その場合は状態を一切変えない。フィールドごとの種類（8bit / 16bit / 真偽値 / `IM`）は `CPU_STATE_FIELD_TYPES` として公開する。
 
@@ -543,11 +548,17 @@ src/core/devices/
 
 CPU・バス・デバイスを組み合わせた「仮想ワンボードマイコン」そのものを置く場所。UI にもテストにも同じ組み立てを使わせるために設ける（`CLAUDE.md` の構成図にも追記済み）。
 
+```
+src/core/board/
+├── board.ts                    # Board、STANDARD_MEMORY_MAP、ProgramImage / ProgramSegment
+└── run.ts                      # runBatch と、RunLimits / RunSummary / StopReason
+```
+
 #### P2-4.1 `Board`
 
 ```ts
-interface Board {
-  readonly memory: MappedMemory;   // ROM 0x0000–0x3FFF / RAM 0x4000–0xFFFF
+class Board {
+  readonly memory: MappedMemory;   // STANDARD_MEMORY_MAP: ROM 0x0000–0x3FFF / RAM 0x4000–0xFFFF
   readonly io: PortIOBus;
   readonly cpu: Z80Cpu;
   readonly uart: Uart;
@@ -555,42 +566,77 @@ interface Board {
   readonly dip: DipSwitch;
   readonly sevenSegment: SevenSegmentDisplay;
 
+  constructor();                   // 引数なし。構成は固定（要件「メモリ構成とプログラムの配置」）
+  /** 実行を始めるアドレス。プログラムを置いていなければ 0x0000。 */
+  get entry(): number;
   /** メモリを消してからプログラムを置き、reset() する。 */
   loadProgram(image: ProgramImage): void;
   /** CPU とデバイスを初期化し、PC を開始アドレスにする。メモリは変えない。 */
   reset(): void;
+  /** 1 命令（停止中なら 1 サイクル）を実行する。 */
+  step(): StepResult;
+}
+
+interface ProgramSegment {
+  readonly address: number;            // 0x0000–0xFFFF
+  readonly bytes: ArrayLike<number>;   // 0x00–0xFF の整数の並び
 }
 
 interface ProgramImage {
-  readonly segments: readonly { address: number; bytes: ArrayLike<number> }[];
+  readonly segments: readonly ProgramSegment[];
   /** 実行を始めるアドレス。 */
   readonly entry: number;
 }
 ```
 
+* デバイスは、各デバイスが公開する `ports` をそのまま使って `PortIOBus` に割り当てる（番号の正本は `devices/ports.ts`）。予約のポート `0x20` を含め、ほかのポートにはデバイスが無い（読むと `0xFF`、書き込みは無視）。
 * `loadProgram` は ROM 領域にも書く（ROM を焼くのと同じ扱い）。`ORG 0x0000` で始まるプログラムは ROM に入るので、自分自身を書き換える命令は無視され、変数は RAM（`0x4000` 以降）に置く必要がある。ROM 保護を体験できる既定の構成になる。
-* メモリを消すために、`MappedMemory` にホスト側の操作 `clear()` を足す（RAM と ROM の内容を `0x00` に戻す。`MemoryBus` には含めない）。
-* **`reset()` が初期化するもの**: CPU の全レジスタ、UART（受信 FIFO・送信バッファ・Break・制御ビット）、LED、7 セグ。**初期化しないもの**: メモリ（RAM の内容も残る）、DIP スイッチ（物理スイッチなので人が動かすまで変わらない）。
+* メモリを消すために、`MappedMemory` にホスト側の操作 `clear()` を足した（4.1 節）。
+* **`loadProgram` の検査**: メモリに触れる前にプログラム全体を調べ、誤りがあれば `RangeError` を投げる。その場合、メモリ・CPU・デバイス・開始アドレスは一切変わらない。
+  * 開始アドレス、セグメントのアドレスが `0x0000`–`0xFFFF` の整数でない
+  * セグメントが `0xFFFF` を越える
+  * 値が `0x00`–`0xFF` の整数でない
+  * セグメントどうしが重なる（後から置いたほうが黙って勝つ、という動きにしない。アセンブラが `ORG` の重なりを検出しないため、ここが最後の砦になる）
+* セグメントの並び順は問わない。隣り合う（重ならない）セグメント、長さ 0 のセグメント、セグメントが 1 つも無いプログラム（メモリを消して開始アドレスだけ決める）は受け付ける。長さ 0 のセグメントも、アドレスの範囲は検査する。
+* **`reset()` が初期化するもの**: CPU の全レジスタ、UART（受信 FIFO・送信バッファ・Break・制御ビット）、LED、7 セグ。**初期化しないもの**: メモリ（RAM の内容も残る）、DIP スイッチ（物理スイッチなので人が動かすまで変わらない）、開始アドレス。
 * **開始アドレス**: リセット後の `PC` は `ProgramImage.entry`。アセンブラ側では、ソースに `.ENT` 指定があればその値、無ければ最初に命令を出力した行のアドレスにする（P2-5.2）。プログラムを置いていないボードでは `0x0000`。
+* **`step()`**: 今は `cpu.step()` を呼ぶだけ。UI の Step も連続実行も、CPU を直接ではなくここを通して進める。Phase 4 で、デバイスからの割り込み要求を 1 命令ごとに CPU へ渡す場所になる。
 
 #### P2-4.2 連続実行
 
 ```ts
-function runBatch(board: Board, limits: {
-  maxSteps?: number;                    // 命令数の上限
-  maxTStates?: number;                  // T ステートの上限（超える直前で止めず、超えた命令で止まる）
-  breakpoints?: ReadonlySet<number>;    // 実行前の PC と照合する
-  ignoreBreakpointAtStart?: boolean;    // ブレークポイント上から再開するとき用
-}): {
-  steps: number;
-  tStates: number;
-  stopReason: 'limit' | 'breakpoint' | 'halted' | 'unimplemented';
-  last: StepResult | undefined;         // 最後に実行した step（ハイライト用）
-};
+interface RunLimits {
+  readonly maxSteps?: number;                  // 命令数の上限（0 以上の整数）
+  readonly maxTStates?: number;                // T ステートの上限（0 以上の有限の数。整数でなくてよい）
+  readonly breakpoints?: ReadonlySet<number>;  // これから実行する命令の PC と照合する
+  readonly ignoreBreakpointAtStart?: boolean;  // ブレークポイント上から再開するとき用
+}
+
+type StopReason = 'limit' | 'breakpoint' | 'halted' | 'unimplemented';
+
+interface RunSummary {
+  readonly steps: number;                // 実行した命令数
+  readonly tStates: number;              // 消費した T ステートの合計
+  readonly stopReason: StopReason;
+  readonly last: StepResult | undefined; // 最後の step の結果（ハイライト用）
+}
+
+function runBatch(board: Board, limits: RunLimits): RunSummary;
 ```
 
-* 上限を必ず 1 つは渡す（どちらも無ければ例外）。無限ループで戻ってこない呼び出しを作らないため。
-* `'halted'` は `HALT` 命令を実行した時点で返す。Phase 2 には割り込みが無いので、停止した CPU は `reset()` まで動かない。
+* 上限を必ず 1 つは渡す（どちらも無ければ `RangeError`）。無限ループで戻ってこない呼び出しを作らないため。上限の値が不正（負、`NaN`、無限大、整数でない `maxSteps`）な場合も `RangeError` で、何も実行しない。
+* **1 命令ごとの確認の順序**:
+  1. ブレークポイント（次に実行する命令のアドレス）→ `'breakpoint'`。その命令はまだ実行していない
+  2. 上限（`steps >= maxSteps` または `tStates >= maxTStates`）→ `'limit'`
+  3. 命令を実行し、未実装なら `'unimplemented'`、`HALT` を実行したら `'halted'`
+* ブレークポイントを上限より先に見るので、上限ちょうどでブレークポイントに着いた場合は `'breakpoint'` を返す（UI が「止まった」ことを 1 フレーム遅れずに知るため）。
+* **`maxTStates`**: 合計が上限に達するまで実行するので、最後の命令の分だけ越えることがある（命令の途中では止められない）。越えた分を次の呼び出しの上限から引けば、長い目で見た速度は一定になる（UI の実行ループ P2-8.3 がそうする）。
+* 上限が `0` の呼び出しは正当で、何も実行せず `'limit'` を返す（ただしブレークポイント上なら `'breakpoint'`）。
+* **`ignoreBreakpointAtStart`**: その呼び出しで最初に実行する命令に限ってブレークポイントを無視する。2 つ目以降の命令には効かないので、`JR $` のように自分へ戻る命令の上では 1 命令だけ実行してまた止まる。
+* ブレークポイントは命令の先頭アドレスとだけ照合する。即値など命令の途中のアドレスに置いても止まらない。
+* **`'halted'`**: `HALT` 命令を実行した時点で返す（`HALT` も命令数に数える）。最初から停止している CPU に対しては、何も実行せず（`R` も進めず）`'halted'` を返す。Phase 2 には割り込みが無いので、停止した CPU は `reset()` まで動かない。Phase 4 で割り込みを入れるときに、ここは「割り込みを待って 4 T ずつ進める」動きに変える。
+* **`'unimplemented'`**: 未実装のオペコードの手前まで実行して返す。その命令は `steps` に数えず、`last` には未実装を示す `StepResult`（`status: 'unimplemented'`）を入れる。状態は変わらないので、もう一度呼んでも同じ結果になる。
+* `last` は、1 命令も実行しなかった場合（最初からブレークポイント・上限 0・停止中）は `undefined`。
 * 時刻や `requestAnimationFrame` はここでは扱わない。「1 フレームに何命令ぶん進めるか」は UI 側（P2-8.3）が決め、この関数は言われた分だけ進める。
 
 ### P2-5. アセンブラの組み込み（`src/assembler/`）
@@ -848,7 +894,8 @@ Dracula 系の配色を CSS 変数として `theme.css` に置き、Tailwind か
 | UART | FIFO の境界（空のときの読み出し、ちょうど満杯、あふれ、クリア後、既定の 4096 バイト）、状態の読み出しが非破壊であること、Break が制御ビット 1 でだけ消えること、制御ビットの組み合わせ、送信バッファの上限、範囲外の値の拒否 |
 | LED・DIP・7 セグ | 値の保持、マスク、`reset()`、桁の並び、範囲外の値・番号の拒否、使わない側のメソッドを持たないこと |
 | デバイスと CPU の結合 | 手で結線したバスと CPU で機械語のプログラムを動かす: UART のエコー（見張りのループ、4096 バイトの一括受信、Break での終了）、DIP スイッチ → LED、7 セグの表引き、読めない / 書けないポート |
-| ボード | ポートの結線（要件の表のとおり）、`loadProgram` と `reset` が初期化する範囲、`runBatch` の 4 つの停止理由、ブレークポイント上からの再開 |
+| ボード | メモリマップと ROM / RAM の境界、ポートの結線（要件の表のとおり。割り当ての無いポートを含む）、`loadProgram`（ROM / RAM への配置、前のプログラムの消去、不正なプログラム 16 通りで何も変わらないこと）、`reset` が初期化するものとしないもの、ROM 上のプログラムが自分を書き換えられないこと |
+| 連続実行 | 上限の検査、`maxSteps` / `maxTStates` の境界（0、ちょうど、1 命令ぶんの超過）、4 つの停止理由、ブレークポイント（実行前に止まる、再開、上限との優先順位、命令の途中のアドレス）、分けて呼んでも 1 命令ずつ進めても結果が同じこと、フレームに分けた実行での UART の送受信 |
 | アセンブラのアダプタ | ソースマップ（行 ↔ アドレス・バイト数）、複数の `ORG`、`DS`、`.ENT`、ラベルの一覧、エラーの行番号、重なりと `0xFFFF` 越えの検出、ライブラリの出力の形が前提どおりであること |
 | 逆アセンブラ | 全オペコードの「逆アセンブル → アセンブル → 一致」、未実装オペコードの `DB` 表示、`0xFFFF` をまたぐ命令、切れ目の決め方 |
 | サンプル | アセンブル → 配置 → 実行して、デバイスの最終状態を検証 |
@@ -864,7 +911,7 @@ Phase 1 と同じく、各ステップが Codex レビューの 1 単位・1 コ
 | :--- | :--- | :--- | :--- |
 | 0 | 残りの命令 | `exchange.ts`、`accumulator.ts`、`jump.ts` への追加（16 オペコード）。網羅テストの更新 | 完了 |
 | 1 | 仮想デバイス | `Uart`、`LedArray`、`DipSwitch`、`SevenSegmentDisplay` とテスト | 完了 |
-| 2 | ボードと連続実行 | `Board`、`MappedMemory.clear()`、`runBatch`。機械語のプログラムでデバイスを動かす結合テスト | 未着手 |
+| 2 | ボードと連続実行 | `Board`、`MappedMemory.clear()`、`Z80Cpu` の `pc` / `halted`、`runBatch`。機械語のプログラムでデバイスを動かす結合テスト | 完了 |
 | 3 | アセンブラの組み込み | `@asm80/core` の追加、`AssemblerAdapter`、ソースマップ、import の境界の検査 | 未着手 |
 | 4 | 逆アセンブラ | `getInstructionInfo`、`disassemble`、全オペコードの往復テスト | 未着手 |
 | 5 | サンプル | 8 本のサンプルと、そのヘッドレス実行テスト | 未着手 |

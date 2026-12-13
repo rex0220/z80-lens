@@ -396,3 +396,39 @@ describe('Z80Cpu: StepResult の独立性', () => {
     expect(summary.tStates).toBe(16);
   });
 });
+
+describe('Z80Cpu: pc と halted（状態を複製しない読み出し）', () => {
+  it('pc は getState().PC と同じ値で、step のたびに進む', () => {
+    const machine = createTestMachine({ program: [NOP, NOP, HALT], origin: 0x1234 });
+    expect(machine.cpu.pc).toBe(0x1234);
+    machine.step();
+    expect(machine.cpu.pc).toBe(0x1235);
+    expect(machine.cpu.pc).toBe(machine.state().PC);
+  });
+
+  it('setState と reset の結果が反映される', () => {
+    const machine = createTestMachine({ program: [NOP] });
+    machine.cpu.setState({ PC: 0xFFFF, halted: true });
+    expect(machine.cpu.pc).toBe(0xFFFF);
+    expect(machine.cpu.halted).toBe(true);
+    machine.cpu.reset();
+    expect(machine.cpu.pc).toBe(0x0000);
+    expect(machine.cpu.halted).toBe(false);
+  });
+
+  it('halted は HALT 命令の実行で真になる', () => {
+    const machine = createTestMachine({ program: [NOP, HALT] });
+    expect(machine.cpu.halted).toBe(false);
+    machine.step();
+    expect(machine.cpu.halted).toBe(false);
+    machine.step();
+    expect(machine.cpu.halted).toBe(true);
+    expect(machine.cpu.pc).toBe(0x0002);
+  });
+
+  it('未実装のオペコードでは pc は動かない', () => {
+    const machine = createTestMachine({ program: [UNIMPLEMENTED] });
+    machine.cpu.step();
+    expect(machine.cpu.pc).toBe(0x0000);
+  });
+});

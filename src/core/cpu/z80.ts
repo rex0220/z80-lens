@@ -44,6 +44,19 @@ export class Z80Cpu {
   }
 
   /**
+   * 現在の `PC`。`getState().PC` と同じ値だが、状態全体を複製しない
+   * （連続実行のループが、1 命令ごとにブレークポイントと照合するために使う）。
+   */
+  get pc(): number {
+    return this.state.PC;
+  }
+
+  /** `HALT` による停止状態か。`getState().halted` と同じ値だが、状態全体を複製しない。 */
+  get halted(): boolean {
+    return this.state.halted;
+  }
+
+  /**
    * 状態の一部を書き換える（テストの初期値設定、Phase 3 の状態復元用）。
    *
    * 値は黙ってマスクせず、誤りは例外にする。例外を投げた場合、状態は一切変わっていない。

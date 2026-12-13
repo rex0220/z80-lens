@@ -162,6 +162,18 @@ export class MappedMemory implements MemoryBus {
     }
   }
 
+  /**
+   * RAM と ROM の内容をすべて 0x00 に戻す（構築直後と同じ内容になる）。メモリマップは変わらない。
+   *
+   * 新しいプログラムを置く前に、前の内容を消すためのホスト側の操作で、
+   * `MemoryBus` には含まれない（CPU からは呼べない）。
+   */
+  clear(): void {
+    for (const region of this.regionList) {
+      this.bytes.fill(0x00, region.start, region.start + region.size);
+    }
+  }
+
   /** メモリマップを先頭アドレスの昇順で返す。返る配列と要素は変更できない。 */
   regions(): readonly MemoryRegion[] {
     return this.regionList;

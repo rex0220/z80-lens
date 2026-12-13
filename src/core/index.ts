@@ -86,3 +86,8 @@ export type {
   SevenSegmentDisplayOptions,
   SevenSegmentDisplayState,
 } from './devices/seven-segment-display';
+
+export { Board, STANDARD_MEMORY_MAP } from './board/board';
+export type { ProgramImage, ProgramSegment } from './board/board';
+export { runBatch } from './board/run';
+export type { RunLimits, RunSummary, StopReason } from './board/run';

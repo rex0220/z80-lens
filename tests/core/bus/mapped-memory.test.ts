@@ -386,3 +386,76 @@ describe('MappedMemory: MemoryBus として使う', () => {
     expect(bus.write(0x0000, 0x99)).toBe('rom-protected');
   });
 });
+
+describe('MappedMemory: clear', () => {
+  it('RAM と ROM の内容を 0x00 に戻す', () => {
+    const memory = new MappedMemory([
+      { start: 0x0000, size: 0x4000, kind: 'rom' },
+      { start: 0x4000, size: 0xC000, kind: 'ram' },
+    ]);
+    memory.load(0x0000, [0x11, 0x22]);
+    memory.load(0x3FFF, [0x33, 0x44]);
+    memory.write(0xFFFF, 0x55);
+
+    memory.clear();
+
+    for (const address of [0x0000, 0x0001, 0x3FFF, 0x4000, 0xFFFF]) {
+      expect(memory.peek(address)).toBe(0x00);
+    }
+  });
+
+  it('未割り当ての領域は 0xFF のまま', () => {
+    const memory = new MappedMemory([
+      { start: 0x1000, size: 0x1000, kind: 'rom' },
+      { start: 0x8000, size: 0x1000, kind: 'ram' },
+    ]);
+    memory.load(0x1000, [0xAA]);
+    memory.write(0x8FFF, 0xBB);
+
+    memory.clear();
+
+    expect(memory.peek(0x0FFF)).toBe(0xFF);
+    expect(memory.peek(0x1000)).toBe(0x00);
+    expect(memory.peek(0x1FFF)).toBe(0x00);
+    expect(memory.peek(0x2000)).toBe(0xFF);
+    expect(memory.peek(0x7FFF)).toBe(0xFF);
+    expect(memory.peek(0x8FFF)).toBe(0x00);
+    expect(memory.peek(0x9000)).toBe(0xFF);
+    expect(memory.peek(0xFFFF)).toBe(0xFF);
+  });
+
+  it('メモリマップと書き込み保護は変わらない', () => {
+    const regions = [
+      { start: 0x0000, size: 0x4000, kind: 'rom' as const },
+      { start: 0x4000, size: 0xC000, kind: 'ram' as const },
+    ];
+    const memory = new MappedMemory(regions);
+
+    memory.clear();
+
+    expect(memory.regions()).toEqual(regions);
+    expect(memory.write(0x0000, 0x12)).toBe('rom-protected');
+    expect(memory.write(0x4000, 0x12)).toBe('written');
+    memory.load(0x0000, [0x34]);
+    expect(memory.peek(0x0000)).toBe(0x34);
+  });
+
+  it('全体を埋めた後でも、構築直後と同じ内容に戻る', () => {
+    const regions = [
+      { start: 0x0000, size: 0x2000, kind: 'rom' as const },
+      { start: 0x6000, size: 0x2000, kind: 'ram' as const },
+    ];
+    const memory = new MappedMemory(regions);
+    memory.load(0x0000, new Uint8Array(0x2000).fill(0xEE));
+    memory.load(0x6000, new Uint8Array(0x2000).fill(0xEE));
+
+    memory.clear();
+
+    const fresh = new MappedMemory(regions);
+    for (let address = 0; address <= 0xFFFF; address++) {
+      if (memory.peek(address) !== fresh.peek(address)) {
+        throw new Error(`differs at ${address}`);
+      }
+    }
+  });
+});
