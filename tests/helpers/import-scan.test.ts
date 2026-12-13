@@ -1,0 +1,132 @@
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import {
+  extractModuleSpecifiers,
+  findOutsideImports,
+  isRelativeImportInside,
+  listTypeScriptFiles,
+} from './import-scan';
+
+describe('extractModuleSpecifiers', () => {
+  it('import … from を拾う', () => {
+    const source = [
+      `import { a } from './a';`,
+      `import type { B } from "../b";`,
+      `import * as c from './c';`,
+      `import d from 'react';`,
+    ].join('\n');
+    expect(extractModuleSpecifiers(source)).toEqual(['./a', '../b', './c', 'react']);
+  });
+
+  it('複数行にまたがる import を拾う', () => {
+    const source = `import {\n  a,\n  b,\n} from\n  './multi';`;
+    expect(extractModuleSpecifiers(source)).toEqual(['./multi']);
+  });
+
+  it('export … from を拾う', () => {
+    const source = [`export { a } from './a';`, `export * from 'react-dom';`].join('\n');
+    expect(extractModuleSpecifiers(source)).toEqual(['./a', 'react-dom']);
+  });
+
+  it('副作用だけの import を拾う', () => {
+    expect(extractModuleSpecifiers(`import './setup';\nimport"node:fs";`)).toEqual([
+      './setup',
+      'node:fs',
+    ]);
+  });
+
+  it('動的 import と require を拾う', () => {
+    const source = `const a = await import('./lazy');\nconst b = require( "fs" );`;
+    expect(extractModuleSpecifiers(source)).toEqual(['./lazy', 'fs']);
+  });
+
+  it('文字列リテラルでない動的 import は、引数の式をそのまま返す', () => {
+    const source = 'const a = await import(name);\nconst b = await import(`./${name}`);';
+    expect(extractModuleSpecifiers(source)).toEqual(['name', '`./${name}`']);
+  });
+
+  it('import の無いコードでは空になる', () => {
+    const source = [
+      `export const x = 1;`,
+      `const list = Array.from('abc');`,
+      `export function important(): number { return x; }`,
+    ].join('\n');
+    expect(extractModuleSpecifiers(source)).toEqual([]);
+  });
+});
+
+describe('isRelativeImportInside', () => {
+  const root = '/project/src/core';
+  const file = '/project/src/core/cpu/z80.ts';
+
+  it('ルートの中を指す相対パスは true', () => {
+    expect(isRelativeImportInside(root, file, './flags')).toBe(true);
+    expect(isRelativeImportInside(root, file, '../bus/types')).toBe(true);
+    expect(isRelativeImportInside(root, file, './instructions/load8')).toBe(true);
+  });
+
+  it('ルートの外へ出る相対パスは false', () => {
+    expect(isRelativeImportInside(root, file, '../../ui/App')).toBe(false);
+    expect(isRelativeImportInside(root, file, '../../../package.json')).toBe(false);
+    // 名前の前半が同じだけの別ディレクトリ（src/core-extra）を中と誤認しない
+    expect(isRelativeImportInside(root, file, '../../core-extra/x')).toBe(false);
+  });
+
+  it('ルートそのものを指すパスは false', () => {
+    expect(isRelativeImportInside(root, file, '..')).toBe(false);
+    expect(isRelativeImportInside(root, file, '../')).toBe(false);
+  });
+
+  it('npm パッケージ・Node.js 組み込み・絶対パス・式は false', () => {
+    expect(isRelativeImportInside(root, file, 'react')).toBe(false);
+    expect(isRelativeImportInside(root, file, '@scope/pkg')).toBe(false);
+    expect(isRelativeImportInside(root, file, 'node:fs')).toBe(false);
+    expect(isRelativeImportInside(root, file, '/project/src/core/cpu/flags')).toBe(false);
+    expect(isRelativeImportInside(root, file, 'name')).toBe(false);
+    expect(isRelativeImportInside(root, file, '')).toBe(false);
+  });
+});
+
+describe('ファイルを読む検査（一時ディレクトリで確認）', () => {
+  let workDir: string;
+  let root: string;
+
+  beforeAll(() => {
+    workDir = mkdtempSync(join(tmpdir(), 'z80-lens-import-scan-'));
+    root = join(workDir, 'core');
+    mkdirSync(join(root, 'cpu'), { recursive: true });
+    writeFileSync(join(root, 'index.ts'), `export * from './cpu/z80';\n`);
+    writeFileSync(join(root, 'cpu', 'z80.ts'), `import { F } from './flags';\nexport const x = F;\n`);
+    writeFileSync(join(root, 'cpu', 'flags.ts'), `export const F = 1;\n`);
+    writeFileSync(join(root, 'cpu', 'notes.md'), `import x from 'react';\n`);
+  });
+
+  afterAll(() => {
+    rmSync(workDir, { recursive: true, force: true });
+  });
+
+  it('listTypeScriptFiles は下位ディレクトリまで .ts だけを列挙する', () => {
+    expect(listTypeScriptFiles(root)).toEqual([
+      join(root, 'cpu', 'flags.ts'),
+      join(root, 'cpu', 'z80.ts'),
+      join(root, 'index.ts'),
+    ]);
+  });
+
+  it('中だけを参照していれば違反なし', () => {
+    expect(findOutsideImports(root)).toEqual([]);
+  });
+
+  it('外への参照をファイル名つきで報告する', () => {
+    writeFileSync(
+      join(root, 'cpu', 'bad.ts'),
+      `import React from 'react';\nimport { App } from '../../ui/App';\nimport { F } from './flags';\n`,
+    );
+    expect(findOutsideImports(root)).toEqual([
+      `${join('cpu', 'bad.ts')} -> react`,
+      `${join('cpu', 'bad.ts')} -> ../../ui/App`,
+    ]);
+  });
+});
