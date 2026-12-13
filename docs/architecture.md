@@ -96,7 +96,7 @@ src/core/
 │   └── port-io-bus.ts          # PortIOBus（256 ポートへのデバイス割り当て）
 └── cpu/
     ├── state.ts                # CpuState 型、初期値、レジスタペアの読み書き
-    ├── flags.ts                # フラグのビット定数、条件 cc の判定、パリティ表
+    ├── flags.ts                # フラグのビット定数、条件 cc の判定、パリティの判定
     ├── alu.ts                  # 8bit / 16bit 演算の純粋関数（結果とフラグを返す）
     ├── step-result.ts          # StepResult 型と記録係（StepRecorder）
     ├── opcode-table.ts         # オペコード表（定義の登録と重複検出）
@@ -183,7 +183,9 @@ export interface IOBus {
 | `IM` | `0 \| 1 \| 2` | 割り込みモード。Phase 1 では保持だけ |
 | `halted` | 真偽 | `HALT` による停止状態 |
 
-`BC` `DE` `HL` `AF` は 8bit の 2 本から組み立てる読み書き関数として提供し、状態としては持たない。書き込みはすべて `& 0xFF` または `& 0xFFFF` を通す。
+状態は素のオブジェクト（`CpuState`）で持つ。`BC` `DE` `HL` `AF` は 8bit の 2 本から組み立てる読み書き関数（`getBC` / `setBC` など）として提供し、状態としては持たない。書き込みはすべて `& 0xFF` または `& 0xFFFF` を通す。
+
+全フィールド名の一覧（`CPU_STATE_KEYS`）と、表示名への変換表（`REGISTER_LABELS`。`A_` → `A'`）を公開する。
 
 **リセット時の値**: `PC = 0x0000`、`SP = 0xFFFF`、`A = F = 0xFF`、`I = R = 0`、`IFF1 = IFF2 = false`、`IM = 0`、`halted = false`。これは実機のリセットに合わせた値。実機で不定の残り（`B`〜`L`、裏レジスタ、`IX`、`IY`）は、再現性のため `0` にする。リセットは CPU の状態だけを初期化し、メモリには触れない。
 
@@ -240,6 +242,17 @@ class Z80Cpu {
 #### 5.6 演算とフラグ
 
 演算は `alu.ts` の純粋関数にまとめ、命令の処理は「オペランドを取り出す → 関数を呼ぶ → 結果を書く」だけにする。関数は結果とフラグを返し、CPU の状態には触れないので、単体で全数テストできる。
+
+| 関数 | 対応する命令 | 戻り値 |
+| :--- | :--- | :--- |
+| `add8(a, b, carryIn?)` | `ADD A,s`、`ADC A,s`（`carryIn` に現在の C を渡す） | `{ value, flags }` |
+| `sub8(a, b, carryIn?)` | `SUB s`、`SBC A,s`（同上） | `{ value, flags }` |
+| `cp8(a, b)` | `CP s` | F の値だけ |
+| `and8(a, b)` / `or8(a, b)` / `xor8(a, b)` | `AND s` / `OR s` / `XOR s` | `{ value, flags }` |
+| `inc8(operand, flags)` / `dec8(operand, flags)` | `INC r` / `DEC r`（`(HL)` を含む）。`flags` は現在の F で、C を引き継ぐ | `{ value, flags }` |
+| `add16(a, b, flags)` | `ADD HL,ss`。`flags` は現在の F で、S・Z・P/V を引き継ぐ | `{ value, flags }` |
+
+`INC ss` / `DEC ss` はフラグを変えないので、関数を設けず命令の処理の中で `& 0xFFFF` するだけにする。
 
 フラグのビット: `S = 0x80`、`Z = 0x40`、bit5 `= 0x20`、`H = 0x10`、bit3 `= 0x08`、`P/V = 0x04`、`N = 0x02`、`C = 0x01`。
 
@@ -326,7 +339,7 @@ export interface StepResult {
 | :--- | :--- |
 | `MappedMemory` | ROM への書き込みが無視され `'rom-protected'` が返る。ROM / RAM 境界（`0x3FFF` と `0x4000`）。未割り当て領域。`load` は ROM に書ける。構成誤りの例外。アドレス・値のマスク |
 | `PortIOBus` | 割り当て、二重割り当ての例外、未割り当てポートの `0xFF`、ポートのマスク |
-| `alu.ts` | 8bit 演算は全入力（256 × 256 × キャリー入力）を、1 ビットずつ計算する素朴な参照実装と突き合わせる。加えて境界値（`0x7F + 1`、`0x80 - 1`、`0xFF + 1`、`0x00 - 1`、`0x0F + 1`、`0x10 - 1`）を期待値つきで明記する |
+| `alu.ts` | 8bit 演算は全入力（256 × 256 × キャリー入力）を、1 ビットずつ計算する素朴な参照実装と突き合わせる。`ADD HL,ss` は全入力が 2^32 通りあるので、境界値の総当たりと固定の種の疑似乱数 2 万組で突き合わせる。加えて境界値（`0x7F + 1`、`0x80 - 1`、`0xFF + 1`、`0x00 - 1`、`0x0F + 1`、`0x10 - 1`）を期待値つきで明記する |
 | 命令グループごと | オペコード 1 つずつ、レジスタ・メモリ・フラグ・`PC`・T ステートを検証。フラグを変えない命令は `F` が不変であることも確認する |
 | 分岐 | 各 `cc` の成立 / 不成立、`JR` の前方・後方と `0xFFFF` またぎ、`CALL` / `RET` の入れ子、`SP` の一周 |
 | 16bit の読み書き | リトルエンディアンの順序、`0xFFFF` をまたぐ読み書き |
@@ -344,7 +357,7 @@ export interface StepResult {
 | :--- | :--- | :--- | :--- |
 | 0 | 土台 | `git init`、`package.json`、`tsconfig.json`、`tests/tsconfig.json`、`vitest.config.ts`、`.gitignore`、純粋性テスト | 完了 |
 | 1 | バス層 | `MemoryBus` / `IOBus`、`MappedMemory`、`PortIOBus` とテスト | 完了 |
-| 2 | 状態と演算 | `CpuState`、フラグ定数、`alu.ts` と全数テスト | 未着手 |
+| 2 | 状態と演算 | `CpuState`、フラグ定数、`alu.ts` と全数テスト | 完了 |
 | 3 | CPU の骨格 | `Z80Cpu`、オペコード表、`StepResult` と記録係、`NOP` / `HALT`、未実装オペコード、テストヘルパー | 未着手 |
 | 4 | 8bit 転送 | `load8.ts` | 未着手 |
 | 5 | 16bit 転送とスタック | `load16.ts` | 未着手 |
