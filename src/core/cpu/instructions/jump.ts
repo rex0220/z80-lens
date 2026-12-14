@@ -1,4 +1,4 @@
-// 分岐命令: JP / JR / DJNZ / CALL / RET / RST
+// 分岐命令: JP / JR / DJNZ / CALL / RET / RST と、DD / FD の JP (IX) / JP (IY)
 //
 // どの命令もフラグを変えない。
 //
@@ -8,6 +8,7 @@
 import { CONDITIONS, testCondition } from '../flags';
 import type { OpcodeTable } from '../opcode-table';
 import { getHL } from '../state';
+import type { IndexRegister } from './operands';
 
 export function registerJump(table: OpcodeTable): void {
   registerAbsoluteJump(table);
@@ -131,4 +132,16 @@ function registerRestart(table: OpcodeTable): void {
       return 11;
     });
   }
+}
+
+/**
+ * `DD` / `FD` の表に、`JP (IX)` / `JP (IY)`（`DD E9` / `FD E9`）を登録する。8 T。
+ *
+ * `JP (HL)` と同じく、レジスタの値そのものへ飛ぶ（メモリは読まず、変位 `d` も無い）。
+ */
+export function registerJumpIndexed(table: OpcodeTable, index: IndexRegister): void {
+  table.define(0xE9, `JP (${index.name})`, (cpu) => {
+    cpu.state.PC = index.pair.get(cpu.state);
+    return 8;
+  });
 }

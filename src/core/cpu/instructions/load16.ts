@@ -1,4 +1,5 @@
-// 16bit 転送命令とスタック操作: LD（16bit）/ PUSH / POP と、ED の LD (nn),dd / LD dd,(nn)
+// 16bit 転送命令とスタック操作: LD（16bit）/ PUSH / POP と、ED の LD (nn),dd / LD dd,(nn)、
+// DD / FD の IX / IY の形
 //
 // POP AF（F を丸ごと読み込む）を除き、どの命令もフラグを変えない。
 // メモリ上の 16bit データは、すべて下位バイトが低位アドレス（リトルエンディアン）。
@@ -6,6 +7,7 @@
 import type { OpcodeTable } from '../opcode-table';
 import { getHL, setHL } from '../state';
 import { OPERANDS16_DD, OPERANDS16_QQ } from './operands';
+import type { IndexRegister } from './operands';
 
 export function registerLoad16(table: OpcodeTable): void {
   registerLoad(table);
@@ -83,4 +85,48 @@ export function registerLoad16Ed(table: OpcodeTable): void {
       return 20;
     });
   }
+}
+
+/**
+ * `DD` / `FD` の表に、インデックスレジスタの 16bit 転送とスタック操作を登録する。
+ *
+ * - `LD IX,nn`: `DD 21 nn`。14 T。
+ * - `LD IX,(nn)`: `DD 2A nn`、`LD (nn),IX`: `DD 22 nn`。20 T。
+ * - `LD SP,IX`: `DD F9`。10 T。
+ * - `PUSH IX`: `DD E5`（15 T）、`POP IX`: `DD E1`（14 T）。
+ */
+export function registerLoad16Indexed(table: OpcodeTable, index: IndexRegister): void {
+  const { pair } = index;
+
+  table.define(0x21, `LD ${pair.name},nn`, (cpu) => {
+    pair.set(cpu.state, cpu.fetch16());
+    return 14;
+  });
+
+  table.define(0x2A, `LD ${pair.name},(nn)`, (cpu) => {
+    const address = cpu.fetch16();
+    pair.set(cpu.state, cpu.read16(address));
+    return 20;
+  });
+
+  table.define(0x22, `LD (nn),${pair.name}`, (cpu) => {
+    const address = cpu.fetch16();
+    cpu.write16(address, pair.get(cpu.state));
+    return 20;
+  });
+
+  table.define(0xF9, `LD SP,${pair.name}`, (cpu) => {
+    cpu.state.SP = pair.get(cpu.state);
+    return 10;
+  });
+
+  table.define(0xE5, `PUSH ${pair.name}`, (cpu) => {
+    cpu.push16(pair.get(cpu.state));
+    return 15;
+  });
+
+  table.define(0xE1, `POP ${pair.name}`, (cpu) => {
+    pair.set(cpu.state, cpu.pop16());
+    return 14;
+  });
 }

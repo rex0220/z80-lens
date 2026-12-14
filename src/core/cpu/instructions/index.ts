@@ -3,18 +3,24 @@
 import { OpcodeTable } from '../opcode-table';
 import type { IndexedBitHandler } from '../opcode-table';
 import { registerAccumulator, registerAccumulatorEd } from './accumulator';
-import { registerArithmetic16, registerArithmetic16Ed } from './arithmetic16';
-import { registerArithmetic8 } from './arithmetic8';
-import { registerBit } from './bit';
+import {
+  registerArithmetic16,
+  registerArithmetic16Ed,
+  registerArithmetic16Indexed,
+} from './arithmetic16';
+import { registerArithmetic8, registerArithmetic8Indexed } from './arithmetic8';
+import { registerBit, registerBitIndexed } from './bit';
 import { registerBlock } from './block';
 import { registerControl } from './control';
-import { registerExchange } from './exchange';
+import { registerExchange, registerExchangeIndexed } from './exchange';
 import { registerInterruptControl } from './interrupt';
 import { registerIO, registerIOEd } from './io';
-import { registerJump } from './jump';
-import { registerLoad16, registerLoad16Ed } from './load16';
-import { registerLoad8 } from './load8';
-import { registerDigitRotate, registerRotateShift } from './rotate';
+import { registerJump, registerJumpIndexed } from './jump';
+import { registerLoad16, registerLoad16Ed, registerLoad16Indexed } from './load16';
+import { registerLoad8, registerLoad8Indexed } from './load8';
+import { INDEX_IX, INDEX_IY } from './operands';
+import type { IndexRegister } from './operands';
+import { registerDigitRotate, registerRotateShift, registerRotateShiftIndexed } from './rotate';
 
 /** プレフィックスのバイト。プレフィックスなしの表（`main`）には、この 4 つを登録しない。 */
 export const PREFIX_CB = 0xCB;
@@ -103,6 +109,36 @@ export function createEdOpcodeTable(): OpcodeTable {
 }
 
 /**
+ * `DD xx`（`index` が `IX`）/ `FD xx`（`IY`）の表を作る。
+ *
+ * プレフィックスなしの命令の `HL` / `H` / `L` / `(HL)` を、`IX` / `IXH` / `IXL` / `(IX+d)` に
+ * 読み替えた命令だけが入る（110 個。読み替えの起きないオペコードは、未実装で止まる）。
+ * `DD` と `FD` は、同じ登録の関数を、レジスタを替えて呼ぶ。
+ */
+export function createIndexOpcodeTable(index: IndexRegister): OpcodeTable {
+  const table = new OpcodeTable();
+  registerLoad8Indexed(table, index);
+  registerLoad16Indexed(table, index);
+  registerArithmetic8Indexed(table, index);
+  registerArithmetic16Indexed(table, index);
+  registerJumpIndexed(table, index);
+  registerExchangeIndexed(table, index);
+  return table;
+}
+
+/**
+ * `DD CB d xx`（`index` が `IX`）/ `FD CB d xx`（`IY`）の表を作る。
+ *
+ * `(IX+d)` へのローテート・シフトと `BIT` / `RES` / `SET`（32 個。最後のバイトの下位 3bit が 6）。
+ */
+export function createIndexBitOpcodeTable(index: IndexRegister): OpcodeTable<IndexedBitHandler> {
+  const table = new OpcodeTable<IndexedBitHandler>();
+  registerRotateShiftIndexed(table, index);
+  registerBitIndexed(table, index);
+  return table;
+}
+
+/**
  * 表の組が、取り出しの流れ（`Z80Cpu` と `decode.ts`）の前提を満たすことを確かめる。
  *
  * - `main` にプレフィックスの 4 つが登録されていない（登録されていると、プレフィックスとして
@@ -137,18 +173,18 @@ export function assertValidInstructionSet(set: InstructionSet): void {
 /**
  * 実装済みの命令をすべて登録した、表の組を作る。
  *
- * プレフィックスの表は、Phase 4 のステップごとに中身を足していく
- * （`cb` と、`ed` の割り込みまわり以外は登録済み。残りの 4 つは、今は空）。
+ * 残っているのは、`ed` の割り込みまわり（`IM`、`RETI` / `RETN`、`LD A,I` など）だけ
+ * （Phase 4 のステップ 5 で足す）。
  */
 export function createInstructionSet(): InstructionSet {
   const set: InstructionSet = Object.freeze({
     main: createMainOpcodeTable(),
     cb: createCbOpcodeTable(),
     ed: createEdOpcodeTable(),
-    dd: new OpcodeTable(),
-    fd: new OpcodeTable(),
-    ddcb: new OpcodeTable<IndexedBitHandler>(),
-    fdcb: new OpcodeTable<IndexedBitHandler>(),
+    dd: createIndexOpcodeTable(INDEX_IX),
+    fd: createIndexOpcodeTable(INDEX_IY),
+    ddcb: createIndexBitOpcodeTable(INDEX_IX),
+    fdcb: createIndexBitOpcodeTable(INDEX_IY),
   });
   assertValidInstructionSet(set);
   return set;

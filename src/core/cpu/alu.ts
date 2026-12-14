@@ -432,6 +432,16 @@ export function bit8(bit: number, operand: number, flags: number): number {
   );
 }
 
+/**
+ * `BIT b,(IX+d)` / `BIT b,(IY+d)`: `bit8` と同じだが、ビット 5 / 3 だけは、調べた番地
+ * （`IX + d`）の上位バイトから写す。実機の決まりで、追加の状態が要らない（5.6）。
+ *
+ * @param address 調べた番地（`IX + d` / `IY + d`。下位 16bit だけを使う）。
+ */
+export function bit8Indexed(bit: number, operand: number, address: number, flags: number): number {
+  return (bit8(bit, operand, flags) & ~FLAGS_53 & 0xFF) | ((address >> 8) & FLAGS_53);
+}
+
 /** `RES b,m`: 値の bit `b`（0〜7。下位 3bit だけを使う）を 0 にする。フラグは変えない。 */
 export function res8(bit: number, operand: number): number {
   return operand & ~(1 << (bit & 0x07)) & 0xFF;

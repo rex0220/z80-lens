@@ -1,10 +1,11 @@
-// 交換命令: EX DE,HL / EX AF,AF' / EXX / EX (SP),HL
+// 交換命令: EX DE,HL / EX AF,AF' / EXX / EX (SP),HL と、DD / FD の EX (SP),IX / EX (SP),IY
 //
 // どの命令も演算をしない。EX AF,AF' では F が F' の値に入れ替わるが、
 // それ以外の命令はフラグを変えない。
 
 import type { OpcodeTable } from '../opcode-table';
 import type { CpuState } from '../state';
+import type { IndexRegister } from './operands';
 
 /** 入れ替えの対象になる 8bit レジスタ（主レジスタと裏レジスタ）。 */
 type ByteRegister =
@@ -53,5 +54,25 @@ export function registerExchange(table: OpcodeTable): void {
     state.H = high;
     state.L = low;
     return 19;
+  });
+}
+
+/**
+ * `DD` / `FD` の表に、`EX (SP),IX` / `EX (SP),IY`（`DD E3` / `FD E3`）を登録する。23 T。
+ *
+ * メモリアクセスの順は `EX (SP),HL` と同じ。`EX DE,HL` と `EXX` は読み替えない
+ * （`DD` / `FD` の表には登録しない）。
+ */
+export function registerExchangeIndexed(table: OpcodeTable, index: IndexRegister): void {
+  const { pair, high, low } = index;
+
+  table.define(0xE3, `EX (SP),${pair.name}`, (cpu) => {
+    const state = cpu.state;
+    const lowByte = cpu.read8(state.SP);
+    const highByte = cpu.read8(state.SP + 1);
+    cpu.write8(state.SP + 1, high.get(state));
+    cpu.write8(state.SP, low.get(state));
+    pair.set(state, (highByte << 8) | lowByte);
+    return 23;
   });
 }

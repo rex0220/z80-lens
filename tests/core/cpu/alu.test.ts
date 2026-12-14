@@ -5,6 +5,7 @@ import {
   add8,
   and8,
   bit8,
+  bit8Indexed,
   blockCompareFlags,
   blockIoFlags,
   blockTransferFlags,
@@ -1378,6 +1379,64 @@ describe('bit8（BIT b,r / BIT b,(HL)）', () => {
       }
     }
     expect(mismatches).toEqual([]);
+  });
+});
+
+describe('bit8Indexed（BIT b,(IX+d) / BIT b,(IY+d)）', () => {
+  it('公開されているフラグ（S・Z・H・P/V・N・C）は、bit8 と同じ', () => {
+    const mismatches: string[] = [];
+    for (let bit = 0; bit <= 7; bit++) {
+      for (let operand = 0; operand <= 0xFF; operand++) {
+        for (const flags of [0x00, 0x01, 0xFF]) {
+          for (const address of [0x0000, 0x2800, 0xFFFF]) {
+            const documented = FLAG_S | FLAG_Z | FLAG_H | FLAG_PV | FLAG_N | FLAG_C;
+            if ((bit8Indexed(bit, operand, address, flags) & documented) !== (bit8(bit, operand, flags) & documented)) {
+              mismatches.push(`bit=${bit} operand=${hex(operand)} address=${hex(address, 4)} F=${hex(flags)}`);
+            }
+          }
+        }
+      }
+    }
+    expect(mismatches).toEqual([]);
+  });
+
+  it('ビット 5 / 3 は、番地の上位バイトから写す（調べた値や、番地の下位バイトからではない）', () => {
+    // 番地の上位バイト 0x28 = 0010 1000: bit5 と bit3 の両方が立つ
+    expect(bit8Indexed(0, 0x00, 0x2800, 0) & (FLAG_5 | FLAG_3)).toBe(FLAG_5 | FLAG_3);
+    expect(bit8Indexed(0, 0x00, 0x2000, 0) & (FLAG_5 | FLAG_3)).toBe(FLAG_5);
+    expect(bit8Indexed(0, 0x00, 0x0800, 0) & (FLAG_5 | FLAG_3)).toBe(FLAG_3);
+    // 調べた値に立っていても、写さない
+    expect(bit8Indexed(0, 0xFF, 0x0000, 0) & (FLAG_5 | FLAG_3)).toBe(0);
+    expect(bit8Indexed(5, 0x28, 0xD7FF, 0xFF) & (FLAG_5 | FLAG_3)).toBe(0);
+    // 番地の下位バイトも、写さない
+    expect(bit8Indexed(0, 0x00, 0x0028, 0) & (FLAG_5 | FLAG_3)).toBe(0);
+  });
+
+  it('全入力（ビット 8 通り × 値 256 通り × 番地の上位 256 通り）で、8bit に収まり、ビット 5 / 3 は番地の上位と一致する', () => {
+    const mismatches: string[] = [];
+    for (let bit = 0; bit <= 7; bit++) {
+      for (let operand = 0; operand <= 0xFF; operand++) {
+        for (let high = 0; high <= 0xFF; high++) {
+          const flags = bit8Indexed(bit, operand, (high << 8) | operand, 0xFF);
+          if (flags < 0 || flags > 0xFF || (flags & 0x28) !== (high & 0x28)) {
+            mismatches.push(`bit=${bit} operand=${hex(operand)} high=${hex(high)}`);
+          }
+        }
+      }
+    }
+    expect(mismatches).toEqual([]);
+  });
+
+  it('手で計算した値: BIT 7,(IX+d) で bit7 が立っている。番地は 0x1239', () => {
+    // S（bit7 を調べて 1）、H、引き継いだ C。番地の上位 0x12 = 0001 0010 は bit5 / bit3 とも 0
+    expect(bit8Indexed(7, 0x80, 0x1239, F('C'))).toBe(F('S', 'H', 'C'));
+    // 調べたビットが 0: Z と P/V。番地の上位 0x38 = 0011 1000 は bit5 / bit3 とも 1
+    expect(bit8Indexed(0, 0xFE, 0x3800, 0)).toBe(F('Z', 'H', 'PV', '5', '3'));
+  });
+
+  it('番地は下位 16bit だけを使う', () => {
+    expect(bit8Indexed(0, 0x01, 0x1_2800, 0)).toBe(bit8Indexed(0, 0x01, 0x2800, 0));
+    expect(bit8Indexed(0, 0x01, 0x28_0000, 0)).toBe(bit8Indexed(0, 0x01, 0x0000, 0));
   });
 });
 

@@ -250,6 +250,157 @@ describe('disassemble: ED の命令（ED xx）', () => {
   });
 });
 
+describe('disassemble: IX / IY の命令（DD xx / FD xx、DD CB d xx / FD CB d xx）', () => {
+  it('変位を持つ命令は 3 バイト。変位は符号付きで、16 進 2 桁の大きさに符号を付けて書く', () => {
+    expect(one(0x0200, [0xDD, 0x7E, 0x05, 0x99])).toEqual({
+      address: 0x0200,
+      bytes: [0xDD, 0x7E, 0x05],
+      text: 'LD A,(IX+0x05)',
+      kind: 'instruction',
+    });
+    expect(one(0x0000, [0xFD, 0x70, 0xFD]).text).toBe('LD (IY-0x03),B');
+    expect(one(0x0000, [0xDD, 0x86, 0x00]).text).toBe('ADD A,(IX+0x00)');
+    expect(one(0x0000, [0xDD, 0x96, 0x7F]).text).toBe('SUB (IX+0x7F)');
+    expect(one(0x0000, [0xFD, 0xBE, 0x80]).text).toBe('CP (IY-0x80)');
+    expect(one(0x0000, [0xFD, 0x34, 0xFF]).text).toBe('INC (IY-0x01)');
+    expect(one(0x0000, [0xDD, 0x35, 0x81]).text).toBe('DEC (IX-0x7F)');
+  });
+
+  it('LD (IX+d),n は 4 バイト。変位が先、即値が後', () => {
+    expect(one(0x0200, [0xDD, 0x36, 0x05, 0x12, 0x99])).toEqual({
+      address: 0x0200,
+      bytes: [0xDD, 0x36, 0x05, 0x12],
+      text: 'LD (IX+0x05),0x12',
+      kind: 'instruction',
+    });
+    expect(one(0x0000, [0xFD, 0x36, 0xFD, 0x80]).text).toBe('LD (IY-0x03),0x80');
+    // 変位と即値が同じ値でも、取り違えない
+    expect(one(0x0000, [0xFD, 0x36, 0x80, 0x80]).text).toBe('LD (IY-0x80),0x80');
+  });
+
+  it('16bit の転送・演算・スタック・交換・ジャンプの書式', () => {
+    expect(one(0x0200, [0xDD, 0x21, 0x34, 0x12, 0x99])).toEqual({
+      address: 0x0200,
+      bytes: [0xDD, 0x21, 0x34, 0x12],
+      text: 'LD IX,0x1234',
+      kind: 'instruction',
+    });
+    expect(one(0x0000, [0xFD, 0x2A, 0xCD, 0xAB]).text).toBe('LD IY,(0xABCD)');
+    expect(one(0x0000, [0xDD, 0x22, 0x05, 0x00]).text).toBe('LD (0x0005),IX');
+    expect(one(0x0000, [0xDD, 0xF9, 0x99])).toMatchObject({ bytes: [0xDD, 0xF9], text: 'LD SP,IX' });
+    expect(one(0x0000, [0xDD, 0x09]).text).toBe('ADD IX,BC');
+    expect(one(0x0000, [0xDD, 0x29]).text).toBe('ADD IX,IX');
+    expect(one(0x0000, [0xFD, 0x29]).text).toBe('ADD IY,IY');
+    expect(one(0x0000, [0xFD, 0x39]).text).toBe('ADD IY,SP');
+    expect(one(0x0000, [0xDD, 0x23]).text).toBe('INC IX');
+    expect(one(0x0000, [0xFD, 0x2B]).text).toBe('DEC IY');
+    expect(one(0x0000, [0xDD, 0xE5]).text).toBe('PUSH IX');
+    expect(one(0x0000, [0xFD, 0xE1]).text).toBe('POP IY');
+    expect(one(0x0000, [0xDD, 0xE3]).text).toBe('EX (SP),IX');
+    expect(one(0x0000, [0xFD, 0xE9, 0x05])).toMatchObject({ bytes: [0xFD, 0xE9], text: 'JP (IY)' });
+  });
+
+  it('マニュアルに無い IXH / IXL / IYH / IYL の命令の書式', () => {
+    expect(one(0x0000, [0xDD, 0x26, 0x12, 0x99])).toMatchObject({ bytes: [0xDD, 0x26, 0x12], text: 'LD IXH,0x12' });
+    expect(one(0x0000, [0xFD, 0x2E, 0xFF]).text).toBe('LD IYL,0xFF');
+    expect(one(0x0000, [0xDD, 0x44, 0x99])).toMatchObject({ bytes: [0xDD, 0x44], text: 'LD B,IXH' });
+    expect(one(0x0000, [0xFD, 0x6F]).text).toBe('LD IYL,A');
+    expect(one(0x0000, [0xDD, 0x65]).text).toBe('LD IXH,IXL');
+    expect(one(0x0000, [0xDD, 0x84]).text).toBe('ADD A,IXH');
+    expect(one(0x0000, [0xFD, 0xBD]).text).toBe('CP IYL');
+    expect(one(0x0000, [0xDD, 0x24]).text).toBe('INC IXH');
+    expect(one(0x0000, [0xFD, 0x2D]).text).toBe('DEC IYL');
+  });
+
+  it('(IX+d) を使う命令の H / L は、そのまま H / L と書く（IXH / IXL にしない）', () => {
+    expect(one(0x0000, [0xDD, 0x66, 0x01]).text).toBe('LD H,(IX+0x01)');
+    expect(one(0x0000, [0xDD, 0x6E, 0x01]).text).toBe('LD L,(IX+0x01)');
+    expect(one(0x0000, [0xFD, 0x74, 0x01]).text).toBe('LD (IY+0x01),H');
+    expect(one(0x0000, [0xFD, 0x75, 0x01]).text).toBe('LD (IY+0x01),L');
+  });
+
+  it('レジスタ名の D や DE を、変位の記号 d と取り違えない', () => {
+    expect(one(0x0000, [0xDD, 0x56, 0x05]).text).toBe('LD D,(IX+0x05)');
+    expect(one(0x0000, [0xDD, 0x72, 0xFB]).text).toBe('LD (IX-0x05),D');
+    expect(one(0x0000, [0xDD, 0x19, 0x05])).toMatchObject({ bytes: [0xDD, 0x19], text: 'ADD IX,DE' });
+    expect(one(0x0000, [0xDD, 0x54, 0x05])).toMatchObject({ bytes: [0xDD, 0x54], text: 'LD D,IXH' });
+  });
+
+  it('H も L も使わない LD r,r\'（DD 41 など）は、プレフィックスなしと同じ表記で、2 バイト', () => {
+    expect(one(0x0200, [0xDD, 0x41, 0x99])).toEqual({
+      address: 0x0200,
+      bytes: [0xDD, 0x41],
+      text: 'LD B,C',
+      kind: 'instruction',
+    });
+    expect(one(0x0000, [0xFD, 0x7A]).text).toBe('LD A,D');
+  });
+
+  it('DD CB d xx / FD CB d xx は 4 バイト。変位は 3 バイト目、オペコードは 4 バイト目', () => {
+    expect(one(0x0200, [0xDD, 0xCB, 0x01, 0x06, 0x99])).toEqual({
+      address: 0x0200,
+      bytes: [0xDD, 0xCB, 0x01, 0x06],
+      text: 'RLC (IX+0x01)',
+      kind: 'instruction',
+    });
+    expect(one(0x0000, [0xFD, 0xCB, 0xFF, 0x7E]).text).toBe('BIT 7,(IY-0x01)');
+    expect(one(0x0000, [0xDD, 0xCB, 0x7F, 0x86]).text).toBe('RES 0,(IX+0x7F)');
+    expect(one(0x0000, [0xFD, 0xCB, 0x80, 0xDE]).text).toBe('SET 3,(IY-0x80)');
+    expect(one(0x0000, [0xDD, 0xCB, 0x00, 0x36]).text).toBe('SLL (IX+0x00)');
+    expect(one(0x0000, [0xDD, 0xCB, 0x02, 0x3E]).text).toBe('SRL (IX+0x02)');
+    // 変位が、命令のオペコードに見える値（06 = RLC (HL)、CB）でも、変位として読む
+    expect(one(0x0000, [0xDD, 0xCB, 0x06, 0x46]).text).toBe('BIT 0,(IX+0x06)');
+    expect(one(0x0000, [0xFD, 0xCB, 0xCB, 0x16]).text).toBe('RL (IY-0x35)');
+  });
+
+  it('命令が 0xFFFF をまたげば、続きを 0x0000 から読む。範囲で読むときは、命令とみなさず DB にする', () => {
+    const indexed = memoryWith({ 0xFFFF: [0xDD], 0x0000: [0x36, 0x05, 0x12] });
+    expect(disassemble(indexed.peek, 0xFFFF)).toEqual({
+      address: 0xFFFF,
+      bytes: [0xDD, 0x36, 0x05, 0x12],
+      text: 'LD (IX+0x05),0x12',
+      kind: 'instruction',
+    });
+    expect(disassembleRange(indexed.peek, 0xFFFF, 0x10000)).toEqual([
+      { address: 0xFFFF, bytes: [0xDD], text: 'DB 0xDD', kind: 'data' },
+    ]);
+
+    const bit = memoryWith({ 0xFFFD: [0xFD, 0xCB, 0xFE], 0x0000: [0xC6] });
+    expect(disassemble(bit.peek, 0xFFFD)).toEqual({
+      address: 0xFFFD,
+      bytes: [0xFD, 0xCB, 0xFE, 0xC6],
+      text: 'SET 0,(IY-0x02)',
+      kind: 'instruction',
+    });
+    expect(disassembleRange(bit.peek, 0xFFFD, 0x10000)).toEqual([
+      { address: 0xFFFD, bytes: [0xFD, 0xCB, 0xFE], text: 'DB 0xFD,0xCB,0xFE', kind: 'data' },
+    ]);
+  });
+
+  it('プレフィックスが続く並び（DD DD、DD FD、DD ED）は命令ではない。2 バイトを 1 行の DB にする', () => {
+    for (const bytes of [
+      [0xDD, 0xDD],
+      [0xDD, 0xFD],
+      [0xFD, 0xDD],
+      [0xFD, 0xFD],
+      [0xDD, 0xED],
+      [0xFD, 0xED],
+    ]) {
+      expect(one(0x0000, [...bytes, 0x21, 0x34, 0x12])).toMatchObject({ bytes, kind: 'unimplemented' });
+    }
+  });
+
+  it('HL を使わない命令にプレフィックスを付けた並び（DD 00、DD 3E、DD C3 など）と、DD 76 は命令ではない', () => {
+    for (const opcode of [0x00, 0x01, 0x3E, 0x76, 0xC3, 0xCD, 0xEB, 0xD9]) {
+      expect(one(0x0000, [0xDD, opcode, 0x34, 0x12]), `${opcode}`).toMatchObject({
+        bytes: [0xDD, opcode],
+        kind: 'unimplemented',
+      });
+      expect(one(0x0000, [0xFD, opcode, 0x34, 0x12]).kind, `${opcode}`).toBe('unimplemented');
+    }
+  });
+});
+
 describe('disassemble: 未実装のオペコード', () => {
   it('プレフィックスなしの 1 バイトに、未実装のものは無い（プレフィックスの 4 つ以外は、すべて命令）', () => {
     for (let opcode = 0; opcode <= 0xFF; opcode++) {
@@ -270,11 +421,12 @@ describe('disassemble: 未実装のオペコード', () => {
   it.each([0xDD, 0xED, 0xFD])(
     'プレフィックス 0x%s の先が未実装なら、次のバイトまでの 2 バイトを 1 行の DB にする',
     (prefix) => {
-      const line = one(0x0200, [prefix, 0x7E, 0x05]);
+      // DD 00 / FD 00 は、読み替えの起きない命令（NOP）にプレフィックスが付いた並び
+      const line = one(0x0200, [prefix, 0x00, 0x05]);
       expect(line).toEqual({
         address: 0x0200,
-        bytes: [prefix, 0x7E],
-        text: `DB 0x${prefix.toString(16).toUpperCase()},0x7E`,
+        bytes: [prefix, 0x00],
+        text: `DB 0x${prefix.toString(16).toUpperCase()},0x00`,
         kind: 'unimplemented',
       });
     },
@@ -283,22 +435,23 @@ describe('disassemble: 未実装のオペコード', () => {
   it.each([0xDD, 0xFD])(
     '0x%s CB d xx の先が未実装なら、4 バイトを 1 行の DB にする',
     (prefix) => {
-      const line = one(0x0200, [prefix, 0xCB, 0x05, 0x06, 0x99]);
+      // 最後のバイトが 00: 結果をレジスタにも入れる形（RLC (IX+d),B）。マニュアルに無く、実装しない
+      const line = one(0x0200, [prefix, 0xCB, 0x05, 0x00, 0x99]);
       expect(line).toEqual({
         address: 0x0200,
-        bytes: [prefix, 0xCB, 0x05, 0x06],
-        text: `DB 0x${prefix.toString(16).toUpperCase()},0xCB,0x05,0x06`,
+        bytes: [prefix, 0xCB, 0x05, 0x00],
+        text: `DB 0x${prefix.toString(16).toUpperCase()},0xCB,0x05,0x00`,
         kind: 'unimplemented',
       });
     },
   );
 
   it('未実装の並びが 0xFFFF をまたぐなら、続きを 0x0000 から読む', () => {
-    const memory = memoryWith({ 0xFFFE: [0xDD, 0xCB], 0x0000: [0x05, 0x06] });
+    const memory = memoryWith({ 0xFFFE: [0xDD, 0xCB], 0x0000: [0x05, 0x00] });
     expect(disassemble(memory.peek, 0xFFFE)).toEqual({
       address: 0xFFFE,
-      bytes: [0xDD, 0xCB, 0x05, 0x06],
-      text: 'DB 0xDD,0xCB,0x05,0x06',
+      bytes: [0xDD, 0xCB, 0x05, 0x00],
+      text: 'DB 0xDD,0xCB,0x05,0x00',
       kind: 'unimplemented',
     });
   });
@@ -334,8 +487,12 @@ describe('disassemble: メモリの読み方', () => {
       [[0xF3], [0x0100]],
       [[0xCB, 0x00], [0x0100, 0x0101]],
       [[0xED, 0x00], [0x0100, 0x0101]],
-      [[0xDD, 0x7E, 0x05], [0x0100, 0x0101]],
+      [[0xDD, 0x00, 0x05], [0x0100, 0x0101]],
+      [[0xDD, 0x7E, 0x05], [0x0100, 0x0101, 0x0102]],
+      [[0xDD, 0x36, 0x05, 0x12], [0x0100, 0x0101, 0x0102, 0x0103]],
+      [[0xFD, 0xE9, 0x05], [0x0100, 0x0101]],
       [[0xFD, 0xCB, 0x05, 0x06], [0x0100, 0x0101, 0x0102, 0x0103]],
+      [[0xFD, 0xCB, 0x05, 0x00], [0x0100, 0x0101, 0x0102, 0x0103]],
     ] as const) {
       const memory = memoryWith({ 0x0100: values });
       disassemble(memory.peek, 0x0100);
@@ -428,12 +585,13 @@ describe('disassembleRange: 対応表なし', () => {
   });
 
   it('未実装の並びが次の切れ目（PC）をまたぐなら、切れ目までの半端なバイトをデータにする', () => {
-    // DD CB 05 06 の途中（3 バイト目）に PC がある
-    const { peek } = memoryWith({ 0x0000: [0xDD, 0xCB, 0x00, 0x06, 0x76] });
+    // DD CB 00 00（未実装の並び）の途中（3 バイト目）に PC がある
+    const { peek } = memoryWith({ 0x0000: [0xDD, 0xCB, 0x00, 0x00, 0x76] });
     expect(disassembleRange(peek, 0x0000, 0x0005, { pc: 0x0002 })).toEqual([
       { address: 0, bytes: [0xDD, 0xCB], text: 'DB 0xDD,0xCB', kind: 'data' },
       { address: 2, bytes: [0x00], text: 'NOP', kind: 'instruction' },
-      { address: 3, bytes: [0x06, 0x76], text: 'LD B,0x76', kind: 'instruction' },
+      { address: 3, bytes: [0x00], text: 'NOP', kind: 'instruction' },
+      { address: 4, bytes: [0x76], text: 'HALT', kind: 'instruction' },
     ]);
   });
 
@@ -524,11 +682,11 @@ describe('disassembleRange: PC', () => {
   });
 
   it('PC にある未実装の並びは、CPU が見るバイト列の DB（未実装）', () => {
-    const { peek } = memoryWith({ 0x0000: [0x00, 0xDD, 0x7E, 0x05] });
+    const { peek } = memoryWith({ 0x0000: [0x00, 0xDD, 0x00, 0x05] });
     expect(disassembleRange(peek, 0x0000, 0x0002, { pc: 0x0001 })[1]).toEqual({
       address: 0x0001,
-      bytes: [0xDD, 0x7E],
-      text: 'DB 0xDD,0x7E',
+      bytes: [0xDD, 0x00],
+      text: 'DB 0xDD,0x00',
       kind: 'unimplemented',
     });
   });
@@ -663,7 +821,7 @@ describe('disassembleRange: 対応表の命令の行と、メモリの内容が�
   });
 
   it('PC がその行にあっても、表示は変わらない', () => {
-    const { peek } = memoryWith({ 0x0000: [0xDD, 0x7E, 0x05, 0x76] });
+    const { peek } = memoryWith({ 0x0000: [0xDD, 0x00, 0x05, 0x76] });
     const sourceMap = createSourceMap([code(1, 0, 3), code(2, 3, 1)]);
     expect(disassembleRange(peek, 0, 4, { sourceMap, pc: 0 })).toEqual(
       disassembleRange(peek, 0, 4, { sourceMap }),

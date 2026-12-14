@@ -359,8 +359,8 @@ describe('Z80Cpu: 未実装オペコード', () => {
       [0xED, 0x00],
       [0xDD, 0x00],
       [0xFD, 0x00],
-      [0xDD, 0xCB, 0x05, 0x06],
-      [0xFD, 0xCB, 0x05, 0x06],
+      [0xDD, 0xCB, 0x05, 0x00],
+      [0xFD, 0xCB, 0x05, 0x00],
     ]) {
       const { bus, counts } = createCountingMemory(program);
       const cpu = new Z80Cpu(bus, new PortIOBus());
@@ -385,11 +385,12 @@ describe('Z80Cpu: 未実装オペコード', () => {
   });
 
   it('DD CB d xx / FD CB d xx の先が未実装なら、4 バイトを返す', () => {
+    // 最後のバイトが 00: 結果をレジスタにも入れる形（RLC (IX+d),B）。マニュアルに無く、実装しない
     for (const prefix of [0xDD, 0xFD]) {
-      const machine = createTestMachine({ program: [prefix, 0xCB, 0x05, 0x06, 0x33] });
+      const machine = createTestMachine({ program: [prefix, 0xCB, 0x05, 0x00, 0x33] });
       const result = machine.cpu.step();
       expect(result.status).toBe('unimplemented');
-      expect(result.bytes).toEqual([prefix, 0xCB, 0x05, 0x06]);
+      expect(result.bytes).toEqual([prefix, 0xCB, 0x05, 0x00]);
       expect(machine.state().PC).toBe(0x0000);
     }
   });

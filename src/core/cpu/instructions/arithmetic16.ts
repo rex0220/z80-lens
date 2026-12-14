@@ -1,10 +1,12 @@
-// 16bit 演算命令: INC ss / DEC ss / ADD HL,ss と、ED の ADC HL,ss / SBC HL,ss
+// 16bit 演算命令: INC ss / DEC ss / ADD HL,ss と、ED の ADC HL,ss / SBC HL,ss、
+// DD / FD の ADD IX,pp / INC IX / DEC IX
 
 import { adc16, add16, sbc16 } from '../alu';
 import { FLAG_C } from '../flags';
 import type { OpcodeTable } from '../opcode-table';
 import { getHL, setHL } from '../state';
-import { OPERANDS16_DD } from './operands';
+import { OPERANDS16_DD, operands16Of } from './operands';
+import type { IndexRegister } from './operands';
 
 export function registerArithmetic16(table: OpcodeTable): void {
   for (const [code, register] of OPERANDS16_DD.entries()) {
@@ -55,4 +57,33 @@ export function registerArithmetic16Ed(table: OpcodeTable): void {
       });
     }
   }
+}
+
+/**
+ * `DD` / `FD` の表に、インデックスレジスタの 16bit 演算を登録する。
+ *
+ * - `ADD IX,pp`: `DD 00 pp1 001`（`pp` = `BC` / `DE` / `IX` / `SP`）。15 T。フラグは `ADD HL,ss` と同じ。
+ * - `INC IX`: `DD 23`、`DEC IX`: `DD 2B`。10 T。フラグを変えない。
+ */
+export function registerArithmetic16Indexed(table: OpcodeTable, index: IndexRegister): void {
+  const { pair } = index;
+
+  for (const [code, register] of operands16Of(index).entries()) {
+    table.define(0x09 | (code << 4), `ADD ${pair.name},${register.name}`, (cpu) => {
+      const result = add16(pair.get(cpu.state), register.get(cpu.state), cpu.state.F);
+      pair.set(cpu.state, result.value);
+      cpu.state.F = result.flags;
+      return 15;
+    });
+  }
+
+  table.define(0x23, `INC ${pair.name}`, (cpu) => {
+    pair.set(cpu.state, (pair.get(cpu.state) + 1) & 0xFFFF);
+    return 10;
+  });
+
+  table.define(0x2B, `DEC ${pair.name}`, (cpu) => {
+    pair.set(cpu.state, (pair.get(cpu.state) - 1) & 0xFFFF);
+    return 10;
+  });
 }

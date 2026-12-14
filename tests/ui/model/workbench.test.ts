@@ -868,11 +868,11 @@ describe('run / pause', () => {
   });
 
   it('最初の命令が未実装でも、同じように止まる', async () => {
-    const { workbench, clock, snapshot } = await loaded('        ORG 0\n        DB 0xDD,0x21\n');
+    const { workbench, clock, snapshot } = await loaded('        ORG 0\n        DB 0xDD,0x00\n');
     workbench.run();
     clock.frame();
     expect(snapshot().running).toBe(false);
-    expect(snapshot().stop).toEqual({ cause: 'unimplemented', address: 0x0000, bytes: [0xDD, 0x21] });
+    expect(snapshot().stop).toEqual({ cause: 'unimplemented', address: 0x0000, bytes: [0xDD, 0x00] });
     expect(snapshot().totalSteps).toBe(0);
   });
 });

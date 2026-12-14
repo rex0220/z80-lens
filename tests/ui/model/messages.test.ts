@@ -52,9 +52,9 @@ describe('describeRunState', () => {
       describeRunState(false, {
         cause: 'unimplemented',
         address: 0x4000,
-        bytes: [0xDD, 0xCB, 0x05, 0x06],
+        bytes: [0xDD, 0xCB, 0x05, 0x00],
       }),
-    ).toBe('未実装の命令 0xDD 0xCB 0x05 0x06 で停止（0x4000）');
+    ).toBe('未実装の命令 0xDD 0xCB 0x05 0x00 で停止（0x4000）');
   });
 
   it('未実装の命令のオペコードが分からなくても、文になる', () => {

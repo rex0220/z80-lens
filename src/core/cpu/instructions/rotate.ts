@@ -1,4 +1,5 @@
-// CB のローテート・シフト命令: RLC / RRC / RL / RR / SLA / SRA / SLL / SRL と、
+// CB のローテート・シフト命令: RLC / RRC / RL / RR / SLA / SRA / SLL / SRL
+// （CB の `r` / `(HL)` と、DD CB / FD CB の `(IX+d)` / `(IY+d)`）と、
 // ED の、4 ビット単位のローテート: RLD / RRD
 //
 // 演算とフラグの計算は alu.ts の純粋関数が行う。A だけを回す 1 バイトの命令
@@ -6,9 +7,10 @@
 
 import { rl8, rlc8, rld, rr8, rrc8, rrd, sla8, sll8, sra8, srl8 } from '../alu';
 import type { AluResult } from '../alu';
-import type { OpcodeTable } from '../opcode-table';
+import type { IndexedBitHandler, OpcodeTable } from '../opcode-table';
 import { getHL } from '../state';
 import { OPERANDS8 } from './operands';
+import type { IndexRegister } from './operands';
 
 /** ローテート・シフト 1 種類。 */
 interface ShiftOperation {
@@ -86,6 +88,27 @@ export function registerDigitRotate(table: OpcodeTable): void {
       cpu.state.A = result.a;
       cpu.state.F = result.flags;
       return 18;
+    });
+  }
+}
+
+/**
+ * `DD CB` / `FD CB` の表に、`(IX+d)` / `(IY+d)` のローテート・シフトを登録する:
+ * `DD CB d 00 ooo 110`（最後のバイトが `06` `0E` … `3E`）。23 T。
+ *
+ * 番地（`IX + d`）は、取り出す側が作って渡す（`IndexedBitHandler`）。
+ * 結果をレジスタにも入れる形（最後のバイトの下位 3bit が 6 以外。マニュアルに無い命令）は登録しない。
+ */
+export function registerRotateShiftIndexed(
+  table: OpcodeTable<IndexedBitHandler>,
+  index: IndexRegister,
+): void {
+  for (const [operationCode, { name, calculate }] of SHIFT_OPERATIONS.entries()) {
+    table.define((operationCode << 3) | 0x06, `${name} (${index.name}+d)`, (cpu, address) => {
+      const result = calculate(cpu.read8(address), cpu.state.F);
+      cpu.write8(address, result.value);
+      cpu.state.F = result.flags;
+      return 23;
     });
   }
 }

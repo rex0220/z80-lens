@@ -139,13 +139,18 @@ describe('CB の表の網羅', () => {
     );
   });
 
-  it('CB の命令は、ほかの表に入っていない（DD・FD・DD CB・FD CB は、まだ空）', () => {
+  it('CB の命令は、ほかの表に入っていない', () => {
     const cbMnemonics = new Set(EXPECTED);
-    expect(INSTRUCTION_SET.ed.defined().filter(({ mnemonic }) => cbMnemonics.has(mnemonic))).toEqual([]);
-    expect(INSTRUCTION_SET.dd.defined()).toEqual([]);
-    expect(INSTRUCTION_SET.fd.defined()).toEqual([]);
-    expect(INSTRUCTION_SET.ddcb.defined()).toEqual([]);
-    expect(INSTRUCTION_SET.fdcb.defined()).toEqual([]);
+    for (const table of [
+      INSTRUCTION_SET.main,
+      INSTRUCTION_SET.ed,
+      INSTRUCTION_SET.dd,
+      INSTRUCTION_SET.fd,
+      INSTRUCTION_SET.ddcb,
+      INSTRUCTION_SET.fdcb,
+    ]) {
+      expect(table.defined().filter(({ mnemonic }) => cbMnemonics.has(mnemonic))).toEqual([]);
+    }
   });
 });
 
