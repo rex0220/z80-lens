@@ -11,11 +11,11 @@ import {
   assertValidStateValue,
   createResetState,
   packState,
+  unpackState,
 } from './state';
 import type { CpuState } from './state';
-import { diffPackedState } from './step-result';
 import type { StepResult } from './step-result';
-import { StepTrace } from './step-trace';
+import { StepTrace, buildStepResult } from './step-trace';
 
 /** プレフィックスなし命令の表。組み立て後は変更しないので、全インスタンスで共有する。 */
 const MAIN_TABLE = MAIN_OPCODE_TABLE;
@@ -23,8 +23,7 @@ const MAIN_TABLE = MAIN_OPCODE_TABLE;
 /** 停止中（HALT）の 1 サイクルで消費する T ステート数。実機は NOP を実行し続ける。 */
 const HALT_CYCLE_T_STATES = 4;
 
-/** 詰めた状態（`packState` の形）の中での、`F` と `PC` の位置。 */
-const PACKED_F = CPU_STATE_KEYS.indexOf('F');
+/** 詰めた状態（`packState` の形）の中での、`PC` の位置。 */
 const PACKED_PC = CPU_STATE_KEYS.indexOf('PC');
 
 export class Z80Cpu {
@@ -176,16 +175,41 @@ export class Z80Cpu {
     return this.traceIsCurrent ? this.buildResult() : undefined;
   }
 
+  /**
+   * 直前の `advance()` / `step()` の記録（履歴が写すためのもの）。書き換えてはならない。
+   *
+   * 次の実行で中身が変わるので、残したいものは、次の実行の前に写しておくこと。
+   *
+   * @returns `lastResult()` と同じ条件で undefined。
+   */
+  get lastTrace(): StepTrace | undefined {
+    return this.traceIsCurrent ? this.trace : undefined;
+  }
+
+  /** 現在の状態を、`target` の `offset` から `packState` の形で書く（状態を複製しない）。 */
+  savePackedState(target: Uint16Array, offset: number): void {
+    packState(this.state, target, offset);
+  }
+
+  /**
+   * `savePackedState`（または `StepTrace.before`）の形で控えた状態に戻す（履歴の巻き戻し用）。
+   *
+   * 値は検査しない。この CPU が詰めた値だけを渡すこと。
+   */
+  loadPackedState(source: Uint16Array, offset: number): void {
+    unpackState(source, offset, this.state);
+    this.traceIsCurrent = false;
+  }
+
   /** 記録と現在の状態から、`StepResult` を組み立てる。 */
   private buildResult(): StepResult {
     const state = this.state;
     const trace = this.trace;
-    const pc = trace.before[PACKED_PC] ?? 0;
 
     if (trace.status === 'unimplemented') {
       return {
         status: 'unimplemented',
-        pc,
+        pc: trace.before[PACKED_PC] ?? 0,
         bytes: [this.unimplementedOpcode],
         tStates: 0,
         halted: state.halted,
@@ -198,18 +222,7 @@ export class Z80Cpu {
     }
 
     packState(state, this.after, 0);
-    return {
-      status: trace.status,
-      pc,
-      bytes: trace.bytes,
-      tStates: trace.tStates,
-      halted: state.halted,
-      stateChanges: diffPackedState(trace.before, 0, this.after, 0),
-      changedFlags: ((trace.before[PACKED_F] ?? 0) ^ state.F) & 0xFF,
-      memoryReads: trace.memoryReads,
-      memoryWrites: trace.memoryWrites,
-      ioEvents: trace.ioEvents,
-    };
+    return buildStepResult(trace, this.after, 0);
   }
 
   /** オペコードフェッチ（M1 サイクル）ごとに、R の下位 7bit だけを進める。bit7 は保持する。 */

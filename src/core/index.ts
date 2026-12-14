@@ -89,6 +89,9 @@ export type {
   SevenSegmentDisplayState,
 } from './devices/seven-segment-display';
 
+export { DEFAULT_HISTORY_CAPACITY, History } from './history/history';
+export type { HistoryOptions } from './history/history';
+
 export { Board, STANDARD_MEMORY_MAP } from './board/board';
 export type { ProgramImage, ProgramSegment } from './board/board';
 export { runBatch } from './board/run';

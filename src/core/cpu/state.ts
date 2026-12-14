@@ -262,6 +262,42 @@ export function packState(state: Readonly<CpuState>, target: Uint16Array, offset
   target[offset + 25] = state.halted ? 1 : 0;
 }
 
+/**
+ * `packState` で詰めた状態を、`target` へ書き戻す。
+ *
+ * 配列の中身は検査しない。フィールドの幅だけは守る（8bit のフィールドは下位 8bit、
+ * 真偽値は 0 かどうか、`IM` は 1・2 以外なら 0）。
+ */
+export function unpackState(source: Uint16Array, offset: number, target: CpuState): void {
+  target.A = (source[offset] ?? 0) & 0xFF;
+  target.F = (source[offset + 1] ?? 0) & 0xFF;
+  target.B = (source[offset + 2] ?? 0) & 0xFF;
+  target.C = (source[offset + 3] ?? 0) & 0xFF;
+  target.D = (source[offset + 4] ?? 0) & 0xFF;
+  target.E = (source[offset + 5] ?? 0) & 0xFF;
+  target.H = (source[offset + 6] ?? 0) & 0xFF;
+  target.L = (source[offset + 7] ?? 0) & 0xFF;
+  target.A_ = (source[offset + 8] ?? 0) & 0xFF;
+  target.F_ = (source[offset + 9] ?? 0) & 0xFF;
+  target.B_ = (source[offset + 10] ?? 0) & 0xFF;
+  target.C_ = (source[offset + 11] ?? 0) & 0xFF;
+  target.D_ = (source[offset + 12] ?? 0) & 0xFF;
+  target.E_ = (source[offset + 13] ?? 0) & 0xFF;
+  target.H_ = (source[offset + 14] ?? 0) & 0xFF;
+  target.L_ = (source[offset + 15] ?? 0) & 0xFF;
+  target.IX = source[offset + 16] ?? 0;
+  target.IY = source[offset + 17] ?? 0;
+  target.SP = source[offset + 18] ?? 0;
+  target.PC = source[offset + 19] ?? 0;
+  target.I = (source[offset + 20] ?? 0) & 0xFF;
+  target.R = (source[offset + 21] ?? 0) & 0xFF;
+  target.IFF1 = (source[offset + 22] ?? 0) !== 0;
+  target.IFF2 = (source[offset + 23] ?? 0) !== 0;
+  const im = source[offset + 24];
+  target.IM = im === 1 ? 1 : im === 2 ? 2 : 0;
+  target.halted = (source[offset + 25] ?? 0) !== 0;
+}
+
 // ---------------------------------------------------------------------------
 // レジスタペア
 //

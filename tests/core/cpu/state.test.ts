@@ -15,6 +15,7 @@ import {
   setBC,
   setDE,
   setHL,
+  unpackState,
 } from '../../../src/core/cpu/state';
 import type { CpuState } from '../../../src/core/cpu/state';
 
@@ -288,5 +289,76 @@ describe('packState', () => {
     const state = { ...DISTINCT };
     packState(state, new Uint16Array(PACKED_STATE_LENGTH), 0);
     expect(state).toEqual(DISTINCT);
+  });
+});
+
+describe('unpackState', () => {
+  const DISTINCT: CpuState = {
+    ...{ A: 0x01, F: 0x02, B: 0x03, C: 0x04, D: 0x05, E: 0x06, H: 0x07, L: 0x08 },
+    ...{ A_: 0x11, F_: 0x12, B_: 0x13, C_: 0x14, D_: 0x15, E_: 0x16, H_: 0x17, L_: 0x18 },
+    ...{ IX: 0x1234, IY: 0x5678, SP: 0x9ABC, PC: 0xDEF0, I: 0x21, R: 0x22 },
+    ...{ IFF1: true, IFF2: false, IM: 2, halted: true },
+  };
+
+  it('packState で詰めた状態を、そのまま書き戻す', () => {
+    const packed = new Uint16Array(PACKED_STATE_LENGTH);
+    packState(DISTINCT, packed, 0);
+    const target = createResetState();
+    unpackState(packed, 0, target);
+    expect(target).toEqual(DISTINCT);
+  });
+
+  it('リセット直後の状態、全フィールドが最大の状態、真偽値を入れ替えた状態も往復できる', () => {
+    const states: CpuState[] = [
+      createResetState(),
+      {
+        ...{ A: 0xFF, F: 0xFF, B: 0xFF, C: 0xFF, D: 0xFF, E: 0xFF, H: 0xFF, L: 0xFF },
+        ...{ A_: 0xFF, F_: 0xFF, B_: 0xFF, C_: 0xFF, D_: 0xFF, E_: 0xFF, H_: 0xFF, L_: 0xFF },
+        ...{ IX: 0xFFFF, IY: 0xFFFF, SP: 0xFFFF, PC: 0xFFFF, I: 0xFF, R: 0xFF },
+        ...{ IFF1: true, IFF2: true, IM: 1, halted: true },
+      },
+      { ...DISTINCT, IFF1: false, IFF2: true, IM: 0, halted: false },
+    ];
+    for (const state of states) {
+      const packed = new Uint16Array(PACKED_STATE_LENGTH);
+      packState(state, packed, 0);
+      const target = { ...DISTINCT, A: 0x99 };
+      unpackState(packed, 0, target);
+      expect(target).toEqual(state);
+    }
+  });
+
+  it('offset から読む', () => {
+    const packed = new Uint16Array(PACKED_STATE_LENGTH * 3).fill(0xAAAA);
+    packState(DISTINCT, packed, PACKED_STATE_LENGTH * 2);
+    const target = createResetState();
+    unpackState(packed, PACKED_STATE_LENGTH * 2, target);
+    expect(target).toEqual(DISTINCT);
+  });
+
+  it('幅を越える値が入っていても、フィールドの幅は守る', () => {
+    const packed = new Uint16Array(PACKED_STATE_LENGTH).fill(0x1234);
+    const target = createResetState();
+    unpackState(packed, 0, target);
+    for (const key of CPU_STATE_KEYS) {
+      const fieldType = CPU_STATE_FIELD_TYPES[key];
+      if (fieldType === 'u8') {
+        expect(target[key], key).toBe(0x34);
+      } else if (fieldType === 'u16') {
+        expect(target[key], key).toBe(0x1234);
+      } else if (fieldType === 'boolean') {
+        expect(target[key], key).toBe(true);
+      } else {
+        expect(target[key], key).toBe(0);
+      }
+    }
+  });
+
+  it('配列を書き換えない', () => {
+    const packed = new Uint16Array(PACKED_STATE_LENGTH);
+    packState(DISTINCT, packed, 0);
+    const copy = Array.from(packed);
+    unpackState(packed, 0, createResetState());
+    expect(Array.from(packed)).toEqual(copy);
   });
 });

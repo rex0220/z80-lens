@@ -8,9 +8,10 @@
 // 呼ぶだけでよい。
 
 import type { MemoryWriteStatus } from '../bus/types';
-import { PACKED_STATE_LENGTH, packState } from './state';
+import { CPU_STATE_KEYS, PACKED_STATE_LENGTH, packState } from './state';
 import type { CpuState } from './state';
-import type { IOEvent, MemoryRead, MemoryWrite, StepStatus } from './step-result';
+import { diffPackedState } from './step-result';
+import type { IOEvent, MemoryRead, MemoryWrite, StepResult, StepStatus } from './step-result';
 
 /**
  * 1 命令が行うメモリ・I/O アクセスの上限。
@@ -52,6 +53,38 @@ const WRITE_STATUSES: readonly (MemoryWriteStatus | undefined)[] = Object.freeze
   undefined,
   undefined,
 ]);
+
+/** 詰めた状態（`packState` の形）の中での、`F`・`PC`・`halted` の位置。 */
+const PACKED_F = CPU_STATE_KEYS.indexOf('F');
+const PACKED_PC = CPU_STATE_KEYS.indexOf('PC');
+const PACKED_HALTED = CPU_STATE_KEYS.indexOf('halted');
+
+/**
+ * 記録と、実行後の状態から、`StepResult` を組み立てる（`status` が `'executed'` と `'halted'` の記録用）。
+ *
+ * CPU（直前の 1 命令）と履歴（過去の命令）が、同じ組み立てを使う。
+ *
+ * @param after 実行後の状態（`packState` の形）が入っている配列。`afterOffset` から読む。
+ */
+export function buildStepResult(
+  trace: StepTrace,
+  after: Uint16Array,
+  afterOffset: number,
+): StepResult {
+  const before = trace.before;
+  return {
+    status: trace.status,
+    pc: before[PACKED_PC] ?? 0,
+    bytes: trace.bytes,
+    tStates: trace.tStates,
+    halted: (after[afterOffset + PACKED_HALTED] ?? 0) !== 0,
+    stateChanges: diffPackedState(before, 0, after, afterOffset),
+    changedFlags: ((before[PACKED_F] ?? 0) ^ (after[afterOffset + PACKED_F] ?? 0)) & 0xFF,
+    memoryReads: trace.memoryReads,
+    memoryWrites: trace.memoryWrites,
+    ioEvents: trace.ioEvents,
+  };
+}
 
 export class StepTrace {
   /** 実行前の状態（`packState` の形）。 */
@@ -107,7 +140,7 @@ export class StepTrace {
    */
   private add(kind: number, address: number, value: number, newValue: number): void {
     const index = this.accessCount;
-    if (index >= MAX_STEP_ACCESSES) {
+    if (index >= this.accessKind.length) {
       throw new Error(`An instruction made more than ${MAX_STEP_ACCESSES} bus accesses`);
     }
     this.accessKind[index] = kind;

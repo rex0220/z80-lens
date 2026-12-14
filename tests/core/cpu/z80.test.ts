@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { MappedMemory, PortIOBus, Z80Cpu, createResetState } from '../../../src/core';
 import type { IOBus, MemoryBus, StepResult } from '../../../src/core';
+import { CPU_STATE_KEYS, PACKED_STATE_LENGTH } from '../../../src/core/cpu/state';
+import { ACCESS_FETCH, ACCESS_WRITE } from '../../../src/core/cpu/step-trace';
 import { createTestMachine } from '../../helpers/machine';
 
 const NOP = 0x00;
@@ -656,5 +658,116 @@ describe('Z80Cpu: lastResult', () => {
     machine.cpu.advance();
     machine.cpu.advance();
     expect(result).toEqual(snapshot);
+  });
+});
+
+describe('Z80Cpu: lastTrace（履歴が写すための記録）', () => {
+  it('まだ実行していなければ undefined', () => {
+    const machine = createTestMachine({ program: [NOP] });
+    expect(machine.cpu.lastTrace).toBeUndefined();
+  });
+
+  it('直前の命令の、実行前の状態・アクセス・種類・T ステート数が入っている', () => {
+    // LD (0x8000),A
+    const machine = createTestMachine({ program: [NOP, ...[0x32, 0x00, 0x80]], state: { A: 0x5A } });
+    machine.cpu.advance();
+    const before = machine.state();
+    machine.cpu.advance();
+
+    const trace = machine.cpu.lastTrace;
+    expect(trace).toBeDefined();
+    expect(Array.from(trace?.before ?? [])).toEqual(CPU_STATE_KEYS.map((key) => Number(before[key])));
+    expect(trace?.status).toBe('executed');
+    expect(trace?.tStates).toBe(13);
+    expect(trace?.accessCount).toBe(4);
+    expect(Array.from(trace?.accessKind.subarray(0, 4) ?? [])).toEqual([
+      ACCESS_FETCH,
+      ACCESS_FETCH,
+      ACCESS_FETCH,
+      ACCESS_WRITE,
+    ]);
+    expect(trace?.accessAddress[3]).toBe(0x8000);
+    expect(trace?.accessValue[3]).toBe(0x00);
+    expect(trace?.accessNewValue[3]).toBe(0x5A);
+  });
+
+  it('停止中の 1 サイクルは halted、未実装は unimplemented', () => {
+    const machine = createTestMachine({ program: [HALT] });
+    machine.cpu.advance();
+    machine.cpu.advance();
+    expect(machine.cpu.lastTrace?.status).toBe('halted');
+    expect(machine.cpu.lastTrace?.tStates).toBe(4);
+    expect(machine.cpu.lastTrace?.accessCount).toBe(0);
+
+    const other = createTestMachine({ program: [UNIMPLEMENTED] });
+    other.cpu.advance();
+    expect(other.cpu.lastTrace?.status).toBe('unimplemented');
+    expect(other.cpu.lastTrace?.tStates).toBe(0);
+    expect(other.cpu.lastTrace?.accessCount).toBe(0);
+  });
+
+  it('reset・setState・loadPackedState の後は undefined', () => {
+    const machine = createTestMachine({ program: [NOP, NOP, NOP, NOP] });
+    machine.cpu.step();
+    expect(machine.cpu.lastTrace).toBeDefined();
+    machine.cpu.reset();
+    expect(machine.cpu.lastTrace).toBeUndefined();
+
+    machine.cpu.step();
+    machine.cpu.setState({ A: 0x00 });
+    expect(machine.cpu.lastTrace).toBeUndefined();
+
+    machine.cpu.step();
+    const packed = new Uint16Array(PACKED_STATE_LENGTH);
+    machine.cpu.savePackedState(packed, 0);
+    expect(machine.cpu.lastTrace).toBeDefined();
+    machine.cpu.loadPackedState(packed, 0);
+    expect(machine.cpu.lastTrace).toBeUndefined();
+    expect(machine.cpu.lastResult()).toBeUndefined();
+  });
+});
+
+describe('Z80Cpu: savePackedState / loadPackedState', () => {
+  it('控えた状態へ、後から戻せる', () => {
+    const machine = createTestMachine({
+      program: [...[0x3E, 0x12], ...[0x06, 0x34], 0x80, 0x08, 0xD9, HALT],
+      state: { SP: 0x9000, IX: 0x1111, IY: 0x2222 },
+    });
+    machine.cpu.step();
+    const saved = machine.state();
+    const packed = new Uint16Array(PACKED_STATE_LENGTH * 2).fill(0xAAAA);
+    machine.cpu.savePackedState(packed, PACKED_STATE_LENGTH);
+    expect(Array.from(packed.subarray(0, PACKED_STATE_LENGTH))).toEqual(
+      new Array<number>(PACKED_STATE_LENGTH).fill(0xAAAA),
+    );
+
+    machine.runUntilHalt();
+    expect(machine.state()).not.toEqual(saved);
+    expect(machine.cpu.halted).toBe(true);
+
+    machine.cpu.loadPackedState(packed, PACKED_STATE_LENGTH);
+    expect(machine.state()).toEqual(saved);
+    expect(machine.cpu.halted).toBe(false);
+    expect(machine.cpu.pc).toBe(0x0002);
+  });
+
+  it('戻した状態から、同じ実行をやり直せる', () => {
+    const machine = createTestMachine({ program: [...[0x3E, 0x12], 0x3C, 0x3C, HALT] });
+    const packed = new Uint16Array(PACKED_STATE_LENGTH);
+    machine.cpu.savePackedState(packed, 0);
+    const first = [machine.step(), machine.step(), machine.step()];
+
+    machine.cpu.loadPackedState(packed, 0);
+    const second = [machine.step(), machine.step(), machine.step()];
+    expect(second).toEqual(first);
+  });
+
+  it('savePackedState は状態を変えず、記録も残す', () => {
+    const machine = createTestMachine({ program: [NOP, NOP] });
+    const result = machine.step();
+    const before = machine.state();
+    machine.cpu.savePackedState(new Uint16Array(PACKED_STATE_LENGTH), 0);
+    expect(machine.state()).toEqual(before);
+    expect(machine.cpu.lastResult()).toEqual(result);
   });
 });
