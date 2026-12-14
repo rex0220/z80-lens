@@ -1,7 +1,15 @@
 import { Fragment, useMemo, useState } from 'react';
+import { EFFECT_FLASH_CLASS, effectClass, effectKey } from '../model/effects';
 import { hex16 } from '../model/format';
 import { MEMORY_ACCESS_LABELS, buildAccessMap } from '../model/memory-access';
-import { buildStackRows, formatStackOffset, nextStackAnchor } from '../model/stack-view';
+import {
+  STACK_MARK_LABELS,
+  buildStackMotion,
+  buildStackRows,
+  formatStackMotion,
+  formatStackOffset,
+  nextStackAnchor,
+} from '../model/stack-view';
 import type { StackRowPosition } from '../model/stack-view';
 import type { Workbench, WorkbenchSnapshot } from '../model/workbench';
 import { Panel } from './Panel';
@@ -24,8 +32,10 @@ const POSITION_TEXT: Readonly<Record<StackRowPosition, string>> = {
  */
 export function StackPanel({ workbench, snapshot }: StackPanelProps) {
   const sp = snapshot.cpu.SP;
-  const { lastStep } = snapshot;
+  const { lastStep, effect } = snapshot;
   const accessMap = useMemo(() => buildAccessMap(lastStep), [lastStep]);
+  const motion = useMemo(() => buildStackMotion(lastStep), [lastStep]);
+  const motionText = formatStackMotion(motion);
 
   // 表示する番地の範囲は、SP が端に近づくまで動かさない（SP の印のほうが動いて見えるように）。
   const [anchor, setAnchor] = useState(() => nextStackAnchor(undefined, sp));
@@ -35,12 +45,21 @@ export function StackPanel({ workbench, snapshot }: StackPanelProps) {
   }
 
   const { memory } = workbench.board;
-  const rows = buildStackRows((address) => memory.peek(address), sp, nextAnchor, accessMap);
+  const rows = buildStackRows((address) => memory.peek(address), sp, nextAnchor, accessMap, motion);
 
   return (
     <Panel
       title="スタック"
-      aside={<span className="font-mono text-xs text-muted">SP = {hex16(sp)}</span>}
+      aside={
+        <span className="font-mono text-xs text-muted">
+          {motionText === undefined ? null : (
+            <span data-stack="motion" className="mr-3 font-semibold text-changed">
+              {motionText}
+            </span>
+          )}
+          SP = {hex16(sp)}
+        </span>
+      }
     >
       <table className="w-full border-collapse font-mono text-sm whitespace-nowrap">
         <thead className="text-xs text-muted">
@@ -57,19 +76,23 @@ export function StackPanel({ workbench, snapshot }: StackPanelProps) {
             <th scope="col" className="py-1 pr-2 text-right font-normal">
               値（16bit）
             </th>
+            <th scope="col" className="w-24 py-1 pr-2 text-left font-normal">
+              <span className="sr-only">直前の命令</span>
+            </th>
           </tr>
         </thead>
         <tbody>
           {rows.map((row) => (
-            <Fragment key={row.address}>
+            <Fragment key={effectKey(String(row.address), effect, row.mark !== undefined)}>
               <tr
                 data-stack-address={hex16(row.address)}
                 data-position={row.position}
                 data-access={row.access}
+                data-mark={row.mark}
                 aria-current={row.position === 'sp' ? 'true' : undefined}
                 className={`${POSITION_TEXT[row.position]} ${
                   row.position === 'sp' ? 'bg-current/15 shadow-[inset_3px_0_0_var(--color-current)]' : ''
-                }`}
+                } ${effectClass(EFFECT_FLASH_CLASS, effect, row.mark !== undefined)}`}
               >
                 <td className="w-5 p-0 pl-1" aria-hidden="true">
                   {row.position === 'sp' ? '▶' : ''}
@@ -89,11 +112,14 @@ export function StackPanel({ workbench, snapshot }: StackPanelProps) {
                     {hex16(row.value)}
                   </span>
                 </td>
+                <td className="w-24 py-0.5 pr-2 text-left font-sans text-xs font-semibold text-changed">
+                  {row.mark === undefined ? '' : STACK_MARK_LABELS[row.mark]}
+                </td>
               </tr>
               {row.wrapsBelow ? (
                 <tr data-stack-wrap="true">
                   <td
-                    colSpan={4}
+                    colSpan={5}
                     className="border-y border-dashed border-line py-0.5 text-center font-sans text-xs text-faint"
                   >
                     番地の端（上が 0000 側、下が FFFF 側）

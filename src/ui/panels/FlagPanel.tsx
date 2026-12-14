@@ -1,3 +1,4 @@
+import { EFFECT_FLASH_CLASS, effectClass, effectKey } from '../model/effects';
 import { hex8 } from '../model/format';
 import { buildFlagBadges } from '../model/register-view';
 import type { WorkbenchSnapshot } from '../model/workbench';
@@ -22,12 +23,16 @@ export function FlagPanel({ snapshot }: FlagPanelProps) {
           const emphasis = badge.changed ? 'ring-2 ring-changed' : '';
           return (
             <li
-              key={badge.name}
+              key={effectKey(badge.name, snapshot.effect, badge.changed)}
               title={badge.description}
               data-flag={badge.name}
               data-on={badge.on ? 'true' : 'false'}
               data-changed={badge.changed ? 'true' : undefined}
-              className={`flex min-w-14 flex-col items-center rounded border px-2 py-1 font-mono ${state} ${emphasis}`}
+              className={`flex min-w-14 flex-col items-center rounded border px-2 py-1 font-mono ${state} ${emphasis} ${effectClass(
+                EFFECT_FLASH_CLASS,
+                snapshot.effect,
+                badge.changed,
+              )}`}
             >
               <span className="text-xs">{badge.name}</span>
               <span className="text-lg leading-tight font-semibold">{badge.on ? '1' : '0'}</span>

@@ -4,6 +4,7 @@
 // （React に依存しないので、Node.js 上で直接テストできる）。
 
 import {
+  CPU_STATE_FIELD_TYPES,
   FLAG_C,
   FLAG_H,
   FLAG_N,
@@ -11,8 +12,10 @@ import {
   FLAG_S,
   FLAG_Z,
   REGISTER_LABELS,
+  getInstructionInfo,
 } from '../../core';
 import type { CpuState, CpuStateKey, StepResult } from '../../core';
+import { hex16, hex8 } from './format';
 
 /** レジスタ 1 行。 */
 export interface RegisterRow {
@@ -23,6 +26,13 @@ export interface RegisterRow {
   readonly value: number;
   /** 直前の命令で値が変わった。 */
   readonly changed: boolean;
+  /** 直前の命令を実行する前の値。変わっていなければ undefined。 */
+  readonly previous: number | undefined;
+  /**
+   * 直前の命令（`EX AF,AF'` / `EXX`）で、表と裏が入れ替わった行。
+   * 入れ替えた 2 つの値が同じで、値が変わっていない場合も true。
+   */
+  readonly swapped: boolean;
 }
 
 export interface RegisterGroup {
@@ -79,30 +89,86 @@ function changedKeys(lastStep: StepResult | undefined): ReadonlySet<CpuStateKey>
   return new Set(lastStep?.stateChanges.map(({ key }) => key));
 }
 
+/** 変わったフィールドの、命令を実行する前の値。 */
+function previousValues(lastStep: StepResult | undefined): ReadonlyMap<CpuStateKey, number> {
+  return new Map(lastStep?.stateChanges.map(({ key, oldValue }) => [key, oldValue]));
+}
+
+/**
+ * 表と裏のレジスタを入れ替える命令の種類。
+ *
+ * - `'af'`: `EX AF,AF'`（`A`・`F` と `A'`・`F'`）
+ * - `'main'`: `EXX`（`B`〜`L` と `B'`〜`L'`）
+ */
+export type SwapKind = 'af' | 'main';
+
+/** ニーモニック（core のオペコード表のもの）と、入れ替えの種類。 */
+const SWAP_KINDS: ReadonlyMap<string, SwapKind> = new Map([
+  ["EX AF,AF'", 'af'],
+  ['EXX', 'main'],
+]);
+
+const SWAPPED_KEYS: Readonly<Record<SwapKind, ReadonlySet<CpuStateKey>>> = {
+  af: new Set(['A', 'F', 'A_', 'F_']),
+  main: new Set(['B', 'C', 'D', 'E', 'H', 'L', 'B_', 'C_', 'D_', 'E_', 'H_', 'L_']),
+};
+
+const NO_KEYS: ReadonlySet<CpuStateKey> = new Set();
+
+/**
+ * 直前の命令が、表と裏のレジスタを入れ替える命令なら、その種類。
+ *
+ * オペコードの番号ではなく、core のオペコード情報（ニーモニック）で判定する。
+ * 停止中の 1 サイクルと、未実装で進めなかった命令は、入れ替えではない。
+ */
+export function swapKindOf(lastStep: StepResult | undefined): SwapKind | undefined {
+  const opcode = lastStep?.bytes[0];
+  if (lastStep?.status !== 'executed' || opcode === undefined) {
+    return undefined;
+  }
+  const mnemonic = getInstructionInfo(opcode)?.mnemonic;
+  return mnemonic === undefined ? undefined : SWAP_KINDS.get(mnemonic);
+}
+
 /** レジスタの表示。主レジスタ、裏レジスタ、16bit、特殊の順。 */
 export function buildRegisterGroups(
   cpu: Readonly<CpuState>,
   lastStep: StepResult | undefined,
 ): RegisterGroup[] {
   const changed = changedKeys(lastStep);
+  const previous = previousValues(lastStep);
+  const swap = swapKindOf(lastStep);
+  const swapped = swap === undefined ? NO_KEYS : SWAPPED_KEYS[swap];
   const row8 = (key: (typeof MAIN_KEYS | typeof SHADOW_KEYS | typeof SPECIAL_KEYS)[number]) => ({
     label: REGISTER_LABELS[key],
     bits: 8 as const,
     value: cpu[key] & 0xFF,
     changed: changed.has(key),
+    previous: previous.get(key),
+    swapped: swapped.has(key),
   });
   const row16 = (key: (typeof WIDE_KEYS)[number]) => ({
     label: REGISTER_LABELS[key],
     bits: 16 as const,
     value: cpu[key] & 0xFFFF,
     changed: changed.has(key),
+    previous: previous.get(key),
+    swapped: false,
   });
-  const pairRow = ([label, high, low]: (typeof PAIRS)[number]) => ({
-    label,
-    bits: 16 as const,
-    value: ((cpu[high] & 0xFF) << 8) | (cpu[low] & 0xFF),
-    changed: changed.has(high) || changed.has(low),
-  });
+  const pairRow = ([label, high, low]: (typeof PAIRS)[number]) => {
+    const isChanged = changed.has(high) || changed.has(low);
+    // 片方だけが変わった場合、変わっていないほうは今の値が前の値でもある。
+    const before =
+      (((previous.get(high) ?? cpu[high]) & 0xFF) << 8) | ((previous.get(low) ?? cpu[low]) & 0xFF);
+    return {
+      label,
+      bits: 16 as const,
+      value: ((cpu[high] & 0xFF) << 8) | (cpu[low] & 0xFF),
+      changed: isChanged,
+      previous: isChanged ? before : undefined,
+      swapped: swapped.has(high),
+    };
+  };
 
   return [
     { id: 'main', title: '主レジスタ', rows: MAIN_KEYS.map(row8) },
@@ -139,5 +205,40 @@ export function buildFlagBadges(
     mask,
     on: (cpu.F & mask) !== 0,
     changed: (changedFlags & mask) !== 0,
+  }));
+}
+
+/** 直前の命令で変わったレジスタ 1 つの、前の値と今の値（画面に出す文字）。 */
+export interface RegisterChange {
+  /** 表示名（`A`、`A'`、`SP`、`IFF1` など）。 */
+  readonly label: string;
+  readonly before: string;
+  readonly after: string;
+}
+
+/** フィールドの値を、種類に合った書き方にする（8bit は 16 進 2 桁、16bit は 4 桁、ほかは 10 進）。 */
+function formatFieldValue(key: CpuStateKey, value: number): string {
+  switch (CPU_STATE_FIELD_TYPES[key]) {
+    case 'u8':
+      return hex8(value);
+    case 'u16':
+      return hex16(value);
+    case 'boolean':
+    case 'im':
+      return String(value);
+  }
+}
+
+/**
+ * 直前の命令で変わったレジスタと、その前後の値（`12 → 13` の形で出すため）。
+ *
+ * 並びは core の決まった順（主レジスタ、裏レジスタ、16bit、`I`・`R`、割り込みの状態）。
+ * `PC` と `R` も、変わっていれば含める。直前の命令が無ければ空。
+ */
+export function buildRegisterChanges(lastStep: StepResult | undefined): RegisterChange[] {
+  return (lastStep?.stateChanges ?? []).map(({ key, oldValue, newValue }) => ({
+    label: REGISTER_LABELS[key],
+    before: formatFieldValue(key, oldValue),
+    after: formatFieldValue(key, newValue),
   }));
 }

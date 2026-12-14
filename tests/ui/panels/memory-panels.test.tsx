@@ -535,7 +535,7 @@ describe('スタックのパネル', () => {
     const headers = within(stackPanel())
       .getAllByRole('columnheader')
       .map((header) => header.textContent);
-    expect(headers).toEqual(['SP の位置', '位置', '番地', '値（16bit）']);
+    expect(headers).toEqual(['SP の位置', '位置', '番地', '値（16bit）', '直前の命令']);
     expect(stackPanel().textContent).toContain('上ほど大きい番地。');
   });
 
@@ -588,10 +588,10 @@ describe('スタックのパネル', () => {
       '>SP|7FFE|1234(write)',
       'SP-2|7FFC|0000',
     ]);
-    const pushed = stackPanel().querySelector('tr[data-stack-address="7FFE"] td:last-child span');
+    const pushed = stackPanel().querySelector('tr[data-stack-address="7FFE"] td:nth-child(4) span');
     expect(pushed?.className).toContain('bg-mem-write');
     expect(pushed?.getAttribute('title')).toBe('書き込み');
-    const untouched = stackPanel().querySelector('tr[data-stack-address="8000"] td:last-child span');
+    const untouched = stackPanel().querySelector('tr[data-stack-address="8000"] td:nth-child(4) span');
     expect(untouched?.className).not.toContain('bg-mem-write');
     expect(untouched?.getAttribute('title')).toBeNull();
 

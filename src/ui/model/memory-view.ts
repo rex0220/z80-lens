@@ -58,6 +58,14 @@ export interface MemoryRow {
   readonly signature: string;
 }
 
+/**
+ * 短く光らせる対象の読み書きか。データの読み出し・書き込み・書けなかった書き込みが対象。
+ * 命令の取り出しは、毎命令起きるので対象にしない（下線の印は付く）。
+ */
+export function isDataAccess(access: MemoryAccessKind | undefined): boolean {
+  return access !== undefined && access !== 'fetch';
+}
+
 const KIND_CODES: Readonly<Record<MemoryCellKind, string>> = { rom: 'o', ram: 'a', unmapped: 'u' };
 const ACCESS_CODES: Readonly<Record<MemoryAccessKind, string>> = {
   fetch: 'f',

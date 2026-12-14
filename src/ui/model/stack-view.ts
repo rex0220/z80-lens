@@ -3,6 +3,8 @@
 // 上の行ほど大きい番地。PUSH / CALL で SP が小さくなると、SP の印が下へ進む。
 // 表示する番地の範囲は、SP が端に近づくまで動かさない（SP の印のほうが動いて見えるように）。
 
+import type { StepResult } from '../../core';
+import { hex16 } from './format';
 import type { MemoryAccessKind, MemoryAccessMap } from './memory-access';
 import { strongerAccess } from './memory-access';
 
@@ -30,6 +32,11 @@ export interface StackRow {
   readonly position: StackRowPosition;
   /** 直前の命令がこの 2 バイトに対して行ったこと。 */
   readonly access: MemoryAccessKind | undefined;
+  /**
+   * 直前の命令が、この行（のどちらかのバイト）をスタックに積んだ（`'pushed'`）か、
+   * スタックから取り出した（`'popped'`）か。どちらでもなければ undefined。
+   */
+  readonly mark: StackMark | undefined;
   /**
    * この行と次の行（すぐ下の行）のあいだで、番地が 0x0000 から 0xFFFF 側へ回り込む。
    * Z80 の番地は 16bit で一周するので、`SP = 0x0000` から PUSH すると 0xFFFE に積まれる。
@@ -64,17 +71,127 @@ export function nextStackAnchor(previous: number | undefined, sp: number): numbe
   return (sp + STACK_DEFAULT_SP_ROW * 2) & 0xFFFF;
 }
 
+/** スタックの行に付ける印。 */
+export type StackMark = 'pushed' | 'popped';
+
+/** 画面に出す名前。 */
+export const STACK_MARK_LABELS: Readonly<Record<StackMark, string>> = {
+  pushed: '積んだ',
+  popped: '取り出した',
+};
+
+/**
+ * 直前の命令での、スタックの動き。
+ *
+ * - `'push'`: `SP` が減り、新しい `SP` から古い `SP` の手前までのすべてのバイトに書こうとして、
+ *   1 バイト以上が書けた（`PUSH`、`CALL` など）
+ * - `'pop'`: `SP` が増え、古い `SP` から新しい `SP` の手前までのすべてのバイトを読んだ
+ *   （`POP`、`RET` など）
+ * - `'move'`: `SP` が変わったが、積んでも取り出してもいない（`LD SP,nn`、`INC SP` など）。
+ *   積もうとしたバイトがどれも書けなかった場合（スタックが ROM にある）も、こちら
+ */
+export interface StackMotion {
+  readonly kind: 'push' | 'pop' | 'move';
+  /** 命令を実行する前の `SP`。 */
+  readonly from: number;
+  /** 命令を実行した後の `SP`。 */
+  readonly to: number;
+  /** 積んだ、または取り出したバイト数。`'move'` では 0。 */
+  readonly bytes: number;
+  /**
+   * 積んだ、または取り出したバイトのアドレス。`'move'` では空。
+   * 積もうとして書けなかったバイト（ROM など）は含めない（メモリの表とスタックの表では
+   * 「書けなかった書き込み」として見える）。
+   */
+  readonly addresses: ReadonlySet<number>;
+}
+
+const NO_ADDRESSES: ReadonlySet<number> = new Set();
+
+/** `addresses` のうち、`base` から `size` バイトの範囲（0xFFFF をまたいでもよい）に入っているもの。 */
+function addressesWithin(addresses: readonly number[], base: number, size: number): Set<number> {
+  return new Set(
+    addresses.map((address) => address & 0xFFFF).filter((address) => ((address - base) & 0xFFFF) < size),
+  );
+}
+
+/**
+ * 直前の命令での、スタックの動き。`SP` が変わっていなければ（直前の命令が無い場合も）undefined。
+ */
+export function buildStackMotion(lastStep: StepResult | undefined): StackMotion | undefined {
+  if (lastStep === undefined) {
+    return undefined;
+  }
+  const change = lastStep.stateChanges.find(({ key }) => key === 'SP');
+  if (change === undefined) {
+    return undefined;
+  }
+  const from = change.oldValue & 0xFFFF;
+  const to = change.newValue & 0xFFFF;
+  // 0x0000 から PUSH して 0xFFFE になった場合も、2 バイト下がったと数える。
+  const down = (from - to) & 0xFFFF;
+  const up = (to - from) & 0xFFFF;
+
+  const writes = lastStep.memoryWrites;
+  const attempted = addressesWithin(writes.map(({ address }) => address), to, down);
+  if (attempted.size === down) {
+    const written = addressesWithin(
+      writes.filter(({ status }) => status === 'written').map(({ address }) => address),
+      to,
+      down,
+    );
+    if (written.size > 0) {
+      return { kind: 'push', from, to, bytes: down, addresses: written };
+    }
+  }
+
+  const read = addressesWithin(
+    lastStep.memoryReads.filter(({ kind }) => kind === 'data').map(({ address }) => address),
+    from,
+    up,
+  );
+  if (read.size === up) {
+    return { kind: 'pop', from, to, bytes: up, addresses: read };
+  }
+  return { kind: 'move', from, to, bytes: 0, addresses: NO_ADDRESSES };
+}
+
+/**
+ * スタックの動きを 1 文で表す。動いていなければ undefined。
+ *
+ * - 積んだ: `SP −2（積んだ）` / 取り出した: `SP +2（取り出した）`
+ * - それ以外: `SP FFFF → 8000`（値を入れ直す命令では、動いた量に意味が無いので、前後の値を出す）
+ */
+export function formatStackMotion(motion: StackMotion | undefined): string | undefined {
+  if (motion === undefined) {
+    return undefined;
+  }
+  switch (motion.kind) {
+    case 'push':
+      return `SP −${motion.bytes}（${STACK_MARK_LABELS.pushed}）`;
+    case 'pop':
+      return `SP +${motion.bytes}（${STACK_MARK_LABELS.popped}）`;
+    case 'move':
+      return `SP ${hex16(motion.from)} → ${hex16(motion.to)}`;
+  }
+}
+
 /**
  * スタックの行を、上（大きい番地）から順に組み立てる。
  *
  * @param anchor 一番上の行のアドレス（`nextStackAnchor` の戻り値）。
+ * @param motion 直前の命令でのスタックの動き（`buildStackMotion` の戻り値）。行の印に使う。
  */
 export function buildStackRows(
   peek: (address: number) => number,
   sp: number,
   anchor: number,
   accessMap: MemoryAccessMap,
+  motion?: StackMotion,
 ): StackRow[] {
+  const mark: StackMark | undefined =
+    motion?.kind === 'push' ? 'pushed' : motion?.kind === 'pop' ? 'popped' : undefined;
+  const marked = motion?.addresses ?? NO_ADDRESSES;
   const rows: StackRow[] = [];
   for (let index = 0; index < STACK_ROW_COUNT; index++) {
     const address = (anchor - index * 2) & 0xFFFF;
@@ -87,6 +204,7 @@ export function buildStackRows(
       offset,
       position: offset === 0 ? 'sp' : offset > 0 ? 'above' : 'below',
       access: strongerAccess(accessMap.get(address), accessMap.get(high)),
+      mark: marked.has(address) || marked.has(high) ? mark : undefined,
       wrapsBelow: address < 2 && index < STACK_ROW_COUNT - 1,
     });
   }

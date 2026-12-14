@@ -1,9 +1,11 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
+import { EFFECT_RING_CLASS, effectClass, effectKey } from '../model/effects';
 import { hex16, hex8 } from '../model/format';
 import {
   MEMORY_ACCESS_LABELS,
   buildAccessMap,
+  buildWriteDetails,
   followTarget,
   formatAddressRange,
   summarizeAccesses,
@@ -15,6 +17,7 @@ import {
   MEMORY_ROW_HEIGHT,
   buildMemoryRow,
   createRegionLookup,
+  isDataAccess,
   parseAddressInput,
   rowOfAddress,
   scrollTopOfRow,
@@ -55,11 +58,16 @@ interface RowProps {
   readonly row: MemoryRow;
   /** この行の中にある、移動先として指定されたアドレス。無ければ undefined。 */
   readonly target: number | undefined;
+  /** 1 命令ぶんの動きの番号。番号があるときだけ、読み書きしたバイトを短く縁取る。 */
+  readonly effect: number | undefined;
 }
 
-/** メモリダンプの 1 行。内容が変わった行だけを描き直す（連続実行中は毎フレーム届くため）。 */
+/**
+ * メモリダンプの 1 行。内容が変わった行だけを描き直す（連続実行中は毎フレーム届くため）。
+ * 1 命令ぶんの動きの番号が変わったときも描き直す（連続実行中は番号が無いので、変わらない）。
+ */
 const MemoryTableRow = memo(
-  function MemoryTableRow({ row, target }: RowProps) {
+  function MemoryTableRow({ row, target, effect }: RowProps) {
     const kind = row.cells[0]?.kind ?? 'unmapped';
     return (
       <tr data-row-address={hex16(row.address)} style={{ height: MEMORY_ROW_HEIGHT }}>
@@ -69,7 +77,7 @@ const MemoryTableRow = memo(
         <td className={`py-0 pr-2 font-sans text-xs ${KIND_TEXT[kind]}`}>{KIND_LABELS[kind]}</td>
         {row.cells.map((cell, offset) => (
           <td
-            key={cell.address}
+            key={effectKey(String(cell.address), effect, isDataAccess(cell.access))}
             data-address={hex16(cell.address)}
             data-kind={cell.kind}
             data-access={cell.access}
@@ -81,7 +89,11 @@ const MemoryTableRow = memo(
             }
             className={`px-1 py-0 text-center ${offset === 8 ? 'border-l border-line' : ''} ${
               KIND_TEXT[cell.kind]
-            } ${accessClass(cell.access)} ${cell.address === target ? 'ring-2 ring-accent ring-inset' : ''}`}
+            } ${accessClass(cell.access)} ${cell.address === target ? 'ring-2 ring-accent ring-inset' : ''} ${effectClass(
+              EFFECT_RING_CLASS,
+              effect,
+              isDataAccess(cell.access),
+            )}`}
           >
             {hex8(cell.value)}
           </td>
@@ -93,7 +105,8 @@ const MemoryTableRow = memo(
   (previous, next) =>
     previous.row.address === next.row.address &&
     previous.row.signature === next.row.signature &&
-    previous.target === next.target,
+    previous.target === next.target &&
+    previous.effect === next.effect,
 );
 
 interface JumpButtonProps {
@@ -129,11 +142,12 @@ export function MemoryPanel({ workbench, snapshot }: MemoryPanelProps) {
   const [follow, setFollow] = useState(true);
 
   const { memory } = workbench.board;
-  const { lastStep, cpu } = snapshot;
+  const { lastStep, cpu, effect } = snapshot;
   const regions = memory.regions();
   const kindOf = useMemo(() => createRegionLookup(regions), [regions]);
   const accessMap = useMemo(() => buildAccessMap(lastStep), [lastStep]);
   const summary = useMemo(() => summarizeAccesses(accessMap), [accessMap]);
+  const writes = useMemo(() => buildWriteDetails(lastStep), [lastStep]);
 
   // 行が見えている部分の高さ（見出しの行を除く）を測る。枠の大きさが変わったら測り直す。
   useEffect(() => {
@@ -311,6 +325,7 @@ export function MemoryPanel({ workbench, snapshot }: MemoryPanelProps) {
                 <MemoryTableRow
                   key={row.address}
                   row={row}
+                  effect={effect}
                   target={
                     target !== undefined && rowOfAddress(target) === rowOfAddress(row.address)
                       ? target
@@ -345,6 +360,22 @@ export function MemoryPanel({ workbench, snapshot }: MemoryPanelProps) {
                   {formatAddressRange(range)}
                 </button>
               ))}
+            </span>
+          ))}
+        </p>
+
+        {/* 書き込みが無いときも 1 行ぶんの高さを取る（連続実行中に、パネルの高さが揺れないように）。 */}
+        <p data-memory-access="writes" className="m-0 flex min-h-5 flex-wrap items-center gap-x-3 gap-y-1 text-sm">
+          {writes.length === 0 ? null : <span className="text-muted">書き込みの前 → 後:</span>}
+          {writes.map((write, index) => (
+            <span
+              // 同じ番地に 2 回書く命令は無いが、起きた順をそのまま key にする。
+              key={index}
+              data-write-address={hex16(write.address)}
+              data-written={write.written ? 'true' : 'false'}
+              className={`rounded px-1 font-mono text-ink ${accessClass(write.written ? 'write' : 'blocked')}`}
+            >
+              {write.text}
             </span>
           ))}
         </p>

@@ -60,3 +60,68 @@ body {
   outline: 2px solid var(--color-accent);
   outline-offset: 2px;
 }
+
+/*
+ * 演出（docs/architecture.md P3-8 (c)）。1 命令ぶんの動きの直後にだけ付くクラス。
+ * どれも `from` だけを決め、終わりは要素の元の見た目に戻る。
+ */
+
+/* 変化したレジスタ・フラグ、積んだ・取り出したスタックの行: 短く光る。 */
+@keyframes effect-flash {
+  from {
+    background-color: color-mix(in srgb, var(--color-changed) 70%, transparent);
+  }
+}
+
+.effect-flash {
+  animation: effect-flash 600ms ease-out;
+}
+
+/* 読み書きしたメモリのバイト: 短く縁取る。 */
+@keyframes effect-ring {
+  from {
+    box-shadow: inset 0 0 0 2px var(--color-ink);
+  }
+  to {
+    box-shadow: inset 0 0 0 2px transparent;
+  }
+}
+
+.effect-ring {
+  animation: effect-ring 700ms ease-out;
+}
+
+/*
+ * 表と裏のレジスタの入れ替え: 相手の表の側から入ってくる。
+ * 行を動かすと枠からはみ出して横スクロールバーが出るので、相手の側の端を軸に、幅を伸ばして見せる。
+ */
+@keyframes effect-swap {
+  from {
+    opacity: 0.15;
+    transform: scaleX(0.5);
+  }
+}
+
+.effect-swap-from-right {
+  transform-origin: right center;
+  animation:
+    effect-swap 350ms ease-out,
+    effect-flash 600ms ease-out;
+}
+
+.effect-swap-from-left {
+  transform-origin: left center;
+  animation:
+    effect-swap 350ms ease-out,
+    effect-flash 600ms ease-out;
+}
+
+/* 動きを減らす設定では、動きを出さない（印と文はそのまま出る）。 */
+@media (prefers-reduced-motion: reduce) {
+  .effect-flash,
+  .effect-ring,
+  .effect-swap-from-right,
+  .effect-swap-from-left {
+    animation: none;
+  }
+}

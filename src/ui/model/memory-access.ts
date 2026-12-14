@@ -3,7 +3,7 @@
 // StepResult（core が 1 命令ごとに返す記録）から、アドレスごとの「何をしたか」を引けるようにする。
 
 import type { StepResult } from '../../core';
-import { hex16 } from './format';
+import { hex16, hex8 } from './format';
 
 /**
  * アドレスに対して行ったこと。
@@ -134,4 +134,37 @@ export function followTarget(lastStep: StepResult | undefined): number | undefin
   }
   const read = lastStep.memoryReads.find(({ kind }) => kind === 'data');
   return read === undefined ? undefined : read.address & 0xFFFF;
+}
+
+/** 直前の命令の書き込み 1 回の、前の値と書いた値。 */
+export interface WriteDetail {
+  readonly address: number;
+  /** 書き込む前に、そこにあった値。 */
+  readonly oldValue: number;
+  /** 書こうとした値。 */
+  readonly newValue: number;
+  /** メモリが書き換わったか。ROM や未割り当ての領域への書き込みは false。 */
+  readonly written: boolean;
+  /** 画面に出す文。`FFFE: 00 → 0A`、または `0000: 31 のまま（48 は書けなかった）`。 */
+  readonly text: string;
+}
+
+/**
+ * 直前の命令の書き込みを、起きた順に、前の値と書いた値つきで返す。
+ * 書き込みが無ければ（直前の命令が無い場合も）空。
+ */
+export function buildWriteDetails(lastStep: StepResult | undefined): WriteDetail[] {
+  return (lastStep?.memoryWrites ?? []).map(({ address, oldValue, newValue, status }) => {
+    const written = status === 'written';
+    const where = hex16(address);
+    return {
+      address: address & 0xFFFF,
+      oldValue,
+      newValue,
+      written,
+      text: written
+        ? `${where}: ${hex8(oldValue)} → ${hex8(newValue)}`
+        : `${where}: ${hex8(oldValue)} のまま（${hex8(newValue)} は書けなかった）`,
+    };
+  });
 }
