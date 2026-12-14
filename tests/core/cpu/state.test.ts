@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   CPU_STATE_FIELD_TYPES,
   CPU_STATE_KEYS,
+  PACKED_STATE_LENGTH,
   REGISTER_LABELS,
   assertValidStateValue,
   createResetState,
@@ -9,6 +10,7 @@ import {
   getBC,
   getDE,
   getHL,
+  packState,
   setAF,
   setBC,
   setDE,
@@ -213,5 +215,78 @@ describe('assertValidStateValue', () => {
     expect(() => assertValidStateValue("A'", 0)).toThrow(TypeError);
     expect(() => assertValidStateValue('toString', 0)).toThrow(TypeError);
     expect(() => assertValidStateValue('', 0)).toThrow(TypeError);
+  });
+});
+
+describe('packState', () => {
+  /** 全フィールドが互いに違う値（真偽値は真、IM は 2）。 */
+  const DISTINCT: CpuState = {
+    ...{ A: 0x01, F: 0x02, B: 0x03, C: 0x04, D: 0x05, E: 0x06, H: 0x07, L: 0x08 },
+    ...{ A_: 0x11, F_: 0x12, B_: 0x13, C_: 0x14, D_: 0x15, E_: 0x16, H_: 0x17, L_: 0x18 },
+    ...{ IX: 0x1234, IY: 0x5678, SP: 0x9ABC, PC: 0xDEF0, I: 0x21, R: 0x22 },
+    ...{ IFF1: true, IFF2: true, IM: 2, halted: true },
+  };
+
+  it('要素数は CPU_STATE_KEYS と同じ 26 個', () => {
+    expect(PACKED_STATE_LENGTH).toBe(26);
+    expect(PACKED_STATE_LENGTH).toBe(CPU_STATE_KEYS.length);
+  });
+
+  it('CPU_STATE_KEYS の順に並べ、真偽値は 0 / 1 にする', () => {
+    const packed = new Uint16Array(PACKED_STATE_LENGTH);
+    packState(DISTINCT, packed, 0);
+    expect(Array.from(packed)).toEqual(CPU_STATE_KEYS.map((key) => Number(DISTINCT[key])));
+  });
+
+  it('どのフィールドも、そのフィールドの位置だけに書く', () => {
+    const base = createResetState();
+    const packedBase = new Uint16Array(PACKED_STATE_LENGTH);
+    packState(base, packedBase, 0);
+
+    for (const [index, key] of CPU_STATE_KEYS.entries()) {
+      const changed = { ...base, [key]: DISTINCT[key] };
+      const packed = new Uint16Array(PACKED_STATE_LENGTH);
+      packState(changed, packed, 0);
+      const differing = Array.from(packed).flatMap((value, at) =>
+        value === packedBase[at] ? [] : [at],
+      );
+      expect(differing, key).toEqual([index]);
+    }
+  });
+
+  it('偽の真偽値は 0 にする', () => {
+    const packed = new Uint16Array(PACKED_STATE_LENGTH).fill(0xAAAA);
+    const reset = createResetState();
+    packState(reset, packed, 0);
+    expect(Array.from(packed)).toEqual(CPU_STATE_KEYS.map((key) => Number(reset[key])));
+    expect(packed[CPU_STATE_KEYS.indexOf('IFF1')]).toBe(0);
+    expect(packed[CPU_STATE_KEYS.indexOf('IFF2')]).toBe(0);
+    expect(packed[CPU_STATE_KEYS.indexOf('halted')]).toBe(0);
+  });
+
+  it('16bit の値を欠かさずに入れる', () => {
+    const packed = new Uint16Array(PACKED_STATE_LENGTH);
+    packState({ ...createResetState(), IX: 0xFFFF, IY: 0x8000, SP: 0x0100, PC: 0xFFFE }, packed, 0);
+    expect(packed[CPU_STATE_KEYS.indexOf('IX')]).toBe(0xFFFF);
+    expect(packed[CPU_STATE_KEYS.indexOf('IY')]).toBe(0x8000);
+    expect(packed[CPU_STATE_KEYS.indexOf('SP')]).toBe(0x0100);
+    expect(packed[CPU_STATE_KEYS.indexOf('PC')]).toBe(0xFFFE);
+  });
+
+  it('offset から書き、その前後には触れない', () => {
+    const packed = new Uint16Array(PACKED_STATE_LENGTH * 3).fill(0xAAAA);
+    packState(DISTINCT, packed, PACKED_STATE_LENGTH);
+    const untouched = new Array<number>(PACKED_STATE_LENGTH).fill(0xAAAA);
+    expect(Array.from(packed.subarray(0, PACKED_STATE_LENGTH))).toEqual(untouched);
+    expect(Array.from(packed.subarray(PACKED_STATE_LENGTH, PACKED_STATE_LENGTH * 2))).toEqual(
+      CPU_STATE_KEYS.map((key) => Number(DISTINCT[key])),
+    );
+    expect(Array.from(packed.subarray(PACKED_STATE_LENGTH * 2))).toEqual(untouched);
+  });
+
+  it('渡した状態を書き換えない', () => {
+    const state = { ...DISTINCT };
+    packState(state, new Uint16Array(PACKED_STATE_LENGTH), 0);
+    expect(state).toEqual(DISTINCT);
   });
 });

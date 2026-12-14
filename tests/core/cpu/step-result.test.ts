@@ -1,8 +1,18 @@
 import { describe, expect, it } from 'vitest';
-import { createResetState } from '../../../src/core/cpu/state';
-import { StepRecorder, diffState } from '../../../src/core/cpu/step-result';
+import { PACKED_STATE_LENGTH, createResetState, packState } from '../../../src/core/cpu/state';
+import type { CpuState } from '../../../src/core/cpu/state';
+import { diffPackedState } from '../../../src/core/cpu/step-result';
 
-describe('diffState', () => {
+/** 2 つの状態を詰めてから比べる。 */
+function diffState(before: CpuState, after: CpuState) {
+  const packedBefore = new Uint16Array(PACKED_STATE_LENGTH);
+  const packedAfter = new Uint16Array(PACKED_STATE_LENGTH);
+  packState(before, packedBefore, 0);
+  packState(after, packedAfter, 0);
+  return diffPackedState(packedBefore, 0, packedAfter, 0);
+}
+
+describe('diffPackedState', () => {
   it('同じ状態なら空', () => {
     expect(diffState(createResetState(), createResetState())).toEqual([]);
   });
@@ -60,84 +70,29 @@ describe('diffState', () => {
   });
 });
 
-describe('StepRecorder', () => {
-  it('何も記録していなければ、すべて空', () => {
-    const recorder = new StepRecorder();
-    expect(recorder.bytes).toEqual([]);
-    expect(recorder.memoryReads).toEqual([]);
-    expect(recorder.memoryWrites).toEqual([]);
-    expect(recorder.ioEvents).toEqual([]);
-  });
+describe('diffPackedState: 配列の途中に詰めた状態', () => {
+  it('それぞれの offset から読む（履歴のリングの中の 2 件を比べる使い方）', () => {
+    const before = createResetState();
+    const after = { ...before, A: 0x12, SP: 0x8000, halted: true };
+    const ring = new Uint16Array(PACKED_STATE_LENGTH * 3).fill(0xAAAA);
+    packState(after, ring, 0);
+    packState(before, ring, PACKED_STATE_LENGTH * 2);
 
-  it('recordFetch は命令のバイト列と、fetch 種別の読み出しの両方に残る', () => {
-    const recorder = new StepRecorder();
-    recorder.recordFetch(0x0100, 0x3E);
-    recorder.recordFetch(0x0101, 0x42);
-    expect(recorder.bytes).toEqual([0x3E, 0x42]);
-    expect(recorder.memoryReads).toEqual([
-      { address: 0x0100, value: 0x3E, kind: 'fetch' },
-      { address: 0x0101, value: 0x42, kind: 'fetch' },
+    expect(diffPackedState(ring, PACKED_STATE_LENGTH * 2, ring, 0)).toEqual([
+      { key: 'A', oldValue: 0xFF, newValue: 0x12 },
+      { key: 'SP', oldValue: 0xFFFF, newValue: 0x8000 },
+      { key: 'halted', oldValue: 0, newValue: 1 },
+    ]);
+    expect(diffPackedState(ring, 0, ring, PACKED_STATE_LENGTH * 2)).toEqual([
+      { key: 'A', oldValue: 0x12, newValue: 0xFF },
+      { key: 'SP', oldValue: 0x8000, newValue: 0xFFFF },
+      { key: 'halted', oldValue: 1, newValue: 0 },
     ]);
   });
 
-  it('recordRead は data 種別の読み出しとして残り、命令のバイト列には入らない', () => {
-    const recorder = new StepRecorder();
-    recorder.recordFetch(0x0000, 0x7E);
-    recorder.recordRead(0x8000, 0x55);
-    expect(recorder.bytes).toEqual([0x7E]);
-    expect(recorder.memoryReads).toEqual([
-      { address: 0x0000, value: 0x7E, kind: 'fetch' },
-      { address: 0x8000, value: 0x55, kind: 'data' },
-    ]);
-  });
-
-  it('recordWrite は旧値・新値・結果を残す', () => {
-    const recorder = new StepRecorder();
-    recorder.recordWrite(0x8000, 0x00, 0x12, 'written');
-    recorder.recordWrite(0x0000, 0xC3, 0x34, 'rom-protected');
-    recorder.recordWrite(0x5000, 0xFF, 0x56, 'unmapped');
-    expect(recorder.memoryWrites).toEqual([
-      { address: 0x8000, oldValue: 0x00, newValue: 0x12, status: 'written' },
-      { address: 0x0000, oldValue: 0xC3, newValue: 0x34, status: 'rom-protected' },
-      { address: 0x5000, oldValue: 0xFF, newValue: 0x56, status: 'unmapped' },
-    ]);
-  });
-
-  it('recordIO は方向・ポート・値を残す', () => {
-    const recorder = new StepRecorder();
-    recorder.recordIO('in', 0x11, 0x0F);
-    recorder.recordIO('out', 0x10, 0xAA);
-    expect(recorder.ioEvents).toEqual([
-      { direction: 'in', port: 0x11, value: 0x0F },
-      { direction: 'out', port: 0x10, value: 0xAA },
-    ]);
-  });
-
-  it('begin で記録が空になり、それまでに取り出した配列は変わらない', () => {
-    const recorder = new StepRecorder();
-    recorder.recordFetch(0x0000, 0x00);
-    recorder.recordRead(0x8000, 0x01);
-    recorder.recordWrite(0x8000, 0x01, 0x02, 'written');
-    recorder.recordIO('out', 0x10, 0x03);
-
-    const previous = {
-      bytes: recorder.bytes,
-      memoryReads: recorder.memoryReads,
-      memoryWrites: recorder.memoryWrites,
-      ioEvents: recorder.ioEvents,
-    };
-
-    recorder.begin();
-    recorder.recordFetch(0x0001, 0x76);
-
-    expect(recorder.bytes).toEqual([0x76]);
-    expect(recorder.memoryReads).toEqual([{ address: 0x0001, value: 0x76, kind: 'fetch' }]);
-    expect(recorder.memoryWrites).toEqual([]);
-    expect(recorder.ioEvents).toEqual([]);
-
-    expect(previous.bytes).toEqual([0x00]);
-    expect(previous.memoryReads).toHaveLength(2);
-    expect(previous.memoryWrites).toHaveLength(1);
-    expect(previous.ioEvents).toHaveLength(1);
+  it('同じ場所どうしなら空', () => {
+    const ring = new Uint16Array(PACKED_STATE_LENGTH * 2);
+    packState({ ...createResetState(), B: 0x55 }, ring, PACKED_STATE_LENGTH);
+    expect(diffPackedState(ring, PACKED_STATE_LENGTH, ring, PACKED_STATE_LENGTH)).toEqual([]);
   });
 });

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { createMainOpcodeTable } from '../../../src/core/cpu/instructions/index';
+import { MAX_STEP_ACCESSES } from '../../../src/core/cpu/step-trace';
 import { DISTINCT_STATE } from '../../helpers/instruction';
 import { createTestMachine } from '../../helpers/machine';
 
@@ -257,6 +258,49 @@ describe('実装済みの 245 命令を 1 つずつ実行する', () => {
       }
     }
     expect(problems).toEqual([]);
+  });
+});
+
+describe('1 命令のメモリ・I/O アクセスの数', () => {
+  const table = createMainOpcodeTable();
+
+  /** 条件つきの命令が成立する場合としない場合の両方を通すため、F を 2 通りにして数える。 */
+  function accessCounts(): { mnemonic: string; count: number }[] {
+    const counts: { mnemonic: string; count: number }[] = [];
+    for (const { opcode, mnemonic } of table.defined()) {
+      for (const F of [0x00, 0xFF]) {
+        const machine = createTestMachine({
+          origin: 0x0100,
+          program: [opcode, 0x10, 0x20],
+          state: { ...DISTINCT_STATE, F },
+        });
+        const result = machine.step();
+        counts.push({
+          mnemonic,
+          count: result.memoryReads.length + result.memoryWrites.length + result.ioEvents.length,
+        });
+      }
+    }
+    return counts;
+  }
+
+  it('どの命令も、記録の上限（8 回）に収まる', () => {
+    expect(accessCounts().filter(({ count }) => count > MAX_STEP_ACCESSES)).toEqual([]);
+  });
+
+  it('最も多い命令で 5 回（3 バイトの取り出しと 2 バイトの読み書き、または 1 + 2 + 2）', () => {
+    const counts = accessCounts();
+    const max = Math.max(...counts.map(({ count }) => count));
+    expect(max).toBe(5);
+    const heaviest = new Set(counts.filter(({ count }) => count === max).map((c) => c.mnemonic));
+    expect(heaviest).toContain('CALL nn');
+    expect(heaviest).toContain('EX (SP),HL');
+    expect(heaviest).toContain('LD (nn),HL');
+    expect(heaviest).toContain('LD HL,(nn)');
+  });
+
+  it('どの命令も、少なくともオペコードの取り出し 1 回がある', () => {
+    expect(accessCounts().filter(({ count }) => count < 1)).toEqual([]);
   });
 });
 

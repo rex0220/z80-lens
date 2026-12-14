@@ -432,3 +432,229 @@ describe('Z80Cpu: pc と halted（状態を複製しない読み出し）', () =
     expect(machine.cpu.pc).toBe(0x0000);
   });
 });
+
+describe('Z80Cpu: advance（結果のオブジェクトを作らない実行）', () => {
+  /** LD A,0x12 / LD (0x8000),A / PUSH AF / OUT (0x10),A / IN A,(0x11) / JR +0 / HALT */
+  const PROGRAM = [
+    ...[0x3E, 0x12],
+    ...[0x32, 0x00, 0x80],
+    0xF5,
+    ...[0xD3, 0x10],
+    ...[0xDB, 0x11],
+    ...[0x18, 0x00],
+    HALT,
+  ];
+
+  it('消費した T ステート数を返す', () => {
+    const machine = createTestMachine({ program: PROGRAM, state: { SP: 0x9000 } });
+    const tStates = Array.from({ length: 7 }, () => machine.cpu.advance());
+    expect(tStates).toEqual([7, 13, 11, 11, 11, 12, 4]);
+  });
+
+  it('step と同じだけ状態・メモリ・I/O を進める', () => {
+    const stepped = createTestMachine({ program: PROGRAM, state: { SP: 0x9000 } });
+    const advanced = createTestMachine({ program: PROGRAM, state: { SP: 0x9000 } });
+    stepped.ioDevice.setInput(0x11, 0x5A);
+    advanced.ioDevice.setInput(0x11, 0x5A);
+
+    for (let index = 0; index < 9; index++) {
+      const result = stepped.cpu.step();
+      expect(advanced.cpu.advance(), `step ${index}`).toBe(result.tStates);
+      expect(advanced.state(), `step ${index}`).toEqual(stepped.state());
+    }
+    expect(advanced.memory.peek(0x8000)).toBe(0x12);
+    expect(advanced.memory.peek(0x8FFF)).toBe(stepped.memory.peek(0x8FFF));
+    expect(advanced.memory.peek(0x8FFE)).toBe(stepped.memory.peek(0x8FFE));
+    expect(advanced.ioDevice.writes).toEqual(stepped.ioDevice.writes);
+    expect(advanced.state().A).toBe(0x5A);
+    expect(advanced.cpu.halted).toBe(true);
+  });
+
+  it('停止中は 4 を返し、R だけが進む', () => {
+    const machine = createTestMachine({ program: [HALT] });
+    machine.cpu.advance();
+    const before = machine.state();
+    expect(machine.cpu.advance()).toBe(4);
+    expect(machine.state()).toEqual({ ...before, R: before.R + 1 });
+  });
+
+  it('未実装のオペコードでは 0 を返し、状態を一切変えない', () => {
+    const machine = createTestMachine({ program: [UNIMPLEMENTED] });
+    const before = machine.state();
+    expect(machine.cpu.advance()).toBe(0);
+    expect(machine.cpu.advance()).toBe(0);
+    expect(machine.state()).toEqual(before);
+  });
+
+  it('未実装のオペコードでは、バスの read / write を呼ばない', () => {
+    const { bus, counts } = createCountingMemory([UNIMPLEMENTED]);
+    const cpu = new Z80Cpu(bus, new PortIOBus());
+    cpu.advance();
+    expect(counts.read).toBe(0);
+    expect(counts.write).toBe(0);
+  });
+});
+
+describe('Z80Cpu: lastResult', () => {
+  const PROGRAM = [...[0x3E, 0x12], ...[0x32, 0x00, 0x80], 0xF5, ...[0xD3, 0x10], HALT];
+
+  it('まだ実行していなければ undefined', () => {
+    const machine = createTestMachine({ program: [NOP] });
+    expect(machine.cpu.lastResult()).toBeUndefined();
+  });
+
+  it('advance の後は、同じ命令を step で実行したときと同じ結果を返す', () => {
+    const stepped = createTestMachine({ program: PROGRAM, state: { SP: 0x9000 } });
+    const advanced = createTestMachine({ program: PROGRAM, state: { SP: 0x9000 } });
+
+    for (let index = 0; index < 7; index++) {
+      const expected = stepped.cpu.step();
+      advanced.cpu.advance();
+      expect(advanced.cpu.lastResult(), `step ${index}`).toEqual(expected);
+    }
+  });
+
+  it('step の後は、step が返した結果と同じ中身の、別のオブジェクトを返す', () => {
+    const machine = createTestMachine({ program: PROGRAM, state: { SP: 0x9000 } });
+    machine.cpu.step();
+    const result = machine.cpu.step();
+    const again = machine.cpu.lastResult();
+    expect(again).toEqual(result);
+    expect(again).not.toBe(result);
+    expect(again?.memoryWrites).not.toBe(result.memoryWrites);
+  });
+
+  it('何命令か advance した後は、最後の 1 命令だけを返す', () => {
+    const machine = createTestMachine({ program: PROGRAM, state: { SP: 0x9000 } });
+    machine.cpu.advance();
+    machine.cpu.advance();
+    machine.cpu.advance();
+    expect(machine.cpu.lastResult()).toMatchObject({
+      status: 'executed',
+      pc: 0x0005,
+      bytes: [0xF5],
+      tStates: 11,
+      memoryWrites: [
+        { address: 0x8FFF, oldValue: 0x00, newValue: 0x12, status: 'written' },
+        { address: 0x8FFE, oldValue: 0x00, newValue: 0xFF, status: 'written' },
+      ],
+      ioEvents: [],
+    });
+  });
+
+  it('停止中の 1 サイクルの結果を返す', () => {
+    const machine = createTestMachine({ program: [HALT] });
+    machine.cpu.advance();
+    machine.cpu.advance();
+    expect(machine.cpu.lastResult()).toEqual({
+      status: 'halted',
+      pc: 0x0001,
+      bytes: [],
+      tStates: 4,
+      halted: true,
+      stateChanges: [{ key: 'R', oldValue: 1, newValue: 2 }],
+      changedFlags: 0,
+      memoryReads: [],
+      memoryWrites: [],
+      ioEvents: [],
+    });
+  });
+
+  it('未実装のオペコードの結果を返す（前の命令の記録が混ざらない）', () => {
+    const machine = createTestMachine({ program: [...[0x32, 0x00, 0x80], UNIMPLEMENTED] });
+    machine.cpu.advance();
+    machine.cpu.advance();
+    expect(machine.cpu.lastResult()).toEqual({
+      status: 'unimplemented',
+      pc: 0x0003,
+      bytes: [UNIMPLEMENTED],
+      tStates: 0,
+      halted: false,
+      stateChanges: [],
+      changedFlags: 0,
+      memoryReads: [],
+      memoryWrites: [],
+      ioEvents: [],
+    });
+  });
+
+  it('停止中の 1 サイクルの後に Reset して実行した命令は、executed になる', () => {
+    const machine = createTestMachine({ program: [HALT] });
+    machine.cpu.step();
+    expect(machine.cpu.step().status).toBe('halted');
+    machine.cpu.reset();
+    const result = machine.cpu.step();
+    expect(result.status).toBe('executed');
+    expect(result.bytes).toEqual([HALT]);
+    expect(machine.cpu.lastResult()?.status).toBe('executed');
+  });
+
+  it('未実装で止まった後に、別の場所から実行した命令は executed になる', () => {
+    const machine = createTestMachine({ program: [UNIMPLEMENTED, NOP] });
+    expect(machine.cpu.step().status).toBe('unimplemented');
+    machine.cpu.setState({ PC: 0x0001 });
+    expect(machine.cpu.step()).toMatchObject({ status: 'executed', pc: 0x0001, bytes: [NOP] });
+  });
+
+  it('reset の後は undefined', () => {
+    const machine = createTestMachine({ program: [NOP, NOP] });
+    machine.cpu.step();
+    machine.cpu.reset();
+    expect(machine.cpu.lastResult()).toBeUndefined();
+  });
+
+  it('setState の後は undefined（何も変えない呼び出しを含む）', () => {
+    const machine = createTestMachine({ program: [NOP, NOP, NOP] });
+    machine.cpu.step();
+    machine.cpu.setState({ A: 0x00 });
+    expect(machine.cpu.lastResult()).toBeUndefined();
+
+    machine.cpu.step();
+    expect(machine.cpu.lastResult()).toBeDefined();
+    machine.cpu.setState({});
+    expect(machine.cpu.lastResult()).toBeUndefined();
+  });
+
+  it('setState が例外を投げたときは、状態が変わっていないので結果も残る', () => {
+    const machine = createTestMachine({ program: [NOP] });
+    const result = machine.cpu.step();
+    expect(() => machine.cpu.setState({ A: 0x100 })).toThrow(RangeError);
+    expect(machine.cpu.lastResult()).toEqual(result);
+  });
+
+  it('undefined になった後も、次の実行でまた返るようになる', () => {
+    const machine = createTestMachine({ program: [NOP, NOP] });
+    machine.cpu.step();
+    machine.cpu.reset();
+    const result = machine.cpu.step();
+    expect(machine.cpu.lastResult()).toEqual(result);
+  });
+
+  it('命令の途中で例外が出たら undefined（中途半端な記録を返さない）', () => {
+    const inner = new MappedMemory([{ start: 0x0000, size: 0x10000, kind: 'ram' }]);
+    inner.load(0x0000, [NOP, ...[0x32, 0x00, 0x80]]);
+    const bus: MemoryBus = {
+      read: (address) => inner.read(address),
+      peek: (address) => inner.peek(address),
+      write: () => {
+        throw new Error('bus failure');
+      },
+    };
+    const cpu = new Z80Cpu(bus, new PortIOBus());
+    cpu.step();
+    expect(cpu.lastResult()).toBeDefined();
+    expect(() => cpu.advance()).toThrow('bus failure');
+    expect(cpu.lastResult()).toBeUndefined();
+  });
+
+  it('以前に返した結果は、後の実行で書き換わらない', () => {
+    const machine = createTestMachine({ program: PROGRAM, state: { SP: 0x9000 } });
+    machine.cpu.advance();
+    machine.cpu.advance();
+    const result = machine.cpu.lastResult();
+    const snapshot = structuredClone(result);
+    machine.cpu.advance();
+    machine.cpu.advance();
+    expect(result).toEqual(snapshot);
+  });
+});

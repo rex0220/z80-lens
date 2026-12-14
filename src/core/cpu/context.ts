@@ -5,7 +5,7 @@
 
 import type { IOBus, MemoryBus } from '../bus/types';
 import type { CpuState } from './state';
-import type { StepRecorder } from './step-result';
+import type { StepTrace } from './step-trace';
 
 /** 命令の処理に渡される操作の一覧。 */
 export interface InstructionContext {
@@ -36,20 +36,20 @@ export interface InstructionContext {
   ioWrite(port: number, value: number): void;
 }
 
-/** `InstructionContext` の実装。バスを呼び、アクセスを `StepRecorder` に記録する。 */
+/** `InstructionContext` の実装。バスを呼び、アクセスを `StepTrace` に記録する。 */
 export class ExecutionContext implements InstructionContext {
   constructor(
     readonly state: CpuState,
     private readonly memory: MemoryBus,
     private readonly io: IOBus,
-    private readonly recorder: StepRecorder,
+    private readonly trace: StepTrace,
   ) {}
 
   fetch8(): number {
     const address = this.state.PC & 0xFFFF;
     const value = this.memory.read(address) & 0xFF;
     this.state.PC = (address + 1) & 0xFFFF;
-    this.recorder.recordFetch(address, value);
+    this.trace.recordFetch(address, value);
     return value;
   }
 
@@ -62,7 +62,7 @@ export class ExecutionContext implements InstructionContext {
   read8(address: number): number {
     const maskedAddress = address & 0xFFFF;
     const value = this.memory.read(maskedAddress) & 0xFF;
-    this.recorder.recordRead(maskedAddress, value);
+    this.trace.recordRead(maskedAddress, value);
     return value;
   }
 
@@ -73,7 +73,7 @@ export class ExecutionContext implements InstructionContext {
     // メモリ空間に置いたときに副作用が出てしまう。
     const oldValue = this.memory.peek(maskedAddress) & 0xFF;
     const status = this.memory.write(maskedAddress, newValue);
-    this.recorder.recordWrite(maskedAddress, oldValue, newValue, status);
+    this.trace.recordWrite(maskedAddress, oldValue, newValue, status);
   }
 
   read16(address: number): number {
@@ -107,7 +107,7 @@ export class ExecutionContext implements InstructionContext {
   ioRead(port: number): number {
     const maskedPort = port & 0xFF;
     const value = this.io.read(maskedPort) & 0xFF;
-    this.recorder.recordIO('in', maskedPort, value);
+    this.trace.recordIO('in', maskedPort, value);
     return value;
   }
 
@@ -115,6 +115,6 @@ export class ExecutionContext implements InstructionContext {
     const maskedPort = port & 0xFF;
     const maskedValue = value & 0xFF;
     this.io.write(maskedPort, maskedValue);
-    this.recorder.recordIO('out', maskedPort, maskedValue);
+    this.trace.recordIO('out', maskedPort, maskedValue);
   }
 }

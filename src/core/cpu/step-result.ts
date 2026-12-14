@@ -2,10 +2,13 @@
 //
 // UI のハイライト（Phase 2）と巻き戻し用の履歴（Phase 3）の両方がこの型から作れるよう、
 // 変更はすべて「旧値と新値の組」で持つ。
+//
+// 実行中の記録は `StepTrace`（step-trace.ts）が型付き配列に取り、ここの `StepResult` は
+// 求められたときにそこから組み立てる。
 
 import type { MemoryWriteStatus } from '../bus/types';
 import { CPU_STATE_KEYS } from './state';
-import type { CpuState, CpuStateKey } from './state';
+import type { CpuStateKey } from './state';
 
 /**
  * step() の結果の種類。
@@ -73,79 +76,25 @@ export interface StepResult {
   readonly ioEvents: readonly IOEvent[];
 }
 
-/** 2 つの状態を比べ、値が違うフィールドを `CPU_STATE_KEYS` の順に返す。 */
-export function diffState(before: Readonly<CpuState>, after: Readonly<CpuState>): StateChange[] {
+/**
+ * 詰めた状態（`packState` の形）を 2 つ比べ、値が違うフィールドを `CPU_STATE_KEYS` の順に返す。
+ *
+ * @param before 実行前の状態が入っている配列。`beforeOffset` から読む。
+ * @param after 実行後の状態が入っている配列。`afterOffset` から読む。
+ */
+export function diffPackedState(
+  before: Uint16Array,
+  beforeOffset: number,
+  after: Uint16Array,
+  afterOffset: number,
+): StateChange[] {
   const changes: StateChange[] = [];
-  for (const key of CPU_STATE_KEYS) {
-    const oldValue = Number(before[key]);
-    const newValue = Number(after[key]);
+  for (const [index, key] of CPU_STATE_KEYS.entries()) {
+    const oldValue = before[beforeOffset + index] ?? 0;
+    const newValue = after[afterOffset + index] ?? 0;
     if (oldValue !== newValue) {
       changes.push({ key, oldValue, newValue });
     }
   }
   return changes;
-}
-
-/**
- * 1 回の step の間に起きたメモリ・I/O アクセスを集める記録係。
- *
- * 記録はここ 1 か所に閉じている。命令の処理は記録を意識せず、
- * `ExecutionContext` の操作を呼ぶだけでよい。
- */
-export class StepRecorder {
-  private fetchedBytes: number[] = [];
-  private reads: MemoryRead[] = [];
-  private writes: MemoryWrite[] = [];
-  private events: IOEvent[] = [];
-
-  /**
-   * 新しい step の記録を始める。
-   *
-   * 配列を作り直すので、前回までの step が返した `StepResult` の中身は変わらない。
-   */
-  begin(): void {
-    this.fetchedBytes = [];
-    this.reads = [];
-    this.writes = [];
-    this.events = [];
-  }
-
-  /** オペコードまたは即値の取り出し。 */
-  recordFetch(address: number, value: number): void {
-    this.fetchedBytes.push(value);
-    this.reads.push({ address, value, kind: 'fetch' });
-  }
-
-  recordRead(address: number, value: number): void {
-    this.reads.push({ address, value, kind: 'data' });
-  }
-
-  recordWrite(
-    address: number,
-    oldValue: number,
-    newValue: number,
-    status: MemoryWriteStatus,
-  ): void {
-    this.writes.push({ address, oldValue, newValue, status });
-  }
-
-  recordIO(direction: 'in' | 'out', port: number, value: number): void {
-    this.events.push({ direction, port, value });
-  }
-
-  get bytes(): readonly number[] {
-    return this.fetchedBytes;
-  }
-
-  get memoryReads(): readonly MemoryRead[] {
-    return this.reads;
-  }
-
-  get memoryWrites(): readonly MemoryWrite[] {
-    return this.writes;
-  }
-
-  get ioEvents(): readonly IOEvent[] {
-    return this.events;
-  }
 }

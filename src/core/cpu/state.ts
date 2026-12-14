@@ -218,6 +218,51 @@ export function createResetState(): CpuState {
 }
 
 // ---------------------------------------------------------------------------
+// 型付き配列への詰め込み
+//
+// 1 命令ごとの記録（実行前の状態）は、オブジェクトを作らずに型付き配列へ書く。
+// 並びは `CPU_STATE_KEYS` と同じで、真偽値は 0 / 1 にする。
+// ---------------------------------------------------------------------------
+
+/** 詰めた状態 1 つぶんの要素数（`CPU_STATE_KEYS` の数）。 */
+export const PACKED_STATE_LENGTH = CPU_STATE_KEYS.length;
+
+/**
+ * 状態を、`target` の `offset` から `PACKED_STATE_LENGTH` 個の要素へ書く。
+ *
+ * 1 命令ごとに呼ぶので、`CPU_STATE_KEYS` を回さずに 1 フィールドずつ書いている。
+ * 並びが `CPU_STATE_KEYS` と一致することは、テストで確かめている。
+ */
+export function packState(state: Readonly<CpuState>, target: Uint16Array, offset: number): void {
+  target[offset] = state.A;
+  target[offset + 1] = state.F;
+  target[offset + 2] = state.B;
+  target[offset + 3] = state.C;
+  target[offset + 4] = state.D;
+  target[offset + 5] = state.E;
+  target[offset + 6] = state.H;
+  target[offset + 7] = state.L;
+  target[offset + 8] = state.A_;
+  target[offset + 9] = state.F_;
+  target[offset + 10] = state.B_;
+  target[offset + 11] = state.C_;
+  target[offset + 12] = state.D_;
+  target[offset + 13] = state.E_;
+  target[offset + 14] = state.H_;
+  target[offset + 15] = state.L_;
+  target[offset + 16] = state.IX;
+  target[offset + 17] = state.IY;
+  target[offset + 18] = state.SP;
+  target[offset + 19] = state.PC;
+  target[offset + 20] = state.I;
+  target[offset + 21] = state.R;
+  target[offset + 22] = state.IFF1 ? 1 : 0;
+  target[offset + 23] = state.IFF2 ? 1 : 0;
+  target[offset + 24] = state.IM;
+  target[offset + 25] = state.halted ? 1 : 0;
+}
+
+// ---------------------------------------------------------------------------
 // レジスタペア
 //
 // BC・DE・HL・AF は状態として持たず、8bit の 2 本から組み立てる。

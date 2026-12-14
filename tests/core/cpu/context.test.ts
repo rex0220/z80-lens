@@ -3,7 +3,7 @@ import { MappedMemory, PortIOBus } from '../../../src/core';
 import type { MemoryBus } from '../../../src/core';
 import { ExecutionContext } from '../../../src/core/cpu/context';
 import { createResetState } from '../../../src/core/cpu/state';
-import { StepRecorder } from '../../../src/core/cpu/step-result';
+import { StepTrace } from '../../../src/core/cpu/step-trace';
 import { RecordingIODevice } from '../../helpers/machine';
 
 /** ROM 0x0000–0x0FFF、未割り当て 0x1000–0x3FFF、RAM 0x4000–0xFFFF の構成で組み立てる。 */
@@ -19,7 +19,7 @@ function setup() {
     ioDevice,
   );
   const state = createResetState();
-  const recorder = new StepRecorder();
+  const recorder = new StepTrace();
   const context = new ExecutionContext(state, memory, io, recorder);
   return { memory, io, ioDevice, state, recorder, context };
 }
@@ -152,7 +152,7 @@ describe('ExecutionContext: メモリの読み書き', () => {
       createResetState(),
       spy,
       new PortIOBus(),
-      new StepRecorder(),
+      new StepTrace(),
     );
 
     context.write8(0x8000, 0x12);
@@ -187,7 +187,7 @@ describe('ExecutionContext: メモリの読み書き', () => {
   it('read16 と write16 は 0xFFFF をまたぐと 0x0000 に続く', () => {
     // 0x0000 にも書けるよう、全域 RAM で確かめる。
     const memory = new MappedMemory([{ start: 0x0000, size: 0x10000, kind: 'ram' }]);
-    const recorder = new StepRecorder();
+    const recorder = new StepTrace();
     const context = new ExecutionContext(createResetState(), memory, new PortIOBus(), recorder);
 
     context.write16(0xFFFF, 0xBEEF);
@@ -262,7 +262,7 @@ describe('ExecutionContext: スタック', () => {
   it('push16 は SP が 0x0000 をまたいで一周する', () => {
     const memory = new MappedMemory([{ start: 0x0000, size: 0x10000, kind: 'ram' }]);
     const state = createResetState();
-    const context = new ExecutionContext(state, memory, new PortIOBus(), new StepRecorder());
+    const context = new ExecutionContext(state, memory, new PortIOBus(), new StepTrace());
 
     state.SP = 0x0001;
     context.push16(0x1234);
@@ -280,7 +280,7 @@ describe('ExecutionContext: スタック', () => {
   it('pop16 は SP が 0xFFFF をまたいで一周する', () => {
     const memory = new MappedMemory([{ start: 0x0000, size: 0x10000, kind: 'ram' }]);
     const state = createResetState();
-    const context = new ExecutionContext(state, memory, new PortIOBus(), new StepRecorder());
+    const context = new ExecutionContext(state, memory, new PortIOBus(), new StepTrace());
     memory.load(0xFFFF, [0x34]);
     memory.load(0x0000, [0x12]);
 
@@ -301,7 +301,7 @@ describe('ExecutionContext: スタック', () => {
   it('push16 は SP = 0x0002 から積むと、SP がちょうど 0x0000 になる', () => {
     const memory = new MappedMemory([{ start: 0x0000, size: 0x10000, kind: 'ram' }]);
     const state = createResetState();
-    const context = new ExecutionContext(state, memory, new PortIOBus(), new StepRecorder());
+    const context = new ExecutionContext(state, memory, new PortIOBus(), new StepTrace());
 
     state.SP = 0x0002;
     context.push16(0x1234);
@@ -370,7 +370,7 @@ describe('ExecutionContext: I/O', () => {
   });
 
   it('デバイスの無いポートの ioRead は 0xFF を返し、それも記録する', () => {
-    const recorder = new StepRecorder();
+    const recorder = new StepTrace();
     const context = new ExecutionContext(
       createResetState(),
       new MappedMemory([]),

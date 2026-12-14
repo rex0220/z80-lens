@@ -5,10 +5,17 @@
 import type { IOBus, MemoryBus } from '../bus/types';
 import { ExecutionContext } from './context';
 import { MAIN_OPCODE_TABLE } from './instructions/index';
-import { assertValidStateValue, createResetState } from './state';
+import {
+  CPU_STATE_KEYS,
+  PACKED_STATE_LENGTH,
+  assertValidStateValue,
+  createResetState,
+  packState,
+} from './state';
 import type { CpuState } from './state';
-import { StepRecorder, diffState } from './step-result';
-import type { StepResult, StepStatus } from './step-result';
+import { diffPackedState } from './step-result';
+import type { StepResult } from './step-result';
+import { StepTrace } from './step-trace';
 
 /** プレフィックスなし命令の表。組み立て後は変更しないので、全インスタンスで共有する。 */
 const MAIN_TABLE = MAIN_OPCODE_TABLE;
@@ -16,26 +23,42 @@ const MAIN_TABLE = MAIN_OPCODE_TABLE;
 /** 停止中（HALT）の 1 サイクルで消費する T ステート数。実機は NOP を実行し続ける。 */
 const HALT_CYCLE_T_STATES = 4;
 
+/** 詰めた状態（`packState` の形）の中での、`F` と `PC` の位置。 */
+const PACKED_F = CPU_STATE_KEYS.indexOf('F');
+const PACKED_PC = CPU_STATE_KEYS.indexOf('PC');
+
 export class Z80Cpu {
   /** 現在の状態。`context` と同じオブジェクトを共有するので、作り直さず中身を書き換える。 */
   private readonly state: CpuState = createResetState();
 
-  /** step の開始時点の状態の控え。差分（`stateChanges`）を求めるために使い回す。 */
-  private readonly before: CpuState = createResetState();
+  /** 直前の 1 命令の記録（実行前の状態と、メモリ・I/O アクセス）。命令ごとに使い回す。 */
+  private readonly trace = new StepTrace();
 
-  private readonly recorder = new StepRecorder();
+  /** `lastResult()` が、実行後の状態を詰めるために使い回す領域。 */
+  private readonly after = new Uint16Array(PACKED_STATE_LENGTH);
+
+  /**
+   * `trace` が、現在の状態へ着いた命令の記録になっているか。
+   * まだ実行していない、または実行の後に `reset()` / `setState()` で状態を変えたら偽。
+   */
+  private traceIsCurrent = false;
+
+  /** `trace.status` が `'unimplemented'` のときの、未実装のオペコード。 */
+  private unimplementedOpcode = 0;
+
   private readonly context: ExecutionContext;
 
   constructor(
     private readonly memory: MemoryBus,
     io: IOBus,
   ) {
-    this.context = new ExecutionContext(this.state, memory, io, this.recorder);
+    this.context = new ExecutionContext(this.state, memory, io, this.trace);
   }
 
   /** CPU の状態をリセット直後の値に戻す。メモリと I/O には触れない。 */
   reset(): void {
     Object.assign(this.state, createResetState());
+    this.traceIsCurrent = false;
   }
 
   /** 現在の状態のコピーを返す。 */
@@ -73,39 +96,97 @@ export class Z80Cpu {
       validated[key] = value;
     }
     Object.assign(this.state, validated);
+    this.traceIsCurrent = false;
   }
 
   /**
    * 1 命令（停止中なら 1 サイクル）を実行し、起きたことを返す。
+   *
+   * `advance()` の後に `lastResult()` を返すのと同じ。1 命令ごとに結果のオブジェクトを作るので、
+   * 連続実行のループは `advance()` を使う。
+   */
+  step(): StepResult {
+    this.advance();
+    return this.buildResult();
+  }
+
+  /**
+   * 1 命令（停止中なら 1 サイクル）を実行する。結果のオブジェクトを作らない。
    *
    * 処理の順序:
    * 1. 割り込みの受け付け（Phase 4 で追加。受け付けたら `halted` を解除する）
    * 2. 停止中なら、命令を取り出さずに 1 サイクルだけ進める
    * 3. オペコードを調べ、未実装なら何も変えずに返す
    * 4. 命令を実行する
+   *
+   * @returns 消費した T ステート数。未実装のオペコードなら 0（状態は一切変わっていない）。
+   *          実行した場合と停止中の 1 サイクルは、必ず 4 以上になる。
    */
-  step(): StepResult {
+  advance(): number {
     const state = this.state;
-    const pc = state.PC;
+    const trace = this.trace;
+
+    // 途中で例外が出た場合に、中途半端な記録を結果として返さないようにする。
+    this.traceIsCurrent = false;
 
     // 1. （Phase 4）割り込みの受け付けはここに入る。
 
     // 2. 停止中: 実機は NOP を実行し続けるので、R と T ステートだけが進む。
     if (state.halted) {
-      this.beginStep();
+      trace.begin(state);
       this.incrementR();
-      return this.finishStep('halted', pc, HALT_CYCLE_T_STATES);
+      trace.status = 'halted';
+      trace.tStates = HALT_CYCLE_T_STATES;
+      this.traceIsCurrent = true;
+      return HALT_CYCLE_T_STATES;
     }
 
     // 3. 未実装かどうかは、副作用のない peek で先に調べる。
     //    未実装なら PC も R も進めず、バスの読み出しも起こさない。
-    const opcode = this.memory.peek(pc) & 0xFF;
+    const opcode = this.memory.peek(state.PC) & 0xFF;
     const instruction = MAIN_TABLE.lookup(opcode);
+    trace.begin(state);
     if (instruction === undefined) {
+      trace.status = 'unimplemented';
+      trace.tStates = 0;
+      this.unimplementedOpcode = opcode;
+      this.traceIsCurrent = true;
+      return 0;
+    }
+
+    // 4. 実行: オペコードを取り出して PC と R を進め、命令の処理を呼ぶ。
+    this.context.fetch8();
+    this.incrementR();
+    const tStates = instruction.execute(this.context);
+    trace.status = 'executed';
+    trace.tStates = tStates;
+    this.traceIsCurrent = true;
+    return tStates;
+  }
+
+  /**
+   * 直前の `advance()` / `step()` で起きたこと。
+   *
+   * 呼ぶたびに新しいオブジェクトを作るので、返した結果が後の実行で書き換わることはない。
+   *
+   * @returns まだ実行していない、または実行の後に `reset()` / `setState()` を呼んだ場合は
+   *          undefined（記録が、現在の状態へ着いた命令のものではなくなるため）。
+   */
+  lastResult(): StepResult | undefined {
+    return this.traceIsCurrent ? this.buildResult() : undefined;
+  }
+
+  /** 記録と現在の状態から、`StepResult` を組み立てる。 */
+  private buildResult(): StepResult {
+    const state = this.state;
+    const trace = this.trace;
+    const pc = trace.before[PACKED_PC] ?? 0;
+
+    if (trace.status === 'unimplemented') {
       return {
         status: 'unimplemented',
         pc,
-        bytes: [opcode],
+        bytes: [this.unimplementedOpcode],
         tStates: 0,
         halted: state.halted,
         stateChanges: [],
@@ -116,31 +197,18 @@ export class Z80Cpu {
       };
     }
 
-    // 4. 実行: オペコードを取り出して PC と R を進め、命令の処理を呼ぶ。
-    this.beginStep();
-    this.context.fetch8();
-    this.incrementR();
-    const tStates = instruction.execute(this.context);
-    return this.finishStep('executed', pc, tStates);
-  }
-
-  private beginStep(): void {
-    Object.assign(this.before, this.state);
-    this.recorder.begin();
-  }
-
-  private finishStep(status: StepStatus, pc: number, tStates: number): StepResult {
+    packState(state, this.after, 0);
     return {
-      status,
+      status: trace.status,
       pc,
-      bytes: this.recorder.bytes,
-      tStates,
-      halted: this.state.halted,
-      stateChanges: diffState(this.before, this.state),
-      changedFlags: (this.before.F ^ this.state.F) & 0xFF,
-      memoryReads: this.recorder.memoryReads,
-      memoryWrites: this.recorder.memoryWrites,
-      ioEvents: this.recorder.ioEvents,
+      bytes: trace.bytes,
+      tStates: trace.tStates,
+      halted: state.halted,
+      stateChanges: diffPackedState(trace.before, 0, this.after, 0),
+      changedFlags: ((trace.before[PACKED_F] ?? 0) ^ state.F) & 0xFF,
+      memoryReads: trace.memoryReads,
+      memoryWrites: trace.memoryWrites,
+      ioEvents: trace.ioEvents,
     };
   }
 
