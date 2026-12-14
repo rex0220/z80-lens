@@ -10,6 +10,8 @@ import type { AssembleError, AssembledProgram, AssemblerAdapter } from '../../as
 import { Board, runBatch } from '../../core';
 import type { CpuState, StepResult } from '../../core';
 import { breakpointAddressOfLine, breakpointsOnLine, clampErrorLines } from './code-view';
+import { readDevices } from './device-view';
+import type { DeviceSnapshot } from './device-view';
 import {
   DEFAULT_SPEED_ID,
   RunScheduler,
@@ -17,6 +19,15 @@ import {
   findSpeedOption,
 } from './run-scheduler';
 import type { FrameClock, FrameLimits, FrameReport, MeasuredSpeed } from './run-scheduler';
+import {
+  BREAK_ECHO,
+  DEFAULT_TERMINAL_SETTINGS,
+  ENTER_KEY_MODES,
+  NEWLINE_MODES,
+  TerminalBuffer,
+  encodeInput,
+} from './terminal';
+import type { TerminalScreen, TerminalSettings } from './terminal';
 
 /**
  * 実行が止まっている理由。
@@ -81,6 +92,24 @@ export interface WorkbenchSnapshot {
    * 行番号は、そのときのソースの `1〜総行数` に収めてある。
    */
   readonly assembleErrors: readonly AssembleError[];
+  /**
+   * デバイス（LED・DIP スイッチ・7 セグメント LED・UART）の状態。
+   * 変わっていない部分は、前のスナップショットと同じオブジェクトになる。
+   */
+  readonly devices: DeviceSnapshot;
+  /** ターミナルの画面。内容が変わっていなければ、前のスナップショットと同じオブジェクトになる。 */
+  readonly terminal: TerminalScreen;
+  readonly terminalSettings: TerminalSettings;
+}
+
+/** `typeText` の結果。 */
+export interface TerminalInputResult {
+  /** UART の受信バッファに入ったバイト数。 */
+  readonly sent: number;
+  /** 受信バッファがいっぱいで、入らなかったバイト数。 */
+  readonly dropped: number;
+  /** ASCII でないので、送らなかった文字の数。 */
+  readonly skipped: number;
 }
 
 /**
@@ -124,6 +153,9 @@ export class Workbench {
   private assembleErrors: readonly AssembleError[] = NO_ERRORS;
   /** `loadSource` を呼ぶたびに 1 増える。古いアセンブル結果を捨てるための番号。 */
   private loadGeneration = 0;
+  private readonly terminal = new TerminalBuffer();
+  private terminalSettings: TerminalSettings = DEFAULT_TERMINAL_SETTINGS;
+  private devices: DeviceSnapshot;
   private snapshot: WorkbenchSnapshot;
 
   constructor(options: WorkbenchOptions) {
@@ -134,6 +166,7 @@ export class Workbench {
       this.handleFrame,
       speedSettingOf(DEFAULT_SPEED_ID),
     );
+    this.devices = readDevices(this.board);
     this.snapshot = this.createSnapshot();
   }
 
@@ -178,6 +211,7 @@ export class Workbench {
    *
    * 成功したら、連続実行を止め、メモリを置き換え、CPU とデバイスを Reset し、
    * 命令数などの累計を 0 に戻す。ブレークポイントはすべて外す（アドレスの意味が変わるため）。
+   * ターミナルの画面も消す（前のプログラムの出力を残さない）。
    * エラーがあれば、ボードも実行状態も変えず、エラーを `assembleErrors` に残す。
    * どちらの場合も、エディタのソースは `source` になる。
    */
@@ -212,6 +246,7 @@ export class Workbench {
     this.program = program;
     this.assembleErrors = NO_ERRORS;
     this.breakpoints = new Set<number>();
+    this.terminal.clear();
     this.clearExecutionRecord();
     this.publish();
     return { status: 'loaded', program };
@@ -284,6 +319,7 @@ export class Workbench {
   /**
    * ボードの Reset ボタン。連続実行を止め、CPU・UART・LED・7 セグを初期化する。
    * メモリ、DIP スイッチ、ブレークポイント、速度の選択は変えない。
+   * ターミナルの画面も残す（ボードの外にある端末なので、ボードの Reset では消えない）。
    */
   reset(): void {
     this.scheduler.stop();
@@ -371,6 +407,84 @@ export class Workbench {
     this.publish();
   }
 
+  // -------------------------------------------------------------------------
+  // デバイス
+  // -------------------------------------------------------------------------
+
+  /**
+   * DIP スイッチ `bit`（0〜7）を切り替える。連続実行中でも切り替えられる。
+   *
+   * @throws `bit` が 0〜7 の整数でない場合（値は変わらない）。
+   */
+  toggleDipSwitch(bit: number): void {
+    this.board.dip.toggle(bit);
+    this.publish();
+  }
+
+  /**
+   * ターミナルで打った（貼り付けた）文字列を、UART へ送る。
+   *
+   * 改行は Enter キーの設定に従って送り、ASCII でない文字は送らない。ローカルエコーが ON なら、
+   * 送った文字を画面にも書く。受信バッファに入りきらない分は捨てられる（UART が数える）。
+   */
+  typeText(text: string): TerminalInputResult {
+    const { enterKey, newline, localEcho } = this.terminalSettings;
+    const { bytes, echo, skipped } = encodeInput(text, enterKey);
+    if (bytes.length === 0) {
+      return { sent: 0, dropped: 0, skipped };
+    }
+    const sent = this.board.uart.receive(bytes);
+    if (localEcho) {
+      this.terminal.write(echo, newline);
+    }
+    this.publish();
+    return { sent, dropped: bytes.length - sent, skipped };
+  }
+
+  /** ターミナルの Ctrl+C: UART へ Break を送る。ローカルエコーが ON なら、画面に `^C` を書く。 */
+  sendBreak(): void {
+    this.board.uart.sendBreak();
+    if (this.terminalSettings.localEcho) {
+      this.terminal.write(BREAK_ECHO, this.terminalSettings.newline);
+    }
+    this.publish();
+  }
+
+  /**
+   * ターミナルの設定を変える（渡した項目だけ）。すでに画面に出ている文字は変わらない。
+   *
+   * @throws `enterKey` か `newline` が、選べる値でない場合（設定は変わらない）。
+   */
+  setTerminalSettings(patch: Partial<TerminalSettings>): void {
+    const next: TerminalSettings = { ...this.terminalSettings, ...patch };
+    if (!ENTER_KEY_MODES.includes(next.enterKey)) {
+      throw new RangeError(`Unknown Enter key mode: ${String(next.enterKey)}`);
+    }
+    if (!NEWLINE_MODES.includes(next.newline)) {
+      throw new RangeError(`Unknown newline mode: ${String(next.newline)}`);
+    }
+    const current = this.terminalSettings;
+    if (
+      next.enterKey === current.enterKey &&
+      next.newline === current.newline &&
+      next.localEcho === current.localEcho
+    ) {
+      return;
+    }
+    this.terminalSettings = Object.freeze({
+      enterKey: next.enterKey,
+      newline: next.newline,
+      localEcho: next.localEcho,
+    });
+    this.publish();
+  }
+
+  /** ターミナルの画面を消す。UART の受信バッファなど、ボードの側は変えない。 */
+  clearTerminal(): void {
+    this.terminal.clear();
+    this.publish();
+  }
+
   /** 連続実行を止め、購読をすべて解除する。この後は使わない。 */
   dispose(): void {
     this.scheduler.stop();
@@ -438,12 +552,28 @@ export class Workbench {
       source: this.source,
       dirty: this.isDirty(),
       assembleErrors: this.assembleErrors,
+      devices: this.devices,
+      terminal: this.terminal.screen,
+      terminalSettings: this.terminalSettings,
     });
+  }
+
+  /**
+   * CPU が UART へ送った文字を引き取って、ターミナルの画面に書く。
+   * スナップショットを作り直すたびに呼ぶので、連続実行中は 1 フレームに 1 回になる。
+   */
+  private collectUartOutput(): void {
+    const output = this.board.uart.takeOutput();
+    if (output.length > 0) {
+      this.terminal.write(output, this.terminalSettings.newline);
+    }
   }
 
   /** スナップショットを作り直して、購読している側に知らせる。 */
   private publish(): void {
     this.version += 1;
+    this.collectUartOutput();
+    this.devices = readDevices(this.board, this.devices);
     this.snapshot = this.createSnapshot();
     // 呼び出しの途中で購読が増減しても影響しないよう、写しをまわす。
     for (const listener of Array.from(this.listeners)) {

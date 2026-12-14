@@ -121,6 +121,10 @@ describe('最初の状態', () => {
       source: '',
       dirty: false,
       assembleErrors: [],
+      // デバイスとターミナルの中身は、workbench-devices.test.ts で確かめる。
+      devices: expect.any(Object) as unknown,
+      terminal: expect.any(Object) as unknown,
+      terminalSettings: expect.any(Object) as unknown,
     });
   });
 

@@ -1,0 +1,320 @@
+import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import type { KeyboardEvent } from 'react';
+import type { UartState } from '../../core';
+import { describeUartDrops, describeUartQueue } from '../model/device-view';
+import { formatCount } from '../model/format';
+import { ENTER_KEY_MODES, NEWLINE_MODES, TERMINAL_LINE_HEIGHT, visibleLineWindow } from '../model/terminal';
+import type { EnterKeyMode, NewlineMode, TerminalScreen, TerminalSettings } from '../model/terminal';
+import type { Workbench } from '../model/workbench';
+import { Panel } from './Panel';
+
+interface TerminalPanelProps {
+  readonly workbench: Workbench;
+  readonly screen: TerminalScreen;
+  readonly settings: TerminalSettings;
+  readonly uart: UartState;
+}
+
+const ENTER_KEY_LABELS: Readonly<Record<EnterKeyMode, string>> = {
+  cr: 'CR',
+  lf: 'LF',
+  crlf: 'CR+LF',
+};
+
+const NEWLINE_LABELS: Readonly<Record<NewlineMode, string>> = {
+  lf: 'LF で次の行、CR で行頭',
+  cr: 'CR で改行（LF は無視）',
+};
+
+/** 画面のいちばん下から、この高さ（ピクセル）以内までスクロールしていれば、出力を追いかける。 */
+const STICK_TO_BOTTOM_MARGIN = 8;
+
+interface LineProps {
+  readonly text: string;
+}
+
+/** 画面の 1 行。文字が変わった行だけを描き直す。 */
+const TerminalLine = memo(function TerminalLine({ text }: LineProps) {
+  return (
+    <div className="whitespace-pre" style={{ height: TERMINAL_LINE_HEIGHT }} data-terminal-line="true">
+      {text}
+    </div>
+  );
+});
+
+interface CursorLineProps {
+  readonly text: string;
+  readonly column: number;
+}
+
+/** カーソルのある行（最後の行）。カーソルの位置の文字を、反転か枠で示す。 */
+function CursorLine({ text, column }: CursorLineProps) {
+  const padded = text.padEnd(column, ' ');
+  return (
+    <div
+      className="whitespace-pre"
+      style={{ height: TERMINAL_LINE_HEIGHT }}
+      data-terminal-line="true"
+      data-terminal-cursor-line="true"
+    >
+      {padded.slice(0, column)}
+      <span
+        data-terminal-cursor={column}
+        className="outline-1 -outline-offset-1 outline-muted group-focus-within:bg-ink group-focus-within:text-canvas group-focus-within:outline-none"
+      >
+        {padded.charAt(column) || ' '}
+      </span>
+      {padded.slice(column + 1)}
+    </div>
+  );
+}
+
+/**
+ * UART ターミナル: CPU が UART へ送った文字を表示し、キー入力と貼り付けを UART へ送る。
+ * 画面の内容と改行の扱いは `model/terminal.ts`、送受信は Workbench が受け持つ。
+ */
+export const TerminalPanel = memo(function TerminalPanel({
+  workbench,
+  screen,
+  settings,
+  uart,
+}: TerminalPanelProps) {
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const inputRef = useRef<HTMLTextAreaElement>(null);
+  /** 日本語入力などで、変換の途中か。 */
+  const composingRef = useRef(false);
+  /** 画面のいちばん下を見ているか（見ていれば、出力に合わせてスクロールする）。 */
+  const [stick, setStick] = useState(true);
+  const [scrollTop, setScrollTop] = useState(0);
+  const [viewportHeight, setViewportHeight] = useState(0);
+  const [skipped, setSkipped] = useState(0);
+
+  // 枠の高さを測る。枠の大きさが変わったら測り直す。
+  useEffect(() => {
+    const container = scrollRef.current;
+    if (container === null) {
+      return;
+    }
+    const measure = (): void => setViewportHeight(container.clientHeight);
+    measure();
+    if (typeof ResizeObserver === 'undefined') {
+      return;
+    }
+    const observer = new ResizeObserver(measure);
+    observer.observe(container);
+    return () => observer.disconnect();
+  }, []);
+
+  // 新しい出力が来たら、いちばん下を見ているときだけ、下までスクロールする。
+  useLayoutEffect(() => {
+    const container = scrollRef.current;
+    if (container !== null && stick) {
+      container.scrollTop = container.scrollHeight;
+    }
+  }, [screen, stick, viewportHeight]);
+
+  const send = useCallback(
+    (text: string) => {
+      if (text === '') {
+        return;
+      }
+      setSkipped(workbench.typeText(text).skipped);
+      // 打ったら、いちばん下（カーソルのある行）へ戻る。
+      setStick(true);
+    },
+    [workbench],
+  );
+
+  /** 入力欄にたまった文字を送って、入力欄を空にする。 */
+  const flushInput = (): void => {
+    const input = inputRef.current;
+    if (input === null || composingRef.current) {
+      return;
+    }
+    const text = input.value;
+    input.value = '';
+    send(text);
+  };
+
+  const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>): void => {
+    if (event.nativeEvent.isComposing || composingRef.current) {
+      return;
+    }
+    const plain = !event.ctrlKey && !event.metaKey && !event.altKey;
+    if (event.ctrlKey && !event.metaKey && !event.altKey && event.key.toLowerCase() === 'c') {
+      event.preventDefault();
+      workbench.sendBreak();
+      setStick(true);
+    } else if (plain && event.key === 'Enter') {
+      event.preventDefault();
+      send('\n');
+    } else if (plain && event.key === 'Backspace') {
+      event.preventDefault();
+      send('\b');
+    }
+  };
+
+  const focusInput = (): void => {
+    // 画面の文字を選んでいる（コピーしようとしている）ときは、選択を消さない。
+    const selection = typeof window === 'undefined' ? null : window.getSelection();
+    if (selection !== null && !selection.isCollapsed) {
+      return;
+    }
+    inputRef.current?.focus({ preventScroll: true });
+  };
+
+  const lineCount = screen.lines.length;
+  const lastIndex = lineCount - 1;
+  const lineWindow = visibleLineWindow(lineCount, scrollTop, viewportHeight, stick);
+  const linesAfter = lineCount - lineWindow.first - lineWindow.count;
+  const dropWarning = describeUartDrops(uart);
+
+  return (
+    <Panel title="UART ターミナル">
+      <div className="flex flex-col gap-2">
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-sm text-muted">
+          <label className="flex items-center gap-2">
+            Enter キー
+            <select
+              value={settings.enterKey}
+              onChange={(event) =>
+                workbench.setTerminalSettings({ enterKey: event.target.value as EnterKeyMode })
+              }
+              className="rounded border border-line bg-raised px-2 py-1 font-mono text-sm text-ink"
+            >
+              {ENTER_KEY_MODES.map((mode) => (
+                <option key={mode} value={mode}>
+                  {ENTER_KEY_LABELS[mode]}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className="flex items-center gap-2">
+            受信した改行
+            <select
+              value={settings.newline}
+              onChange={(event) =>
+                workbench.setTerminalSettings({ newline: event.target.value as NewlineMode })
+              }
+              className="rounded border border-line bg-raised px-2 py-1 text-sm text-ink"
+            >
+              {NEWLINE_MODES.map((mode) => (
+                <option key={mode} value={mode}>
+                  {NEWLINE_LABELS[mode]}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className="flex items-center gap-2">
+            <input
+              type="checkbox"
+              checked={settings.localEcho}
+              onChange={(event) => workbench.setTerminalSettings({ localEcho: event.target.checked })}
+              className="accent-accent"
+            />
+            ローカルエコー
+          </label>
+          <div className="ml-auto flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => workbench.sendBreak()}
+              title="UART へ Break を送る（ターミナルの中では Ctrl+C）"
+              className="rounded border border-line px-3 py-1 text-sm font-semibold text-ink hover:bg-raised"
+            >
+              Break（Ctrl+C）
+            </button>
+            <button
+              type="button"
+              onClick={() => workbench.clearTerminal()}
+              className="rounded border border-line px-3 py-1 text-sm font-semibold text-ink hover:bg-raised"
+            >
+              画面を消去
+            </button>
+          </div>
+        </div>
+
+        {/* 画面と、キー入力を受ける入力欄。入力欄は見えないが、画面を押すとここにフォーカスが入る。 */}
+        <div className="group relative rounded border border-line bg-canvas focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-accent">
+          <div
+            ref={scrollRef}
+            role="log"
+            aria-label="UART の出力"
+            data-terminal="screen"
+            onClick={focusInput}
+            onScroll={(event) => {
+              const target = event.currentTarget;
+              setScrollTop(target.scrollTop);
+              setStick(
+                target.scrollHeight - target.scrollTop - target.clientHeight <= STICK_TO_BOTTOM_MARGIN,
+              );
+            }}
+            className="h-72 cursor-text overflow-auto px-2 py-1 font-mono text-sm leading-5 text-ink"
+          >
+            {/* 描いていない行のぶんの高さ。スクロールバーの長さと位置を、全部の行のぶんに保つ。 */}
+            {lineWindow.first > 0 ? (
+              <div aria-hidden="true" style={{ height: lineWindow.first * TERMINAL_LINE_HEIGHT }} />
+            ) : null}
+            {screen.lines.slice(lineWindow.first, lineWindow.first + lineWindow.count).map((text, offset) => {
+              const index = lineWindow.first + offset;
+              return index === lastIndex ? (
+                <CursorLine
+                  key={screen.firstLineNumber + index}
+                  text={text}
+                  column={screen.cursorColumn}
+                />
+              ) : (
+                <TerminalLine key={screen.firstLineNumber + index} text={text} />
+              );
+            })}
+            {linesAfter > 0 ? (
+              <div aria-hidden="true" style={{ height: linesAfter * TERMINAL_LINE_HEIGHT }} />
+            ) : null}
+          </div>
+          <textarea
+            ref={inputRef}
+            aria-label="UART への入力"
+            rows={1}
+            autoCapitalize="off"
+            autoComplete="off"
+            autoCorrect="off"
+            spellCheck={false}
+            onKeyDown={onKeyDown}
+            onChange={flushInput}
+            onCompositionStart={() => {
+              composingRef.current = true;
+            }}
+            onCompositionEnd={() => {
+              composingRef.current = false;
+              flushInput();
+            }}
+            className="absolute bottom-0 left-0 h-px w-px resize-none overflow-hidden border-0 p-0 opacity-0 outline-none"
+          />
+        </div>
+
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted">
+          <span data-uart="queue" title="CPU がまだ読み出していない入力">
+            受信待ち <span className="font-mono text-ink">{describeUartQueue(uart)}</span>
+          </span>
+          <span data-uart="break" data-on={uart.breakDetected ? 'true' : 'false'}>
+            Break フラグ{' '}
+            <span className={`font-mono ${uart.breakDetected ? 'font-bold text-changed' : 'text-ink'}`}>
+              {uart.breakDetected ? '1（立っている）' : '0'}
+            </span>
+          </span>
+          <span className="ml-auto">画面をクリックして入力。貼り付けもできます。</span>
+        </div>
+
+        {skipped > 0 ? (
+          <p data-terminal="skipped" role="status" className="m-0 text-sm text-changed">
+            ASCII でない {formatCount(skipped)} 文字は送りませんでした（UART へ送れるのは半角の英数字と記号だけです）。
+          </p>
+        ) : null}
+        {dropWarning === undefined ? null : (
+          <p data-terminal="dropped" role="alert" className="m-0 text-sm text-error">
+            {dropWarning}
+          </p>
+        )}
+      </div>
+    </Panel>
+  );
+});

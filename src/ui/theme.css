@@ -24,6 +24,8 @@
   --color-error: #ff5555; /* エラー */
   --color-ok: #50fa7b; /* 実行中・立っているフラグ */
   --color-accent: #bd93f9; /* 操作できるものの縁取り・フォーカス */
+  --color-led: #50fa7b; /* 点灯している LED */
+  --color-segment: #ff5555; /* 点灯している 7 セグメント LED */
 
   /* エディタの色分け（文字の色だけに使う。上の強調の色は、背景や縁取りで使う） */
   --color-syntax-comment: #8b96c6;

@@ -1,13 +1,17 @@
 import { useWorkbench } from './hooks/use-workbench';
 import type { Workbench } from './model/workbench';
 import { ControlPanel } from './panels/ControlPanel';
+import { DipSwitchPanel } from './panels/DipSwitchPanel';
 import { DisassemblyPanel } from './panels/DisassemblyPanel';
 import { FlagPanel } from './panels/FlagPanel';
+import { LedPanel } from './panels/LedPanel';
 import { MemoryPanel } from './panels/MemoryPanel';
 import { RegisterPanel } from './panels/RegisterPanel';
 import { SampleSelect } from './panels/SampleSelect';
+import { SevenSegmentPanel } from './panels/SevenSegmentPanel';
 import { SourcePanel } from './panels/SourcePanel';
 import { StackPanel } from './panels/StackPanel';
+import { TerminalPanel } from './panels/TerminalPanel';
 
 interface AppProps {
   readonly workbench: Workbench;
@@ -48,6 +52,27 @@ export function App({ workbench }: AppProps) {
           <div className="grid min-w-0 content-start gap-3 lg:col-span-2 xl:col-span-1 xl:col-start-2 xl:row-span-2 xl:row-start-1 2xl:col-start-3 2xl:row-span-1">
             <FlagPanel snapshot={snapshot} />
             <RegisterPanel snapshot={snapshot} />
+          </div>
+        </div>
+
+        {/*
+          デバイス。lg 以上: UART ターミナル | LED・DIP スイッチ・7 セグ（縦に並べる）。
+          それより狭い画面: ターミナルの下に、LED などを 2 列（sm 未満は 1 列）で並べる。
+          プログラムの出力なので、コードのすぐ下に置く（メモリとスタックより上）。
+        */}
+        <div className="grid gap-3 lg:grid-cols-[minmax(0,1fr)_22rem]">
+          <div className="min-w-0">
+            <TerminalPanel
+              workbench={workbench}
+              screen={snapshot.terminal}
+              settings={snapshot.terminalSettings}
+              uart={snapshot.devices.uart}
+            />
+          </div>
+          <div className="grid min-w-0 content-start gap-3 sm:grid-cols-2 lg:grid-cols-1">
+            <LedPanel value={snapshot.devices.leds} />
+            <DipSwitchPanel workbench={workbench} value={snapshot.devices.dip} />
+            <SevenSegmentPanel digits={snapshot.devices.sevenSegment} />
           </div>
         </div>
 
