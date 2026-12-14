@@ -36,7 +36,8 @@ import type { TerminalScreen, TerminalSettings } from './terminal';
  *
  * - `'paused'`: Pause を押した
  * - `'breakpoint'`: ブレークポイントに着いた（その命令はまだ実行していない）
- * - `'halted'`: `HALT` 命令で CPU が停止した（Reset するまで動かない）
+ * - `'halted'`: `HALT` 命令で CPU が停止し、割り込みでも起きない（`IFF1` が 0。Reset するまで動かない）。
+ *   `IFF1` が 1 の `HALT` は、止まった理由にしない（割り込みを待っている。Step と Run で進められる）
  * - `'unimplemented'`: 未実装の命令に出会った（その命令は実行していない）
  */
 export type StopCause = 'paused' | 'breakpoint' | 'halted' | 'unimplemented';
@@ -80,6 +81,11 @@ export interface WorkbenchSnapshot {
   readonly history: HistorySnapshot;
   /** 連続実行中か。 */
   readonly running: boolean;
+  /**
+   * INT の線が有効か（UART の受信割り込みの要求）。履歴の過去の位置では、その時点の値。
+   * CPU が受け付けるのは、これに加えて `IFF1` が 1 で、`EI` の直後でないとき。
+   */
+  readonly interruptRequested: boolean;
   /** 止まっている理由。知らせることが無ければ undefined（起動直後、Step の後、Reset の後）。 */
   readonly stop: StopNotice | undefined;
   /** Reset・配置の後に実行した命令数。履歴の過去の位置では、その時点の値。 */
@@ -297,14 +303,14 @@ export class Workbench {
     if (this.scheduler.running) {
       return;
     }
-    const cpu = this.board.cpu;
-    if (cpu.halted) {
-      // 停止した CPU は、Phase 2 では Reset するまで動かない（runBatch と同じ扱い）。
-      this.stop = { cause: 'halted', address: cpu.pc, bytes: undefined };
+    if (this.isHaltedForGood()) {
+      // 割り込みでも起きない停止は、Reset するまで動かない（runBatch の 'halted' と同じ扱い）。
+      this.stop = this.haltedNotice();
       this.publish();
       return;
     }
 
+    // 割り込みを待っている停止なら、停止中の 1 サイクル（4 T）を進める。割り込みが来ていれば、受け付ける。
     const result = this.board.step();
     this.lastStep = result;
     if (result.status === 'unimplemented') {
@@ -312,9 +318,7 @@ export class Workbench {
       // 何も変わっていないので、演出するものが無い。
       this.effect = undefined;
     } else {
-      this.stop = result.halted
-        ? { cause: 'halted', address: cpu.pc, bytes: undefined }
-        : undefined;
+      this.stop = this.isHaltedForGood() ? this.haltedNotice() : undefined;
       this.effect = ++this.effectSerial;
     }
     this.publish();
@@ -383,12 +387,12 @@ export class Workbench {
     if (this.scheduler.running) {
       return;
     }
-    const cpu = this.board.cpu;
-    if (cpu.halted) {
-      this.stop = { cause: 'halted', address: cpu.pc, bytes: undefined };
+    if (this.isHaltedForGood()) {
+      this.stop = this.haltedNotice();
       this.publish();
       return;
     }
+    // 割り込みを待っている停止からも始められる（届くまで、何も進めずに待ち続ける）。
     this.stop = undefined;
     this.effect = undefined;
     this.meter.reset();
@@ -651,14 +655,26 @@ export class Workbench {
    * その位置のものにして、画面に知らせる（`publish` が false なら、知らせるのは呼んだ側）。
    */
   private afterMove(publish = true): void {
-    const cpu = this.board.cpu;
     this.lastStep = this.board.lastStep;
     this.effect = this.lastStep === undefined ? undefined : ++this.effectSerial;
     // Pause やブレークポイントで止まった、という知らせは、動かす前の位置のものなので消す。
-    this.stop = cpu.halted ? { cause: 'halted', address: cpu.pc, bytes: undefined } : undefined;
+    this.stop = this.isHaltedForGood() ? this.haltedNotice() : undefined;
     if (publish) {
       this.publish();
     }
+  }
+
+  /**
+   * `HALT` で停止していて、割り込みでも起きない（`IFF1` が 0 で、受け付けられる割り込みも無い）。
+   * `runBatch` が `'halted'` を返す条件と同じ。`IFF1` が 1 の停止は、割り込みを待っているだけ。
+   */
+  private isHaltedForGood(): boolean {
+    const cpu = this.board.cpu;
+    return cpu.halted && !cpu.iff1 && !cpu.interruptPending;
+  }
+
+  private haltedNotice(): StopNotice {
+    return { cause: 'halted', address: this.board.cpu.pc, bytes: undefined };
   }
 
   /** 履歴の状態の写し。`previous` と同じ内容なら、`previous` をそのまま返す。 */
@@ -689,6 +705,7 @@ export class Workbench {
       effect: this.effect,
       history: this.history,
       running: this.scheduler.running,
+      interruptRequested: this.board.uart.interruptRequested,
       stop: this.stop,
       totalSteps: this.board.totalSteps,
       totalTStates: this.board.totalTStates,

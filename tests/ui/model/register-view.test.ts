@@ -12,6 +12,7 @@ import {
 } from '../../../src/core';
 import type { CpuState, CpuStateKey, StepResult } from '../../../src/core';
 import {
+  INT_LINE_LABEL,
   buildFlagBadges,
   buildRegisterGroups,
   buildStatusItems,
@@ -206,38 +207,66 @@ describe('buildRegisterGroups', () => {
     expect(changedLabels(distinctState(), stepWith(['IFF1', 'IFF2', 'IM', 'halted']))).toEqual([]);
   });
 
-  it('CPU の状態が、レジスタか状態表示のどちらかに 1 回ずつ出ている（割り込みの受け付けの 2 つを除く）', () => {
+  it('CPU の状態が、レジスタか状態表示のどちらかに 1 回ずつ出ている（状態表示には、ほかに INT の線がある）', () => {
     const cpu = createResetState();
     const registers = buildRegisterGroups(cpu, undefined)
       .flatMap(({ rows }) => rows)
       .map(({ label }) => label)
       .filter((label) => !['BC', 'DE', 'HL'].includes(label));
-    const statuses = buildStatusItems(cpu, undefined).map(({ label }) => label);
-    // eiDelay（EI の直後）と nmiPending（NMI の控え）の表示は、Phase 4 のステップ 6 で決める
-    const notShownYet = [REGISTER_LABELS.eiDelay, REGISTER_LABELS.nmiPending];
+    const statuses = buildStatusItems(cpu, undefined, false)
+      .map(({ label }) => label)
+      .filter((label) => label !== INT_LINE_LABEL);
     const shown = [...registers, ...statuses];
-    expect(shown.length).toBe(CPU_STATE_KEYS.length - notShownYet.length);
+    expect(shown.length).toBe(CPU_STATE_KEYS.length);
     expect(new Set(shown).size).toBe(shown.length);
-    expect([...shown, ...notShownYet].sort()).toEqual(
-      CPU_STATE_KEYS.map((key) => REGISTER_LABELS[key]).sort(),
-    );
+    expect(shown.sort()).toEqual(CPU_STATE_KEYS.map((key) => REGISTER_LABELS[key]).sort());
   });
 });
 
 describe('buildStatusItems', () => {
-  it('IFF1・IFF2・IM・HALT の順', () => {
-    const items = buildStatusItems(createResetState(), undefined);
-    expect(items).toEqual([
+  it('IFF1・IFF2・IM・HALT・INT・EI delay・NMI pending の順。どれにも説明が付く', () => {
+    const items = buildStatusItems(createResetState(), undefined, false);
+    expect(items.map(({ label, text, changed }) => ({ label, text, changed }))).toEqual([
       { label: 'IFF1', text: '0', changed: false },
       { label: 'IFF2', text: '0', changed: false },
       { label: 'IM', text: '0', changed: false },
       { label: 'HALT', text: '0', changed: false },
+      { label: 'INT', text: '0', changed: false },
+      { label: 'EI delay', text: '0', changed: false },
+      { label: 'NMI pending', text: '0', changed: false },
     ]);
+    expect(INT_LINE_LABEL).toBe('INT');
+    for (const { description } of items) {
+      expect(description.length).toBeGreaterThan(10);
+    }
+    expect(new Set(items.map(({ description }) => description)).size).toBe(items.length);
   });
 
   it('値を 0 / 1 と割り込みモードの番号で出す', () => {
-    const cpu: CpuState = { ...createResetState(), IFF1: true, IFF2: false, IM: 2, halted: true };
-    expect(buildStatusItems(cpu, undefined).map(({ text }) => text)).toEqual(['1', '0', '2', '1']);
+    const cpu: CpuState = {
+      ...createResetState(),
+      IFF1: true,
+      IFF2: false,
+      IM: 2,
+      halted: true,
+      eiDelay: true,
+      nmiPending: false,
+    };
+    expect(buildStatusItems(cpu, undefined, true).map(({ text }) => text)).toEqual([
+      '1', '0', '2', '1', '1', '1', '0',
+    ]);
+    const other: CpuState = { ...createResetState(), eiDelay: false, nmiPending: true };
+    expect(buildStatusItems(other, undefined, false).map(({ text }) => text).slice(4)).toEqual(['0', '0', '1']);
+  });
+
+  it('INT の線は、CPU の状態と関係なく、渡した値を出す', () => {
+    for (const requested of [false, true]) {
+      for (const iff1 of [false, true]) {
+        const cpu: CpuState = { ...createResetState(), IFF1: iff1 };
+        const line = buildStatusItems(cpu, undefined, requested).find(({ label }) => label === 'INT');
+        expect(line?.text).toBe(requested ? '1' : '0');
+      }
+    }
   });
 
   it.each([
@@ -245,13 +274,15 @@ describe('buildStatusItems', () => {
     ['IFF2', 'IFF2'],
     ['IM', 'IM'],
     ['halted', 'HALT'],
+    ['eiDelay', 'EI delay'],
+    ['nmiPending', 'NMI pending'],
   ] as const)('%s が変わったら、%s だけを強調する', (key, label) => {
-    const items = buildStatusItems(createResetState(), stepWith([key]));
+    const items = buildStatusItems(createResetState(), stepWith([key]), true);
     expect(items.filter(({ changed }) => changed).map((item) => item.label)).toEqual([label]);
   });
 
-  it('レジスタが変わっても強調しない', () => {
-    const items = buildStatusItems(createResetState(), stepWith(['A', 'F', 'PC', 'I', 'R']));
+  it('レジスタが変わっても強調しない。INT の線は強調しない（CPU の状態の変化ではない）', () => {
+    const items = buildStatusItems(createResetState(), stepWith(['A', 'F', 'PC', 'I', 'R']), true);
     expect(items.some(({ changed }) => changed)).toBe(false);
   });
 });

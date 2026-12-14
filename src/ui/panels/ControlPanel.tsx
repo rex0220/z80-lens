@@ -144,7 +144,7 @@ export function ControlPanel({ workbench, snapshot }: ControlPanelProps) {
             role="status"
             className={running ? 'text-ok' : stopped ? 'text-changed' : 'text-ink'}
           >
-            {describeRunState(running, stop)}
+            {describeRunState(snapshot)}
           </span>
         </Status>
         <Status label="累計">{describeTotals(snapshot.totalSteps, snapshot.totalTStates)}</Status>

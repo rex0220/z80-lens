@@ -3,6 +3,7 @@
 // 時刻や requestAnimationFrame はここでは扱わない。「1 フレームに何命令ぶん進めるか」は
 // 呼ぶ側（UI）が決め、この関数は言われた分だけ進める。
 
+import { decodeInstruction } from '../cpu/decode';
 import type { StepResult } from '../cpu/step-result';
 import type { Board } from './board';
 
@@ -16,7 +17,14 @@ export interface RunLimits {
    * （命令の途中では止められない）。
    */
   readonly maxTStates?: number;
-  /** ブレークポイントのアドレス。これから実行する命令の `PC` と照合する。 */
+  /**
+   * ブレークポイントのアドレス。これから実行する命令の `PC` と照合する。
+   *
+   * ただし、次の 2 つの場合は、`PC` がブレークポイントでも止まらない（Phase 4 で決めた）:
+   * - 次のステップが割り込みの受け付け（`PC` の命令は、まだ実行しない。処理から戻ってきて、
+   *   その命令を実行する直前に止まる）
+   * - くり返す命令（`LDIR` など）の 2 回目からのくり返し（最初の 1 回の前だけ止まる）
+   */
   readonly breakpoints?: ReadonlySet<number>;
   /**
    * 真なら、この呼び出しで最初に実行する命令に限り、ブレークポイントを無視する。
@@ -36,6 +44,61 @@ export interface RunLimits {
  * - `'unimplemented'`: 未実装のオペコードに出会った（状態は変わっていない）
  */
 export type StopReason = 'limit' | 'breakpoint' | 'halted' | 'waiting' | 'unimplemented';
+
+/** くり返す命令（1 回のステップで 1 回ぶんだけ進み、続けるあいだは `PC` が命令の先頭に戻る）。 */
+const REPEATING_MNEMONICS: ReadonlySet<string> = new Set([
+  'LDIR',
+  'LDDR',
+  'CPIR',
+  'CPDR',
+  'INIR',
+  'INDR',
+  'OTIR',
+  'OTDR',
+]);
+
+/**
+ * `PC` がブレークポイントでも、止まらずに進むか。ブレークポイントに当たったときだけ呼ぶ
+ * （命令ごとには呼ばないので、結果のオブジェクトを作っても速度に響かない）。
+ *
+ * - 次のステップが割り込みの受け付けなら、進む。ブレークポイントは「その番地の命令を実行する
+ *   直前で止まる」もので、受け付けはその命令ではない
+ * - くり返す命令の、くり返しの途中なら、進む: 直前のステップが同じ番地で、同じバイト列の
+ *   くり返す命令を実行していて、`PC` がそこへ戻っている場合。途中で割り込まれて戻ってきた
+ *   ときは、直前のステップが `RETI` などになるので、もう一度止まる
+ */
+function passesBreakpoint(board: Board): boolean {
+  const cpu = board.cpu;
+  if (cpu.interruptPending) {
+    return true;
+  }
+  const last = board.lastStep;
+  const pc = cpu.pc;
+  if (last === undefined || last.status !== 'executed' || last.pc !== pc) {
+    return false;
+  }
+  const memory = board.memory;
+  const peek = (address: number): number => memory.peek(address & 0xFFFF);
+  const info = decodeInstruction(peek, pc).info;
+  if (info === undefined || !REPEATING_MNEMONICS.has(info.mnemonic)) {
+    return false;
+  }
+  // 直前に実行したのと同じ命令か（くり返しの中で、命令そのものを書き換えていないか）。
+  const bytes = last.bytes;
+  return bytes.length === info.length && bytes.every((byte, offset) => byte === peek(pc + offset));
+}
+
+/**
+ * 停止（`HALT`）していて、次へ進めないか: 受け付けられる割り込みが来ておらず、履歴の最新の位置にいる。
+ *
+ * 履歴の過去の位置では、停止していても次の記録（停止中の 1 サイクル、割り込みの受け付けなど）が
+ * あるので、それを当てて進む（記録は、その位置から先で実際に起きたこと）。停止中の 1 サイクルの
+ * 記録は、Step（`Board.step()`）で作られる。
+ */
+function isStuckInHalt(board: Board): boolean {
+  const cpu = board.cpu;
+  return cpu.halted && !cpu.interruptPending && board.history.isAtLatest;
+}
 
 /** 停止（`HALT`）していて、受け付けられる割り込みも来ていない CPU の、止まった理由。 */
 function haltReason(cpu: Board['cpu']): 'halted' | 'waiting' {
@@ -73,13 +136,15 @@ function validateLimits(maxSteps: number | undefined, maxTStates: number | undef
  * ボードを、上限に達するか、止まる理由ができるまで進める。
  *
  * 1 命令ごとの確認の順序:
- * 1. ブレークポイント（次に実行する命令のアドレス）
+ * 1. ブレークポイント（次に実行する命令のアドレス。割り込みの受け付けの前と、くり返す命令の
+ *    くり返しの途中では止まらない。`RunLimits.breakpoints`）
  * 2. 上限（`maxSteps` / `maxTStates`）
  * 3. 命令を実行し（割り込みが来ていれば、受け付ける。これも 1 命令に数える）、未実装・停止
  *    （`HALT`）を確認
  *
  * 停止（`HALT`）した CPU は、受け付けられる割り込みが来ていれば、受け付けて続ける。
- * 来ていなければ、何も進めずに戻る（`'waiting'` / `'halted'`）。待っているあいだ、命令数も
+ * 来ていなければ、何も進めずに戻る（`'waiting'` / `'halted'`）。ただし履歴の過去の位置では、
+ * 停止していても次の記録を当てて進み、最新の位置に着いてから同じ確認をする。待っているあいだ、命令数も
  * T ステートも `R` も進めず、履歴にも記録しない（実機は 4 T ずつ進むが、再現しない。
  * `Board.step()` は、停止中の 1 サイクルを進める）。
  *
@@ -111,7 +176,7 @@ export function runBatch(board: Board, limits: RunLimits): RunSummary {
   let tStates = 0;
 
   // 停止した CPU は、割り込みが来ていなければ動かない。何も実行せずに返す。
-  if (cpu.halted && !cpu.interruptPending) {
+  if (isStuckInHalt(board)) {
     return { steps, tStates, stopReason: haltReason(cpu), last: undefined };
   }
 
@@ -121,7 +186,8 @@ export function runBatch(board: Board, limits: RunLimits): RunSummary {
     if (
       breakpoints !== undefined &&
       breakpoints.has(cpu.pc) &&
-      !(steps === 0 && ignoreBreakpointAtStart)
+      !(steps === 0 && ignoreBreakpointAtStart) &&
+      !passesBreakpoint(board)
     ) {
       return { steps, tStates, stopReason: 'breakpoint', last: lastOf(board, steps) };
     }
@@ -136,7 +202,7 @@ export function runBatch(board: Board, limits: RunLimits): RunSummary {
     }
     steps++;
     tStates += consumed;
-    if (cpu.halted && !cpu.interruptPending) {
+    if (isStuckInHalt(board)) {
       return { steps, tStates, stopReason: haltReason(cpu), last: board.lastStep };
     }
   }

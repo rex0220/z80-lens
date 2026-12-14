@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { createAsm80Adapter } from '../../../src/assembler';
 import { SAMPLE_PROGRAMS } from '../../../src/roms/samples';
+import { describeRunState } from '../../../src/ui/model/messages';
 import { DEFAULT_TERMINAL_SETTINGS } from '../../../src/ui/model/terminal';
 import type { TerminalSettings } from '../../../src/ui/model/terminal';
 import { Workbench } from '../../../src/ui/model/workbench';
@@ -584,7 +585,7 @@ describe('サンプルとデバイス', () => {
   });
 });
 
-describe('割り込みで動くプログラム（Phase 4 ステップ 5。表示は、まだ変えていない）', () => {
+describe('割り込みで動くプログラム（Phase 4 ステップ 5・6）', () => {
   /** 受信割り込みで、届いた文字を送り返す。主ループは HALT で待つだけ。 */
   const INTERRUPT_ECHO = `
         ORG  0x0000
@@ -644,5 +645,180 @@ WAIT:   HALT
 
     workbench.stepBack();
     expect(harness.snapshot().cpu).toMatchObject({ PC: 0x000B, SP: 0xF000, IFF1: true, halted: true });
+  });
+
+  /** 主ループの HALT と、その次の JR のアドレス（受け付けで積む戻り先）。 */
+  const WAIT_HALT = 0x000A;
+  const AFTER_HALT = 0x000B;
+
+  /** 1 命令ずつ進めて、主ループの HALT で割り込みを待つところまで来る（6 命令）。 */
+  async function waiting(): Promise<Harness> {
+    const harness = await loaded(INTERRUPT_ECHO);
+    for (let index = 0; index < 6; index++) {
+      harness.workbench.step();
+    }
+    expect(harness.snapshot().cpu).toMatchObject({ PC: AFTER_HALT, halted: true, IFF1: true });
+    expect(harness.snapshot().stop).toBeUndefined();
+    return harness;
+  }
+
+  it('割り込みを待つ停止で Step すると、停止中の 1 サイクル（4 T）だけ進む。止まった扱いにしない', async () => {
+    const harness = await waiting();
+    const before = harness.snapshot();
+    expect(describeRunState(before)).toBe('割り込み待ち（HALT。Run で待ち続け、届いたら処理へ進みます）');
+
+    harness.workbench.step();
+    const after = harness.snapshot();
+    expect(after.lastStep).toMatchObject({ status: 'halted', pc: AFTER_HALT, tStates: 4 });
+    expect(after.totalSteps).toBe(before.totalSteps + 1);
+    expect(after.totalTStates).toBe(before.totalTStates + 4);
+    expect(after.cpu).toMatchObject({ PC: AFTER_HALT, halted: true, IFF1: true, R: (before.cpu.R + 1) & 0x7F });
+    expect(after.stop).toBeUndefined();
+    expect(after.history.length).toBe(7);
+    expect(after.effect).not.toBe(before.effect);
+    expect(describeRunState(after)).toBe('割り込み待ち（HALT。Run で待ち続け、届いたら処理へ進みます）');
+  });
+
+  it('割り込みが来ていれば、Step はその受け付けを 1 ステップとして行う', async () => {
+    const harness = await waiting();
+    expect(harness.snapshot().interruptRequested).toBe(false);
+    harness.workbench.typeText('A');
+    expect(harness.snapshot().interruptRequested).toBe(true);
+
+    harness.workbench.step();
+    const accepted = harness.snapshot();
+    expect(accepted.lastStep).toMatchObject({ status: 'interrupt', interrupt: 'INT', pc: AFTER_HALT, tStates: 13 });
+    expect(accepted.cpu).toMatchObject({ PC: 0x0038, SP: 0xEFFE, IFF1: false, IFF2: false, halted: false });
+    expect(accepted.stop).toBeUndefined();
+    expect(describeRunState(accepted)).toBe('割り込みを受け付けた（INT、IM 1）');
+    // 受け付けではまだ文字を読んでいないので、要求は続いている（IFF1 が 0 なので、受け付けない）
+    expect(accepted.interruptRequested).toBe(true);
+
+    // PUSH AF と IN A,(0x00) で文字を読むと、要求は消える
+    harness.workbench.step();
+    harness.workbench.step();
+    expect(harness.snapshot().interruptRequested).toBe(false);
+    expect(describeRunState(harness.snapshot())).toBe('停止中');
+  });
+
+  it('割り込みでも起きない停止（IFF1 = 0）では、Step も Run も今までどおり断る', async () => {
+    const harness = await loaded(HELLO);
+    for (let index = 0; index < 9; index++) {
+      harness.workbench.step();
+    }
+    const halted = harness.snapshot();
+    expect(halted.cpu).toMatchObject({ halted: true, IFF1: false });
+    expect(halted.stop).toMatchObject({ cause: 'halted' });
+
+    harness.workbench.step();
+    expect(harness.snapshot()).toMatchObject({ totalSteps: halted.totalSteps, totalTStates: halted.totalTStates });
+    expect(harness.snapshot().stop).toMatchObject({ cause: 'halted' });
+    harness.workbench.run();
+    expect(harness.snapshot()).toMatchObject({ running: false, totalSteps: halted.totalSteps });
+    expect(harness.snapshot().stop).toMatchObject({ cause: 'halted' });
+  });
+
+  it('IFF1 = 0 の停止でも、NMI が控えられていれば Step で受け付ける（ボードに発生元は無いが、CPU の決まりどおり）', async () => {
+    const harness = await loaded(HELLO);
+    for (let index = 0; index < 9; index++) {
+      harness.workbench.step();
+    }
+    expect(harness.snapshot().stop).toMatchObject({ cause: 'halted' });
+    harness.workbench.board.cpu.requestNmi();
+
+    harness.workbench.step();
+    const accepted = harness.snapshot();
+    expect(accepted.lastStep).toMatchObject({ status: 'interrupt', interrupt: 'NMI', tStates: 11 });
+    expect(accepted.cpu).toMatchObject({ PC: 0x0066, halted: false, nmiPending: false });
+    expect(accepted.stop).toBeUndefined();
+    expect(describeRunState(accepted)).toBe('割り込みを受け付けた（NMI）');
+  });
+
+  it('割り込みを待つ停止からも Run できる。Pause してから Run し直しても、届いた文字で起きる', async () => {
+    const harness = await waiting();
+    const { workbench, clock } = harness;
+    workbench.setSpeed('10k');
+    workbench.run();
+    expect(harness.snapshot()).toMatchObject({ running: true, stop: undefined });
+    expect(describeRunState(harness.snapshot())).toBe('実行中・割り込み待ち（HALT）');
+    clock.frames(5, 20);
+    expect(harness.snapshot().totalSteps).toBe(6);
+
+    workbench.pause();
+    expect(harness.snapshot().stop).toMatchObject({ cause: 'paused', address: AFTER_HALT });
+    expect(describeRunState(harness.snapshot())).toBe(
+      'Pause で停止（PC = 0x000B。HALT で割り込み待ち）',
+    );
+
+    workbench.run();
+    expect(harness.snapshot()).toMatchObject({ running: true, stop: undefined });
+    workbench.typeText('Z');
+    clock.frames(3, 20);
+    expect(harness.lines()).toEqual(['Z']);
+    expect(harness.snapshot()).toMatchObject({ running: true, stop: undefined, totalSteps: 6 + 7 + 2 });
+  });
+
+  it('履歴で動いた先が、割り込みを待つ停止なら止まった扱いにしない。起きない停止なら止まった扱い', async () => {
+    const harness = await waiting();
+    const { workbench } = harness;
+    workbench.step();
+    workbench.stepBack();
+    expect(harness.snapshot().cpu).toMatchObject({ halted: true, IFF1: true });
+    expect(harness.snapshot().stop).toBeUndefined();
+    workbench.seekHistory(5);
+    expect(harness.snapshot().cpu).toMatchObject({ PC: WAIT_HALT, halted: false });
+    expect(harness.snapshot().stop).toBeUndefined();
+
+    const hello = await loaded(HELLO);
+    for (let index = 0; index < 9; index++) {
+      hello.workbench.step();
+    }
+    hello.workbench.stepBack();
+    expect(hello.snapshot().stop).toBeUndefined();
+    hello.workbench.goToLatest();
+    expect(hello.snapshot().stop).toMatchObject({ cause: 'halted' });
+  });
+
+  it('割り込みの要求（INT）は、履歴の過去の位置ではその位置のものを表す', async () => {
+    const harness = await waiting();
+    const { workbench } = harness;
+    workbench.typeText('A');
+    // 受け付け、PUSH AF、IN A,(0x00)
+    workbench.step();
+    workbench.step();
+    workbench.step();
+    expect(harness.snapshot().interruptRequested).toBe(false);
+
+    // 受け付けの直後（文字は、まだ読んでいない）
+    workbench.seekHistory(7);
+    expect(harness.snapshot().interruptRequested).toBe(true);
+    // 受信割り込みを許す前（OUT (0x01),A の前）
+    workbench.seekHistory(2);
+    expect(harness.snapshot().interruptRequested).toBe(false);
+    workbench.goToLatest();
+    expect(harness.snapshot().interruptRequested).toBe(false);
+  });
+
+  it('ブレークポイントは、割り込みを受け付ける前には止まらない。処理から戻ったところで 1 回止まる', async () => {
+    const harness = await waiting();
+    const { workbench, clock } = harness;
+    workbench.toggleBreakpoint(AFTER_HALT);
+    workbench.setSpeed('10k');
+    workbench.run();
+    clock.frames(3, 20);
+    expect(harness.snapshot()).toMatchObject({ running: true, totalSteps: 6 });
+
+    workbench.typeText('Q');
+    clock.frames(3, 20);
+    expect(harness.lines()).toEqual(['Q']);
+    // 受け付け + 処理の 6 命令。RETI で戻った JR の前で止まる
+    expect(harness.snapshot()).toMatchObject({ running: false, totalSteps: 6 + 7 });
+    expect(harness.snapshot().stop).toMatchObject({ cause: 'breakpoint', address: AFTER_HALT });
+    expect(harness.snapshot().lastStep).toMatchObject({ status: 'executed', bytes: [0xED, 0x4D] });
+
+    // 続きから: 同じ行では止まらず、JR と HALT を実行して待つ
+    workbench.run();
+    clock.frames(3, 20);
+    expect(harness.snapshot()).toMatchObject({ running: true, stop: undefined, totalSteps: 6 + 7 + 2 });
   });
 });

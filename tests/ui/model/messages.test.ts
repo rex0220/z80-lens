@@ -1,67 +1,79 @@
 import { describe, expect, it } from 'vitest';
 import {
+  describeLastStepNoun,
   describeMeasuredSpeed,
   describeRunState,
   describeTotals,
 } from '../../../src/ui/model/messages';
+import type { RunStateSource } from '../../../src/ui/model/messages';
+import type { StopNotice } from '../../../src/ui/model/workbench';
+
+/** 実行の状態の文の入力。CPU は停止しておらず、直前のステップは命令（または無し）。 */
+function source(
+  running: boolean,
+  stop: StopNotice | undefined,
+  rest: Partial<Omit<RunStateSource, 'running' | 'stop'>> = {},
+): RunStateSource {
+  return { running, stop, cpu: { halted: false, IM: 1 }, lastStep: undefined, ...rest };
+}
 
 describe('describeRunState', () => {
   it('実行中', () => {
-    expect(describeRunState(true, undefined)).toBe('実行中');
+    expect(describeRunState(source(true, undefined))).toBe('実行中');
   });
 
   it('実行中は、前に止まった理由が残っていても「実行中」', () => {
-    expect(describeRunState(true, { cause: 'paused', address: 0x1234, bytes: undefined })).toBe(
+    expect(describeRunState(source(true, { cause: 'paused', address: 0x1234, bytes: undefined }))).toBe(
       '実行中',
     );
   });
 
   it('知らせる理由の無い停止', () => {
-    expect(describeRunState(false, undefined)).toBe('停止中');
+    expect(describeRunState(source(false, undefined))).toBe('停止中');
   });
 
   it('Pause', () => {
-    expect(describeRunState(false, { cause: 'paused', address: 0x000E, bytes: undefined })).toBe(
+    expect(describeRunState(source(false, { cause: 'paused', address: 0x000E, bytes: undefined }))).toBe(
       'Pause で停止（PC = 0x000E）',
     );
   });
 
   it('ブレークポイント', () => {
     expect(
-      describeRunState(false, { cause: 'breakpoint', address: 0xABCD, bytes: undefined }),
+      describeRunState(source(false, { cause: 'breakpoint', address: 0xABCD, bytes: undefined })),
     ).toBe('ブレークポイントで停止（0xABCD）');
   });
 
   it('HALT は、次にできることを添える', () => {
-    const text = describeRunState(false, { cause: 'halted', address: 0x0005, bytes: undefined });
+    const text = describeRunState(source(false, { cause: 'halted', address: 0x0005, bytes: undefined }));
     expect(text).toContain('HALT');
     expect(text).toContain('Reset');
   });
 
   it('未実装の命令は、オペコードとアドレスを出す', () => {
-    expect(describeRunState(false, { cause: 'unimplemented', address: 0x0010, bytes: [0x07] })).toBe(
+    expect(describeRunState(source(false, { cause: 'unimplemented', address: 0x0010, bytes: [0x07] }))).toBe(
       '未実装の命令 0x07 で停止（0x0010）',
     );
   });
 
   it('プレフィックスつきの未実装の並びは、CPU が見たバイトをすべて出す', () => {
     expect(
-      describeRunState(false, { cause: 'unimplemented', address: 0x0001, bytes: [0xED, 0x0A] }),
+      describeRunState(source(false, { cause: 'unimplemented', address: 0x0001, bytes: [0xED, 0x0A] })),
     ).toBe('未実装の命令 0xED 0x0A で停止（0x0001）');
     expect(
-      describeRunState(false, {
+      describeRunState(source(false, {
         cause: 'unimplemented',
         address: 0x4000,
         bytes: [0xDD, 0xCB, 0x05, 0x00],
-      }),
+      })),
     ).toBe('未実装の命令 0xDD 0xCB 0x05 0x00 で停止（0x4000）');
   });
 
   it('未実装の命令のオペコードが分からなくても、文になる', () => {
     expect(
-      describeRunState(false, { cause: 'unimplemented', address: 0x0001, bytes: undefined }),
+      describeRunState(source(false, { cause: 'unimplemented', address: 0x0001, bytes: undefined })),
     ).toBe('未実装の命令で停止（0x0001）');
-    expect(describeRunState(false, { cause: 'unimplemented', address: 0x0001, bytes: [] })).toBe(
+    expect(describeRunState(source(false, { cause: 'unimplemented', address: 0x0001, bytes: [] }))).toBe(
       '未実装の命令で停止（0x0001）',
     );
   });
@@ -69,9 +81,71 @@ describe('describeRunState', () => {
   it('4 つの理由で、文がすべて違う', () => {
     const causes = ['paused', 'breakpoint', 'halted', 'unimplemented'] as const;
     const texts = causes.map((cause) =>
-      describeRunState(false, { cause, address: 0x0000, bytes: [0x00] }),
+      describeRunState(source(false, { cause, address: 0x0000, bytes: [0x00] })),
     );
     expect(new Set(texts).size).toBe(4);
+  });
+});
+
+describe('describeRunState: 割り込みと、HALT での待ち', () => {
+  it('連続実行中に HALT で止まっていれば、割り込みを待っている', () => {
+    expect(describeRunState(source(true, undefined, { cpu: { halted: true, IM: 1 } }))).toBe(
+      '実行中・割り込み待ち（HALT）',
+    );
+  });
+
+  it('止まった理由が無いのに HALT で止まっているのは、割り込みを待っているとき（Run で待ち続けられる）', () => {
+    const text = describeRunState(source(false, undefined, { cpu: { halted: true, IM: 1 } }));
+    expect(text).toContain('割り込み待ち');
+    expect(text).toContain('Run');
+  });
+
+  it('割り込みを受け付けたステップに着いていれば、種類とモードを出す', () => {
+    const interrupt = (kind: 'INT' | 'NMI', mode: 0 | 1 | 2) =>
+      describeRunState(
+        source(false, undefined, {
+          cpu: { halted: false, IM: mode },
+          lastStep: { status: 'interrupt', interrupt: kind },
+        }),
+      );
+    expect(interrupt('INT', 1)).toBe('割り込みを受け付けた（INT、IM 1）');
+    expect(interrupt('INT', 2)).toBe('割り込みを受け付けた（INT、IM 2）');
+    expect(interrupt('INT', 0)).toBe('割り込みを受け付けた（INT、IM 0）');
+    expect(interrupt('NMI', 1)).toBe('割り込みを受け付けた（NMI）');
+  });
+
+  it('止まった理由があれば、そちらが先（受け付けの直後にブレークポイントで止まった場合など）', () => {
+    expect(
+      describeRunState(
+        source(false, { cause: 'breakpoint', address: 0x0038, bytes: undefined }, {
+          lastStep: { status: 'interrupt', interrupt: 'INT' },
+        }),
+      ),
+    ).toBe('ブレークポイントで停止（0x0038）');
+  });
+
+  it('Pause したときに HALT で待っていたら、それを添える', () => {
+    expect(
+      describeRunState(
+        source(false, { cause: 'paused', address: 0x000B, bytes: undefined }, { cpu: { halted: true, IM: 1 } }),
+      ),
+    ).toBe('Pause で停止（PC = 0x000B。HALT で割り込み待ち）');
+  });
+
+  it('連続実行中は、直前のステップが受け付けでも「実行中」', () => {
+    expect(
+      describeRunState(source(true, undefined, { lastStep: { status: 'interrupt', interrupt: 'INT' } })),
+    ).toBe('実行中');
+  });
+});
+
+describe('describeLastStepNoun', () => {
+  it('割り込みの受け付けだけ呼び分ける', () => {
+    expect(describeLastStepNoun({ status: 'interrupt' })).toBe('直前の割り込みの受け付け');
+    expect(describeLastStepNoun({ status: 'executed' })).toBe('直前の命令');
+    expect(describeLastStepNoun({ status: 'halted' })).toBe('直前の命令');
+    expect(describeLastStepNoun({ status: 'unimplemented' })).toBe('直前の命令');
+    expect(describeLastStepNoun(undefined)).toBe('直前の命令');
   });
 });
 

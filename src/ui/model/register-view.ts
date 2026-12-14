@@ -47,6 +47,8 @@ export interface StatusItem {
   readonly text: string;
   /** 直前の命令で値が変わった。 */
   readonly changed: boolean;
+  /** 何を表すかの説明（ツールチップ）。 */
+  readonly description: string;
 }
 
 /** フラグ 1 つ。 */
@@ -178,18 +180,43 @@ export function buildRegisterGroups(
   ];
 }
 
-/** `IFF1` / `IFF2` / `IM` / `HALT` の表示。 */
+/** INT の線（ボードの、割り込みの要求）の表示名。CPU の状態ではないので、`REGISTER_LABELS` に無い。 */
+export const INT_LINE_LABEL = 'INT';
+
+/**
+ * 割り込みと停止の状態の表示: `IFF1` / `IFF2` / `IM` / `HALT`、INT の線、`EI delay` / `NMI pending`。
+ *
+ * INT の線は CPU の状態ではなく、ボード（UART の受信割り込み）から来る。変化の強調はしない
+ * （直前の命令の変化として記録されるものではないため）。
+ *
+ * @param interruptRequested INT の線が有効か（`WorkbenchSnapshot.interruptRequested`）。
+ */
 export function buildStatusItems(
   cpu: Readonly<CpuState>,
   lastStep: StepResult | undefined,
+  interruptRequested: boolean,
 ): StatusItem[] {
   const changed = changedKeys(lastStep);
   const flag = (value: boolean): string => (value ? '1' : '0');
+  const item = (key: CpuStateKey, text: string, description: string): StatusItem => ({
+    label: REGISTER_LABELS[key],
+    text,
+    changed: changed.has(key),
+    description,
+  });
   return [
-    { label: REGISTER_LABELS.IFF1, text: flag(cpu.IFF1), changed: changed.has('IFF1') },
-    { label: REGISTER_LABELS.IFF2, text: flag(cpu.IFF2), changed: changed.has('IFF2') },
-    { label: REGISTER_LABELS.IM, text: String(cpu.IM), changed: changed.has('IM') },
-    { label: REGISTER_LABELS.halted, text: flag(cpu.halted), changed: changed.has('halted') },
+    item('IFF1', flag(cpu.IFF1), '割り込みの許可。1 のとき INT を受け付ける（EI で 1、DI と受け付けで 0）'),
+    item('IFF2', flag(cpu.IFF2), 'IFF1 の控え。NMI の処理から RETN で戻るときに IFF1 へ戻す'),
+    item('IM', String(cpu.IM), '割り込みモード。IM 1 は 0x0038 へ、IM 2 は I と表から飛び先を決める'),
+    item('halted', flag(cpu.halted), 'HALT で停止している。割り込みを受け付けると解除される'),
+    {
+      label: INT_LINE_LABEL,
+      text: flag(interruptRequested),
+      changed: false,
+      description: 'INT の線が有効（UART の受信割り込みを許可していて、受信した文字が残っている）',
+    },
+    item('eiDelay', flag(cpu.eiDelay), 'EI の直後の 1 命令のあいだ 1。そのあいだは INT を受け付けない'),
+    item('nmiPending', flag(cpu.nmiPending), 'NMI の控え。次のステップで受け付ける（このボードに発生元は無い）'),
   ];
 }
 

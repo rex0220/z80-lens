@@ -45,15 +45,19 @@ const EXPECTED_IDS = [
   'stack-subroutine',
   'seven-segment-counter',
   'shadow-registers',
+  'uart-echo-interrupt',
 ];
 
-/** `HALT` で終わるサンプル。それ以外は止まらずにまわり続ける。 */
+/** `HALT` で終わるサンプル。それ以外は止まらずにまわり続けるか、割り込みを待つ。 */
 const HALTING_IDS = new Set([
   'arithmetic-flags',
   'uart-hello',
   'stack-subroutine',
   'shadow-registers',
 ]);
+
+/** 入力が無ければ、`HALT` で割り込みを待つサンプル（`IFF1` が 1 のまま停止する）。 */
+const WAITING_IDS = new Set(['uart-echo-interrupt']);
 
 function sampleById(id: string): SampleProgram {
   const sample = SAMPLE_PROGRAMS.find((candidate) => candidate.id === id);
@@ -182,7 +186,7 @@ function bytesOf(text: string): number[] {
 // ---------------------------------------------------------------------------
 
 describe('サンプルの一覧', () => {
-  it('設計書の 8 本が、決めた順に並んでいる', () => {
+  it('設計書の 9 本（Phase 2 の 8 本と、Phase 4 の割り込みの 1 本）が、決めた順に並んでいる', () => {
     expect(SAMPLE_PROGRAMS.map(({ id }) => id)).toEqual(EXPECTED_IDS);
   });
 
@@ -195,10 +199,11 @@ describe('サンプルの一覧', () => {
     expect(Object.isFrozen(SAMPLE_PROGRAMS)).toBe(true);
   });
 
-  it('止まるサンプルの一覧（このテストの前提）が、実在する id だけでできている', () => {
-    for (const id of HALTING_IDS) {
+  it('止まるサンプルと待つサンプルの一覧（このテストの前提）が、実在する id だけでできていて、重ならない', () => {
+    for (const id of [...HALTING_IDS, ...WAITING_IDS]) {
       expect(EXPECTED_IDS).toContain(id);
     }
+    expect([...HALTING_IDS].filter((id) => WAITING_IDS.has(id))).toEqual([]);
   });
 });
 
@@ -289,8 +294,9 @@ describe.each(SAMPLE_PROGRAMS.map((sample) => [sample.id, sample] as const))(
     it('20,000 命令まで実行しても、未実装の命令で止まらない', async () => {
       const machine = await bootSource(sample.source);
       const summary = runBatch(machine.board, { maxSteps: 20_000 });
-      expect(summary.stopReason).toBe(HALTING_IDS.has(id) ? 'halted' : 'limit');
-      if (HALTING_IDS.has(id)) {
+      const expected = HALTING_IDS.has(id) ? 'halted' : WAITING_IDS.has(id) ? 'waiting' : 'limit';
+      expect(summary.stopReason).toBe(expected);
+      if (expected !== 'limit') {
         expect(summary.steps).toBeLessThan(1000);
       }
     });
@@ -300,7 +306,9 @@ describe.each(SAMPLE_PROGRAMS.map((sample) => [sample.id, sample] as const))(
       // stepChecked が、1 命令ごとに PC の位置を確かめる。
       const steps = run(machine, 3000);
       expect(steps).toBeGreaterThan(0);
-      expect(machine.board.cpu.halted).toBe(HALTING_IDS.has(id));
+      expect(machine.board.cpu.halted).toBe(HALTING_IDS.has(id) || WAITING_IDS.has(id));
+      // 停止したときに割り込みで起きられるのは、待つサンプルだけ
+      expect(machine.board.cpu.iff1).toBe(WAITING_IDS.has(id));
     });
 
     it('リセットすると、最初から同じ動きをする', async () => {
@@ -707,6 +715,225 @@ describe('UART エコー', () => {
     expect(machine.board.cpu.halted).toBe(true);
     expect(deepest).toBe(2);
     expect(machine.board.cpu.getState().SP).toBe(0x0000);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// UART エコー（割り込み）
+// ---------------------------------------------------------------------------
+
+describe('UART エコー（割り込み）', () => {
+  const GREETING = 'Type something. Ctrl+C to quit.\r\n';
+  const BYE = '\r\nBye!\r\n';
+  /** `RETI` の機械語。 */
+  const RETI = [0xED, 0x4D];
+
+  /** 実行した 1 ステップの写し（結果のオブジェクトは使い回されることがあるので、値を写す）。 */
+  interface Taken {
+    readonly status: StepResult['status'];
+    readonly interrupt: StepResult['interrupt'];
+    readonly pc: number;
+    readonly bytes: readonly number[];
+  }
+
+  /**
+   * 割り込みを待つ眠り（`HALT` で停止していて、受け付けられる割り込みが無い）に入るまで進める。
+   * 割り込みでも起きない停止（`IFF1` が 0）でも終わる。
+   */
+  function runUntilAsleep(machine: Machine, maxSteps = 1000): Taken[] {
+    const taken: Taken[] = [];
+    const { cpu } = machine.board;
+    while (!(cpu.halted && !cpu.interruptPending)) {
+      if (taken.length >= maxSteps) {
+        throw new Error(`Still awake after ${maxSteps} steps`);
+      }
+      const { result } = stepChecked(machine);
+      taken.push({ status: result.status, interrupt: result.interrupt, pc: result.pc, bytes: [...result.bytes] });
+    }
+    return taken;
+  }
+
+  function symbol(machine: Machine, name: string): number {
+    const address = machine.program.symbols.get(name);
+    if (address === undefined) {
+      throw new Error(`No symbol: ${name}`);
+    }
+    return address;
+  }
+
+  /** あいさつを送り終えて、主ループの HALT で眠っている状態にする。 */
+  async function bootAsleep(): Promise<Machine> {
+    const machine = await boot('uart-echo-interrupt');
+    runUntilAsleep(machine);
+    expect(takeText(machine.board)).toBe(GREETING);
+    return machine;
+  }
+
+  it('あいさつを送り、受信割り込みを許して（IM 1、EI）、主ループの HALT で眠る', async () => {
+    const machine = await bootAsleep();
+    expect(machine.board.cpu.getState()).toMatchObject({
+      halted: true,
+      IFF1: true,
+      IFF2: true,
+      IM: 1,
+      SP: 0x0000,
+      PC: symbol(machine, 'WAIT') + 1,
+    });
+    expect(machine.board.uart.getState().rxInterruptEnabled).toBe(true);
+    expect(symbol(machine, 'INTR')).toBe(0x0038);
+  });
+
+  it('入力が無いあいだは眠ったまま。runBatch は何も進めずに waiting を返し、Step は停止中の 1 サイクルだけ', async () => {
+    const machine = await bootAsleep();
+    const { board } = machine;
+    expect(runBatch(board, { maxSteps: 1000 })).toMatchObject({ steps: 0, tStates: 0, stopReason: 'waiting' });
+    const wake = symbol(machine, 'WAIT') + 1;
+    for (let step = 0; step < 100; step++) {
+      const result = board.step();
+      expect(result).toMatchObject({ status: 'halted', pc: wake, tStates: 4 });
+    }
+    expect(board.uart.takeOutput()).toEqual([]);
+    expect(board.cpu.getState()).toMatchObject({ halted: true, IFF1: true, PC: wake });
+  });
+
+  it('文字が届くと、戻り先を積んで 0x0038 へ飛び、送り返して、RETI で眠っていた場所の次へ戻ってまた眠る', async () => {
+    const machine = await bootAsleep();
+    const { board } = machine;
+    const wake = symbol(machine, 'WAIT') + 1;
+    board.uart.receive(bytesOf('A'));
+
+    const { result: accepted } = stepChecked(machine);
+    expect(accepted).toMatchObject({ status: 'interrupt', interrupt: 'INT', pc: wake, bytes: [], tStates: 13 });
+    expect(board.cpu.getState()).toMatchObject({ PC: 0x0038, SP: 0xFFFE, IFF1: false, halted: false });
+    expect([board.memory.peek(0xFFFE), board.memory.peek(0xFFFF)]).toEqual([wake & 0xFF, wake >> 8]);
+
+    const taken = runUntilAsleep(machine);
+    expect(takeText(board)).toBe('A');
+    // 処理の 11 命令（RETI まで）と、主ループの JR と HALT
+    expect(taken).toHaveLength(13);
+    expect(taken[10]).toMatchObject({ status: 'executed', bytes: RETI });
+    expect(taken[11]).toMatchObject({ status: 'executed', pc: wake });
+    expect(board.cpu.getState()).toMatchObject({ halted: true, IFF1: true, SP: 0x0000, PC: wake });
+    expect(board.uart.getState().rxCount).toBe(0);
+  });
+
+  it('Enter（CR）には CR と LF を返す', async () => {
+    const machine = await bootAsleep();
+    machine.board.uart.receive(bytesOf('ab\rcd\r'));
+    runUntilAsleep(machine);
+    expect(takeText(machine.board)).toBe('ab\r\ncd\r\n');
+  });
+
+  it('まとめて届いた文字は、RETI の直後に次を受け付けて（主ループへ戻らずに）続けて送り返す', async () => {
+    const machine = await bootAsleep();
+    machine.board.uart.receive(bytesOf('Hello'));
+    const taken = runUntilAsleep(machine);
+    expect(takeText(machine.board)).toBe('Hello');
+
+    const acceptances = taken.flatMap((step, index) => (step.status === 'interrupt' ? [index] : []));
+    expect(acceptances).toHaveLength(5);
+    for (const index of acceptances.slice(1)) {
+      expect(taken[index - 1]).toMatchObject({ bytes: RETI });
+    }
+    // 主ループの JR と HALT は、最後に 1 回だけ
+    expect(taken.length).toBe(5 * 12 + 2);
+  });
+
+  it('CR 以外の 255 通りのバイトは、どれもそのまま返す（Break を伴わない 0x03 を含む）', async () => {
+    const machine = await bootAsleep();
+    const bytes = Array.from({ length: 0x100 }, (_, value) => value).filter((value) => value !== 0x0D);
+    machine.board.uart.receive(bytes);
+    runUntilAsleep(machine, 0x100 * 13);
+    expect(machine.board.uart.takeOutput()).toEqual(bytes);
+    expect(machine.board.cpu.getState()).toMatchObject({ halted: true, IFF1: true });
+  });
+
+  it('1 文字ずつ、間をあけて届いても同じ', async () => {
+    const machine = await bootAsleep();
+    let echoed = '';
+    for (const character of 'Z80\r') {
+      machine.board.uart.receive(character.charCodeAt(0));
+      runUntilAsleep(machine);
+      echoed += takeText(machine.board);
+    }
+    expect(echoed).toBe('Z80\r\n');
+  });
+
+  it('Ctrl+C（Break）で、あいさつを送って止まる。割り込みでも起きない（IFF1 = 0）', async () => {
+    const machine = await bootAsleep();
+    const { board } = machine;
+    board.uart.receive(bytesOf('ab'));
+    runUntilAsleep(machine);
+    board.uart.sendBreak();
+    runUntilAsleep(machine);
+    expect(takeText(board)).toBe(`ab${BYE}`);
+    expect(board.cpu.getState()).toMatchObject({ halted: true, IFF1: false });
+    expect(board.uart.getState()).toMatchObject({ breakDetected: false, rxCount: 0, rxInterruptEnabled: false });
+    expect(board.uart.interruptRequested).toBe(false);
+
+    // 文字が届いても、もう起きない
+    board.uart.receive(bytesOf('x'));
+    expect(runBatch(board, { maxSteps: 1000 })).toMatchObject({ steps: 0, stopReason: 'halted' });
+    expect(takeText(board)).toBe('');
+  });
+
+  it('Break より前に届いていて、まだ読んでいない文字は捨てる', async () => {
+    const machine = await bootAsleep();
+    machine.board.uart.receive(bytesOf('xyz'));
+    machine.board.uart.sendBreak();
+    runUntilAsleep(machine);
+    // Break の確認を先に行うので、溜まっていた文字は 1 つも送り返さない。
+    expect(takeText(machine.board)).toBe(BYE);
+    expect(machine.board.cpu.getState()).toMatchObject({ halted: true, IFF1: false });
+    expect(machine.board.uart.getState().rxCount).toBe(0);
+  });
+
+  it('1 フレームずつ runBatch で進めても同じ（UI の実行ループと同じ呼び方）。待つあいだは何も進めない', async () => {
+    const machine = await boot('uart-echo-interrupt');
+    let received = '';
+    const reasons: string[] = [];
+    for (let frame = 0; frame < 200 && reasons.at(-1) !== 'halted'; frame++) {
+      if (frame === 50) machine.board.uart.receive(bytesOf('ok\r'));
+      if (frame === 100) machine.board.uart.sendBreak();
+      const summary = runBatch(machine.board, { maxSteps: 17 });
+      expect(summary.stopReason).not.toBe('unimplemented');
+      if (frame >= 20 && frame < 50) {
+        expect(summary.stopReason).toBe('waiting');
+        expect(summary.steps).toBe(0);
+      }
+      reasons.push(summary.stopReason);
+      received += takeText(machine.board);
+    }
+    expect(reasons.at(-1)).toBe('halted');
+    expect(received).toBe(`${GREETING}ok\r\n${BYE}`);
+  });
+
+  it('スタックは、処理中に戻り先と AF の 4 バイト。眠るときは空に戻り、Ctrl+C では処理から抜けるので 4 バイト残る', async () => {
+    const machine = await bootAsleep();
+    const { board } = machine;
+    let deepest = 0;
+    board.uart.receive(bytesOf('a\r'));
+    for (let step = 0; step < 1000 && !(board.cpu.halted && !board.cpu.interruptPending); step++) {
+      stepChecked(machine);
+      deepest = Math.max(deepest, (0x10000 - board.cpu.getState().SP) & 0xFFFF);
+    }
+    expect(board.cpu.getState()).toMatchObject({ halted: true, IFF1: true });
+    expect(deepest).toBe(4);
+    expect(board.cpu.getState().SP).toBe(0x0000);
+
+    board.uart.sendBreak();
+    runUntilAsleep(machine);
+    expect(board.cpu.getState()).toMatchObject({ halted: true, IFF1: false, SP: 0xFFFC });
+  });
+
+  it('処理は、主ループの A と F を変えない（PUSH AF / POP AF）', async () => {
+    const machine = await bootAsleep();
+    const { board } = machine;
+    board.cpu.setState({ ...board.cpu.getState(), A: 0x5A, F: 0xC3 });
+    board.uart.receive(bytesOf('q\r'));
+    runUntilAsleep(machine);
+    expect(takeText(board)).toBe('q\r\n');
+    expect(board.cpu.getState()).toMatchObject({ A: 0x5A, F: 0xC3 });
   });
 });
 

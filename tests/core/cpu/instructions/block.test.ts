@@ -797,23 +797,144 @@ describe('くり返す形と、ボードの履歴・ブレークポイント', (
     expect(end.tStates).toBe(10 * 3 + 21 * 2 + 16 + 4);
   });
 
-  it('LDIR に置いたブレークポイントは、くり返しのたびに止まる（PC が同じ番地へ戻るため）', () => {
+  it('LDIR に置いたブレークポイントは、最初の 1 回の前だけで止まる（くり返しの途中では止まらない）', () => {
     const board = boot();
     const limits = { maxSteps: 100, breakpoints: new Set([LDIR_AT]) };
 
     const arrive = runBatch(board, limits);
     expect([arrive.stopReason, arrive.steps]).toEqual(['breakpoint', 3]);
+    expect(view(board).ram).toEqual([0x00, 0x00, 0x00]);
 
-    const first = runBatch(board, { ...limits, ignoreBreakpointAtStart: true });
-    expect([first.stopReason, first.steps]).toEqual(['breakpoint', 1]);
-    expect(view(board).ram).toEqual([0x11, 0x00, 0x00]);
-
-    const second = runBatch(board, { ...limits, ignoreBreakpointAtStart: true });
-    expect([second.stopReason, second.steps]).toEqual(['breakpoint', 1]);
-    expect(view(board).ram).toEqual([0x11, 0x22, 0x00]);
-
-    const last = runBatch(board, { ...limits, ignoreBreakpointAtStart: true });
-    expect([last.stopReason, last.steps]).toEqual(['halted', 2]);
+    // 再開すると、くり返しの途中（PC が LDIR に戻る）では止まらず、最後まで写す
+    const resumed = runBatch(board, { ...limits, ignoreBreakpointAtStart: true });
+    expect([resumed.stopReason, resumed.steps]).toEqual(['halted', 4]);
     expect(view(board).ram).toEqual([0x11, 0x22, 0x33]);
+  });
+
+  it('Step で 1 回ぶん進めた後の連続実行も、くり返しの途中では止まらない', () => {
+    const board = boot();
+    for (let i = 0; i < 4; i++) {
+      board.advance(); // LD × 3 と、LDIR の 1 回目
+    }
+    expect(board.cpu.pc).toBe(LDIR_AT);
+    const summary = runBatch(board, { maxSteps: 100, breakpoints: new Set([LDIR_AT]) });
+    expect([summary.stopReason, summary.steps]).toEqual(['halted', 3]);
+  });
+
+  it('過去の位置から記録を当てて進むときも、同じ決まりで止まる', () => {
+    const board = boot();
+    runBatch(board, { maxSteps: 100 });
+    expect(board.history.length).toBe(7);
+    const breakpoints = new Set([LDIR_AT]);
+
+    board.history.seek(0);
+    expect(runBatch(board, { maxSteps: 100, breakpoints })).toMatchObject({ stopReason: 'breakpoint', steps: 3 });
+    expect(runBatch(board, { maxSteps: 100, breakpoints, ignoreBreakpointAtStart: true })).toMatchObject({
+      stopReason: 'halted',
+      steps: 4,
+    });
+
+    // くり返しの途中の位置（LDIR の 1 回目の後）から進めても、止まらない
+    board.history.seek(4);
+    expect(runBatch(board, { maxSteps: 100, breakpoints })).toMatchObject({ stopReason: 'halted', steps: 3 });
+  });
+
+  it('Reset した後は、もう一度、最初の 1 回の前で止まる', () => {
+    const board = boot();
+    const limits = { maxSteps: 100, breakpoints: new Set([LDIR_AT]) };
+    runBatch(board, limits);
+    runBatch(board, { ...limits, ignoreBreakpointAtStart: true });
+    board.reset();
+    expect(runBatch(board, limits)).toMatchObject({ stopReason: 'breakpoint', steps: 3 });
+  });
+
+  it('くり返しの後ろの命令に置いたブレークポイントでは、今までどおり止まる', () => {
+    const board = boot();
+    const summary = runBatch(board, { maxSteps: 100, breakpoints: new Set([LDIR_AT + 2]) });
+    expect([summary.stopReason, summary.steps]).toEqual(['breakpoint', 6]);
+    expect(view(board).ram).toEqual([0x11, 0x22, 0x33]);
+  });
+});
+
+describe('くり返す命令 8 種と、ブレークポイント', () => {
+  const AT = 0x0100;
+  /** `AT` にくり返す命令と HALT を置き、どれも 3 回くり返す状態にする。 */
+  function bootWith(opcode: number): Board {
+    const board = new Board();
+    board.loadProgram({ entry: AT, segments: [{ address: AT, bytes: [ED, opcode, 0x76] }] });
+    // 転送・比較（下位 2 ビットが 0 / 1）は BC を、入出力（2 / 3）は B を数える。A は CPIR が見つけない値
+    const isIo = (opcode & 0x02) !== 0;
+    board.cpu.setState({ H: 0x90, L: 0x00, D: 0xA0, E: 0x00, A: 0x77, B: isIo ? 0x03 : 0x00, C: isIo ? 0x20 : 0x03 });
+    board.history.clear();
+    return board;
+  }
+
+  it.each([
+    ['LDIR', 0xB0],
+    ['CPIR', 0xB1],
+    ['INIR', 0xB2],
+    ['OTIR', 0xB3],
+    ['LDDR', 0xB8],
+    ['CPDR', 0xB9],
+    ['INDR', 0xBA],
+    ['OTDR', 0xBB],
+  ])('%s: 最初の 1 回の前だけで止まり、再開すると最後までくり返す', (_name, opcode) => {
+    const board = bootWith(opcode);
+    const limits = { maxSteps: 100, breakpoints: new Set([AT]) };
+
+    const arrive = runBatch(board, limits);
+    expect([arrive.stopReason, arrive.steps, board.cpu.pc]).toEqual(['breakpoint', 0, AT]);
+
+    const resumed = runBatch(board, { ...limits, ignoreBreakpointAtStart: true });
+    // 3 回くり返して HALT
+    expect([resumed.stopReason, resumed.steps]).toEqual(['halted', 4]);
+  });
+
+  it('PC が同じ番地へ戻る、くり返す命令でない命令（JR $）では、今までどおり毎回止まる', () => {
+    const board = new Board();
+    board.loadProgram({ entry: 0x0100, segments: [{ address: 0x0100, bytes: [0x18, 0xFE] }] });
+    const limits = { maxSteps: 100, breakpoints: new Set([0x0100]), ignoreBreakpointAtStart: true };
+    for (let i = 0; i < 3; i++) {
+      expect(runBatch(board, limits)).toMatchObject({ stopReason: 'breakpoint', steps: 1 });
+    }
+  });
+
+  it('同じ命令が 2 つ続くとき（LDIR / LDIR）、2 つ目のブレークポイントでは、1 つ目を終えたところで止まる', () => {
+    const board = new Board();
+    board.loadProgram({ entry: AT, segments: [{ address: AT, bytes: [ED, 0xB0, ED, 0xB0, 0x76] }] });
+    board.cpu.setState({ H: 0x90, L: 0x00, D: 0xA0, E: 0x00, B: 0x00, C: 0x02 });
+    board.history.clear();
+    const second = AT + 2;
+    // 1 つ目を 2 回くり返したところ。直前のステップは、別の番地の、同じバイト列の LDIR
+    const arrive = runBatch(board, { maxSteps: 100, breakpoints: new Set([second]) });
+    expect([arrive.stopReason, arrive.steps, board.cpu.pc]).toEqual(['breakpoint', 2, second]);
+    expect(board.lastStep).toMatchObject({ status: 'executed', pc: AT, bytes: [ED, 0xB0] });
+  });
+
+  it('くり返しの中で、命令そのものを書き換えたら（LDIR → LDDR）、別の命令として止まる', () => {
+    const board = new Board();
+    board.loadProgram({
+      entry: 0x8000,
+      segments: [
+        {
+          address: 0x8000,
+          bytes: [
+            0x21, 0x10, 0x80, // 8000  LD HL,0x8010
+            0x11, 0x0A, 0x80, // 8003  LD DE,0x800A（LDIR の 2 バイト目）
+            0x01, 0x02, 0x00, // 8006  LD BC,2
+            ED, 0xB0, //         8009  LDIR（1 回目で、自分の 2 バイト目を B8 = LDDR に書き換える）
+            0x76, //             800B  HALT
+            0x00, 0x00, 0x00, 0x00, // 800C
+            0xB8, 0x76, //       8010  写す元
+          ],
+        },
+      ],
+    });
+    const limits = { maxSteps: 100, breakpoints: new Set([0x8009]) };
+    expect(runBatch(board, limits)).toMatchObject({ stopReason: 'breakpoint', steps: 3 });
+
+    const resumed = runBatch(board, { ...limits, ignoreBreakpointAtStart: true });
+    expect(resumed).toMatchObject({ stopReason: 'breakpoint', steps: 1 });
+    expect([board.memory.peek(0x8009), board.memory.peek(0x800A)]).toEqual([ED, 0xB8]);
   });
 });

@@ -10,6 +10,6 @@ export interface SampleProgram {
   readonly title: string;
   /** 何を見せるサンプルかの、1〜2 文の説明。 */
   readonly description: string;
-  /** Z80 アセンブリのソース。Phase 2 までに実装した命令だけで書く。 */
+  /** Z80 アセンブリのソース。CPU が実装している命令だけで書く。 */
   readonly source: string;
 }

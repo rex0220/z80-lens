@@ -107,7 +107,8 @@ describe('起動直後の画面', () => {
   it('レジスタは 25 行（8 + 8 + 7 + 2）', async () => {
     await renderApp(PROGRAM);
     expect(document.querySelectorAll('tr[data-register]')).toHaveLength(25);
-    expect(document.querySelectorAll('[data-status]')).toHaveLength(4);
+    // IFF1・IFF2・IM・HALT・INT・EI delay・NMI pending
+    expect(document.querySelectorAll('[data-status]')).toHaveLength(7);
     expect(document.querySelectorAll('[data-flag]')).toHaveLength(6);
   });
 
@@ -291,5 +292,140 @@ describe('描画の回数', () => {
     });
     expect(workbench.getSnapshot().totalSteps).toBe(1 + 4800);
     expect(versions - before).toBe(31);
+  });
+});
+
+describe('割り込み（Phase 4 ステップ 6）', () => {
+  /** 0x000A: HALT で受信割り込みを待ち、0x0038 の処理で届いた文字を送り返す。 */
+  const INTERRUPT_ECHO = `
+        ORG  0x0000
+        LD   SP,0xF000
+        LD   A,0x04
+        OUT  (0x01),A
+        IM   1
+        EI
+WAIT:   HALT
+        JR   WAIT
+
+        ORG  0x0038
+        PUSH AF
+        IN   A,(0x00)
+        OUT  (0x00),A
+        POP  AF
+        EI
+        RETI
+`;
+
+  function status(label: string): HTMLElement {
+    const item = document.querySelector<HTMLElement>(`[data-status="${label}"]`);
+    if (item === null) {
+      throw new Error(`No status item: ${label}`);
+    }
+    return item;
+  }
+
+  /** 状態の項目を `名前=値` にして並べる。 */
+  function statusValues(): string[] {
+    return Array.from(
+      document.querySelectorAll('[data-status]'),
+      (item) => `${item.querySelector('dt')?.textContent ?? ''}=${item.querySelector('dd')?.textContent ?? ''}`,
+    );
+  }
+
+  function changesHeading(): string {
+    const list = document.querySelector('[data-register-changes="list"]');
+    return list?.firstElementChild?.textContent ?? '';
+  }
+
+  function memoryHeading(): string {
+    const summary = document.querySelector('[data-memory-access="summary"]');
+    return summary?.firstElementChild?.textContent ?? '';
+  }
+
+  it('割り込みの状態を 7 つ並べ、どれにも説明を付ける', async () => {
+    await renderApp(INTERRUPT_ECHO);
+    expect(statusValues()).toEqual([
+      'IFF1=0',
+      'IFF2=0',
+      'IM=0',
+      'HALT=0',
+      'INT=0',
+      'EI delay=0',
+      'NMI pending=0',
+    ]);
+    const titles = Array.from(document.querySelectorAll('[data-status]'), (item) => item.getAttribute('title') ?? '');
+    expect(titles.every((title) => title.length > 10)).toBe(true);
+    expect(new Set(titles).size).toBe(7);
+  });
+
+  it('HALT で待つと「割り込み待ち」と出し、Step も Run も押せる。Step は停止中の 1 サイクル', async () => {
+    await renderApp(INTERRUPT_ECHO);
+    for (let count = 0; count < 6; count++) {
+      click(/^Step$/);
+    }
+    expect(statusText()).toBe('割り込み待ち（HALT。Run で待ち続け、届いたら処理へ進みます）');
+    expect(statusValues()).toContain('HALT=1');
+    expect(statusValues()).toContain('IFF1=1');
+    expect(button(/Run/).disabled).toBe(false);
+    expect(button(/^Step$/).disabled).toBe(false);
+    const totals = screen.getByText(/^6 命令・/).textContent ?? '';
+    const tStates = Number(/・(\d+) T/.exec(totals)?.[1]);
+
+    click(/^Step$/);
+    expect(screen.getByText(`7 命令・${tStates + 4} T ステート`)).toBeDefined();
+    expect(statusText()).toBe('割り込み待ち（HALT。Run で待ち続け、届いたら処理へ進みます）');
+    expect(changesHeading()).toBe('直前の命令での変化:');
+  });
+
+  it('文字が届くと INT が 1 になり、受け付けた Step では見出しが「直前の割り込みの受け付け」になる', async () => {
+    const { workbench } = await renderApp(INTERRUPT_ECHO);
+    for (let count = 0; count < 6; count++) {
+      click(/^Step$/);
+    }
+    act(() => {
+      workbench.typeText('A');
+    });
+    expect(statusValues()).toContain('INT=1');
+    expect(status('INT').getAttribute('data-changed')).toBeNull();
+
+    click(/^Step$/);
+    expect(statusText()).toBe('割り込みを受け付けた（INT、IM 1）');
+    expect(changesHeading()).toBe('直前の割り込みの受け付けでの変化:');
+    expect(memoryHeading()).toBe('直前の割り込みの受け付け:');
+    expect(statusValues()).toEqual([
+      'IFF1=0',
+      'IFF2=0',
+      'IM=1',
+      'HALT=0',
+      'INT=1',
+      'EI delay=0',
+      'NMI pending=0',
+    ]);
+    expect(status('IFF1').getAttribute('data-changed')).toBe('true');
+    expect(status('HALT').getAttribute('data-changed')).toBe('true');
+    expect(registerCells('PC')).toEqual(['0038', '56', '0000 0000 0011 1000']);
+
+    // 次の命令（PUSH AF）では、見出しが元に戻る
+    click(/^Step$/);
+    expect(changesHeading()).toBe('直前の命令での変化:');
+    expect(memoryHeading()).toBe('直前の命令:');
+  });
+
+  it('連続実行中に HALT で待つと「実行中・割り込み待ち（HALT）」と出す', async () => {
+    const { workbench, clock } = await renderApp(INTERRUPT_ECHO);
+    fireEvent.change(screen.getByRole('combobox', { name: '速度' }), { target: { value: '10k' } });
+    click(/Run/);
+    act(() => {
+      clock.frames(3, 20);
+    });
+    expect(statusText()).toBe('実行中・割り込み待ち（HALT）');
+
+    act(() => {
+      workbench.typeText('B');
+      clock.frames(3, 20);
+    });
+    expect(statusText()).toBe('実行中・割り込み待ち（HALT）');
+    click(/Pause/);
+    expect(statusText()).toBe('Pause で停止（PC = 0x000B。HALT で割り込み待ち）');
   });
 });

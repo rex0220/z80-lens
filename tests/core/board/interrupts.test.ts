@@ -420,24 +420,117 @@ describe('runBatch: 割り込みと、上限・ブレークポイント', () => 
     expect(board.uart.peekReceived()).toEqual([0x41]);
   });
 
-  it('ブレークポイントは PC だけで判定する（P4-6 (e)）: 待っている場所（HALT の次の番地）にあると、受け付ける前に止まる', () => {
+  it('次のステップが受け付けなら、PC（戻り先）のブレークポイントでは止まらない。処理から戻って、その命令の前で止まる', () => {
     const board = createWaitingBoard();
     board.uart.receive(0x41);
     const breakpoints = new Set([0x000B]);
 
-    // 割り込みが来ていても、PC（= 0x000B）がブレークポイントなので、受け付ける前に止まる
-    expect(runBatch(board, { ...LIMIT, breakpoints })).toEqual({
-      steps: 0,
-      tStates: 0,
-      stopReason: 'breakpoint',
-      last: undefined,
-    });
-    // 再開（最初の 1 命令だけ無視）すると、受け付けて処理を実行し、戻った先（0x000B）でもう一度止まる
-    const resumed = runBatch(board, { ...LIMIT, breakpoints, ignoreBreakpointAtStart: true });
-    expect(resumed).toMatchObject({ steps: 10, stopReason: 'breakpoint' });
-    expect(resumed.last).toMatchObject({ status: 'executed', pc: 0x0045 });
+    const summary = runBatch(board, { ...LIMIT, breakpoints });
+
+    // 受け付け + 処理の 9 命令（RETI まで）
+    expect(summary).toMatchObject({ steps: 10, stopReason: 'breakpoint' });
+    expect(summary.last).toMatchObject({ status: 'executed', pc: 0x0045 });
     expect(board.cpu.pc).toBe(0x000B);
     expect(output(board)).toBe('A');
+    // 再開すると、JR と HALT を実行して待ちに入る
+    expect(runBatch(board, { ...LIMIT, breakpoints, ignoreBreakpointAtStart: true })).toMatchObject({
+      steps: 2,
+      stopReason: 'waiting',
+    });
+  });
+
+  it('割り込みが来ていなければ、今までどおり PC のブレークポイントで止まる', () => {
+    const board = new Board();
+    board.loadProgram(
+      image(0x0000, {
+        0x0000: [0x31, 0x00, 0xF0, 0x3E, 0x04, 0xD3, 0x01, 0xED, 0x56, EI, 0x00, 0x00, 0x18, 0xFC],
+        0x0038: HANDLER,
+      }),
+    );
+    // 0x000B（2 つめの NOP）。主ループを回るたびに止まる
+    const breakpoints = new Set([0x000B]);
+    expect(runBatch(board, { ...LIMIT, breakpoints })).toMatchObject({ steps: 6, stopReason: 'breakpoint' });
+    expect(runBatch(board, { ...LIMIT, breakpoints, ignoreBreakpointAtStart: true })).toMatchObject({
+      steps: 3,
+      stopReason: 'breakpoint',
+    });
+    // 文字が届いていて、次が受け付けなら、通り過ぎる（処理から戻った後、0x000B の前で止まる）
+    board.uart.receive(0x42);
+    const summary = runBatch(board, { ...LIMIT, breakpoints });
+    expect(summary).toMatchObject({ steps: 10, stopReason: 'breakpoint' });
+    expect(board.leds.getState().value).toBe(0x42);
+  });
+
+  it('NMI の控えがあっても、受け付けの前では止まらない', () => {
+    const board = new Board();
+    board.loadProgram(
+      image(0x0000, {
+        0x0000: [0x31, 0x00, 0xF0, 0x00, 0x18, 0xFD],
+        0x0066: [0xED, 0x45], // RETN
+      }),
+    );
+    runBatch(board, { maxSteps: 2 });
+    expect(board.cpu.pc).toBe(0x0004);
+    board.cpu.requestNmi();
+    const summary = runBatch(board, { ...LIMIT, breakpoints: new Set([0x0004]) });
+    expect(summary).toMatchObject({ steps: 2, stopReason: 'breakpoint' });
+    expect(summary.last).toMatchObject({ status: 'executed', pc: 0x0066 });
+  });
+
+  it('過去の位置（待っていて、文字が届いている）から記録を当てて進むときも、受け付けの前では止まらない', () => {
+    const board = createWaitingBoard();
+    board.uart.receive(0x41);
+    runBatch(board, LIMIT);
+    board.history.seek(SETUP_STEPS);
+    expect(board.cpu.interruptPending).toBe(true);
+
+    const summary = runBatch(board, { ...LIMIT, breakpoints: new Set([0x000B]) });
+
+    expect(summary).toMatchObject({ steps: 10, stopReason: 'breakpoint' });
+    expect(board.history.isAtLatest).toBe(false);
+  });
+
+  it('LDIR の途中で割り込まれたら、処理から戻ってきたところで、もう一度 LDIR の前で止まる', () => {
+    const board = new Board();
+    board.loadProgram(
+      image(0x0000, {
+        0x0000: [
+          0x31, 0x00, 0xF0, // 0000: LD SP,0xF000
+          0x3E, 0x04, //       0003: LD A,0x04
+          0xD3, 0x01, //       0005: OUT (0x01),A
+          0xED, 0x56, //       0007: IM 1
+          EI, //               0009: EI
+          0x21, 0x00, 0x00, // 000A: LD HL,0x0000
+          0x11, 0x00, 0x80, // 000D: LD DE,0x8000
+          0x01, 0x05, 0x00, // 0010: LD BC,5
+          0xED, 0xB0, //       0013: LDIR
+          HALT, //             0015: HALT
+        ],
+        // 割り込み処理: 読んだ文字を LED に出す
+        0x0038: [0xF5, 0xDB, 0x00, 0xD3, 0x10, 0xF1, EI, 0xED, 0x4D],
+      }),
+    );
+    const breakpoints = new Set([0x0013]);
+    expect(runBatch(board, { ...LIMIT, breakpoints })).toMatchObject({ steps: 8, stopReason: 'breakpoint' });
+    // 2 回ぶんだけ写す
+    runBatch(board, { maxSteps: 2, breakpoints, ignoreBreakpointAtStart: true });
+    expect(board.cpu.getState()).toMatchObject({ PC: 0x0013, C: 0x03 });
+
+    board.uart.receive(0x5A);
+    const interrupted = runBatch(board, { ...LIMIT, breakpoints });
+
+    // 受け付け + 処理の 6 命令。戻った先（LDIR）の前で止まる
+    expect(interrupted).toMatchObject({ steps: 7, stopReason: 'breakpoint' });
+    expect(interrupted.last).toMatchObject({ status: 'executed', bytes: [0xED, 0x4D] });
+    expect(board.leds.getState().value).toBe(0x5A);
+    expect(board.cpu.getState()).toMatchObject({ PC: 0x0013, C: 0x03 });
+
+    // 再開すると、残りの 3 回を写して HALT で待つ
+    expect(runBatch(board, { ...LIMIT, breakpoints, ignoreBreakpointAtStart: true })).toMatchObject({
+      steps: 4,
+      stopReason: 'waiting',
+    });
+    expect(board.cpu.getState().C).toBe(0x00);
   });
 
   it('待ちに入っている（割り込みが来ていない）あいだは、ブレークポイントより待ちが先', () => {
@@ -570,6 +663,64 @@ describe('割り込みと履歴', () => {
     expect(summary).toMatchObject({ steps: 2 + ECHO_STEPS, stopReason: 'waiting' });
     expect(output(board)).toBe('B');
     expect(board.leds.getState().value).toBe(0x42);
+  });
+
+  it('過去の位置では、停止して待っていても、Step で作った停止中の 1 サイクルの記録を当てて進む', () => {
+    const board = createWaitingBoard();
+    // Step で停止中の 1 サイクルを 3 回進め、文字を受けてから、連続実行で処理して待ちに入る
+    board.step();
+    board.step();
+    board.step();
+    board.uart.receive(0x41);
+    runBatch(board, LIMIT);
+    const latest = rewindable(board);
+    const length = board.history.length;
+    expect(length).toBe(SETUP_STEPS + 3 + ECHO_STEPS);
+    output(board);
+
+    // HALT を実行した直後（停止中の 1 サイクルの前）へ戻る。文字はまだ届いていない
+    board.history.seek(SETUP_STEPS);
+    expect(board.cpu.interruptPending).toBe(false);
+    expect(board.cpu.getState()).toMatchObject({ halted: true, IFF1: true });
+
+    const summary = runBatch(board, LIMIT);
+
+    // 記録の残り（停止中の 1 サイクル 3 回 + 受け付けと処理）をすべて当て、最新の位置で待ちに入る
+    expect(summary).toMatchObject({ steps: 3 + ECHO_STEPS, tStates: 3 * 4 + ECHO_T_STATES, stopReason: 'waiting' });
+    expect(board.history.isAtLatest).toBe(true);
+    expect(rewindable(board)).toEqual(latest);
+    expect(output(board)).toBe('');
+  });
+
+  it('過去の位置の停止中の 1 サイクルも、上限に数える（1 つずつ当てる）', () => {
+    const board = createWaitingBoard();
+    board.step();
+    board.step();
+    board.history.seek(SETUP_STEPS);
+    expect(runBatch(board, { maxSteps: 1 })).toMatchObject({ steps: 1, tStates: 4, stopReason: 'limit' });
+    expect(board.history.position).toBe(SETUP_STEPS + 1);
+    expect(runBatch(board, LIMIT)).toMatchObject({ steps: 1, tStates: 4, stopReason: 'waiting' });
+    expect(board.history.isAtLatest).toBe(true);
+  });
+
+  it('割り込みでは起きない停止（IFF1 = 0）でも、過去の位置では記録を当てて最新まで進み、そこで halted', () => {
+    const board = new Board();
+    board.loadProgram(image(0x0000, { 0x0000: [0x00, HALT] }));
+    expect(runBatch(board, LIMIT)).toMatchObject({ steps: 2, stopReason: 'halted' });
+    board.step();
+    board.step();
+    expect(board.history.length).toBe(4);
+
+    board.history.seek(2);
+    expect(runBatch(board, LIMIT)).toEqual({
+      steps: 2,
+      tStates: 8,
+      stopReason: 'halted',
+      last: board.history.resultAt(4),
+    });
+    expect(board.history.isAtLatest).toBe(true);
+    // 最新の位置では、今までどおり何も進めない
+    expect(runBatch(board, LIMIT)).toEqual({ steps: 0, tStates: 0, stopReason: 'halted', last: undefined });
   });
 
   it('待っているあいだに入った文字は、直前の記録（HALT）に付く: 戻すと消え、進めると戻る', () => {

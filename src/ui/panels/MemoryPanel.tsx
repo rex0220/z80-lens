@@ -2,6 +2,7 @@ import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 import { EFFECT_RING_CLASS, effectClass, effectKey, pendingEffect } from '../model/effects';
 import { hex16, hex8 } from '../model/format';
+import { describeLastStepNoun } from '../model/messages';
 import {
   MEMORY_ACCESS_LABELS,
   buildAccessMap,
@@ -356,7 +357,7 @@ export function MemoryPanel({ workbench, snapshot }: MemoryPanelProps) {
         </div>
 
         <p data-memory-access="summary" className={`m-0 flex items-center gap-x-3 gap-y-1 text-sm ${lineLayout}`}>
-          <span className="text-muted">直前の命令:</span>
+          <span className="text-muted">{describeLastStepNoun(lastStep)}:</span>
           {shownKinds.length === 0 ? <span className="text-faint">メモリの読み書きなし</span> : null}
           {shownKinds.map((kind) => (
             <span

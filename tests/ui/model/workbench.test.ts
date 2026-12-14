@@ -113,6 +113,7 @@ describe('最初の状態', () => {
       effect: undefined,
       history: { recording: true, capacity: 10_000, length: 0, position: 0 },
       running: false,
+      interruptRequested: false,
       stop: undefined,
       totalSteps: 0,
       totalTStates: 0,

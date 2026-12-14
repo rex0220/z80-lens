@@ -6,6 +6,7 @@ import {
   effectKey,
 } from '../model/effects';
 import { formatBinary, formatHex, formatSigned, formatUnsigned } from '../model/format';
+import { describeLastStepNoun } from '../model/messages';
 import { buildRegisterChanges, buildRegisterGroups, buildStatusItems } from '../model/register-view';
 import type { RegisterGroup, RegisterRow } from '../model/register-view';
 import type { WorkbenchSnapshot } from '../model/workbench';
@@ -102,7 +103,7 @@ function RegisterTable({ group, effect }: RegisterTableProps) {
 export function RegisterPanel({ snapshot }: RegisterPanelProps) {
   const { effect } = snapshot;
   const groups = buildRegisterGroups(snapshot.cpu, snapshot.lastStep);
-  const statusItems = buildStatusItems(snapshot.cpu, snapshot.lastStep);
+  const statusItems = buildStatusItems(snapshot.cpu, snapshot.lastStep, snapshot.interruptRequested);
   const changes = buildRegisterChanges(snapshot.lastStep);
 
   return (
@@ -119,6 +120,7 @@ export function RegisterPanel({ snapshot }: RegisterPanelProps) {
                     key={effectKey(item.label, effect, item.changed)}
                     data-status={item.label}
                     data-changed={item.changed ? 'true' : undefined}
+                    title={item.description}
                     className={`flex items-baseline gap-2 rounded border px-2 py-1 ${
                       item.changed ? 'border-changed text-changed' : 'border-line'
                     } ${effectClass(EFFECT_FLASH_CLASS, effect, item.changed)}`}
@@ -142,7 +144,7 @@ export function RegisterPanel({ snapshot }: RegisterPanelProps) {
           snapshot.running ? 'h-[3.25rem] overflow-y-auto' : 'min-h-[3.25rem]'
         }`}
       >
-        <span className="text-muted">直前の命令での変化:</span>
+        <span className="text-muted">{describeLastStepNoun(snapshot.lastStep)}での変化:</span>
         {changes.length === 0 ? <span className="text-faint">なし</span> : null}
         {changes.map((change) => (
           <span key={change.label} data-register-change={change.label} className="font-mono whitespace-nowrap">

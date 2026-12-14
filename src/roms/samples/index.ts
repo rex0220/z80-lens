@@ -1,6 +1,7 @@
 // プリセットのサンプルプログラム。
 //
-// どれも Phase 2 までに実装した命令だけで書いてあり、tests/roms/samples.test.ts が
+// 最初の 8 本は Phase 2 までに実装した命令だけで書いてある。「UART エコー（割り込み）」は Phase 4 で
+// 足した（割り込みの命令を使う）。tests/roms/samples.test.ts が
 // 「アセンブルが通る・未実装の命令に当たらない・説明どおりに動く」ことを確かめる。
 
 import { arithmeticFlags } from './arithmetic-flags';
@@ -11,6 +12,7 @@ import { shadowRegisters } from './shadow-registers';
 import { stackSubroutine } from './stack-subroutine';
 import type { SampleProgram } from './types';
 import { uartEcho } from './uart-echo';
+import { uartEchoInterrupt } from './uart-echo-interrupt';
 import { uartHello } from './uart-hello';
 
 export type { SampleProgram } from './types';
@@ -25,4 +27,5 @@ export const SAMPLE_PROGRAMS: readonly SampleProgram[] = Object.freeze([
   stackSubroutine,
   sevenSegmentCounter,
   shadowRegisters,
+  uartEchoInterrupt,
 ]);
