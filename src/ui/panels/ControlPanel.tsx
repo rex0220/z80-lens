@@ -1,10 +1,5 @@
 import type { ReactNode } from 'react';
-import {
-  describeMeasuredSpeed,
-  describeNextInstruction,
-  describeRunState,
-  describeTotals,
-} from '../model/messages';
+import { describeMeasuredSpeed, describeRunState, describeTotals } from '../model/messages';
 import { SPEED_OPTIONS } from '../model/run-scheduler';
 import type { Workbench, WorkbenchSnapshot } from '../model/workbench';
 
@@ -55,7 +50,6 @@ function Status({ label, children }: StatusProps) {
 export function ControlPanel({ workbench, snapshot }: ControlPanelProps) {
   const { running, stop } = snapshot;
   const stopped = !running && stop !== undefined;
-  const peek = (address: number): number => workbench.board.memory.peek(address);
 
   return (
     <div className="flex flex-col gap-3">
@@ -87,7 +81,7 @@ export function ControlPanel({ workbench, snapshot }: ControlPanelProps) {
         </label>
       </div>
 
-      <dl className="m-0 grid gap-x-6 gap-y-1 md:grid-cols-2">
+      <dl className="m-0 flex flex-wrap gap-x-6 gap-y-1">
         <Status label="状態">
           <span
             role="status"
@@ -95,9 +89,6 @@ export function ControlPanel({ workbench, snapshot }: ControlPanelProps) {
           >
             {describeRunState(running, stop)}
           </span>
-        </Status>
-        <Status label="次の命令">
-          <span className="whitespace-pre">{describeNextInstruction(peek, snapshot.cpu.PC)}</span>
         </Status>
         <Status label="累計">{describeTotals(snapshot.totalSteps, snapshot.totalTStates)}</Status>
         <Status label="実測の速度">{describeMeasuredSpeed(snapshot.measuredSpeed)}</Status>

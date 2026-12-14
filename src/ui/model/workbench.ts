@@ -9,6 +9,7 @@
 import type { AssembleError, AssembledProgram, AssemblerAdapter } from '../../assembler';
 import { Board, runBatch } from '../../core';
 import type { CpuState, StepResult } from '../../core';
+import { breakpointAddressOfLine, breakpointsOnLine, clampErrorLines } from './code-view';
 import {
   DEFAULT_SPEED_ID,
   RunScheduler,
@@ -68,13 +69,25 @@ export interface WorkbenchSnapshot {
   readonly breakpoints: ReadonlySet<number>;
   /** ボードに載っているプログラム。まだ何も載せていなければ undefined。 */
   readonly program: LoadedProgram | undefined;
+  /** エディタに表示しているソース。 */
+  readonly source: string;
+  /**
+   * 未反映の変更がある: エディタのソースが、ボードに載っているプログラムのソースと違う。
+   * この間は、ソースの行とメモリの内容が対応しない。
+   */
+  readonly dirty: boolean;
+  /**
+   * 最後のアセンブルで出たエラー（成功したら空）。
+   * 行番号は、そのときのソースの `1〜総行数` に収めてある。
+   */
+  readonly assembleErrors: readonly AssembleError[];
 }
 
 /**
  * `loadSource` の結果。
  *
  * - `'loaded'`: アセンブルが通り、ボードに載せた
- * - `'failed'`: エラーがあった。ボードは変わっていない
+ * - `'failed'`: エラーがあった。ボードは変わっていない（エラーは `assembleErrors` にも残る）
  * - `'superseded'`: アセンブルの間に次の `loadSource` が呼ばれたので、この結果は捨てた
  */
 export type LoadOutcome =
@@ -107,6 +120,8 @@ export class Workbench {
   private speedId = DEFAULT_SPEED_ID;
   private breakpoints: ReadonlySet<number> = new Set<number>();
   private program: LoadedProgram | undefined;
+  private source = '';
+  private assembleErrors: readonly AssembleError[] = NO_ERRORS;
   /** `loadSource` を呼ぶたびに 1 増える。古いアセンブル結果を捨てるための番号。 */
   private loadGeneration = 0;
   private snapshot: WorkbenchSnapshot;
@@ -142,20 +157,44 @@ export class Workbench {
   // -------------------------------------------------------------------------
 
   /**
-   * ソースをアセンブルして、ボードに載せる。
+   * エディタのソースを書き換える（キー入力のたびに呼ばれる）。
+   * ボードは変わらない。アセンブルし直すまで、未反映の変更（`dirty`）として扱う。
+   */
+  setSource(source: string): void {
+    if (source === this.source) {
+      return;
+    }
+    this.source = source;
+    this.publish();
+  }
+
+  /** エディタのソースをアセンブルして、ボードに載せる。`loadSource(今のソース)` と同じ。 */
+  assemble(): Promise<LoadOutcome> {
+    return this.loadSource(this.source);
+  }
+
+  /**
+   * `source` をエディタに入れ、アセンブルして、ボードに載せる（サンプルの読み込みに使う）。
    *
    * 成功したら、連続実行を止め、メモリを置き換え、CPU とデバイスを Reset し、
    * 命令数などの累計を 0 に戻す。ブレークポイントはすべて外す（アドレスの意味が変わるため）。
-   * エラーがあれば、ボードも実行状態も変えない。
+   * エラーがあれば、ボードも実行状態も変えず、エラーを `assembleErrors` に残す。
+   * どちらの場合も、エディタのソースは `source` になる。
    */
   async loadSource(source: string): Promise<LoadOutcome> {
     const generation = ++this.loadGeneration;
+    if (source !== this.source) {
+      // アセンブルを待たずに、エディタの表示を先に切り替える。
+      this.source = source;
+      this.publish();
+    }
+
     const result = await this.assembler.assemble(source);
     if (generation !== this.loadGeneration) {
       return { status: 'superseded' };
     }
     if (!result.ok) {
-      return { status: 'failed', errors: result.errors };
+      return this.failLoad(clampErrorLines(result.errors, source));
     }
 
     const assembled = result.program;
@@ -165,16 +204,23 @@ export class Workbench {
     } catch (error) {
       // アダプタが検査済みなので、通常はここに来ない。来た場合も、ボードは変わっていない。
       const message = error instanceof Error ? error.message : String(error);
-      return { status: 'failed', errors: [{ line: undefined, message }] };
+      return this.failLoad([{ line: undefined, message }]);
     }
     this.scheduler.stop();
 
     const program: LoadedProgram = Object.freeze({ source, assembled });
     this.program = program;
+    this.assembleErrors = NO_ERRORS;
     this.breakpoints = new Set<number>();
     this.clearExecutionRecord();
     this.publish();
     return { status: 'loaded', program };
+  }
+
+  private failLoad(errors: readonly AssembleError[]): LoadOutcome {
+    this.assembleErrors = Object.freeze(errors.slice());
+    this.publish();
+    return { status: 'failed', errors: this.assembleErrors };
   }
 
   // -------------------------------------------------------------------------
@@ -284,6 +330,38 @@ export class Workbench {
     this.publish();
   }
 
+  /**
+   * ソースの `line` 行目（1 始まり）のブレークポイントを、無ければ置き、あれば外す。
+   *
+   * 置けるのは命令を出力した行だけ。未反映の変更があるあいだ（`dirty`）は、ソースの行と
+   * メモリの内容が対応しないので、何もしない。
+   *
+   * @returns ブレークポイントを置いた、または外したなら true。何もしなかったなら false。
+   */
+  toggleBreakpointAtLine(line: number): boolean {
+    const sourceMap = this.program?.assembled.sourceMap;
+    if (sourceMap === undefined || this.isDirty()) {
+      return false;
+    }
+    // マクロの本体の行は複数のアドレスに対応する。その行の印を消すには、全部を外す。
+    const existing = breakpointsOnLine(sourceMap, this.breakpoints, line);
+    if (existing.length > 0) {
+      const next = new Set(this.breakpoints);
+      for (const address of existing) {
+        next.delete(address);
+      }
+      this.breakpoints = next;
+      this.publish();
+      return true;
+    }
+    const address = breakpointAddressOfLine(sourceMap, line);
+    if (address === undefined) {
+      return false;
+    }
+    this.toggleBreakpoint(address);
+    return true;
+  }
+
   /** ブレークポイントをすべて外す。 */
   clearBreakpoints(): void {
     if (this.breakpoints.size === 0) {
@@ -339,6 +417,11 @@ export class Workbench {
     this.meter.reset();
   }
 
+  /** エディタのソースが、ボードに載っているプログラムのソースと違うか。 */
+  private isDirty(): boolean {
+    return this.program === undefined ? this.source !== '' : this.source !== this.program.source;
+  }
+
   private createSnapshot(): WorkbenchSnapshot {
     return Object.freeze({
       version: this.version,
@@ -352,6 +435,9 @@ export class Workbench {
       measuredSpeed: this.meter.value,
       breakpoints: this.breakpoints,
       program: this.program,
+      source: this.source,
+      dirty: this.isDirty(),
+      assembleErrors: this.assembleErrors,
     });
   }
 
@@ -365,6 +451,8 @@ export class Workbench {
     }
   }
 }
+
+const NO_ERRORS: readonly AssembleError[] = Object.freeze([]);
 
 function speedSettingOf(id: string) {
   const option = findSpeedOption(id);

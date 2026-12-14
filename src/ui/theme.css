@@ -1,7 +1,8 @@
 /* Z80 Lens の配色。Dracula 系のダークテーマで、純黒（#000000）は使わない。 */
 @import 'tailwindcss';
 
-@theme {
+/* static: エディタ（CodeMirror）のテーマが CSS 変数を直接読むので、使っていない色も出力する。 */
+@theme static {
   /* 地の色 */
   --color-canvas: #21222c; /* ページの背景（パネルより一段暗い） */
   --color-panel: #282a36; /* パネルの背景 */
@@ -23,6 +24,14 @@
   --color-error: #ff5555; /* エラー */
   --color-ok: #50fa7b; /* 実行中・立っているフラグ */
   --color-accent: #bd93f9; /* 操作できるものの縁取り・フォーカス */
+
+  /* エディタの色分け（文字の色だけに使う。上の強調の色は、背景や縁取りで使う） */
+  --color-syntax-comment: #8b96c6;
+  --color-syntax-string: #f1fa8c;
+  --color-syntax-number: #bd93f9;
+  --color-syntax-label: #50fa7b;
+  --color-syntax-mnemonic: #ff79c6;
+  --color-syntax-directive: #8be9fd;
 
   --font-mono: ui-monospace, 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace;
 }

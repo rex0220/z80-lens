@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   formatBinary,
+  formatByteList,
   formatCount,
   formatHex,
   formatRate,
@@ -152,5 +153,35 @@ describe('formatRate', () => {
 
   it.each([-1, Number.NaN, Number.POSITIVE_INFINITY])('%s は - にする', (value) => {
     expect(formatRate(value)).toBe('-');
+  });
+});
+
+describe('formatByteList', () => {
+  it('16 進 2 桁ずつ、空白で区切る', () => {
+    expect(formatByteList([0xD3, 0x10])).toBe('D3 10');
+    expect(formatByteList([0x00])).toBe('00');
+    expect(formatByteList([0x0A, 0xFF, 0x01, 0x80])).toBe('0A FF 01 80');
+  });
+
+  it('空なら空文字列', () => {
+    expect(formatByteList([])).toBe('');
+    expect(formatByteList([], 4)).toBe('');
+  });
+
+  it('上限までは省かない', () => {
+    expect(formatByteList([1, 2, 3, 4], 4)).toBe('01 02 03 04');
+    expect(formatByteList([1, 2, 3], 4)).toBe('01 02 03');
+  });
+
+  it('上限を越えるぶんは省いて、… を付ける', () => {
+    expect(formatByteList([1, 2, 3, 4, 5], 4)).toBe('01 02 03 04 …');
+    expect(formatByteList([1, 2, 3, 4, 5, 6, 7, 8], 4)).toBe('01 02 03 04 …');
+    expect(formatByteList([1, 2], 1)).toBe('01 …');
+  });
+
+  it('上限が 0 以下なら、… だけ', () => {
+    expect(formatByteList([1, 2], 0)).toBe('…');
+    expect(formatByteList([1, 2], -1)).toBe('…');
+    expect(formatByteList([1, 2], -3)).toBe('…');
   });
 });

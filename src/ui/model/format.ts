@@ -93,3 +93,12 @@ export function formatRate(perSecond: number): string {
   }
   return String(Math.round(perSecond));
 }
+
+/**
+ * バイト列を 16 進 2 桁ずつ、空白で区切って並べる（`D3 10`）。
+ * `limit` 個を越えるぶんは省き、省いたことを `…` で示す。
+ */
+export function formatByteList(bytes: readonly number[], limit = Number.POSITIVE_INFINITY): string {
+  const shown = bytes.slice(0, Math.max(limit, 0)).map(hex8);
+  return bytes.length > shown.length ? [...shown, '…'].join(' ') : shown.join(' ');
+}

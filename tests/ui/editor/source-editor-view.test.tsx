@@ -1,0 +1,446 @@
+import { redo, undo } from '@codemirror/commands';
+import { EditorView, runScopeHandlers } from '@codemirror/view';
+import { afterEach, describe, expect, it } from 'vitest';
+import {
+  NO_EXECUTION_MARKS,
+  decoratedLines,
+  errorLinesIn,
+  executionMarksOf,
+  gutterMarkersIn,
+} from '../../../src/ui/editor/marks';
+import type { ExecutionMarks } from '../../../src/ui/editor/marks';
+import { createSourceEditorView } from '../../../src/ui/editor/source-editor-view';
+import type { SourceEditorController } from '../../../src/ui/editor/source-editor-view';
+
+// エディタの画面側（CodeMirror の EditorView）を happy-dom の上で動かして確かめる。
+// 見た目（色、スクロール、クリックした行の判定）は実際のブラウザで確かめる。
+//
+// happy-dom は、選択範囲が変わったことを知らせるイベントを、その場で（同期で）発火させる。
+// エディタにフォーカスがあると、CodeMirror が画面を更新している最中にそのイベントが届いて
+// 例外になる（実際のブラウザは後から発火させるので起きない）。そのため、フォーカスを移す操作
+// （revealLine、本文のクリック）の後に、同じエディタをさらに操作するテストは書かない。
+
+const CURRENT = 'cm-z80-current-line';
+const DOC = 'line1\nline2\nline3\nline4\nline5';
+
+interface Harness {
+  readonly editor: SourceEditorController;
+  readonly host: HTMLElement;
+  readonly changes: string[];
+  readonly toggles: number[];
+  assembles: number;
+}
+
+const created: SourceEditorController[] = [];
+
+function create(source = DOC): Harness {
+  const host = document.createElement('div');
+  document.body.appendChild(host);
+  const harness: Harness = {
+    host,
+    changes: [],
+    toggles: [],
+    assembles: 0,
+    editor: createSourceEditorView(
+      host,
+      {
+        onChange: (text) => harness.changes.push(text),
+        onToggleBreakpoint: (line) => harness.toggles.push(line),
+        onAssemble: () => {
+          harness.assembles += 1;
+        },
+      },
+      { label: 'テスト用のエディタ' },
+    ),
+  };
+  created.push(harness.editor);
+  harness.editor.setSource(source);
+  return harness;
+}
+
+afterEach(() => {
+  for (const editor of created.splice(0)) {
+    editor.destroy();
+  }
+  document.body.replaceChildren();
+});
+
+function marks(partial: Partial<ExecutionMarks>): ExecutionMarks {
+  return { ...NO_EXECUTION_MARKS, ...partial };
+}
+
+/** 利用者の入力のかわりに、文書を書き換える。 */
+function type(editor: SourceEditorController, from: number, insert: string, to = from): void {
+  editor.view.dispatch({ changes: { from, to, insert }, userEvent: 'input.type' });
+}
+
+function press(editor: SourceEditorController, init: KeyboardEventInit): boolean {
+  return runScopeHandlers(editor.view, new KeyboardEvent('keydown', init), 'editor');
+}
+
+describe('作った直後', () => {
+  it('渡した場所の中にエディタができ、読み上げ用の名前が付く', () => {
+    const { host, editor } = create();
+    expect(host.querySelector('.cm-editor')).not.toBeNull();
+    expect(editor.view.contentDOM.getAttribute('aria-label')).toBe('テスト用のエディタ');
+    expect(editor.view.contentDOM.getAttribute('spellcheck')).toBe('false');
+    expect(EditorView.findFromDOM(host)).toBe(editor.view);
+  });
+
+  it('行番号と、ブレークポイントの印の列がある', () => {
+    const { host } = create();
+    expect(host.querySelector('.cm-lineNumbers')).not.toBeNull();
+    expect(host.querySelector('.cm-z80-breakpoint-gutter')).not.toBeNull();
+  });
+
+  it('最初に入れたソースでは、onChange を呼ばない', () => {
+    const { editor, changes } = create();
+    expect(editor.source).toBe(DOC);
+    expect(changes).toEqual([]);
+  });
+});
+
+describe('利用者の編集', () => {
+  it('編集のたびに、編集後の全文で onChange を呼ぶ', () => {
+    const { editor, changes } = create('AB');
+    type(editor, 1, 'x');
+    type(editor, 0, '\n');
+    expect(changes).toEqual(['AxB', '\nAxB']);
+    expect(editor.source).toBe('\nAxB');
+  });
+
+  it('カーソルの移動だけでは呼ばない', () => {
+    const { editor, changes } = create();
+    editor.view.dispatch({ selection: { anchor: 3 } });
+    expect(changes).toEqual([]);
+  });
+
+  it('元に戻す・やり直すでも呼ぶ', () => {
+    const { editor, changes } = create('AB');
+    type(editor, 2, 'C');
+    expect(undo(editor.view)).toBe(true);
+    expect(redo(editor.view)).toBe(true);
+    expect(changes).toEqual(['ABC', 'AB', 'ABC']);
+  });
+});
+
+describe('setSource', () => {
+  it('文書を入れ替える。onChange は呼ばない', () => {
+    const { editor, changes } = create();
+    editor.setSource('new\nsource');
+    expect(editor.source).toBe('new\nsource');
+    expect(changes).toEqual([]);
+  });
+
+  it('今の内容と同じなら、何もしない（カーソルも履歴もそのまま）', () => {
+    const { editor } = create('AB');
+    type(editor, 2, 'C');
+    editor.view.dispatch({ selection: { anchor: 1 } });
+    const before = editor.view.state;
+    editor.setSource('ABC');
+    expect(editor.view.state).toBe(before);
+    expect(undo(editor.view)).toBe(true);
+    expect(editor.source).toBe('AB');
+  });
+
+  it('入れ替えた後は、前の文書へは「元に戻す」で戻らない', () => {
+    const { editor, changes } = create('AB');
+    type(editor, 2, 'C');
+    editor.setSource('other');
+    expect(undo(editor.view)).toBe(false);
+    expect(editor.source).toBe('other');
+    expect(changes).toEqual(['ABC']);
+  });
+
+  it('入れ替えた後の編集も、onChange に届く', () => {
+    const { editor, changes } = create('AB');
+    editor.setSource('other');
+    type(editor, 5, '!');
+    expect(changes).toEqual(['other!']);
+  });
+
+  it('実行に関わる印は引き継ぎ、エラーの印は消す', () => {
+    const { editor } = create();
+    editor.setExecutionMarks(marks({ currentLine: 2, breakpointLines: [3], breakableLines: [2, 3] }));
+    editor.setErrorLines([4]);
+    editor.setSource('a\nb\nc');
+    expect(executionMarksOf(editor.view.state).currentLine).toBe(2);
+    expect(decoratedLines(editor.view.state, CURRENT)).toEqual([2]);
+    expect(gutterMarkersIn(editor.view.state)).toEqual([
+      [2, false],
+      [3, true],
+    ]);
+    expect(errorLinesIn(editor.view.state)).toEqual([]);
+  });
+
+  it('空のソースにもできる', () => {
+    const { editor } = create();
+    editor.setSource('');
+    expect(editor.source).toBe('');
+    expect(editor.view.state.doc.lines).toBe(1);
+  });
+});
+
+describe('setExecutionMarks', () => {
+  it('印を入れ替える', () => {
+    const { editor } = create();
+    editor.setExecutionMarks(marks({ currentLine: 3, breakpointLines: [5], breakableLines: [3, 5] }));
+    expect(decoratedLines(editor.view.state, CURRENT)).toEqual([3]);
+    expect(gutterMarkersIn(editor.view.state)).toEqual([
+      [3, false],
+      [5, true],
+    ]);
+  });
+
+  it('画面にも出る（実行中の行のクラスが、その行に付く）', () => {
+    const { editor, host } = create();
+    editor.setExecutionMarks(marks({ currentLine: 3 }));
+    const lines = Array.from(host.querySelectorAll('.cm-z80-current-line'), (line) => line.textContent);
+    expect(lines).toEqual(['line3']);
+  });
+
+  it('行番号の横に、ブレークポイントの印と、置ける行の印が出る', () => {
+    const { editor, host } = create();
+    editor.setExecutionMarks(marks({ currentLine: 2, breakpointLines: [4], breakableLines: [2, 3, 4] }));
+    // 幅を決めるための見えない印（cm-gutterElement のうち、行に対応しないもの）は数えない。
+    const visible = (selector: string): number =>
+      Array.from(host.querySelectorAll(`.cm-z80-breakpoint-gutter ${selector}`)).filter(
+        (marker) => (marker.closest<HTMLElement>('.cm-gutterElement')?.style.visibility ?? '') !== 'hidden',
+      ).length;
+    expect(visible('.cm-z80-breakpoint')).toBe(1);
+    expect(visible('.cm-z80-breakable')).toBe(2);
+  });
+
+  it('実行中の行は、行番号にも印が付く', () => {
+    const { editor, host } = create();
+    editor.setExecutionMarks(marks({ currentLine: 3 }));
+    const numbers = Array.from(
+      host.querySelectorAll('.cm-lineNumbers .cm-z80-current-gutter'),
+      (element) => element.textContent,
+    );
+    expect(numbers).toEqual(['3']);
+    expect(host.querySelectorAll('.cm-z80-error-gutter')).toHaveLength(0);
+  });
+
+  it('中身が同じ印なら、何もしない（連続実行中に毎フレーム呼ばれるため）', () => {
+    const { editor } = create();
+    editor.setExecutionMarks(marks({ currentLine: 3, breakpointLines: [5] }));
+    const before = editor.view.state;
+    editor.setExecutionMarks(marks({ currentLine: 3, breakpointLines: [5] }));
+    expect(editor.view.state).toBe(before);
+    editor.setExecutionMarks(marks({ currentLine: 4, breakpointLines: [5] }));
+    expect(editor.view.state).not.toBe(before);
+  });
+
+  it('onChange は呼ばない', () => {
+    const { editor, changes } = create();
+    editor.setExecutionMarks(marks({ currentLine: 3 }));
+    editor.setExecutionMarks(NO_EXECUTION_MARKS);
+    expect(changes).toEqual([]);
+    expect(decoratedLines(editor.view.state, CURRENT)).toEqual([]);
+  });
+
+  it('文書に無い行を渡しても壊れない', () => {
+    const { editor } = create();
+    editor.setExecutionMarks(marks({ currentLine: 99, breakpointLines: [0, 99] }));
+    expect(decoratedLines(editor.view.state, CURRENT)).toEqual([]);
+    expect(gutterMarkersIn(editor.view.state)).toEqual([]);
+  });
+});
+
+describe('setErrorLines', () => {
+  it('エラーの行に印を付け、画面にも出る', () => {
+    const { editor, host } = create();
+    editor.setErrorLines([2, 4]);
+    expect(errorLinesIn(editor.view.state)).toEqual([2, 4]);
+    const lines = Array.from(host.querySelectorAll('.cm-z80-error-line'), (line) => line.textContent);
+    expect(lines).toEqual(['line2', 'line4']);
+    const numbers = Array.from(
+      host.querySelectorAll('.cm-lineNumbers .cm-z80-error-gutter'),
+      (element) => element.textContent,
+    );
+    expect(numbers).toEqual(['2', '4']);
+  });
+
+  it('編集すると、印が文に付いたまま動く', () => {
+    const { editor } = create();
+    editor.setErrorLines([3]);
+    type(editor, 0, '; new line\n');
+    expect(errorLinesIn(editor.view.state)).toEqual([4]);
+  });
+
+  it('同じ行番号をもう一度渡すと、その行番号に付け直す（アセンブルし直したとき）', () => {
+    const { editor } = create();
+    editor.setErrorLines([3]);
+    type(editor, 0, '; new line\n');
+    editor.setErrorLines([3]);
+    expect(errorLinesIn(editor.view.state)).toEqual([3]);
+  });
+
+  it('空にすると消える。もともと無ければ何もしない', () => {
+    const { editor } = create();
+    const before = editor.view.state;
+    editor.setErrorLines([]);
+    expect(editor.view.state).toBe(before);
+    editor.setErrorLines([2]);
+    editor.setErrorLines([]);
+    expect(errorLinesIn(editor.view.state)).toEqual([]);
+  });
+});
+
+describe('色分け', () => {
+  const SOURCE = '; title\nLOOP:   LD   A,0x12\n        DB   "hi"\n';
+
+  function classesOf(host: HTMLElement): string[] {
+    return Array.from(host.querySelectorAll('.cm-content [class*="cm-z80-"]'), (element) => {
+      const kind = Array.from(element.classList).find((name) => name.startsWith('cm-z80-')) ?? '';
+      return `${kind.replace('cm-z80-', '')}:${element.textContent}`;
+    });
+  }
+
+  it('字句ごとに、種類を表すクラスが付く', () => {
+    const { host } = create(SOURCE);
+    expect(classesOf(host)).toEqual([
+      'comment:; title',
+      'label:LOOP:',
+      'mnemonic:LD',
+      'number:0x12',
+      'directive:DB',
+      'string:"hi"',
+    ]);
+  });
+
+  it('編集すると、色分けもやり直す', () => {
+    const { editor, host } = create(SOURCE);
+    type(editor, editor.view.state.doc.length, '        HALT\n');
+    expect(classesOf(host)).toContain('mnemonic:HALT');
+    // 先頭の ; を消すと、コメントではなくなる。
+    type(editor, 0, '', 1);
+    expect(classesOf(host)).not.toContain('comment:; title');
+    expect(classesOf(host)).toContain('mnemonic:LD');
+  });
+
+  it('長さの変わらない書き換えでも、色分けをやり直す', () => {
+    const { editor, host } = create(SOURCE);
+    const from = SOURCE.indexOf('LD');
+    type(editor, from, 'XX', from + 2);
+    expect(editor.source).toContain('LOOP:   XX   A,0x12');
+    expect(classesOf(host)).toEqual([
+      'comment:; title',
+      'label:LOOP:',
+      'number:0x12',
+      'directive:DB',
+      'string:"hi"',
+    ]);
+  });
+
+  it('文書を入れ替えても、色分けされる', () => {
+    const { editor, host } = create(SOURCE);
+    editor.setSource('        NOP\n');
+    expect(classesOf(host)).toEqual(['mnemonic:NOP']);
+  });
+});
+
+describe('revealLine', () => {
+  it('その行の先頭にカーソルを置く', () => {
+    const { editor } = create();
+    editor.revealLine(4);
+    const { head, empty } = editor.view.state.selection.main;
+    expect(editor.view.state.doc.lineAt(head).number).toBe(4);
+    expect(head).toBe(editor.view.state.doc.line(4).from);
+    expect(empty).toBe(true);
+  });
+
+  it.each([
+    [0, 1],
+    [-3, 1],
+    [6, 5],
+    [1000, 5],
+    [2.5, 1],
+    [Number.NaN, 1],
+  ])('文書に無い行 %s は、%i 行目として扱う', (line, expected) => {
+    const { editor } = create();
+    editor.revealLine(line);
+    expect(editor.view.state.doc.lineAt(editor.view.state.selection.main.head).number).toBe(expected);
+  });
+
+  it('文書は変えない', () => {
+    const { editor, changes } = create();
+    editor.revealLine(2);
+    expect(editor.source).toBe(DOC);
+    expect(changes).toEqual([]);
+  });
+});
+
+describe('キー操作', () => {
+  it('F9 は、カーソルのある行でブレークポイントを切り替える', () => {
+    const { editor, toggles } = create();
+    editor.view.dispatch({ selection: { anchor: editor.view.state.doc.line(4).from + 2 } });
+    expect(press(editor, { key: 'F9' })).toBe(true);
+    expect(toggles).toEqual([4]);
+    editor.view.dispatch({ selection: { anchor: 0 } });
+    press(editor, { key: 'F9' });
+    expect(toggles).toEqual([4, 1]);
+    expect(editor.source).toBe(DOC);
+  });
+
+  it('Ctrl+Enter（macOS は Cmd+Enter）でアセンブルする', () => {
+    const harness = create();
+    // どちらの修飾キーが効くかは実行環境で決まるので、両方押して 1 回だけ効くことを確かめる。
+    const handled = [
+      press(harness.editor, { key: 'Enter', ctrlKey: true }),
+      press(harness.editor, { key: 'Enter', metaKey: true }),
+    ];
+    expect(handled.filter(Boolean)).toHaveLength(1);
+    expect(harness.assembles).toBe(1);
+    expect(harness.editor.source).toBe(DOC);
+  });
+
+  it('Enter だけではアセンブルしない（改行になる）', () => {
+    const harness = create('AB');
+    harness.editor.view.dispatch({ selection: { anchor: 2 } });
+    press(harness.editor, { key: 'Enter' });
+    expect(harness.assembles).toBe(0);
+    expect(harness.editor.source).toBe('AB\n');
+  });
+
+  it('Tab は、次のタブ位置までの空白を入れる', () => {
+    const { editor, changes } = create('LOOP:');
+    editor.view.dispatch({ selection: { anchor: 5 } });
+    expect(press(editor, { key: 'Tab' })).toBe(true);
+    expect(editor.source).toBe('LOOP:   ');
+    expect(changes).toEqual(['LOOP:   ']);
+    expect(editor.view.state.selection.main.head).toBe(8);
+  });
+
+  it('Ctrl+Z / Cmd+Z で元に戻せる', () => {
+    const { editor } = create('AB');
+    type(editor, 2, 'C');
+    const handled = [
+      press(editor, { key: 'z', ctrlKey: true }),
+      press(editor, { key: 'z', metaKey: true }),
+    ];
+    expect(handled.filter(Boolean)).toHaveLength(1);
+    expect(editor.source).toBe('AB');
+  });
+});
+
+describe('行番号の横のクリック', () => {
+  it('行番号をクリックすると、onToggleBreakpoint が呼ばれる', () => {
+    const { host, toggles } = create();
+    const gutter = host.querySelector('.cm-lineNumbers');
+    expect(gutter).not.toBeNull();
+    gutter?.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, clientY: 0 }));
+    expect(toggles).toHaveLength(1);
+    expect(toggles[0]).toBeGreaterThanOrEqual(1);
+    expect(toggles[0]).toBeLessThanOrEqual(5);
+  });
+
+  it('ブレークポイントの印の列をクリックしても呼ばれる', () => {
+    const { host, toggles } = create();
+    host
+      .querySelector('.cm-z80-breakpoint-gutter')
+      ?.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, clientY: 0 }));
+    expect(toggles).toHaveLength(1);
+  });
+});

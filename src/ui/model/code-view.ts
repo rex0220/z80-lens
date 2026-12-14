@@ -1,0 +1,245 @@
+// ソースと逆アセンブルの表示内容を、スナップショットから組み立てる。
+//
+// 「どの行を強調するか」「どこにブレークポイントの印を出すか」「どの範囲を逆アセンブルするか」を
+// ここで決め、コンポーネントは並べるだけにする（React に依存しないので、Node.js 上で直接テストできる）。
+
+import { disassembleRange } from '../../assembler';
+import type {
+  AssembleError,
+  DisassembledLineKind,
+  PeekFunction,
+  SourceMap,
+} from '../../assembler';
+import type { WorkbenchSnapshot } from './workbench';
+
+const ADDRESS_SPACE_SIZE = 0x10000;
+
+/** ソースの行数。空のソースも 1 行と数える（エディタの数え方と同じ）。 */
+export function countLines(source: string): number {
+  let lines = 1;
+  for (let index = source.indexOf('\n'); index !== -1; index = source.indexOf('\n', index + 1)) {
+    lines++;
+  }
+  return lines;
+}
+
+/**
+ * エラーの行番号を、ソースの `1〜総行数` に収める。
+ *
+ * アセンブラライブラリが範囲外の行番号を返すことがあっても、画面が存在しない行を指さないようにする。
+ * 行番号が分からないエラー（`undefined`、整数でない値）は「行不明」のまま返す。
+ */
+export function clampErrorLines(
+  errors: readonly AssembleError[],
+  source: string,
+): AssembleError[] {
+  const lineCount = countLines(source);
+  return errors.map(({ line, message }) => ({
+    line:
+      line === undefined || !Number.isInteger(line)
+        ? undefined
+        : Math.min(Math.max(line, 1), lineCount),
+    message,
+  }));
+}
+
+/**
+ * ソースの `line` 行目に置くブレークポイントのアドレス。
+ * 命令を出力した行だけに置ける。それ以外の行（コメント、`EQU`、`DB` など）は undefined。
+ */
+export function breakpointAddressOfLine(sourceMap: SourceMap, line: number): number | undefined {
+  const address = sourceMap.addressOfLine(line);
+  if (address === undefined) {
+    return undefined;
+  }
+  return sourceMap.entryAt(address)?.kind === 'code' ? address : undefined;
+}
+
+/** アドレス `address` のブレークポイントが、ソースのどの行の命令の先頭にあたるか。 */
+function lineOfBreakpoint(sourceMap: SourceMap, address: number): number | undefined {
+  const entry = sourceMap.entryAt(address);
+  return entry !== undefined && entry.address === address && entry.kind === 'code'
+    ? entry.line
+    : undefined;
+}
+
+/** `line` 行目の命令の先頭に置かれているブレークポイントのアドレス（昇順）。 */
+export function breakpointsOnLine(
+  sourceMap: SourceMap,
+  breakpoints: ReadonlySet<number>,
+  line: number,
+): number[] {
+  return Array.from(breakpoints)
+    .filter((address) => lineOfBreakpoint(sourceMap, address) === line)
+    .sort((a, b) => a - b);
+}
+
+/** ソースのエディタに出す印。行番号は 1 始まりで、昇順に並ぶ。 */
+export interface SourceMarks {
+  /** 次に実行する命令の行。ソースに対応する行が無ければ undefined。 */
+  readonly currentLine: number | undefined;
+  /** ブレークポイントが置かれている行。 */
+  readonly breakpointLines: readonly number[];
+  /** ブレークポイントを置ける行（命令を出力した行）。 */
+  readonly breakableLines: readonly number[];
+  /** アセンブルのエラーがあった行。 */
+  readonly errorLines: readonly number[];
+}
+
+type MarksInput = Pick<
+  WorkbenchSnapshot,
+  'program' | 'dirty' | 'cpu' | 'breakpoints' | 'assembleErrors'
+>;
+
+const sortedUnique = (lines: Iterable<number>): number[] =>
+  Array.from(new Set(lines)).sort((a, b) => a - b);
+
+/** エラーのあった行（昇順、重複なし）。行の分からないエラーは含めない。 */
+export function errorLinesOf(errors: readonly AssembleError[]): number[] {
+  return sortedUnique(errors.flatMap(({ line }) => (line === undefined ? [] : [line])));
+}
+
+/**
+ * ソースのエディタに出す印を組み立てる。
+ *
+ * ソースを編集してからアセンブルし直すまで（`dirty`）は、メモリの内容とソースが食い違う。
+ * その間は、古い対応表のまま行を指さないよう、実行中の行とブレークポイントの印を出さない。
+ * エラーの行は、最後にアセンブルしたときのものをそのまま出す。
+ */
+export function buildSourceMarks(snapshot: MarksInput): SourceMarks {
+  const errorLines = errorLinesOf(snapshot.assembleErrors);
+  const { program } = snapshot;
+  if (program === undefined || snapshot.dirty) {
+    return { currentLine: undefined, breakpointLines: [], breakableLines: [], errorLines };
+  }
+
+  const { sourceMap } = program.assembled;
+  const breakpointLines = sortedUnique(
+    Array.from(snapshot.breakpoints).flatMap((address) => {
+      const line = lineOfBreakpoint(sourceMap, address);
+      return line === undefined ? [] : [line];
+    }),
+  );
+  const breakableLines = sortedUnique(
+    sourceMap.entries.filter(({ kind }) => kind === 'code').map(({ line }) => line),
+  );
+  return {
+    currentLine: sourceMap.entryAt(snapshot.cpu.PC)?.line,
+    breakpointLines,
+    breakableLines,
+    errorLines,
+  };
+}
+
+/** 逆アセンブルの 1 行。 */
+export interface DisassemblyRow {
+  readonly address: number;
+  readonly bytes: readonly number[];
+  readonly text: string;
+  readonly kind: DisassembledLineKind;
+  /** 次に実行する命令（`PC` の位置）。 */
+  readonly current: boolean;
+  /** この行の先頭アドレスに、ブレークポイントが置かれている。 */
+  readonly breakpoint: boolean;
+  /** 対応するソースの行（1 始まり）。ソースから作られたバイト列でなければ undefined。 */
+  readonly sourceLine: number | undefined;
+}
+
+/** アドレスが連続している行のまとまり。 */
+export interface DisassemblyBlock {
+  readonly rows: readonly DisassemblyRow[];
+}
+
+export interface DisassemblyView {
+  /** アドレスの昇順。まとまりどうしの間には、表示していないアドレスがある。 */
+  readonly blocks: readonly DisassemblyBlock[];
+  /** プログラムが大きく、`PC` の周辺だけを表示している。 */
+  readonly truncated: boolean;
+}
+
+/** 一度に逆アセンブルするバイト数の上限。越えるプログラムでは、`PC` の周辺だけを表示する。 */
+export const MAX_DISASSEMBLY_BYTES = 1024;
+
+/** `PC` がプログラムの外にあるときに、`PC` から表示するバイト数。 */
+export const UNMAPPED_WINDOW_BYTES = 32;
+
+interface Region {
+  readonly start: number;
+  /** 終わりのアドレス（このアドレスは含まない）。 */
+  readonly end: number;
+}
+
+type DisassemblyInput = Pick<WorkbenchSnapshot, 'program' | 'cpu' | 'breakpoints'>;
+
+/**
+ * 逆アセンブルの表示内容を組み立てる。
+ *
+ * - プログラムを置いた範囲（アセンブル結果のセグメント）を、ソースの対応表の切れ目に従って表示する
+ * - `PC` がその外にあるときは、`PC` から `UNMAPPED_WINDOW_BYTES` バイトぶんも表示する
+ * - 合計が `MAX_DISASSEMBLY_BYTES` を越えるときは、`PC` を含む範囲の、`PC` の周辺だけにする
+ *
+ * 対応表は、メモリに置いたプログラムのものを使う（エディタで編集中でも、メモリとは一致している）。
+ */
+export function buildDisassemblyView(peek: PeekFunction, snapshot: DisassemblyInput): DisassemblyView {
+  const pc = snapshot.cpu.PC & 0xFFFF;
+  const sourceMap = snapshot.program?.assembled.sourceMap;
+  const regions = listRegions(snapshot.program?.assembled.segments ?? [], pc);
+  const totalBytes = regions.reduce((sum, { start, end }) => sum + (end - start), 0);
+
+  const truncated = totalBytes > MAX_DISASSEMBLY_BYTES;
+  const shown = truncated ? [windowAroundPc(regions, pc, sourceMap)] : regions;
+
+  const blocks = shown.map(({ start, end }) => ({
+    rows: disassembleRange(peek, start, end, { sourceMap, pc }).map((line) => ({
+      address: line.address,
+      bytes: line.bytes,
+      text: line.text,
+      kind: line.kind,
+      current: line.address === pc,
+      breakpoint: snapshot.breakpoints.has(line.address),
+      sourceLine: sourceMap?.entryAt(line.address)?.line,
+    })),
+  }));
+  return { blocks, truncated };
+}
+
+/** 表示する範囲: プログラムのセグメントと、`PC` がその外にあるなら `PC` からの短い範囲。 */
+function listRegions(
+  segments: readonly { readonly address: number; readonly bytes: ArrayLike<number> }[],
+  pc: number,
+): Region[] {
+  const regions: Region[] = segments
+    .filter(({ bytes }) => bytes.length > 0)
+    .map(({ address, bytes }) => ({ start: address, end: address + bytes.length }))
+    .sort((a, b) => a.start - b.start);
+
+  if (!regions.some(({ start, end }) => start <= pc && pc < end)) {
+    // 次のセグメントに重ならず、メモリの終わりも越えないところまで。
+    const nextStart = regions.find(({ start }) => start > pc)?.start ?? ADDRESS_SPACE_SIZE;
+    const end = Math.min(pc + UNMAPPED_WINDOW_BYTES, nextStart);
+    regions.push({ start: pc, end });
+    regions.sort((a, b) => a.start - b.start);
+  }
+  return regions;
+}
+
+/** `PC` を含む範囲のうち、`PC` の少し手前から `MAX_DISASSEMBLY_BYTES` バイトぶん。 */
+function windowAroundPc(
+  regions: readonly Region[],
+  pc: number,
+  sourceMap: SourceMap | undefined,
+): Region {
+  const region = regions.find(({ start, end }) => start <= pc && pc < end);
+  if (region === undefined) {
+    // listRegions が必ず PC を含む範囲を入れるので、ここには来ない。
+    return { start: pc, end: Math.min(pc + UNMAPPED_WINDOW_BYTES, ADDRESS_SPACE_SIZE) };
+  }
+  const lead = MAX_DISASSEMBLY_BYTES / 4;
+  let start = region.start;
+  if (pc - region.start > lead) {
+    // 命令の途中から始めないよう、対応表の行の先頭にそろえる。
+    const target = pc - lead;
+    start = sourceMap?.entryAt(target)?.address ?? target;
+  }
+  return { start, end: Math.min(region.end, start + MAX_DISASSEMBLY_BYTES) };
+}

@@ -123,9 +123,12 @@ describe('起動直後の画面', () => {
     expect(labels).toHaveLength(7);
   });
 
-  it('次に実行する命令を表示する', async () => {
+  it('コードのパネルと、サンプルの選択がある', async () => {
     await renderApp(PROGRAM);
-    expect(screen.getByText(/LD A,0x7F/)).toBeDefined();
+    expect(screen.getByRole('region', { name: 'ソース' })).toBeDefined();
+    expect(screen.getByRole('region', { name: '逆アセンブル' })).toBeDefined();
+    expect(button(/Assemble/).disabled).toBe(false);
+    expect(screen.getByRole('combobox', { name: 'サンプル' })).toBeDefined();
   });
 });
 
@@ -137,7 +140,6 @@ describe('Step', () => {
     expect(registerCells('PC')).toEqual(['0002', '2', '0000 0000 0000 0010']);
     expect(changedRegisters()).toEqual(['A', 'PC', 'R']);
     expect(screen.getByText('1 命令・7 T ステート')).toBeDefined();
-    expect(screen.getByText(/ADD A,0x01/)).toBeDefined();
   });
 
   it('フラグが変わると、バッジの値と強調が変わる', async () => {

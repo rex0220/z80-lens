@@ -1,0 +1,540 @@
+import { describe, expect, it } from 'vitest';
+import { createAsm80Adapter, createSourceMap } from '../../../src/assembler';
+import type { AssembleError } from '../../../src/assembler';
+import {
+  MAX_DISASSEMBLY_BYTES,
+  UNMAPPED_WINDOW_BYTES,
+  breakpointAddressOfLine,
+  breakpointsOnLine,
+  buildDisassemblyView,
+  buildSourceMarks,
+  clampErrorLines,
+  countLines,
+} from '../../../src/ui/model/code-view';
+import type { DisassemblyView } from '../../../src/ui/model/code-view';
+import { Workbench } from '../../../src/ui/model/workbench';
+import type { WorkbenchSnapshot } from '../../../src/ui/model/workbench';
+import { FakeClock } from '../../helpers/fake-clock';
+
+// 行番号: 1 空行、2 ORG、3 XOR A、4 INC A、5 OUT、6 JR、7 DB（12 バイト）
+const PROGRAM = `
+        ORG  0x0000
+START:  XOR  A
+LOOP:   INC  A
+        OUT  (0x10),A
+        JR   LOOP
+TABLE:  DB   1,2,3,4,5,6,7,8,9,10,11,12
+`;
+const LINE_XOR = 3;
+const LINE_INC = 4;
+const LINE_OUT = 5;
+const LINE_JR = 6;
+const LINE_TABLE = 7;
+const ADDRESS_INC = 0x0001;
+const ADDRESS_OUT = 0x0002;
+const ADDRESS_JR = 0x0004;
+const ADDRESS_TABLE = 0x0006;
+
+interface Loaded {
+  readonly workbench: Workbench;
+  readonly peek: (address: number) => number;
+  snapshot(): WorkbenchSnapshot;
+  /** `PC` だけを差し替えたスナップショット。 */
+  at(pc: number): WorkbenchSnapshot;
+}
+
+function create(): Loaded {
+  const workbench = new Workbench({ clock: new FakeClock(), assembler: createAsm80Adapter() });
+  const snapshot = (): WorkbenchSnapshot => workbench.getSnapshot();
+  return {
+    workbench,
+    peek: (address) => workbench.board.memory.peek(address),
+    snapshot,
+    at: (pc) => ({ ...snapshot(), cpu: { ...snapshot().cpu, PC: pc } }),
+  };
+}
+
+async function load(source: string): Promise<Loaded> {
+  const loaded = create();
+  expect((await loaded.workbench.loadSource(source)).status).toBe('loaded');
+  return loaded;
+}
+
+/** 逆アセンブルの行を「アドレス 文字列」の形にして、まとまりごとに並べる。 */
+function textOf(view: DisassemblyView): string[][] {
+  return view.blocks.map(({ rows }) =>
+    rows.map(({ address, text }) => `${address.toString(16).padStart(4, '0')} ${text}`),
+  );
+}
+
+describe('countLines', () => {
+  it.each([
+    ['', 1],
+    ['a', 1],
+    ['a\n', 2],
+    ['a\nb', 2],
+    ['\n\n', 3],
+    ['a\nb\nc\n', 4],
+  ])('%j は %i 行', (source, expected) => {
+    expect(countLines(source)).toBe(expected);
+  });
+});
+
+describe('clampErrorLines', () => {
+  const clamp = (lines: (number | undefined)[], source: string): (number | undefined)[] =>
+    clampErrorLines(
+      lines.map((line) => ({ line, message: 'm' })),
+      source,
+    ).map(({ line }) => line);
+
+  it('範囲内の行番号はそのまま', () => {
+    expect(clamp([1, 2, 3], 'a\nb\nc')).toEqual([1, 2, 3]);
+  });
+
+  it('範囲外の行番号は、1〜総行数に収める', () => {
+    expect(clamp([0, -5, 4, 1000], 'a\nb\nc')).toEqual([1, 1, 3, 3]);
+  });
+
+  it('空のソースは 1 行として扱う', () => {
+    expect(clamp([0, 1, 2], '')).toEqual([1, 1, 1]);
+  });
+
+  it('行番号が分からないものは、分からないまま', () => {
+    expect(clamp([undefined, 1.5, Number.NaN, Number.POSITIVE_INFINITY], 'a\nb')).toEqual([
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+    ]);
+  });
+
+  it('メッセージと順序は変えず、元の配列も変えない', () => {
+    const errors: AssembleError[] = [
+      { line: 9, message: 'second line' },
+      { line: undefined, message: 'unknown' },
+    ];
+    expect(clampErrorLines(errors, 'a\nb')).toEqual([
+      { line: 2, message: 'second line' },
+      { line: undefined, message: 'unknown' },
+    ]);
+    expect(errors[0]?.line).toBe(9);
+  });
+});
+
+describe('breakpointAddressOfLine / breakpointsOnLine', () => {
+  it('命令の行は、その命令のアドレス', async () => {
+    const { snapshot } = await load(PROGRAM);
+    const sourceMap = snapshot().program?.assembled.sourceMap ?? createSourceMap([]);
+    expect(breakpointAddressOfLine(sourceMap, LINE_XOR)).toBe(0x0000);
+    expect(breakpointAddressOfLine(sourceMap, LINE_INC)).toBe(ADDRESS_INC);
+    expect(breakpointAddressOfLine(sourceMap, LINE_JR)).toBe(ADDRESS_JR);
+  });
+
+  it.each([0, 1, 2, LINE_TABLE, 8, 99, -1])('命令の無い行 %i は undefined', async (line) => {
+    const { snapshot } = await load(PROGRAM);
+    const sourceMap = snapshot().program?.assembled.sourceMap ?? createSourceMap([]);
+    expect(breakpointAddressOfLine(sourceMap, line)).toBeUndefined();
+  });
+
+  it('行の命令の先頭にあるブレークポイントだけを、昇順で返す', async () => {
+    const { snapshot } = await load(PROGRAM);
+    const sourceMap = snapshot().program?.assembled.sourceMap ?? createSourceMap([]);
+    // 0x0003 は OUT の 2 バイト目（命令の途中）。
+    const breakpoints = new Set([ADDRESS_JR, 0x0003, ADDRESS_OUT, ADDRESS_TABLE, 0x8000]);
+    expect(breakpointsOnLine(sourceMap, breakpoints, LINE_OUT)).toEqual([ADDRESS_OUT]);
+    expect(breakpointsOnLine(sourceMap, breakpoints, LINE_JR)).toEqual([ADDRESS_JR]);
+    expect(breakpointsOnLine(sourceMap, breakpoints, LINE_TABLE)).toEqual([]);
+    expect(breakpointsOnLine(sourceMap, breakpoints, LINE_INC)).toEqual([]);
+  });
+});
+
+describe('マクロの本体の行（1 行が複数のアドレスに対応する）', () => {
+  // 本体の行（2 行目）は 0x0000 と 0x0002 の 2 か所に展開される。
+  const MACRO = [
+    'BUMP:   .MACRO',
+    '        INC  A',
+    '        .ENDM',
+    '        BUMP',
+    '        NOP',
+    '        BUMP',
+    '        HALT',
+  ].join('\n');
+
+  it('その行のブレークポイントを、置いた順によらず昇順で返す', async () => {
+    const { snapshot } = await load(MACRO);
+    const sourceMap = snapshot().program?.assembled.sourceMap ?? createSourceMap([]);
+    expect(breakpointAddressOfLine(sourceMap, 2)).toBe(0x0000);
+    expect(breakpointsOnLine(sourceMap, new Set([0x0002, 0x0001, 0x0000]), 2)).toEqual([0x0000, 0x0002]);
+    expect(breakpointsOnLine(sourceMap, new Set([0x0002]), 2)).toEqual([0x0002]);
+  });
+
+  it('どちらか一方にあれば、その行に印を出す（1 つだけ）', async () => {
+    const { workbench, snapshot } = await load(MACRO);
+    workbench.toggleBreakpoint(0x0002);
+    expect(buildSourceMarks(snapshot()).breakpointLines).toEqual([2]);
+    workbench.toggleBreakpoint(0x0000);
+    expect(buildSourceMarks(snapshot()).breakpointLines).toEqual([2]);
+  });
+});
+
+describe('buildSourceMarks', () => {
+  it('プログラムを載せる前は、印が無い', () => {
+    const { snapshot } = create();
+    expect(buildSourceMarks(snapshot())).toEqual({
+      currentLine: undefined,
+      breakpointLines: [],
+      breakableLines: [],
+      errorLines: [],
+    });
+  });
+
+  it('載せた直後は、最初の命令の行が実行中の行', async () => {
+    const { snapshot } = await load(PROGRAM);
+    expect(buildSourceMarks(snapshot())).toEqual({
+      currentLine: LINE_XOR,
+      breakpointLines: [],
+      breakableLines: [LINE_XOR, LINE_INC, LINE_OUT, LINE_JR],
+      errorLines: [],
+    });
+  });
+
+  it('Step のたびに、実行中の行が進む', async () => {
+    const { workbench, snapshot } = await load(PROGRAM);
+    const lines: (number | undefined)[] = [];
+    for (let step = 0; step < 6; step++) {
+      workbench.step();
+      lines.push(buildSourceMarks(snapshot()).currentLine);
+    }
+    expect(lines).toEqual([LINE_INC, LINE_OUT, LINE_JR, LINE_INC, LINE_OUT, LINE_JR]);
+  });
+
+  it('PC が命令の途中やデータの中にあっても、その行を指す', async () => {
+    const { at } = await load(PROGRAM);
+    expect(buildSourceMarks(at(0x0003)).currentLine).toBe(LINE_OUT);
+    expect(buildSourceMarks(at(ADDRESS_TABLE)).currentLine).toBe(LINE_TABLE);
+    expect(buildSourceMarks(at(ADDRESS_TABLE + 11)).currentLine).toBe(LINE_TABLE);
+  });
+
+  it('PC がプログラムの外にあれば、実行中の行は無い', async () => {
+    const { at } = await load(PROGRAM);
+    expect(buildSourceMarks(at(ADDRESS_TABLE + 12)).currentLine).toBeUndefined();
+    expect(buildSourceMarks(at(0x4000)).currentLine).toBeUndefined();
+    expect(buildSourceMarks(at(0xFFFF)).currentLine).toBeUndefined();
+  });
+
+  it('ブレークポイントの行は昇順で、命令の先頭に無いものは含めない', async () => {
+    const { workbench, snapshot } = await load(PROGRAM);
+    for (const address of [ADDRESS_JR, 0x0003, ADDRESS_INC, ADDRESS_TABLE, 0x8000]) {
+      workbench.toggleBreakpoint(address);
+    }
+    expect(buildSourceMarks(snapshot()).breakpointLines).toEqual([LINE_INC, LINE_JR]);
+  });
+
+  it('未反映の変更があるあいだは、実行中の行とブレークポイントの印を出さない', async () => {
+    const { workbench, snapshot } = await load(PROGRAM);
+    workbench.toggleBreakpoint(ADDRESS_JR);
+    workbench.setSource(`\n${PROGRAM}`);
+    expect(buildSourceMarks(snapshot())).toEqual({
+      currentLine: undefined,
+      breakpointLines: [],
+      breakableLines: [],
+      errorLines: [],
+    });
+    // 元に戻せば、また出る。
+    workbench.setSource(PROGRAM);
+    expect(buildSourceMarks(snapshot())).toMatchObject({
+      currentLine: LINE_XOR,
+      breakpointLines: [LINE_JR],
+    });
+  });
+
+  it('エラーの行は昇順で重複なし。行の分からないエラーは含めない', async () => {
+    const { snapshot } = await load(PROGRAM);
+    const assembleErrors: AssembleError[] = [
+      { line: 5, message: 'b' },
+      { line: undefined, message: 'unknown' },
+      { line: 2, message: 'a' },
+      { line: 5, message: 'c' },
+    ];
+    expect(buildSourceMarks({ ...snapshot(), assembleErrors }).errorLines).toEqual([2, 5]);
+  });
+
+  it('アセンブルに失敗した後は、エラーの行だけを出す（前のプログラムの印は出さない）', async () => {
+    const { workbench, snapshot } = await load(PROGRAM);
+    workbench.toggleBreakpoint(ADDRESS_JR);
+    await workbench.loadSource('        ORG 0\n        NOP\n        LD   A,\n');
+    expect(buildSourceMarks(snapshot())).toEqual({
+      currentLine: undefined,
+      breakpointLines: [],
+      breakableLines: [],
+      errorLines: [3],
+    });
+  });
+});
+
+describe('buildDisassemblyView', () => {
+  it('プログラムを載せる前は、PC から 32 バイトぶんを表示する', () => {
+    const { snapshot, peek } = create();
+    const view = buildDisassemblyView(peek, snapshot());
+    expect(view.truncated).toBe(false);
+    expect(view.blocks).toHaveLength(1);
+    const rows = view.blocks[0]?.rows ?? [];
+    expect(rows).toHaveLength(UNMAPPED_WINDOW_BYTES);
+    expect(rows[0]).toEqual({
+      address: 0x0000,
+      bytes: [0x00],
+      text: 'NOP',
+      kind: 'instruction',
+      current: true,
+      breakpoint: false,
+      sourceLine: undefined,
+    });
+    expect(rows.filter(({ current }) => current)).toHaveLength(1);
+  });
+
+  it('プログラムの範囲を、ソースの行の切れ目どおりに表示する', async () => {
+    const { snapshot, peek } = await load(PROGRAM);
+    const view = buildDisassemblyView(peek, snapshot());
+    expect(view.truncated).toBe(false);
+    expect(textOf(view)).toEqual([
+      [
+        '0000 XOR A',
+        '0001 INC A',
+        '0002 OUT (0x10),A',
+        '0004 JR 0x0001',
+        '0006 DB 0x01,0x02,0x03,0x04,0x05,0x06,0x07,0x08',
+        '000e DB 0x09,0x0A,0x0B,0x0C',
+      ],
+    ]);
+  });
+
+  it('それぞれの行に、ソースの行番号・バイト列・種類が付く', async () => {
+    const { snapshot, peek } = await load(PROGRAM);
+    const rows = buildDisassemblyView(peek, snapshot()).blocks[0]?.rows ?? [];
+    expect(rows.map(({ sourceLine }) => sourceLine)).toEqual([
+      LINE_XOR,
+      LINE_INC,
+      LINE_OUT,
+      LINE_JR,
+      LINE_TABLE,
+      LINE_TABLE,
+    ]);
+    expect(rows.map(({ kind }) => kind)).toEqual([
+      'instruction',
+      'instruction',
+      'instruction',
+      'instruction',
+      'data',
+      'data',
+    ]);
+    expect(rows[2]?.bytes).toEqual([0xD3, 0x10]);
+  });
+
+  it('PC の行だけが current。Step のたびに動く', async () => {
+    const { workbench, snapshot, peek } = await load(PROGRAM);
+    const currentAddresses = (): number[] =>
+      (buildDisassemblyView(peek, snapshot()).blocks[0]?.rows ?? [])
+        .filter(({ current }) => current)
+        .map(({ address }) => address);
+    expect(currentAddresses()).toEqual([0x0000]);
+    workbench.step();
+    expect(currentAddresses()).toEqual([ADDRESS_INC]);
+    workbench.step();
+    workbench.step();
+    expect(currentAddresses()).toEqual([ADDRESS_JR]);
+    workbench.step();
+    expect(currentAddresses()).toEqual([ADDRESS_INC]);
+  });
+
+  it('ブレークポイントの印は、行の先頭アドレスに置かれたものだけ', async () => {
+    const { workbench, snapshot, peek } = await load(PROGRAM);
+    workbench.toggleBreakpoint(ADDRESS_OUT);
+    workbench.toggleBreakpoint(0x0005);
+    workbench.toggleBreakpoint(ADDRESS_TABLE);
+    const rows = buildDisassemblyView(peek, snapshot()).blocks[0]?.rows ?? [];
+    expect(rows.filter(({ breakpoint }) => breakpoint).map(({ address }) => address)).toEqual([
+      ADDRESS_OUT,
+      ADDRESS_TABLE,
+    ]);
+  });
+
+  it('エディタで編集中でも、メモリに載っているプログラムの対応表で表示する', async () => {
+    const { workbench, snapshot, peek } = await load(PROGRAM);
+    const before = buildDisassemblyView(peek, snapshot());
+    workbench.setSource('; まったく別の内容');
+    expect(buildDisassemblyView(peek, snapshot())).toEqual(before);
+  });
+
+  it('PC がプログラムの外にあるときは、PC からの範囲を別のまとまりで足す', async () => {
+    const { at, peek } = await load(PROGRAM);
+    const view = buildDisassemblyView(peek, at(0x4000));
+    expect(view.blocks).toHaveLength(2);
+    expect(view.blocks[0]?.rows[0]?.address).toBe(0x0000);
+    expect(view.blocks[0]?.rows.some(({ current }) => current)).toBe(false);
+    const window = view.blocks[1]?.rows ?? [];
+    expect(window).toHaveLength(UNMAPPED_WINDOW_BYTES);
+    expect(window[0]).toMatchObject({ address: 0x4000, current: true, sourceLine: undefined });
+    expect(window.at(-1)?.address).toBe(0x4000 + UNMAPPED_WINDOW_BYTES - 1);
+  });
+
+  it('プログラムの終わりの次のアドレスは、もうプログラムの外', async () => {
+    const { at, peek } = await load(PROGRAM);
+    const end = ADDRESS_TABLE + 12;
+    const inside = buildDisassemblyView(peek, at(end - 1));
+    expect(inside.blocks).toHaveLength(1);
+    const outside = buildDisassemblyView(peek, at(end));
+    expect(outside.blocks).toHaveLength(2);
+    expect(outside.blocks[1]?.rows[0]).toMatchObject({ address: end, current: true });
+    expect(outside.blocks[1]?.rows).toHaveLength(UNMAPPED_WINDOW_BYTES);
+  });
+
+  it('セグメントが番地の順に並んでいなくても、番地の順に表示する', async () => {
+    const { snapshot, peek } = await load(PROGRAM);
+    const base = snapshot();
+    const assembled = base.program?.assembled;
+    if (assembled === undefined) {
+      throw new Error('The program is not loaded');
+    }
+    // アダプタは番地の順に返すが、表示の側もそれに頼らない。
+    const segments = [
+      { address: 0x0004, bytes: Uint8Array.of(0x18, 0xFB) },
+      { address: 0x0000, bytes: Uint8Array.of(0xAF, 0x3C) },
+    ];
+    const view = buildDisassemblyView(peek, {
+      ...base,
+      program: { source: PROGRAM, assembled: { ...assembled, segments } },
+    });
+    expect(textOf(view)).toEqual([
+      ['0000 XOR A', '0001 INC A'],
+      ['0004 JR 0x0001'],
+    ]);
+  });
+
+  it('ソースに後ろの番地から先に書いてあっても、番地の順に並べる', async () => {
+    const source = '        ORG 0x4000\n        HALT\n        ORG 0x0000\n        JP   0x4000\n';
+    const { snapshot, peek } = await load(source);
+    expect(textOf(buildDisassemblyView(peek, snapshot()))).toEqual([
+      ['0000 JP 0x4000'],
+      ['4000 HALT'],
+    ]);
+  });
+
+  it('PC からの範囲は、プログラムの手前にあれば先に並び、プログラムに重ならない', async () => {
+    const { at, peek } = await load('        ORG 0x0010\n        NOP\n        HALT\n');
+    const view = buildDisassemblyView(peek, at(0x0008));
+    expect(view.blocks.map(({ rows }) => rows[0]?.address)).toEqual([0x0008, 0x0010]);
+    // 0x0008 から、プログラムの始まり（0x0010）の手前まで。
+    expect(view.blocks[0]?.rows.map(({ address }) => address)).toEqual([8, 9, 10, 11, 12, 13, 14, 15]);
+    expect(textOf(view)[1]).toEqual(['0010 NOP', '0011 HALT']);
+  });
+
+  it('PC からの範囲は、メモリの終わりを越えない', async () => {
+    const { at, peek } = await load(PROGRAM);
+    const view = buildDisassemblyView(peek, at(0xFFF8));
+    const window = view.blocks[1]?.rows ?? [];
+    expect(window.map(({ address }) => address)).toEqual([
+      0xFFF8, 0xFFF9, 0xFFFA, 0xFFFB, 0xFFFC, 0xFFFD, 0xFFFE, 0xFFFF,
+    ]);
+  });
+
+  it('PC が命令の途中にあるときは、PC を行の先頭にして、手前の半端を DB にする', async () => {
+    const { at, peek } = await load(PROGRAM);
+    // 0x0003 は OUT (0x10),A の 2 バイト目（0x10 = DJNZ のオペコード）。
+    const view = buildDisassemblyView(peek, at(0x0003));
+    const rows = view.blocks[0]?.rows ?? [];
+    expect(rows.find(({ address }) => address === ADDRESS_OUT)).toMatchObject({
+      text: 'DB 0xD3',
+      kind: 'data',
+      current: false,
+    });
+    expect(rows.find(({ address }) => address === 0x0003)).toMatchObject({ current: true });
+    expect(rows.filter(({ current }) => current)).toHaveLength(1);
+  });
+
+  it('離れた場所に置いたプログラムは、まとまりを分ける', async () => {
+    const source = '        ORG 0x0000\n        JP   0x4000\n        ORG 0x4000\n        HALT\n';
+    const { snapshot, peek } = await load(source);
+    expect(textOf(buildDisassemblyView(peek, snapshot()))).toEqual([
+      ['0000 JP 0x4000'],
+      ['4000 HALT'],
+    ]);
+  });
+
+  it('未実装の命令の行は、DB として表示する', async () => {
+    const { snapshot, peek } = await load('        ORG 0\n        LDIR\n        NOP\n');
+    const rows = buildDisassemblyView(peek, snapshot()).blocks[0]?.rows ?? [];
+    expect(rows.map(({ text, kind }) => [text, kind])).toEqual([
+      ['DB 0xED,0xB0', 'unimplemented'],
+      ['NOP', 'instruction'],
+    ]);
+  });
+
+  it('行のバイト列をつなぐと、メモリの内容と一致する', async () => {
+    const { snapshot, peek } = await load(PROGRAM);
+    const rows = buildDisassemblyView(peek, snapshot()).blocks[0]?.rows ?? [];
+    const bytes = rows.flatMap((row) => row.bytes);
+    expect(bytes).toEqual(Array.from({ length: bytes.length }, (_, address) => peek(address)));
+    expect(bytes).toHaveLength(6 + 12);
+  });
+
+  describe('大きなプログラム', () => {
+    // LD A,n（2 バイト）を 600 行: 1200 バイトで、上限の 1024 を越える。
+    const BIG = `        ORG 0x0000\n${'        LD   A,0x12\n'.repeat(600)}`;
+
+    it(`${MAX_DISASSEMBLY_BYTES} バイトまでは全部を表示する`, async () => {
+      const source = `        ORG 0x0000\n${'        LD   A,0x12\n'.repeat(512)}`;
+      const { snapshot, peek } = await load(source);
+      const view = buildDisassemblyView(peek, snapshot());
+      expect(view.truncated).toBe(false);
+      expect(view.blocks[0]?.rows).toHaveLength(512);
+    });
+
+    it('越えたら、PC の周辺だけを表示する（PC が先頭に近いときは先頭から）', async () => {
+      const { snapshot, peek } = await load(BIG);
+      const view = buildDisassemblyView(peek, snapshot());
+      expect(view.truncated).toBe(true);
+      expect(view.blocks).toHaveLength(1);
+      const rows = view.blocks[0]?.rows ?? [];
+      expect(rows[0]?.address).toBe(0x0000);
+      expect(rows).toHaveLength(MAX_DISASSEMBLY_BYTES / 2);
+      expect(rows[0]?.current).toBe(true);
+    });
+
+    it('PC が奥にあるときは、PC の少し手前から、プログラムの終わりまで', async () => {
+      const { at, peek } = await load(BIG);
+      const view = buildDisassemblyView(peek, at(1000));
+      const rows = view.blocks[0]?.rows ?? [];
+      expect(rows[0]?.address).toBe(1000 - MAX_DISASSEMBLY_BYTES / 4);
+      expect(rows.at(-1)?.address).toBe(1198);
+      expect(rows.filter(({ current }) => current).map(({ address }) => address)).toEqual([1000]);
+      expect(rows.every(({ kind }) => kind === 'instruction')).toBe(true);
+    });
+
+    it('手前の始まりは、命令の途中にならないよう行の先頭にそろえる', async () => {
+      const { at, peek } = await load(BIG);
+      // PC = 1001（命令の途中）。256 バイト手前の 745 も命令の途中なので、744 から始める。
+      const view = buildDisassemblyView(peek, at(1001));
+      const rows = view.blocks[0]?.rows ?? [];
+      expect(rows[0]).toMatchObject({ address: 744, text: 'LD A,0x12' });
+      expect(rows.filter(({ current }) => current).map(({ address }) => address)).toEqual([1001]);
+    });
+
+    it('プログラムの途中までしか表示しないこともある', async () => {
+      const source = `        ORG 0x0000\n${'        LD   A,0x12\n'.repeat(2000)}`;
+      const { at, peek } = await load(source);
+      const rows = buildDisassemblyView(peek, at(2000)).blocks[0]?.rows ?? [];
+      expect(rows[0]?.address).toBe(2000 - MAX_DISASSEMBLY_BYTES / 4);
+      expect(rows.at(-1)?.address).toBe(2000 - MAX_DISASSEMBLY_BYTES / 4 + MAX_DISASSEMBLY_BYTES - 2);
+      expect(rows).toHaveLength(MAX_DISASSEMBLY_BYTES / 2);
+    });
+
+    it('PC がプログラムの外にあるときは、PC からの範囲だけを表示する', async () => {
+      const { at, peek } = await load(BIG);
+      const view = buildDisassemblyView(peek, at(0x8000));
+      expect(view.truncated).toBe(true);
+      expect(view.blocks).toHaveLength(1);
+      expect(view.blocks[0]?.rows).toHaveLength(UNMAPPED_WINDOW_BYTES);
+      expect(view.blocks[0]?.rows[0]).toMatchObject({ address: 0x8000, current: true });
+    });
+  });
+});

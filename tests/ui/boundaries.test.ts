@@ -14,6 +14,7 @@ import {
 // - core と assembler の公開 API（それぞれの index.ts）。内部のファイルは直接 import しない
 // - src/roms/ の中
 // - UI 用のパッケージ（react、react-dom）
+// - CodeMirror（@codemirror/*）は、src/ui/editor/ の中だけ
 //
 // そのうち src/ui/model/ は React に依存しないロジックで、import してよいのは
 // src/ui/model/ の中と、core・assembler の公開 API だけ。パッケージは import しない。
@@ -24,7 +25,11 @@ const CORE_DIR = join(SRC_DIR, 'core');
 const ASSEMBLER_DIR = join(SRC_DIR, 'assembler');
 const ROMS_DIR = join(SRC_DIR, 'roms');
 
+const EDITOR_DIR = join(UI_DIR, 'editor');
+
 const UI_PACKAGES = new Set(['react', 'react/jsx-runtime', 'react-dom', 'react-dom/client']);
+/** エディタのフォルダーだけが import してよいパッケージ。 */
+const EDITOR_PACKAGES = new Set(['@codemirror/state', '@codemirror/view', '@codemirror/commands']);
 
 /** `specifier` が、core か assembler の公開 API（フォルダーそのものか、その index）を指すか。 */
 function isPublicApi(file: string, specifier: string): boolean {
@@ -44,6 +49,9 @@ function isAllowed(relativeFile: string, specifier: string): boolean {
   const inModel = relativeFile.startsWith(`model${sep}`);
   if (inModel) {
     return isRelativeImportInside(MODEL_DIR, file, specifier);
+  }
+  if (relativeFile.startsWith(`editor${sep}`) && EDITOR_PACKAGES.has(specifier)) {
+    return true;
   }
   return (
     UI_PACKAGES.has(specifier) ||
@@ -74,6 +82,13 @@ describe('規則そのもの（検査が空振りしないことの確認）', (
     ['model/workbench.ts', '../../assembler'],
     ['model/sub/file.ts', '../format'],
     ['model/sub/file.ts', '../../../core'],
+    ['editor/marks.ts', '@codemirror/state'],
+    ['editor/marks.ts', '@codemirror/view'],
+    ['editor/source-editor-view.ts', '@codemirror/commands'],
+    ['editor/highlight.ts', '../model/asm-tokens'],
+    ['editor/SourceEditor.tsx', 'react'],
+    ['panels/SourcePanel.tsx', '../editor/SourceEditor'],
+    ['panels/SampleSelect.tsx', '../../roms/samples'],
   ])('%s から %s は許可', (file, specifier) => {
     expect(isAllowed(file, specifier)).toBe(true);
   });
@@ -103,6 +118,18 @@ describe('規則そのもの（検査が空振りしないことの確認）', (
     ['model/workbench.ts', '../../assembler/types'],
     ['model/workbench.ts', '@asm80/core'],
     ['model/sub/file.ts', '../../App'],
+    ['model/code-view.ts', '@codemirror/state'],
+    ['model/code-view.ts', '../editor/marks'],
+    ['panels/SourcePanel.tsx', '@codemirror/view'],
+    ['panels/SourcePanel.tsx', '@codemirror/state'],
+    ['App.tsx', '@codemirror/commands'],
+    ['main.tsx', '@codemirror/view'],
+    ['editor/marks.ts', '@codemirror/language'],
+    ['editor/marks.ts', '@codemirror/lang-javascript'],
+    ['editor/marks.ts', 'codemirror'],
+    ['editor/marks.ts', '@asm80/core'],
+    ['editor/marks.ts', '../../core/cpu/z80'],
+    ['editorial/marks.ts', '@codemirror/state'],
   ])('%s から %s は違反', (file, specifier) => {
     expect(isAllowed(file, specifier)).toBe(false);
   });
@@ -129,6 +156,13 @@ describe('src/ui の import の境界', () => {
       .filter(({ relativeFile, specifier }) => !isAllowed(relativeFile, specifier))
       .map(({ relativeFile, specifier }) => `${relativeFile} -> ${specifier}`);
     expect(violations).toEqual([]);
+  });
+
+  it('CodeMirror を import しているのは src/ui/editor だけで、実際に使われている', () => {
+    const users = listImports(UI_DIR).filter(({ specifier }) => specifier.startsWith('@codemirror/'));
+    expect(users.length).toBeGreaterThan(0);
+    expect(users.filter(({ relativeFile }) => !relativeFile.startsWith(`editor${sep}`))).toEqual([]);
+    expect(listTypeScriptFiles(EDITOR_DIR).length).toBeGreaterThan(0);
   });
 
   it('src/ui/model は React を import していない', () => {

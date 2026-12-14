@@ -1,7 +1,5 @@
 // 画面に出す文の組み立て。React にも DOM にも依存しない。
 
-import { disassemble } from '../../assembler';
-import type { PeekFunction } from '../../assembler';
 import { formatCount, formatRate, hex16, hex8 } from './format';
 import type { MeasuredSpeed } from './run-scheduler';
 import type { StopNotice } from './workbench';
@@ -42,14 +40,4 @@ export function describeMeasuredSpeed(measured: MeasuredSpeed | undefined): stri
 /** 累計の命令数と T ステート数。 */
 export function describeTotals(totalSteps: number, totalTStates: number): string {
   return `${formatCount(totalSteps)} 命令・${formatCount(totalTStates)} T ステート`;
-}
-
-/**
- * 次に実行する命令（`PC` の位置）を 1 行で表す。
- * 例: `0003  D3 10     OUT (0x10),A`
- */
-export function describeNextInstruction(peek: PeekFunction, pc: number): string {
-  const line = disassemble(peek, pc);
-  const bytes = line.bytes.map(hex8).join(' ');
-  return `${hex16(line.address)}  ${bytes.padEnd(8)}  ${line.text}`;
 }

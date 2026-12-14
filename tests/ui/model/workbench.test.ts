@@ -118,6 +118,9 @@ describe('最初の状態', () => {
       measuredSpeed: undefined,
       breakpoints: new Set(),
       program: undefined,
+      source: '',
+      dirty: false,
+      assembleErrors: [],
     });
   });
 
@@ -245,14 +248,33 @@ describe('loadSource', () => {
     const { workbench, snapshot, notifications } = createHarness();
     const outcome = await workbench.loadSource(COUNTER);
     expect(outcome.status).toBe('loaded');
-    expect(notifications()).toBe(1);
+    // エディタの表示の切り替えで 1 回、載せ終えて 1 回。
+    expect(notifications()).toBe(2);
     expect(snapshot().cpu.PC).toBe(0x0000);
     expect(snapshot().program?.source).toBe(COUNTER);
     expect(snapshot().program?.assembled.symbols.get('LOOP')).toBe(COUNTER_LOOP);
+    expect(snapshot()).toMatchObject({ source: COUNTER, dirty: false, assembleErrors: [] });
     // AF（XOR A）、3C（INC A）、D3 10（OUT）、18 FB（JR）
     expect([0, 1, 2, 3, 4, 5].map((address) => workbench.board.memory.peek(address))).toEqual([
       0xAF, 0x3C, 0xD3, 0x10, 0x18, 0xFB,
     ]);
+  });
+
+  it('アセンブルを待たずに、エディタのソースを先に切り替える', async () => {
+    const { workbench, snapshot, notifications } = createHarness();
+    const pending = workbench.loadSource(COUNTER);
+    expect(notifications()).toBe(1);
+    expect(snapshot()).toMatchObject({ source: COUNTER, dirty: true, program: undefined });
+    await pending;
+    expect(snapshot().dirty).toBe(false);
+  });
+
+  it('エディタと同じソースを載せるときは、載せ終えたときだけ知らせる', async () => {
+    const { workbench, notifications } = createHarness();
+    workbench.setSource(COUNTER);
+    const count = notifications();
+    await workbench.loadSource(COUNTER);
+    expect(notifications()).toBe(count + 1);
   });
 
   it('結果の program は、スナップショットの program と同じもの', async () => {
@@ -273,7 +295,7 @@ describe('loadSource', () => {
     expect(snapshot().cpu.PC).toBe(0x0101);
   });
 
-  it('エラーがあれば、理由を返し、ボードも状態も変えず、知らせもしない', async () => {
+  it('エラーがあれば、理由を返して残し、ボードと実行状態は変えない', async () => {
     const { workbench, snapshot, notifications } = await loaded(COUNTER);
     workbench.step();
     workbench.toggleBreakpoint(COUNTER_JR);
@@ -285,10 +307,37 @@ describe('loadSource', () => {
     if (outcome.status === 'failed') {
       expect(outcome.errors.length).toBeGreaterThan(0);
       expect(outcome.errors[0]?.line).toBe(3);
+      expect(outcome.errors).toBe(snapshot().assembleErrors);
     }
-    expect(snapshot()).toBe(before);
-    expect(notifications()).toBe(count);
+    // エディタの表示の切り替えで 1 回、エラーで 1 回。
+    expect(notifications()).toBe(count + 2);
+    expect(snapshot()).toMatchObject({ source: BROKEN, dirty: true });
+    expect(Object.isFrozen(snapshot().assembleErrors)).toBe(true);
+
+    // ボードに載っているのは、前のプログラムのまま。
+    expect(snapshot().program).toBe(before.program);
+    expect(snapshot().breakpoints).toBe(before.breakpoints);
+    expect(snapshot().lastStep).toBe(before.lastStep);
+    expect(snapshot().cpu).toEqual(before.cpu);
+    expect(snapshot()).toMatchObject({ totalSteps: 1, totalTStates: 4, stop: undefined });
     expect(workbench.board.memory.peek(0x0000)).toBe(0xAF);
+  });
+
+  it('次に成功すると、エラーは消える', async () => {
+    const { workbench, snapshot } = await loaded(COUNTER);
+    await workbench.loadSource(BROKEN);
+    expect(snapshot().assembleErrors).not.toEqual([]);
+    await workbench.loadSource(HALTING);
+    expect(snapshot()).toMatchObject({ assembleErrors: [], dirty: false, source: HALTING });
+  });
+
+  it('次も失敗すると、エラーは新しいものに置き換わる', async () => {
+    const { workbench, snapshot } = createHarness();
+    await workbench.loadSource(BROKEN);
+    const first = snapshot().assembleErrors;
+    await workbench.loadSource('        ORG 0\n\n\n\n        JP UNDEFINED_LABEL\n');
+    expect(snapshot().assembleErrors).not.toBe(first);
+    expect(snapshot().assembleErrors.map(({ line }) => line)).toEqual([5]);
   });
 
   it('エラーがあっても、連続実行は止めない', async () => {
@@ -360,6 +409,7 @@ describe('loadSource', () => {
     const { workbench, snapshot, notifications } = createHarness(deferred.assembler);
     const first = workbench.loadSource(COUNTER);
     const second = workbench.loadSource(HALTING);
+    expect(snapshot().source).toBe(HALTING);
 
     // 後から呼んだほうが先に終わる。
     await deferred.finish(1);
@@ -369,8 +419,10 @@ describe('loadSource', () => {
     await deferred.finish(0);
     expect(await first).toEqual({ status: 'superseded' });
     expect(snapshot().program?.source).toBe(HALTING);
+    expect(snapshot()).toMatchObject({ source: HALTING, dirty: false });
     expect(workbench.board.memory.peek(0x0000)).toBe(0x3E);
-    expect(notifications()).toBe(1);
+    // エディタの表示の切り替えが 2 回、載せ終えて 1 回。捨てた結果では知らせない。
+    expect(notifications()).toBe(3);
   });
 
   it('先に呼んだほうが先に終わっても、前の結果は捨てる', async () => {
@@ -398,7 +450,7 @@ describe('loadSource', () => {
     expect(snapshot().program).toBeUndefined();
   });
 
-  it('アセンブラが返したプログラムをボードが拒否したら、エラーとして返し、状態は変えない', async () => {
+  it('アセンブラが返したプログラムをボードが拒否したら、エラーとして返して残し、ボードは変えない', async () => {
     const real = createAsm80Adapter();
     const assembler: AssemblerAdapter = {
       name: 'broken',
@@ -407,7 +459,7 @@ describe('loadSource', () => {
         return result.ok ? { ok: true, program: { ...result.program, entry: 0x10000 } } : result;
       },
     };
-    const { workbench, snapshot, notifications } = createHarness(assembler);
+    const { workbench, snapshot } = createHarness(assembler);
     const outcome = await workbench.loadSource(COUNTER);
     expect(outcome.status).toBe('failed');
     if (outcome.status === 'failed') {
@@ -415,9 +467,119 @@ describe('loadSource', () => {
       expect(outcome.errors[0]?.line).toBeUndefined();
       expect(outcome.errors[0]?.message).not.toBe('');
     }
-    expect(snapshot().version).toBe(0);
-    expect(notifications()).toBe(0);
+    expect(snapshot().assembleErrors).toHaveLength(1);
+    expect(snapshot()).toMatchObject({ program: undefined, dirty: true, totalSteps: 0 });
     expect(workbench.board.memory.peek(0x0000)).toBe(0x00);
+  });
+});
+
+describe('ソースの編集と未反映の変更', () => {
+  it('setSource はソースを書き換えて知らせる。ボードは変えない', async () => {
+    const { workbench, snapshot, notifications } = await loaded(COUNTER);
+    const before = snapshot();
+    const count = notifications();
+    workbench.setSource(`${COUNTER}; comment\n`);
+    expect(notifications()).toBe(count + 1);
+    expect(snapshot()).toMatchObject({ source: `${COUNTER}; comment\n`, dirty: true });
+    expect(snapshot().program).toBe(before.program);
+    expect(snapshot().cpu).toEqual(before.cpu);
+    expect(workbench.board.memory.peek(0x0000)).toBe(0xAF);
+  });
+
+  it('同じソースなら何もしない', async () => {
+    const { workbench, snapshot, notifications } = await loaded(COUNTER);
+    const before = snapshot();
+    const count = notifications();
+    workbench.setSource(COUNTER);
+    expect(snapshot()).toBe(before);
+    expect(notifications()).toBe(count);
+  });
+
+  it('元のソースに戻すと、未反映の変更は無くなる', async () => {
+    const { workbench, snapshot } = await loaded(COUNTER);
+    workbench.setSource('');
+    expect(snapshot().dirty).toBe(true);
+    workbench.setSource(COUNTER);
+    expect(snapshot().dirty).toBe(false);
+  });
+
+  it('1 文字の違い（末尾の改行）でも、未反映の変更として扱う', async () => {
+    const { workbench, snapshot } = await loaded(COUNTER);
+    workbench.setSource(`${COUNTER}\n`);
+    expect(snapshot().dirty).toBe(true);
+  });
+
+  it('プログラムを載せる前は、ソースが空でなければ未反映', () => {
+    const { workbench, snapshot } = createHarness();
+    expect(snapshot().dirty).toBe(false);
+    workbench.setSource(' ');
+    expect(snapshot().dirty).toBe(true);
+    workbench.setSource('');
+    expect(snapshot().dirty).toBe(false);
+  });
+
+  it('連続実行中でも編集でき、実行は続く', async () => {
+    const { workbench, clock, snapshot } = await loaded(COUNTER);
+    workbench.run();
+    clock.frames(3);
+    workbench.setSource('; editing');
+    expect(snapshot()).toMatchObject({ running: true, dirty: true });
+    const steps = snapshot().totalSteps;
+    clock.frame(100);
+    expect(snapshot().totalSteps).toBeGreaterThan(steps);
+  });
+
+  it('assemble は、エディタのソースをアセンブルして載せる', async () => {
+    const { workbench, snapshot } = await loaded(COUNTER);
+    workbench.setSource(HALTING);
+    const outcome = await workbench.assemble();
+    expect(outcome.status).toBe('loaded');
+    expect(snapshot()).toMatchObject({ source: HALTING, dirty: false });
+    expect(snapshot().program?.source).toBe(HALTING);
+    expect(workbench.board.memory.peek(0x0000)).toBe(0x3E);
+  });
+
+  it('assemble が失敗しても、エディタのソースはそのまま残る', async () => {
+    const { workbench, snapshot } = await loaded(COUNTER);
+    workbench.setSource(BROKEN);
+    expect((await workbench.assemble()).status).toBe('failed');
+    expect(snapshot()).toMatchObject({ source: BROKEN, dirty: true });
+    expect(snapshot().program?.source).toBe(COUNTER);
+  });
+
+  it('アセンブルの間に編集したら、載ったプログラムに対して未反映になる', async () => {
+    const deferred = createDeferredAssembler();
+    const { workbench, snapshot } = createHarness(deferred.assembler);
+    const pending = workbench.loadSource(COUNTER);
+    workbench.setSource(`${COUNTER}; typed while assembling\n`);
+    await deferred.finish(0);
+    expect((await pending).status).toBe('loaded');
+    expect(snapshot().program?.source).toBe(COUNTER);
+    expect(snapshot()).toMatchObject({ source: `${COUNTER}; typed while assembling\n`, dirty: true });
+  });
+
+  it('エラーの行番号は、ソースの行数に収める', async () => {
+    const assembler: AssemblerAdapter = {
+      name: 'out-of-range',
+      assemble: () =>
+        Promise.resolve({
+          ok: false,
+          errors: [
+            { line: 0, message: 'zero' },
+            { line: 99, message: 'beyond' },
+            { line: 2, message: 'inside' },
+            { line: undefined, message: 'unknown' },
+          ],
+        }),
+    };
+    const { workbench, snapshot } = createHarness(assembler);
+    await workbench.loadSource('one\ntwo\nthree');
+    expect(snapshot().assembleErrors).toEqual([
+      { line: 1, message: 'zero' },
+      { line: 3, message: 'beyond' },
+      { line: 2, message: 'inside' },
+      { line: undefined, message: 'unknown' },
+    ]);
   });
 });
 
@@ -1020,6 +1182,110 @@ describe('ブレークポイント', () => {
     workbench.clearBreakpoints();
     expect(snapshot().breakpoints.size).toBe(0);
     expect(notifications()).toBe(count + 3);
+  });
+});
+
+describe('ソースの行のブレークポイント', () => {
+  // COUNTER の行: 1 空行、2 ORG、3 XOR A、4 INC A、5 OUT、6 JR
+  const LINE_ORG = 2;
+  const LINE_INC = 4;
+  const LINE_JR = 6;
+
+  it('命令の行に置くと、その命令のアドレスのブレークポイントになる', async () => {
+    const { workbench, snapshot } = await loaded(COUNTER);
+    expect(workbench.toggleBreakpointAtLine(LINE_JR)).toBe(true);
+    expect(Array.from(snapshot().breakpoints)).toEqual([COUNTER_JR]);
+    expect(workbench.toggleBreakpointAtLine(LINE_INC)).toBe(true);
+    expect(new Set(snapshot().breakpoints)).toEqual(new Set([COUNTER_JR, COUNTER_LOOP]));
+  });
+
+  it('もう一度呼ぶと外れる', async () => {
+    const { workbench, snapshot } = await loaded(COUNTER);
+    workbench.toggleBreakpointAtLine(LINE_JR);
+    expect(workbench.toggleBreakpointAtLine(LINE_JR)).toBe(true);
+    expect(snapshot().breakpoints.size).toBe(0);
+  });
+
+  it('アドレスで置いたブレークポイントを、行から外せる（逆も同じ）', async () => {
+    const { workbench, snapshot } = await loaded(COUNTER);
+    workbench.toggleBreakpoint(COUNTER_JR);
+    workbench.toggleBreakpointAtLine(LINE_JR);
+    expect(snapshot().breakpoints.size).toBe(0);
+
+    workbench.toggleBreakpointAtLine(LINE_INC);
+    workbench.toggleBreakpoint(COUNTER_LOOP);
+    expect(snapshot().breakpoints.size).toBe(0);
+  });
+
+  it.each([0, 1, LINE_ORG, 7, 100, -1, 1.5])(
+    '命令の無い行 %s には置けない（何もせず、知らせもしない）',
+    async (line) => {
+      const { workbench, snapshot, notifications } = await loaded(COUNTER);
+      const before = snapshot();
+      const count = notifications();
+      expect(workbench.toggleBreakpointAtLine(line)).toBe(false);
+      expect(snapshot()).toBe(before);
+      expect(notifications()).toBe(count);
+    },
+  );
+
+  it('データの行（DB）には置けない', async () => {
+    const { workbench, snapshot } = await loaded('        ORG 0\n        NOP\n        DB 1,2,3\n');
+    expect(workbench.toggleBreakpointAtLine(3)).toBe(false);
+    expect(workbench.toggleBreakpointAtLine(2)).toBe(true);
+    expect(Array.from(snapshot().breakpoints)).toEqual([0x0000]);
+  });
+
+  it('未反映の変更があるあいだは、置くことも外すこともできない', async () => {
+    const { workbench, snapshot } = await loaded(COUNTER);
+    workbench.toggleBreakpointAtLine(LINE_JR);
+    workbench.setSource(`\n${COUNTER}`);
+    expect(workbench.toggleBreakpointAtLine(LINE_JR)).toBe(false);
+    expect(workbench.toggleBreakpointAtLine(LINE_INC)).toBe(false);
+    expect(Array.from(snapshot().breakpoints)).toEqual([COUNTER_JR]);
+
+    // アドレスで指定するブレークポイントは、メモリと対応しているので、そのまま使える。
+    workbench.toggleBreakpoint(COUNTER_LOOP);
+    expect(snapshot().breakpoints.size).toBe(2);
+  });
+
+  it('プログラムを載せる前は置けない', () => {
+    const { workbench } = createHarness();
+    expect(workbench.toggleBreakpointAtLine(1)).toBe(false);
+  });
+
+  it('行に置いたブレークポイントで、連続実行が止まる', async () => {
+    const { workbench, clock, snapshot } = await loaded(COUNTER);
+    workbench.setSpeed('1k');
+    workbench.toggleBreakpointAtLine(LINE_JR);
+    workbench.run();
+    clock.frame();
+    clock.frame(16);
+    expect(snapshot().stop).toEqual({ cause: 'breakpoint', address: COUNTER_JR, opcode: undefined });
+  });
+
+  it('マクロの本体の行は、展開したすべての場所の印をまとめて外す', async () => {
+    const source = [
+      'BUMP:   .MACRO',
+      '        INC  A',
+      '        .ENDM',
+      '        BUMP',
+      '        NOP',
+      '        BUMP',
+      '        HALT',
+    ].join('\n');
+    const { workbench, snapshot } = await loaded(source);
+    // 本体の行（2 行目）は 0x0000 と 0x0002 の 2 か所に展開される。置くのは最も小さいアドレス。
+    expect(workbench.toggleBreakpointAtLine(2)).toBe(true);
+    expect(Array.from(snapshot().breakpoints)).toEqual([0x0000]);
+    workbench.toggleBreakpoint(0x0002);
+    expect(workbench.toggleBreakpointAtLine(2)).toBe(true);
+    expect(snapshot().breakpoints.size).toBe(0);
+
+    // 2 か所目だけに置かれているときも、置き足さずに外す（その行の印を消す操作なので）。
+    workbench.toggleBreakpoint(0x0002);
+    expect(workbench.toggleBreakpointAtLine(2)).toBe(true);
+    expect(snapshot().breakpoints.size).toBe(0);
   });
 });
 
