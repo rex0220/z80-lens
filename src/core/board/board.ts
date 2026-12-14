@@ -153,11 +153,12 @@ export class Board {
     this.io.attach(this.dip.ports, this.dip);
     this.io.attach(this.sevenSegment.ports, this.sevenSegment);
     this.cpu = new Z80Cpu(this.memory, this.io);
+    const historyCapacity = options.historyCapacity;
     this.history = new History(
       this.cpu,
       this.memory,
       [this.uart, this.leds, this.dip, this.sevenSegment],
-      options.historyCapacity === undefined ? {} : { capacity: options.historyCapacity },
+      historyCapacity === undefined ? {} : { capacity: historyCapacity },
     );
   }
 
@@ -244,7 +245,9 @@ export class Board {
    *
    * - 実行した直後は、その命令の結果（未実装で止まった場合は、そのオペコードを示す結果）
    * - 履歴の位置を動かした後と、記録を当てて進んだ後は、その位置へ着いた命令の結果
-   * - `reset()` / `loadProgram()` の直後と、履歴の位置 0 では undefined
+   * - どちらでもなければ undefined（`reset()` / `loadProgram()` の直後、位置を動かして履歴の
+   *   位置 0 に着いたとき）。位置 0 でも、実行した直後であれば 1 つめが当てはまる（記録を切って
+   *   実行した直後、実行の後で履歴が消えた直後、最初の命令が未実装で止まった直後）
    *
    * 呼ぶたびに新しいオブジェクトを作る。
    */

@@ -41,6 +41,9 @@ const NO_BYTES: readonly number[] = Object.freeze([]);
  * 成り立たないのは、変化を順序どおりに当てていない（戻す前に別の入力が入った、など）とき。
  * 黙って続けると FIFO の中身がずれたままになるので、止める。
  *
+ * 複数のバイトを動かす変化は、動かす前に、全部を動かせることをこれで確かめる
+ * （途中まで動かしてから止まると、UART が「当てる前」でも「当てた後」でもない状態で残るため）。
+ *
  * @throws 操作が成り立たなかった場合。
  */
 function assertApplied(succeeded: boolean): void {
@@ -207,8 +210,10 @@ export class Uart implements Device<UartState> {
     ) {
       listener({
         undo: () => {
+          // 消した直後の FIFO は空。空でなければ、順序どおりに当てていない。
+          assertApplied(!clearsRx || rx.isEmpty);
           for (const byte of cleared) {
-            assertApplied(rx.push(byte));
+            rx.push(byte);
           }
           this.breakDetected = oldBreak;
           this.rxInterruptEnabled = oldInterruptEnabled;
@@ -255,16 +260,21 @@ export class Uart implements Device<UartState> {
 
     const listener = this.changeListener;
     if (listener !== undefined && bytes.length > 0) {
+      // やり直すときに入れ直すのは、入った分だけ。入りきらなかった分（大きな貼り付けの残り）まで
+      // 履歴に持たせない。
+      const acceptedBytes = dropped === 0 ? bytes : bytes.slice(0, accepted);
       listener({
         undo: () => {
+          assertApplied(rx.length >= accepted && this.rxDroppedCount >= dropped);
           for (let index = 0; index < accepted; index++) {
-            assertApplied(rx.pop() !== undefined);
+            rx.pop();
           }
           this.rxDroppedCount -= dropped;
         },
         redo: () => {
-          for (let index = 0; index < accepted; index++) {
-            assertApplied(rx.push(bytes[index] ?? 0));
+          assertApplied(rx.capacity - rx.length >= accepted);
+          for (const byte of acceptedBytes) {
+            rx.push(byte);
           }
           this.rxDroppedCount += dropped;
         },
@@ -280,8 +290,11 @@ export class Uart implements Device<UartState> {
    * （`rxDroppedCount` に数える）、フラグは必ず立つ。
    */
   sendBreak(): void {
+    // ほかの変化と同じく、状態を変えてから届ける（届いた側が見る UART は、変化の後のもの）。
+    const wasDetected = this.breakDetected;
+    this.breakDetected = true;
     const listener = this.changeListener;
-    if (listener !== undefined && !this.breakDetected) {
+    if (listener !== undefined && !wasDetected) {
       listener({
         undo: () => {
           this.breakDetected = false;
@@ -291,7 +304,6 @@ export class Uart implements Device<UartState> {
         },
       });
     }
-    this.breakDetected = true;
     // 0x03 を入れたこと（または捨てたこと）は、receive が別の変化として届ける。
     this.receive(UART_BREAK_CHARACTER);
   }

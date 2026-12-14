@@ -23,6 +23,19 @@ const MAIN_TABLE = MAIN_OPCODE_TABLE;
 /** 停止中（HALT）の 1 サイクルで消費する T ステート数。実機は NOP を実行し続ける。 */
 const HALT_CYCLE_T_STATES = 4;
 
+/**
+ * `buffer` の `offset` から、詰めた状態 1 つぶん（`PACKED_STATE_LENGTH` 個）が収まることを確かめる。
+ *
+ * @throws 収まらない場合、`offset` が 0 以上の整数でない場合。
+ */
+function assertPackedStateRange(buffer: Uint16Array, offset: number): void {
+  if (!Number.isInteger(offset) || offset < 0 || offset + PACKED_STATE_LENGTH > buffer.length) {
+    throw new RangeError(
+      `Packed state does not fit: offset ${offset}, length ${buffer.length} (needs ${PACKED_STATE_LENGTH})`,
+    );
+  }
+}
+
 /** 詰めた状態（`packState` の形）の中での、`PC` の位置。 */
 const PACKED_PC = CPU_STATE_KEYS.indexOf('PC');
 
@@ -187,8 +200,13 @@ export class Z80Cpu {
     return this.traceIsCurrent ? this.trace : undefined;
   }
 
-  /** 現在の状態を、`target` の `offset` から `packState` の形で書く（状態を複製しない）。 */
+  /**
+   * 現在の状態を、`target` の `offset` から `packState` の形で書く（状態を複製しない）。
+   *
+   * @throws `offset` から `PACKED_STATE_LENGTH` 個ぶんが `target` に収まらない場合（何も書かない）。
+   */
   savePackedState(target: Uint16Array, offset: number): void {
+    assertPackedStateRange(target, offset);
     packState(this.state, target, offset);
   }
 
@@ -196,8 +214,12 @@ export class Z80Cpu {
    * `savePackedState`（または `StepTrace.before`）の形で控えた状態に戻す（履歴の巻き戻し用）。
    *
    * 値は検査しない。この CPU が詰めた値だけを渡すこと。
+   *
+   * @throws `offset` から `PACKED_STATE_LENGTH` 個ぶんが `source` に収まらない場合
+   *         （状態は変わらない。足りない分を 0 として読み込むことはしない）。
    */
   loadPackedState(source: Uint16Array, offset: number): void {
+    assertPackedStateRange(source, offset);
     unpackState(source, offset, this.state);
     this.traceIsCurrent = false;
   }

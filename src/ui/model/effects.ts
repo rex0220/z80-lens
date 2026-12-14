@@ -6,7 +6,7 @@
 
 /** 変化したレジスタ・フラグ・スタックの行を、短く光らせる。 */
 export const EFFECT_FLASH_CLASS = 'effect-flash';
-/** 読み書きしたメモリのバイトを、短く縁取る。 */
+/** 読み書きしたメモリのバイトを、短く縁取る。CSS の動き（`@keyframes`）の名前も同じ。 */
 export const EFFECT_RING_CLASS = 'effect-ring';
 /** 裏レジスタと入れ替わった主レジスタの行（右から入ってくる）。 */
 export const EFFECT_SWAP_FROM_RIGHT_CLASS = 'effect-swap-from-right';
@@ -22,6 +22,17 @@ export const EFFECT_SWAP_FROM_LEFT_CLASS = 'effect-swap-from-left';
  */
 export function effectKey(base: string, effect: number | undefined, active: boolean): string {
   return active && effect !== undefined ? `${base}@${effect}` : base;
+}
+
+/**
+ * 動きが終わった演出を、もう出さないようにする。
+ *
+ * 見えている行だけを描く表（メモリダンプ）では、スクロールで外へ出た行が、戻ってきたときに
+ * 作り直される。動きのクラスが付いたままだと、終わったはずの動きがもう一度始まるので、
+ * 終わった番号（`finished`）と同じ `effect` は「演出なし」として扱う。
+ */
+export function pendingEffect(effect: number | undefined, finished: number | undefined): number | undefined {
+  return effect === finished ? undefined : effect;
 }
 
 /** 演出の対象の要素に付ける CSS のクラス。対象でないとき、`effect` が無いときは空文字列。 */

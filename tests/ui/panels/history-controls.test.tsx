@@ -238,12 +238,19 @@ describe('過去の位置での表示', () => {
     expect(dipButtons()).toHaveLength(8);
     expect(dipButtons().every((element) => element.disabled)).toBe(true);
     expect(document.querySelector('[data-dip-notice]')?.textContent).toBe(NOTICE);
+    // 理由の文を、スイッチから参照する（読み上げで、スイッチと一緒に伝わる）。
+    const dipNoticeId = document.querySelector('[data-dip-notice]')?.id ?? '';
+    expect(dipNoticeId).not.toBe('');
+    expect(dipButtons().map((element) => element.getAttribute('aria-describedby'))).toEqual(
+      new Array<string>(8).fill(dipNoticeId),
+    );
     fireEvent.click(dipButtons()[0] as HTMLButtonElement);
     expect(workbench.board.dip.value).toBe(0x00);
 
     click('最新へ');
     expect(dipButtons().every((element) => !element.disabled)).toBe(true);
     expect(document.querySelector('[data-dip-notice]')).toBeNull();
+    expect(dipButtons().every((element) => !element.hasAttribute('aria-describedby'))).toBe(true);
     fireEvent.click(dipButtons()[0] as HTMLButtonElement);
     expect(workbench.board.dip.value).toBe(0x80);
   });
@@ -260,6 +267,12 @@ describe('過去の位置での表示', () => {
     expect(button(/^Break/).disabled).toBe(true);
     expect(document.querySelector('[data-terminal="past-notice"]')?.textContent).toBe(NOTICE);
     expect(document.body.textContent).not.toContain('画面をクリックして入力');
+    // 理由の文を、入力欄と Break のボタンから参照する。DIP スイッチの文とは別の id。
+    const terminalNoticeId = document.querySelector('[data-terminal="past-notice"]')?.id ?? '';
+    expect(terminalNoticeId).not.toBe('');
+    expect(terminalInput().getAttribute('aria-describedby')).toBe(terminalNoticeId);
+    expect(button(/^Break/).getAttribute('aria-describedby')).toBe(terminalNoticeId);
+    expect(document.querySelector('[data-dip-notice]')?.id).not.toBe(terminalNoticeId);
     // 画面を押しても、入力欄にフォーカスを移さない
     fireEvent.click(screen.getByRole('log', { name: 'UART の出力' }));
     expect(document.activeElement).not.toBe(terminalInput());
@@ -270,6 +283,8 @@ describe('過去の位置での表示', () => {
     click('最新へ');
     expect(terminalInput().disabled).toBe(false);
     expect(button(/^Break/).disabled).toBe(false);
+    expect(terminalInput().hasAttribute('aria-describedby')).toBe(false);
+    expect(button(/^Break/).hasAttribute('aria-describedby')).toBe(false);
     expect(document.body.textContent).toContain('画面をクリックして入力');
     fireEvent.change(terminalInput(), { target: { value: 'a' } });
     expect(workbench.board.uart.getState().rxCount).toBe(1);

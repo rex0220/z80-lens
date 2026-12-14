@@ -30,13 +30,21 @@ export interface StackRow {
    * - `'below'`: SP より小さい番地（次に PUSH すると使われる場所）
    */
   readonly position: StackRowPosition;
-  /** 直前の命令がこの 2 バイトに対して行ったこと。 */
+  /**
+   * 直前の命令がこの 2 バイトに対して行ったこと。2 バイトで違えば、`strongerAccess` の順で
+   * 強いほう（片方だけ書けなかったら `'blocked'`）。
+   */
   readonly access: MemoryAccessKind | undefined;
   /**
    * 直前の命令が、この行（のどちらかのバイト）をスタックに積んだ（`'pushed'`）か、
    * スタックから取り出した（`'popped'`）か。どちらでもなければ undefined。
    */
   readonly mark: StackMark | undefined;
+  /**
+   * 積んだ行（`mark` が `'pushed'`）のうち、片方のバイトが書けなかった（ROM など）行。
+   * 値の半分は、積もうとした値ではなく、もとの中身のまま。
+   */
+  readonly partial: boolean;
   /**
    * この行と次の行（すぐ下の行）のあいだで、番地が 0x0000 から 0xFFFF 側へ回り込む。
    * Z80 の番地は 16bit で一周するので、`SP = 0x0000` から PUSH すると 0xFFFE に積まれる。
@@ -80,6 +88,20 @@ export const STACK_MARK_LABELS: Readonly<Record<StackMark, string>> = {
   popped: '取り出した',
 };
 
+/** 片方のバイトが書けなかった行の印に足す言葉。 */
+const STACK_PARTIAL_NOTE = '（一部は書けず）';
+
+/**
+ * 行の印を、画面に出す言葉にする。印が無ければ空文字列。
+ * 片方のバイトが書けなかった行は `積んだ（一部は書けず）`。
+ */
+export function formatStackMark(row: Pick<StackRow, 'mark' | 'partial'>): string {
+  if (row.mark === undefined) {
+    return '';
+  }
+  return row.partial ? `${STACK_MARK_LABELS[row.mark]}${STACK_PARTIAL_NOTE}` : STACK_MARK_LABELS[row.mark];
+}
+
 /**
  * 直前の命令での、スタックの動き。
  *
@@ -96,17 +118,25 @@ export interface StackMotion {
   readonly from: number;
   /** 命令を実行した後の `SP`。 */
   readonly to: number;
-  /** 積んだ、または取り出したバイト数。`'move'` では 0。 */
+  /**
+   * 積む、または取り出すために `SP` が動いたバイト数。`'move'` では 0。
+   * 一部のバイトが書けなかった PUSH でも、`SP` が動いた量（`addresses` の数とは限らない）。
+   */
   readonly bytes: number;
   /**
    * 積んだ、または取り出したバイトのアドレス。`'move'` では空。
-   * 積もうとして書けなかったバイト（ROM など）は含めない（メモリの表とスタックの表では
-   * 「書けなかった書き込み」として見える）。
+   * 積もうとして書けなかったバイト（ROM など）は含めない（`blocked` に入る）。
    */
   readonly addresses: ReadonlySet<number>;
+  /**
+   * 積もうとして書けなかったバイトのアドレス（書こうとした順）。`'push'` 以外では空。
+   * 全部のバイトが書けなかった場合は、積んだことにしない（`'move'`）ので、ここには入らない。
+   */
+  readonly blocked: readonly number[];
 }
 
 const NO_ADDRESSES: ReadonlySet<number> = new Set();
+const NO_BLOCKED: readonly number[] = Object.freeze([]);
 
 /** `addresses` のうち、`base` から `size` バイトの範囲（0xFFFF をまたいでもよい）に入っているもの。 */
 function addressesWithin(addresses: readonly number[], base: number, size: number): Set<number> {
@@ -141,7 +171,8 @@ export function buildStackMotion(lastStep: StepResult | undefined): StackMotion 
       down,
     );
     if (written.size > 0) {
-      return { kind: 'push', from, to, bytes: down, addresses: written };
+      const blocked = Array.from(attempted).filter((address) => !written.has(address));
+      return { kind: 'push', from, to, bytes: down, addresses: written, blocked };
     }
   }
 
@@ -151,15 +182,16 @@ export function buildStackMotion(lastStep: StepResult | undefined): StackMotion 
     up,
   );
   if (read.size === up) {
-    return { kind: 'pop', from, to, bytes: up, addresses: read };
+    return { kind: 'pop', from, to, bytes: up, addresses: read, blocked: NO_BLOCKED };
   }
-  return { kind: 'move', from, to, bytes: 0, addresses: NO_ADDRESSES };
+  return { kind: 'move', from, to, bytes: 0, addresses: NO_ADDRESSES, blocked: NO_BLOCKED };
 }
 
 /**
  * スタックの動きを 1 文で表す。動いていなければ undefined。
  *
  * - 積んだ: `SP −2（積んだ）` / 取り出した: `SP +2（取り出した）`
+ * - 積んだが、一部のバイトが書けなかった: `SP −2（積んだ。3FFF は書けなかった）`
  * - それ以外: `SP FFFF → 8000`（値を入れ直す命令では、動いた量に意味が無いので、前後の値を出す）
  */
 export function formatStackMotion(motion: StackMotion | undefined): string | undefined {
@@ -167,8 +199,11 @@ export function formatStackMotion(motion: StackMotion | undefined): string | und
     return undefined;
   }
   switch (motion.kind) {
-    case 'push':
-      return `SP −${motion.bytes}（${STACK_MARK_LABELS.pushed}）`;
+    case 'push': {
+      const failed =
+        motion.blocked.length === 0 ? '' : `。${motion.blocked.map((address) => hex16(address)).join('・')} は書けなかった`;
+      return `SP −${motion.bytes}（${STACK_MARK_LABELS.pushed}${failed}）`;
+    }
     case 'pop':
       return `SP +${motion.bytes}（${STACK_MARK_LABELS.popped}）`;
     case 'move':
@@ -192,19 +227,23 @@ export function buildStackRows(
   const mark: StackMark | undefined =
     motion?.kind === 'push' ? 'pushed' : motion?.kind === 'pop' ? 'popped' : undefined;
   const marked = motion?.addresses ?? NO_ADDRESSES;
+  const blocked = motion?.blocked ?? NO_BLOCKED;
   const rows: StackRow[] = [];
   for (let index = 0; index < STACK_ROW_COUNT; index++) {
     const address = (anchor - index * 2) & 0xFFFF;
     const high = (address + 1) & 0xFFFF;
     // 16bit の符号つきの差にして、0xFFFF をまたいでも「上 / 下」が崩れないようにする。
     const offset = (((address - sp) & 0xFFFF) ^ 0x8000) - 0x8000;
+    const isMarked = marked.has(address) || marked.has(high);
     rows.push({
       address,
       value: ((peek(high) & 0xFF) << 8) | (peek(address) & 0xFF),
       offset,
       position: offset === 0 ? 'sp' : offset > 0 ? 'above' : 'below',
       access: strongerAccess(accessMap.get(address), accessMap.get(high)),
-      mark: marked.has(address) || marked.has(high) ? mark : undefined,
+      mark: isMarked ? mark : undefined,
+      // 書けたバイトが無い行は、積んだ行ではない（`mark` が付かない）ので、ここでも数えない。
+      partial: isMarked && (blocked.includes(address) || blocked.includes(high)),
       wrapsBelow: address < 2 && index < STACK_ROW_COUNT - 1,
     });
   }

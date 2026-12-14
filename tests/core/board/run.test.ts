@@ -737,9 +737,13 @@ describe('runBatch: 過去の位置からの実行', () => {
 
     const board = rewound(ENDLESS_COUNTER, 300, 20);
     let steps = 0;
-    while (steps < 400) {
-      steps += runBatch(board, { maxSteps: Math.min(7, 400 - steps) }).steps;
+    // 7 命令ずつなら 58 回で終わる。1 命令も進まない回があれば、そこで失敗させる（回り続けない）。
+    for (let batch = 0; batch < 58 && steps < 400; batch++) {
+      const summary = runBatch(board, { maxSteps: Math.min(7, 400 - steps) });
+      expect(summary.steps, `batch ${batch}`).toBeGreaterThan(0);
+      steps += summary.steps;
     }
+    expect(steps).toBe(400);
 
     expect(board.cpu.getState()).toEqual(twin.cpu.getState());
     expect(board.history.length).toBe(twin.history.length);

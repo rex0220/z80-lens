@@ -6,6 +6,7 @@ import {
   EFFECT_SWAP_FROM_RIGHT_CLASS,
   effectClass,
   effectKey,
+  pendingEffect,
 } from '../../../src/ui/model/effects';
 
 // 演出を出すための小さな道具（docs/architecture.md P3-8 (c)）。
@@ -52,5 +53,23 @@ describe('effectClass', () => {
     expect(effectClass('effect-flash', 1, false)).toBe('');
     expect(effectClass('effect-flash', undefined, true)).toBe('');
     expect(effectClass('effect-flash', undefined, false)).toBe('');
+  });
+});
+
+describe('pendingEffect', () => {
+  it('動きが終わった番号と同じなら、演出なしにする', () => {
+    expect(pendingEffect(3, 3)).toBeUndefined();
+  });
+
+  it('終わった番号と違えば、そのまま返す（次の演出は出す）', () => {
+    expect(pendingEffect(4, 3)).toBe(4);
+    expect(pendingEffect(3, 4)).toBe(3);
+    expect(pendingEffect(0, undefined)).toBe(0);
+    expect(pendingEffect(1, undefined)).toBe(1);
+  });
+
+  it('演出が無ければ、終わった番号によらず undefined', () => {
+    expect(pendingEffect(undefined, undefined)).toBeUndefined();
+    expect(pendingEffect(undefined, 3)).toBeUndefined();
   });
 });

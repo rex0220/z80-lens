@@ -201,16 +201,22 @@ export class History {
    *
    * @returns 消費した T ステート数。未実装のオペコードなら 0（何も変えず、記録もしない）。
    * @throws 命令の実行中にバスが例外を投げた場合。ボードが中途半端な状態になるので、
-   *         履歴は消してから投げ直す。
+   *         履歴は消してから投げ直す。過去の位置で記録を当てられなかった場合は、`seek` と同じ。
    */
   advance(): number {
     if (this.cursor < this.count) {
+      // 連続実行が過去の位置から進むときに、1 命令ごとに通る。関数を作って渡す形にしない。
       const slot = this.slotOf(this.cursor);
-      this.guarded(() => {
+      const stepTotal = this.stepTotal;
+      const tStateTotal = this.tStateTotal;
+      try {
         this.redoRecord(slot);
         this.cursor++;
         this.restoreCpu();
-      });
+      } catch (error) {
+        this.abandon(stepTotal, tStateTotal);
+        throw error;
+      }
       return this.tStates[slot] ?? 0;
     }
     if (!this.isRecording) {
@@ -274,8 +280,10 @@ export class History {
    * 任意の位置へ移る。あいだの記録のメモリとデバイスを順に当て、CPU の状態は行き先で入れる。
    *
    * @throws `position` が 0〜`length` の整数でない場合（`RangeError`。何も変わらない）。
-   *         記録を当てられなかった場合（履歴の外でボードが書き換えられていた）は、
-   *         履歴を消してから投げる。
+   *         記録を当てられなかった場合（履歴の外で、メモリが書けなくなっていた・デバイスが
+   *         変えられていた）は、履歴を消してから投げる。このとき、CPU の状態と累計は移る前の
+   *         位置のままだが、メモリとデバイスは途中まで当たっていることがある。続けて使うなら、
+   *         ボードを Reset する。
    */
   seek(position: number): void {
     if (!Number.isInteger(position) || position < 0 || position > this.count) {
@@ -288,7 +296,9 @@ export class History {
       // 最新の位置を離れる。最後の記録の「実行後の状態」は、ここにしか無い。
       this.cpu.savePackedState(this.latestState, 0);
     }
-    this.guarded(() => {
+    const stepTotal = this.stepTotal;
+    const tStateTotal = this.tStateTotal;
+    try {
       while (this.cursor > position) {
         this.undoRecord(this.slotOf(this.cursor - 1));
         this.cursor--;
@@ -298,7 +308,10 @@ export class History {
         this.cursor++;
       }
       this.restoreCpu();
-    });
+    } catch (error) {
+      this.abandon(stepTotal, tStateTotal);
+      throw error;
+    }
   }
 
   // -------------------------------------------------------------------------
@@ -510,16 +523,15 @@ export class History {
   }
 
   /**
-   * 記録を当てる処理を行う。途中で例外が出たら、ボードが記録と食い違ったままになるので、
-   * 履歴を消してから投げ直す。当てている最中にデバイスが変化を届けることは無い
-   * （`DeviceChange` の決まり）。
+   * 記録を当てている途中で例外が出たときの後始末。
+   *
+   * ボードが記録と食い違ったままになるので、履歴を消す。CPU の状態は、当て終えてから入れるので、
+   * 移る前の位置のまま。累計も、それに合わせて移る前の値に戻す（当てた記録のぶんだけ動いている）。
+   * 当てている最中にデバイスが変化を届けることは無い（`DeviceChange` の決まり）。
    */
-  private guarded(apply: () => void): void {
-    try {
-      apply();
-    } catch (error) {
-      this.clear();
-      throw error;
-    }
+  private abandon(stepTotal: number, tStateTotal: number): void {
+    this.stepTotal = stepTotal;
+    this.tStateTotal = tStateTotal;
+    this.clear();
   }
 }

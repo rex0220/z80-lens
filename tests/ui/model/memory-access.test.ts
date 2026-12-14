@@ -43,7 +43,7 @@ function entries(map: ReadonlyMap<number, MemoryAccessKind>): [number, MemoryAcc
 }
 
 describe('strongerAccess', () => {
-  const ORDER: readonly MemoryAccessKind[] = ['fetch', 'read', 'blocked', 'write'];
+  const ORDER: readonly MemoryAccessKind[] = ['fetch', 'read', 'write', 'blocked'];
 
   it('片方が無ければ、もう片方', () => {
     for (const kind of ORDER) {
@@ -114,13 +114,15 @@ describe('buildAccessMap', () => {
     expect(entries(buildAccessMap(stepOf([data(0x0003), fetch(0x0003)])))).toEqual([[0x0003, 'read']]);
   });
 
-  it('同じアドレスへの書き込みが、成功と失敗の両方なら、書き込みを残す（順番によらない）', () => {
+  // 実際の命令では起きない組み合わせ（書けるかどうかは番地で決まる）。まとめる順だけを確かめる。
+  // この順が効くのは、スタックの 1 行（2 バイト）をまとめるとき（片方だけ書けなかった PUSH）。
+  it('同じアドレスへの書き込みが、成功と失敗の両方なら、書けなかったほうを残す（順番によらない）', () => {
     expect(
       entries(buildAccessMap(stepOf([], [write(0x4000), write(0x4000, 'unmapped')]))),
-    ).toEqual([[0x4000, 'write']]);
+    ).toEqual([[0x4000, 'blocked']]);
     expect(
       entries(buildAccessMap(stepOf([], [write(0x4000, 'unmapped'), write(0x4000)]))),
-    ).toEqual([[0x4000, 'write']]);
+    ).toEqual([[0x4000, 'blocked']]);
   });
 
   it('アドレスは 16bit に丸める', () => {

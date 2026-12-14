@@ -42,6 +42,14 @@ LOOP:   INC  (HL)
         JR   LOOP
 `;
 
+/** 0x8000: LD SP,0x4001 / 0x8003: LD BC,0x1234 / 0x8006: PUSH BC（0x4000 は RAM、0x3FFF は ROM） */
+const BOUNDARY_PUSH = `
+        ORG  0x8000
+        LD   SP,0x4001
+        LD   BC,0x1234
+        PUSH BC
+`;
+
 const MOTION = '.effect-flash, .effect-ring, .effect-swap-from-right, .effect-swap-from-left';
 
 afterEach(cleanup);
@@ -342,6 +350,32 @@ describe('メモリの読み書き', () => {
     expect(panel('メモリ').querySelectorAll(MOTION)).toHaveLength(1);
   });
 
+  // Codex レビュー（Phase 3）ユニット 3 の m-4: スクロールで行を描き直しても、終わった動きを
+  // もう一度始めない。
+  it('縁取りの動きが終わったら、クラスを外す。次の命令では、また縁取る', async () => {
+    await renderApp();
+    step(11); // INC (HL)
+    const cell = memoryCell('4005');
+    expect(cell.className).toContain('effect-ring');
+    const flashing = document.querySelectorAll('.effect-flash').length;
+    expect(flashing).toBeGreaterThan(0);
+
+    // ほかの動きが終わっても、外さない。
+    fireEvent.animationEnd(cell, { animationName: 'effect-flash' });
+    expect(memoryCell('4005')).toBe(cell);
+    expect(cell.className).toContain('effect-ring');
+
+    fireEvent.animationEnd(cell, { animationName: 'effect-ring' });
+    expect(memoryCell('4005').className).not.toContain('effect-ring');
+    // 強調（どのバイトを書いたか）は残る。
+    expect(memoryCell('4005').getAttribute('data-access')).toBe('write');
+    // ほかのパネルの動きには、手を出さない。
+    expect(document.querySelectorAll('.effect-flash')).toHaveLength(flashing);
+
+    step(); // INC (HL)
+    expect(memoryCell('4005').className).toContain('effect-ring');
+  });
+
   it('ROM への書き込みは、書けなかったことを出す', async () => {
     await renderApp();
     step(14); // LD (0x0020),A
@@ -382,6 +416,26 @@ describe('スタックの増減', () => {
     expect(stackRow('8000').className).not.toContain('effect-flash');
     expect(stackRow('8000').lastElementChild?.textContent).toBe('');
     expect(panel('スタック').querySelectorAll(MOTION)).toHaveLength(1);
+  });
+
+  // Codex レビュー（Phase 3）ユニット 3 の M-1
+  it('片方のバイトだけ書けなかった PUSH は、書けなかった番地を出し、行にもそのことを出す', async () => {
+    await renderApp(BOUNDARY_PUSH);
+    step(3); // PUSH BC
+    expect(stackMotion()).toBe('SP −2（積んだ。3FFF は書けなかった）');
+    expect(stackMarks()).toEqual(['3FFF:pushed:積んだ（一部は書けず）']);
+    const row = stackRow('3FFF');
+    expect(row.getAttribute('data-partial')).toBe('true');
+    expect(row.getAttribute('data-access')).toBe('blocked');
+    expect(query(row, 'td:nth-child(4) span').title).toBe('書けなかった書き込み');
+    expect(query(row, 'td:nth-child(4) span').textContent).toBe('1200');
+  });
+
+  it('全部書けた PUSH の行には、一部が書けなかった印を付けない', async () => {
+    await renderApp();
+    step(8); // PUSH BC
+    expect(stackRow('7FFE').getAttribute('data-partial')).toBeNull();
+    expect(stackRow('7FFE').getAttribute('data-access')).toBe('write');
   });
 
   it('取り出した行に「取り出した」の印を付ける', async () => {
@@ -428,11 +482,30 @@ describe('動きを出すとき', () => {
     expect(list().className).toContain('min-h-[3.25rem]');
     expect(list().className).not.toContain('overflow-y-auto');
 
+    // メモリの表の下の 2 つの文は、止まっているあいだは折り返す。
+    const lines = (): HTMLElement[] => [
+      query(panel('メモリ'), '[data-memory-access="summary"]'),
+      writesLine(),
+    ];
+    for (const line of lines()) {
+      expect(line.className).toContain('flex-wrap');
+      expect(line.className).not.toContain('overflow-hidden');
+    }
+    expect(query(writesLine(), '[data-write-address]').className).not.toContain('shrink-0');
+    expect(query(panel('メモリ'), '[data-access-kind]').className).toContain('flex-wrap');
+
     click(/Run/);
     expect(motionCount()).toBe(0);
     // 連続実行中は、変化の一覧の高さを 2 行に固定する（パネルの高さを揺らさない）。
     expect(list().className).toContain('h-[3.25rem] overflow-y-auto');
     expect(list().className).not.toContain('min-h-[3.25rem]');
+    // メモリの表の下の 2 つの文は、1 行に固定する（Codex レビュー（Phase 3）ユニット 3 の m-3）。
+    for (const line of lines()) {
+      expect(line.className).toContain('h-5 flex-nowrap overflow-hidden whitespace-nowrap');
+      expect(line.className).not.toContain('flex-wrap');
+    }
+    expect(query(panel('メモリ'), '[data-access-kind]').className).toContain('shrink-0');
+    expect(query(panel('メモリ'), '[data-access-kind]').className).not.toContain('flex-wrap');
     act(() => {
       clock.frame();
       clock.frame(100);
@@ -445,10 +518,42 @@ describe('動きを出すとき', () => {
     expect(motionCount()).toBe(0);
     expect(list().className).toContain('min-h-[3.25rem]');
     expect(list().className).not.toContain('overflow-y-auto');
+    for (const line of lines()) {
+      expect(line.className).toContain('flex-wrap');
+      expect(line.className).not.toContain('overflow-hidden');
+    }
+    expect(writesLine().className).toContain('min-h-5');
     expect(registerChanges().length).toBeGreaterThan(0);
 
     step();
     expect(motionCount()).toBeGreaterThan(0);
+  });
+
+  // Codex レビュー（Phase 3）ユニット 3 の m-3
+  it('連続実行中は、書き込みの前後の値を縮めずに 1 行に並べる（入りきらない分は隠れる）', async () => {
+    const { workbench, clock } = await renderApp(LOOP);
+    act(() => {
+      workbench.setSpeed('10');
+    });
+    click(/Run/);
+
+    // 1 秒に 10 命令なので、100 ミリ秒のフレームで 1 命令ずつ進む（最初のフレームは進まない）。
+    // INC (HL)・INC A・JR をひと回りするあいだに、書き込みのある命令を通る。
+    const seen: string[] = [];
+    for (let frame = 0; frame < 5; frame++) {
+      act(() => {
+        clock.frame(100);
+      });
+      const item = writesLine().querySelector('[data-write-address]');
+      if (item !== null) {
+        seen.push(item.className);
+      }
+      expect(writesLine().className).toContain('h-5 flex-nowrap overflow-hidden whitespace-nowrap');
+    }
+    expect(seen.length).toBeGreaterThan(0);
+    for (const className of seen) {
+      expect(className).toContain('shrink-0');
+    }
   });
 
   it('Step Back で着いた命令にも、動きを出す', async () => {

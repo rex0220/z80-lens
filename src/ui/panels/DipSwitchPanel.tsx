@@ -1,4 +1,4 @@
-import { memo } from 'react';
+import { memo, useId } from 'react';
 import { bitsOf } from '../model/device-view';
 import { formatBinary, hex8 } from '../model/format';
 import { PAST_INPUT_NOTICE } from '../model/history-view';
@@ -22,6 +22,8 @@ export const DipSwitchPanel = memo(function DipSwitchPanel({
   value,
   inPast,
 }: DipSwitchPanelProps) {
+  // 押せない理由の文を、スイッチから参照する（読み上げで、スイッチと一緒に伝わる）。
+  const noticeId = useId();
   return (
     <Panel
       title="DIP スイッチ"
@@ -41,6 +43,7 @@ export const DipSwitchPanel = memo(function DipSwitchPanel({
               aria-label={`スイッチ ${bit}`}
               data-dip={bit}
               disabled={inPast}
+              aria-describedby={inPast ? noticeId : undefined}
               onClick={() => workbench.toggleDipSwitch(bit)}
               className={`flex h-12 w-7 flex-col rounded border bg-raised p-0.5 disabled:cursor-not-allowed disabled:opacity-60 ${
                 on ? 'justify-start border-ok' : 'justify-end border-line'
@@ -61,7 +64,7 @@ export const DipSwitchPanel = memo(function DipSwitchPanel({
         ))}
       </ul>
       {inPast ? (
-        <p data-dip-notice="past" className="m-0 mt-2 text-xs text-changed">
+        <p id={noticeId} data-dip-notice="past" className="m-0 mt-2 text-xs text-changed">
           {PAST_INPUT_NOTICE}
         </p>
       ) : null}

@@ -918,6 +918,76 @@ describe('History: ボードが履歴の外で変わった・壊れた場合', (
     expect(history.length).toBe(0);
   });
 
+  // Codex レビュー（Phase 3）ユニット 2 の M-1: 記録を当てられなかったとき、CPU の状態は移る前の
+  // 位置のままなので、累計も移る前の値のままにする。
+  describe('記録を当てられなかったときの CPU の状態と累計', () => {
+    function recorded() {
+      const machine = createFailingMachine();
+      for (let step = 0; step < 12; step++) {
+        machine.history.advance();
+      }
+      return machine;
+    }
+
+    function totals(machine: ReturnType<typeof createFailingMachine>) {
+      return {
+        state: machine.cpu.getState(),
+        steps: machine.history.totalSteps,
+        tStates: machine.history.totalTStates,
+      };
+    }
+
+    it('戻せなかった: 最新の位置のまま', () => {
+      const machine = recorded();
+      const before = totals(machine);
+      expect(before.steps).toBe(12);
+      expect(before.tStates).toBeGreaterThan(12);
+
+      machine.control.protect = true;
+      expect(() => machine.history.seek(0)).toThrow('out of sync with memory');
+      expect(totals(machine)).toEqual(before);
+    });
+
+    it('進められなかった（seek）: 書き込みの無い記録を当てた後で失敗しても、移る前の位置のまま', () => {
+      const machine = recorded();
+      machine.history.seek(1);
+      const before = totals(machine);
+      expect(before.steps).toBe(1);
+
+      machine.control.protect = true;
+      expect(() => machine.history.seek(12)).toThrow('out of sync with memory');
+      expect(totals(machine)).toEqual(before);
+    });
+
+    it('進められなかった（なぞっている最中の advance）: 移る前の位置のまま', () => {
+      const machine = recorded();
+      machine.history.seek(4); // 次は LD (HL),A
+      const before = totals(machine);
+      expect(before.steps).toBe(4);
+      // 命令数と T ステート数が同じ値だと、取り違えに気づけない。
+      expect(before.tStates).not.toBe(before.steps);
+
+      machine.control.protect = true;
+      expect(() => machine.history.advance()).toThrow('out of sync with memory');
+      expect(totals(machine)).toEqual(before);
+    });
+
+    it('その後も、今の状態を出発点にして使える', () => {
+      const machine = recorded();
+      machine.history.seek(4);
+      machine.control.protect = true;
+      expect(() => machine.history.advance()).toThrow('out of sync with memory');
+
+      machine.control.protect = false;
+      const consumed = machine.history.advance();
+      expect(consumed).toBeGreaterThan(0);
+      expect(machine.history.length).toBe(1);
+      expect(machine.history.totalSteps).toBe(5);
+      expect(machine.history.stepBack()).toBe(true);
+      expect(machine.history.totalSteps).toBe(4);
+    });
+  });
+
   it('命令の実行中にバスが例外を出したら、履歴を消して投げ直す', () => {
     const { history, control, cpu } = createFailingMachine();
     for (let step = 0; step < 4; step++) {

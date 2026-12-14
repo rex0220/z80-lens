@@ -50,8 +50,7 @@ export interface RunSummary {
   readonly last: StepResult | undefined;
 }
 
-function validateLimits(limits: RunLimits): void {
-  const { maxSteps, maxTStates } = limits;
+function validateLimits(maxSteps: number | undefined, maxTStates: number | undefined): void {
   if (maxSteps === undefined && maxTStates === undefined) {
     throw new RangeError('runBatch requires maxSteps or maxTStates');
   }
@@ -81,9 +80,13 @@ function validateLimits(limits: RunLimits): void {
  *         （無限ループで戻ってこない呼び出しを作らないため、上限は必須）。
  */
 export function runBatch(board: Board, limits: RunLimits): RunSummary {
-  validateLimits(limits);
-  const maxSteps = limits.maxSteps ?? Number.POSITIVE_INFINITY;
-  const maxTStates = limits.maxTStates ?? Number.POSITIVE_INFINITY;
+  // 上限は 1 度だけ読み、検査した値をそのまま使う（読むたびに値の変わるオブジェクトを渡されても、
+  // 検査していない値では進めない）。
+  const givenMaxSteps = limits.maxSteps;
+  const givenMaxTStates = limits.maxTStates;
+  validateLimits(givenMaxSteps, givenMaxTStates);
+  const maxSteps = givenMaxSteps ?? Number.POSITIVE_INFINITY;
+  const maxTStates = givenMaxTStates ?? Number.POSITIVE_INFINITY;
   const breakpoints =
     limits.breakpoints !== undefined && limits.breakpoints.size > 0
       ? limits.breakpoints

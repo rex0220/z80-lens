@@ -194,17 +194,21 @@ describe.each(SAMPLE_PROGRAMS.map((sample, index) => ({ sample, index, id: sampl
       board.history.seek(0);
       let steps = 0;
       let last: StepResult | undefined;
-      while (steps < STEPS && !board.history.isAtLatest) {
+      // 1 回に 1 命令以上は進むので、STEPS 回あれば終わる。進まない回があれば、そこで失敗させる
+      // （回り続けない）。
+      for (let batch = 0; batch < STEPS && steps < STEPS && !board.history.isAtLatest; batch++) {
         // 1 フレームぶんずつ進める
         const summary = runBatch(board, { maxSteps: Math.min(333, STEPS - steps) });
         steps += summary.steps;
         last = summary.last ?? last;
         if (summary.stopReason === 'halted') {
           // 記録のなかの停止に着いた。停止中のサイクルは、1 命令ずつ進める
-          while (!board.history.isAtLatest) {
+          for (let cycle = 0; cycle < STEPS && !board.history.isAtLatest; cycle++) {
             board.advance();
             steps++;
           }
+        } else {
+          expect(summary.steps, `batch ${batch}`).toBeGreaterThan(0);
         }
       }
 

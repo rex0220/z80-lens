@@ -1,6 +1,6 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
-import { EFFECT_RING_CLASS, effectClass, effectKey } from '../model/effects';
+import { EFFECT_RING_CLASS, effectClass, effectKey, pendingEffect } from '../model/effects';
 import { hex16, hex8 } from '../model/format';
 import {
   MEMORY_ACCESS_LABELS,
@@ -140,9 +140,12 @@ export function MemoryPanel({ workbench, snapshot }: MemoryPanelProps) {
   const [invalid, setInvalid] = useState(false);
   const [target, setTarget] = useState<number>();
   const [follow, setFollow] = useState(true);
+  /** 縁取りの動きが終わった演出の番号（`pendingEffect`）。 */
+  const [finishedEffect, setFinishedEffect] = useState<number>();
 
   const { memory } = workbench.board;
-  const { lastStep, cpu, effect } = snapshot;
+  const { lastStep, cpu, running } = snapshot;
+  const effect = pendingEffect(snapshot.effect, finishedEffect);
   const regions = memory.regions();
   const kindOf = useMemo(() => createRegionLookup(regions), [regions]);
   const accessMap = useMemo(() => buildAccessMap(lastStep), [lastStep]);
@@ -216,6 +219,10 @@ export function MemoryPanel({ workbench, snapshot }: MemoryPanelProps) {
   );
   const rowsAfter = MEMORY_ROW_COUNT - rowWindow.first - rowWindow.count;
   const shownKinds = SUMMARY_ORDER.filter((kind) => summary[kind].length > 0);
+  // 表の下の 2 つの文は、止まっているあいだは、幅に入りきらなければ折り返す。連続実行中は、
+  // 命令ごとに長さが変わって行数が増減し、パネルの高さが揺れるので、1 行に固定する
+  // （入りきらない分は、止めるまで見えない）。
+  const lineLayout = running ? 'h-5 flex-nowrap overflow-hidden whitespace-nowrap' : 'flex-wrap';
 
   return (
     <Panel title="メモリ">
@@ -314,7 +321,13 @@ export function MemoryPanel({ workbench, snapshot }: MemoryPanelProps) {
                 </th>
               </tr>
             </thead>
-            <tbody>
+            <tbody
+              onAnimationEnd={(event) => {
+                if (event.animationName === EFFECT_RING_CLASS) {
+                  setFinishedEffect(snapshot.effect);
+                }
+              }}
+            >
               {/* 描いていない行のぶんの高さ。スクロールバーの長さと位置を、4096 行ぶんに保つ。 */}
               {rowWindow.first > 0 ? (
                 <tr aria-hidden="true" style={{ height: rowWindow.first * MEMORY_ROW_HEIGHT }}>
@@ -342,11 +355,15 @@ export function MemoryPanel({ workbench, snapshot }: MemoryPanelProps) {
           </table>
         </div>
 
-        <p data-memory-access="summary" className="m-0 flex flex-wrap items-center gap-x-3 gap-y-1 text-sm">
+        <p data-memory-access="summary" className={`m-0 flex items-center gap-x-3 gap-y-1 text-sm ${lineLayout}`}>
           <span className="text-muted">直前の命令:</span>
           {shownKinds.length === 0 ? <span className="text-faint">メモリの読み書きなし</span> : null}
           {shownKinds.map((kind) => (
-            <span key={kind} data-access-kind={kind} className="flex flex-wrap items-center gap-1">
+            <span
+              key={kind}
+              data-access-kind={kind}
+              className={`flex items-center gap-1 ${running ? 'shrink-0' : 'flex-wrap'}`}
+            >
               <span className={`rounded px-1 font-mono ${accessClass(kind)}`}>00</span>
               <span className="text-muted">{MEMORY_ACCESS_LABELS[kind]}</span>
               {summary[kind].map((range) => (
@@ -365,7 +382,10 @@ export function MemoryPanel({ workbench, snapshot }: MemoryPanelProps) {
         </p>
 
         {/* 書き込みが無いときも 1 行ぶんの高さを取る（連続実行中に、パネルの高さが揺れないように）。 */}
-        <p data-memory-access="writes" className="m-0 flex min-h-5 flex-wrap items-center gap-x-3 gap-y-1 text-sm">
+        <p
+          data-memory-access="writes"
+          className={`m-0 flex min-h-5 items-center gap-x-3 gap-y-1 text-sm ${lineLayout}`}
+        >
           {writes.length === 0 ? null : <span className="text-muted">書き込みの前 → 後:</span>}
           {writes.map((write, index) => (
             <span
@@ -373,7 +393,9 @@ export function MemoryPanel({ workbench, snapshot }: MemoryPanelProps) {
               key={index}
               data-write-address={hex16(write.address)}
               data-written={write.written ? 'true' : 'false'}
-              className={`rounded px-1 font-mono text-ink ${accessClass(write.written ? 'write' : 'blocked')}`}
+              className={`rounded px-1 font-mono text-ink ${running ? 'shrink-0' : ''} ${accessClass(
+                write.written ? 'write' : 'blocked',
+              )}`}
             >
               {write.text}
             </span>

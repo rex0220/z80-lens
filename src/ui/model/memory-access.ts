@@ -15,12 +15,19 @@ import { hex16, hex8 } from './format';
  */
 export type MemoryAccessKind = 'fetch' | 'read' | 'write' | 'blocked';
 
-/** 同じアドレスに複数のアクセスがあったときに、表示に残す順（大きいほうを残す）。 */
+/**
+ * 複数のアクセスを 1 つにまとめるときに、表示に残す順（大きいほうを残す）。
+ *
+ * まとめるのは、同じアドレスへの複数のアクセスと、スタックの 1 行（2 バイト）。
+ * 同じアドレスが「書けた」と「書けなかった」の両方になることは無いので、この 2 つの順が効くのは
+ * スタックの行だけ: 片方のバイトだけ書けなかった PUSH（ROM と RAM の境目）を、書けた PUSH と
+ * 同じに見せないよう、書けなかったほうを残す。
+ */
 const PRIORITY: Readonly<Record<MemoryAccessKind, number>> = {
   fetch: 1,
   read: 2,
-  blocked: 3,
-  write: 4,
+  write: 3,
+  blocked: 4,
 };
 
 /** 画面に出す名前。 */

@@ -637,6 +637,121 @@ describe('Uart の変化: 順序を守らない使い方', () => {
     changes[0]?.undo();
     expect(() => changes[0]?.undo()).toThrow('applied out of order');
   });
+
+  // Codex レビュー（Phase 3）ユニット 1 の M-1 / m-1: 当てられない変化は、途中まで当てずに止める。
+  // 当てられるぎりぎりの場合（ちょうど入る・ちょうど足りる）は、当てる。
+  describe('複数バイトの変化は、全部を当てられるときだけ当てる', () => {
+    it('受信のやり直し: 空きがちょうど足りれば入れ、1 つ足りなければ 1 バイトも入れない', () => {
+      const uart = new Uart({ rxCapacity: 3 });
+      const changes = collect(uart);
+      uart.receive([0x01, 0x02]);
+      changes[0]?.undo();
+      uart.changeListener = undefined;
+
+      uart.receive(0x09);
+      changes[0]?.redo();
+      expect(uart.peekReceived()).toEqual([0x09, 0x01, 0x02]);
+
+      changes[0]?.undo();
+      uart.receive(0x08);
+      const before = uartState(uart);
+      expect(() => changes[0]?.redo()).toThrow('applied out of order');
+      expect(uartState(uart)).toEqual(before);
+      expect(before.received).toEqual([0x09, 0x08]);
+    });
+
+    it('受信を戻す: ちょうどその数が入っていれば除き、1 つ足りなければ 1 バイトも除かない', () => {
+      const uart = new Uart({ rxCapacity: 4 });
+      const changes = collect(uart);
+      uart.receive([0x11, 0x22, 0x33]);
+      uart.changeListener = undefined;
+
+      uart.read(DATA);
+      const before = uartState(uart);
+      expect(() => changes[0]?.undo()).toThrow('applied out of order');
+      expect(uartState(uart)).toEqual(before);
+      expect(before.received).toEqual([0x22, 0x33]);
+
+      uart.receive(0x44);
+      changes[0]?.undo();
+      expect(uart.peekReceived()).toEqual([]);
+    });
+
+    it('一部だけ入った受信を戻す: 捨てた数がちょうど残っていれば戻し、足りなければ何も変えない', () => {
+      const uart = new Uart({ rxCapacity: 2 });
+      const changes = collect(uart);
+      expect(uart.receive([0x01, 0x02, 0x03, 0x04])).toBe(2);
+      expect(uartState(uart)).toMatchObject({ received: [0x01, 0x02], rxDroppedCount: 2 });
+
+      changes[0]?.undo();
+      expect(uartState(uart)).toMatchObject({ received: [], rxDroppedCount: 0 });
+
+      // FIFO にはその数が入っているが、捨てた数が足りない（1 < 2）。
+      uart.changeListener = undefined;
+      uart.receive([0x0A, 0x0B, 0x0C]);
+      const before = uartState(uart);
+      expect(before).toMatchObject({ received: [0x0A, 0x0B], rxDroppedCount: 1 });
+      expect(() => changes[0]?.undo()).toThrow('applied out of order');
+      expect(uartState(uart)).toEqual(before);
+    });
+
+    it('一部だけ入った受信をやり直すと、入った分だけが戻り、捨てた数も戻る', () => {
+      const uart = new Uart({ rxCapacity: 3 });
+      uart.receive(0x7F);
+      const changes = collect(uart);
+      expect(uart.receive([0x01, 0x02, 0x03, 0x04, 0x05])).toBe(2);
+      const after = uartState(uart);
+      expect(after).toMatchObject({ received: [0x7F, 0x01, 0x02], rxDroppedCount: 3 });
+
+      changes[0]?.undo();
+      expect(uartState(uart)).toMatchObject({ received: [0x7F], rxDroppedCount: 0 });
+      changes[0]?.redo();
+      expect(uartState(uart)).toEqual(after);
+    });
+
+    it('FIFO を消した書き込みを戻せないとき、Break フラグと割り込みの許可も変えない', () => {
+      const uart = new Uart({ rxCapacity: 4 });
+      uart.receive([0x11, 0x22]);
+      uart.sendBreak();
+      uart.write(STATUS, UART_CONTROL_RX_INTERRUPT_ENABLE);
+      const changes = collect(uart);
+      // FIFO を消し、Break を消し、割り込みの許可を解除する。
+      uart.write(STATUS, UART_CONTROL_CLEAR_RX | UART_CONTROL_CLEAR_BREAK);
+      uart.changeListener = undefined;
+      uart.receive(0xAA);
+
+      const before = uartState(uart);
+      expect(before).toMatchObject({ received: [0xAA], breakDetected: false, rxInterruptEnabled: false });
+      expect(() => changes[0]?.undo()).toThrow('applied out of order');
+      expect(uartState(uart)).toEqual(before);
+    });
+
+    it('FIFO を消さない制御の書き込みは、FIFO に何が入っていても戻せる', () => {
+      const uart = new Uart();
+      uart.sendBreak();
+      const changes = collect(uart);
+      uart.write(STATUS, UART_CONTROL_CLEAR_BREAK);
+      uart.changeListener = undefined;
+      uart.receive(0x41);
+
+      changes[0]?.undo();
+      expect(uartState(uart)).toMatchObject({ received: [0x03, 0x41], breakDetected: true });
+    });
+  });
+
+  // Codex レビュー（Phase 3）ユニット 1 の M-2: 変化を届けるのは、状態を変えた後。
+  it('Break は、フラグを立ててから変化を届ける（すでに立っていれば、フラグの変化は届けない）', () => {
+    const uart = new Uart();
+    const seen: boolean[] = [];
+    uart.changeListener = () => {
+      seen.push(uart.getState().breakDetected);
+    };
+    uart.sendBreak();
+    expect(seen).toEqual([true, true]); // フラグの変化、0x03 の受信
+
+    uart.sendBreak();
+    expect(seen).toEqual([true, true, true]); // 0x03 の受信だけ
+  });
 });
 
 describe('Uart.peekReceived', () => {

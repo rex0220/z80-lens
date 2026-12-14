@@ -3,9 +3,9 @@ import { EFFECT_FLASH_CLASS, effectClass, effectKey } from '../model/effects';
 import { hex16 } from '../model/format';
 import { MEMORY_ACCESS_LABELS, buildAccessMap } from '../model/memory-access';
 import {
-  STACK_MARK_LABELS,
   buildStackMotion,
   buildStackRows,
+  formatStackMark,
   formatStackMotion,
   formatStackOffset,
   nextStackAnchor,
@@ -89,6 +89,7 @@ export function StackPanel({ workbench, snapshot }: StackPanelProps) {
                 data-position={row.position}
                 data-access={row.access}
                 data-mark={row.mark}
+                data-partial={row.partial ? 'true' : undefined}
                 aria-current={row.position === 'sp' ? 'true' : undefined}
                 className={`${POSITION_TEXT[row.position]} ${
                   row.position === 'sp' ? 'bg-current/15 shadow-[inset_3px_0_0_var(--color-current)]' : ''
@@ -113,7 +114,7 @@ export function StackPanel({ workbench, snapshot }: StackPanelProps) {
                   </span>
                 </td>
                 <td className="w-24 py-0.5 pr-2 text-left font-sans text-xs font-semibold text-changed">
-                  {row.mark === undefined ? '' : STACK_MARK_LABELS[row.mark]}
+                  {formatStackMark(row)}
                 </td>
               </tr>
               {row.wrapsBelow ? (

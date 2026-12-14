@@ -770,4 +770,54 @@ describe('Z80Cpu: savePackedState / loadPackedState', () => {
     expect(machine.state()).toEqual(before);
     expect(machine.cpu.lastResult()).toEqual(result);
   });
+
+  // Codex レビュー（Phase 3）ユニット 1 の m-3: 収まらない場所を渡されたら、黙って 0 を読み込まない。
+  describe('収まらない場所', () => {
+    const OUT_OF_RANGE: readonly (readonly [string, number, number])[] = [
+      ['1 つ足りない配列', PACKED_STATE_LENGTH - 1, 0],
+      ['空の配列', 0, 0],
+      ['最後の 1 つがはみ出す位置', PACKED_STATE_LENGTH * 2, PACKED_STATE_LENGTH + 1],
+      ['配列の終わり', PACKED_STATE_LENGTH, PACKED_STATE_LENGTH],
+      ['負の位置', PACKED_STATE_LENGTH * 2, -1],
+      ['整数でない位置', PACKED_STATE_LENGTH * 2, 0.5],
+      ['NaN', PACKED_STATE_LENGTH * 2, Number.NaN],
+    ];
+
+    it.each(OUT_OF_RANGE)('loadPackedState は %s を断り、状態も記録も変えない', (_name, length, offset) => {
+      const machine = createTestMachine({ program: [...[0x3E, 0x12], NOP], state: { SP: 0x9000 } });
+      const result = machine.step();
+      const before = machine.state();
+
+      expect(() => machine.cpu.loadPackedState(new Uint16Array(length), offset)).toThrow(RangeError);
+      expect(machine.state()).toEqual(before);
+      expect(machine.cpu.lastResult()).toEqual(result);
+    });
+
+    it.each(OUT_OF_RANGE)('savePackedState は %s を断り、何も書かない', (_name, length, offset) => {
+      const machine = createTestMachine({ program: [NOP] });
+      const target = new Uint16Array(length).fill(0xAAAA);
+
+      expect(() => machine.cpu.savePackedState(target, offset)).toThrow(RangeError);
+      expect(Array.from(target)).toEqual(new Array<number>(length).fill(0xAAAA));
+    });
+
+    it('ちょうど収まる最後の位置は使える', () => {
+      const machine = createTestMachine({ program: [...[0x3E, 0x12], NOP], state: { SP: 0x9000 } });
+      machine.step();
+      const saved = machine.state();
+      const packed = new Uint16Array(PACKED_STATE_LENGTH + 1);
+
+      machine.cpu.savePackedState(packed, 1);
+      machine.step();
+      machine.cpu.loadPackedState(packed, 1);
+      expect(machine.state()).toEqual(saved);
+    });
+
+    it('例外は、位置・配列の長さ・要る長さを伝える', () => {
+      const machine = createTestMachine({ program: [NOP] });
+      expect(() => machine.cpu.loadPackedState(new Uint16Array(3), 2)).toThrow(
+        `Packed state does not fit: offset 2, length 3 (needs ${PACKED_STATE_LENGTH})`,
+      );
+    });
+  });
 });

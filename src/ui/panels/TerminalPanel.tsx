@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import type { KeyboardEvent } from 'react';
 import type { UartState } from '../../core';
 import { describeUartDrops, describeUartQueue } from '../model/device-view';
@@ -83,6 +83,8 @@ export const TerminalPanel = memo(function TerminalPanel({
   uart,
   inPast,
 }: TerminalPanelProps) {
+  // 入力できない理由の文を、Break のボタンと入力欄から参照する（読み上げで、一緒に伝わる）。
+  const noticeId = useId();
   const scrollRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
   /** 日本語入力などで、変換の途中か。 */
@@ -229,6 +231,7 @@ export const TerminalPanel = memo(function TerminalPanel({
               type="button"
               onClick={() => workbench.sendBreak()}
               disabled={inPast}
+              aria-describedby={inPast ? noticeId : undefined}
               title="UART へ Break を送る（ターミナルの中では Ctrl+C）"
               className="rounded border border-line px-3 py-1 text-sm font-semibold text-ink enabled:hover:bg-raised disabled:cursor-not-allowed disabled:text-faint"
             >
@@ -292,6 +295,7 @@ export const TerminalPanel = memo(function TerminalPanel({
             autoCorrect="off"
             spellCheck={false}
             disabled={inPast}
+            aria-describedby={inPast ? noticeId : undefined}
             onKeyDown={onKeyDown}
             onChange={flushInput}
             onCompositionStart={() => {
@@ -316,7 +320,7 @@ export const TerminalPanel = memo(function TerminalPanel({
             </span>
           </span>
           {inPast ? (
-            <span data-terminal="past-notice" className="ml-auto text-changed">
+            <span id={noticeId} data-terminal="past-notice" className="ml-auto text-changed">
               {PAST_INPUT_NOTICE}
             </span>
           ) : (
