@@ -7,7 +7,7 @@ import {
   disassembleRange,
 } from '../../src/assembler';
 import type { DisassembledLine, SourceMapEntry } from '../../src/assembler';
-import { Board, getInstructionInfo } from '../../src/core';
+import { Board, decodeInstruction } from '../../src/core';
 
 /** 64KB のメモリ（初期値 0x00）に、アドレスごとのバイト列を置く。 */
 function memoryWith(chunks: Record<number, readonly number[]> = {}) {
@@ -126,7 +126,7 @@ describe('disassemble: 相対ジャンプ', () => {
 });
 
 describe('disassemble: 未実装のオペコード', () => {
-  it.each([0x07, 0x0F, 0x17, 0x1F, 0x27, 0xCB, 0xDD, 0xED, 0xF3, 0xFB, 0xFD])(
+  it.each([0x07, 0x0F, 0x17, 0x1F, 0x27, 0xF3, 0xFB])(
     '0x%s は 1 バイトの DB にして、未実装の印を付ける',
     (opcode) => {
       const line = one(0x0200, [opcode, 0x7E, 0x05]);
@@ -139,12 +139,49 @@ describe('disassemble: 未実装のオペコード', () => {
     },
   );
 
-  it('実装済みかどうかは、CPU のオペコード表と一致する', () => {
+  it.each([0xCB, 0xDD, 0xED, 0xFD])(
+    'プレフィックス 0x%s の先が未実装なら、次のバイトまでの 2 バイトを 1 行の DB にする',
+    (prefix) => {
+      const line = one(0x0200, [prefix, 0x7E, 0x05]);
+      expect(line).toEqual({
+        address: 0x0200,
+        bytes: [prefix, 0x7E],
+        text: `DB 0x${prefix.toString(16).toUpperCase()},0x7E`,
+        kind: 'unimplemented',
+      });
+    },
+  );
+
+  it.each([0xDD, 0xFD])(
+    '0x%s CB d xx の先が未実装なら、4 バイトを 1 行の DB にする',
+    (prefix) => {
+      const line = one(0x0200, [prefix, 0xCB, 0x05, 0x06, 0x99]);
+      expect(line).toEqual({
+        address: 0x0200,
+        bytes: [prefix, 0xCB, 0x05, 0x06],
+        text: `DB 0x${prefix.toString(16).toUpperCase()},0xCB,0x05,0x06`,
+        kind: 'unimplemented',
+      });
+    },
+  );
+
+  it('未実装の並びが 0xFFFF をまたぐなら、続きを 0x0000 から読む', () => {
+    const memory = memoryWith({ 0xFFFE: [0xDD, 0xCB], 0x0000: [0x05, 0x06] });
+    expect(disassemble(memory.peek, 0xFFFE)).toEqual({
+      address: 0xFFFE,
+      bytes: [0xDD, 0xCB, 0x05, 0x06],
+      text: 'DB 0xDD,0xCB,0x05,0x06',
+      kind: 'unimplemented',
+    });
+  });
+
+  it('実装済みかどうかと長さは、CPU の命令の表（decodeInstruction）と一致する', () => {
     for (let opcode = 0; opcode <= 0xFF; opcode++) {
-      const line = one(0x0000, [opcode, 0x01, 0x02]);
-      const info = getInstructionInfo(opcode);
+      const memory = memoryWith({ 0x0000: [opcode, 0x01, 0x02, 0x03] });
+      const line = disassemble(memory.peek, 0x0000);
+      const { info, length } = decodeInstruction(memory.peek, 0x0000);
       expect(line.kind, `opcode ${opcode}`).toBe(info === undefined ? 'unimplemented' : 'instruction');
-      expect(line.bytes.length, `opcode ${opcode}`).toBe(info?.length ?? 1);
+      expect(line.bytes.length, `opcode ${opcode}`).toBe(length);
     }
   });
 
@@ -166,7 +203,11 @@ describe('disassemble: メモリの読み方', () => {
       [[0x00], [0x0100]],
       [[0x3E, 0x01], [0x0100, 0x0101]],
       [[0xC3, 0x00, 0x00], [0x0100, 0x0101, 0x0102]],
-      [[0xCB], [0x0100]],
+      [[0x07], [0x0100]],
+      [[0xCB, 0x00], [0x0100, 0x0101]],
+      [[0xED, 0x00], [0x0100, 0x0101]],
+      [[0xDD, 0x7E, 0x05], [0x0100, 0x0101]],
+      [[0xFD, 0xCB, 0x05, 0x06], [0x0100, 0x0101, 0x0102, 0x0103]],
     ] as const) {
       const memory = memoryWith({ 0x0100: values });
       disassemble(memory.peek, 0x0100);
@@ -248,14 +289,23 @@ describe('disassembleRange: 対応表なし', () => {
     ]);
   });
 
-  it('未実装のオペコードは 1 バイトの DB にして、次のバイトから続ける', () => {
+  it('未実装の並びは 1 行の DB にして、その次のバイトから続ける', () => {
     const { peek } = memoryWith({ 0x0000: [0x00, 0xCB, 0x00, 0xF3, 0x76] });
     expect(disassembleRange(peek, 0x0000, 0x0005).map(({ text, kind }) => [text, kind])).toEqual([
       ['NOP', 'instruction'],
-      ['DB 0xCB', 'unimplemented'],
-      ['NOP', 'instruction'],
+      ['DB 0xCB,0x00', 'unimplemented'],
       ['DB 0xF3', 'unimplemented'],
       ['HALT', 'instruction'],
+    ]);
+  });
+
+  it('未実装の並びが次の切れ目（PC）をまたぐなら、切れ目までの半端なバイトをデータにする', () => {
+    // DD CB 05 06 の途中（3 バイト目）に PC がある
+    const { peek } = memoryWith({ 0x0000: [0xDD, 0xCB, 0x00, 0x06, 0x76] });
+    expect(disassembleRange(peek, 0x0000, 0x0005, { pc: 0x0002 })).toEqual([
+      { address: 0, bytes: [0xDD, 0xCB], text: 'DB 0xDD,0xCB', kind: 'data' },
+      { address: 2, bytes: [0x00], text: 'NOP', kind: 'instruction' },
+      { address: 3, bytes: [0x06, 0x76], text: 'LD B,0x76', kind: 'instruction' },
     ]);
   });
 
@@ -345,12 +395,12 @@ describe('disassembleRange: PC', () => {
     ]);
   });
 
-  it('PC にある未実装のオペコードは、1 バイトの DB（未実装）', () => {
+  it('PC にある未実装の並びは、CPU が見るバイト列の DB（未実装）', () => {
     const { peek } = memoryWith({ 0x0000: [0x00, 0xDD, 0x7E, 0x05] });
     expect(disassembleRange(peek, 0x0000, 0x0002, { pc: 0x0001 })[1]).toEqual({
       address: 0x0001,
-      bytes: [0xDD],
-      text: 'DB 0xDD',
+      bytes: [0xDD, 0x7E],
+      text: 'DB 0xDD,0x7E',
       kind: 'unimplemented',
     });
   });

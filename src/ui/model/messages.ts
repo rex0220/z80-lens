@@ -21,8 +21,12 @@ export function describeRunState(running: boolean, stop: StopNotice | undefined)
     case 'halted':
       return 'HALT で停止（Reset で最初から実行できます）';
     case 'unimplemented': {
-      const opcode = stop.opcode === undefined ? '' : ` 0x${hex8(stop.opcode)} `;
-      return `未実装の命令${opcode}で停止（${address}）`;
+      // プレフィックスつきの並びは、CPU が見たバイトをすべて出す（`0xED 0x00`）。
+      const bytes =
+        stop.bytes === undefined || stop.bytes.length === 0
+          ? ''
+          : ` ${stop.bytes.map((byte) => `0x${hex8(byte)}`).join(' ')} `;
+      return `未実装の命令${bytes}で停止（${address}）`;
     }
   }
 }

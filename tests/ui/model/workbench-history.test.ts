@@ -414,7 +414,7 @@ describe('seekHistory', () => {
     harness.workbench.seekHistory(1);
     expect(harness.snapshot().stop).toBeUndefined();
     harness.workbench.seekHistory(3);
-    expect(harness.snapshot().stop).toEqual({ cause: 'halted', address: 0x0005, opcode: undefined });
+    expect(harness.snapshot().stop).toEqual({ cause: 'halted', address: 0x0005, bytes: undefined });
   });
 
   it('容量いっぱいまで走った後でも、いちばん古い位置まで移れる', async () => {
@@ -606,7 +606,7 @@ describe('過去の位置からの Run', () => {
     clock.frames(2);
 
     expect(snapshot().running).toBe(false);
-    expect(snapshot().stop).toEqual({ cause: 'breakpoint', address: COUNTER_OUT, opcode: undefined });
+    expect(snapshot().stop).toEqual({ cause: 'breakpoint', address: COUNTER_OUT, bytes: undefined });
     expect(workbench.board.history.isAtLatest).toBe(false);
   });
 

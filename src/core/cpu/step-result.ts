@@ -15,7 +15,7 @@ import type { CpuStateKey } from './state';
  *
  * - `'executed'`: 1 命令を実行した（`HALT` 命令そのものの実行を含む）
  * - `'halted'`: 停止中だったので命令を取り出さず、1 サイクルだけ進めた
- * - `'unimplemented'`: 未実装のオペコードだったので何もしていない（状態は一切変わっていない）
+ * - `'unimplemented'`: 未実装の命令だったので何もしていない（状態は一切変わっていない）
  */
 export type StepStatus = 'executed' | 'halted' | 'unimplemented';
 
@@ -56,8 +56,10 @@ export interface StepResult {
   /** この step の開始時の PC。`'executed'` なら実行した命令の先頭アドレス。 */
   readonly pc: number;
   /**
-   * 命令のバイト列（オペコードと即値）。
-   * `'halted'` では空、`'unimplemented'` では未実装のオペコード 1 バイト。
+   * 命令のバイト列（プレフィックス・オペコード・即値と変位）。
+   * `'halted'` では空。`'unimplemented'` では、CPU が命令を決めるために見たバイト列
+   * （プレフィックスなしは 1 バイト、`CB xx` / `ED xx` / `DD xx` / `FD xx` は 2 バイト、
+   * `DD CB d xx` / `FD CB d xx` は 4 バイト）。
    */
   readonly bytes: readonly number[];
   /** 消費した T ステート数。`'unimplemented'` では 0。 */

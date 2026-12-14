@@ -1,11 +1,14 @@
 // 逆アセンブラ。
 //
-// 命令の表は持たない。core の getInstructionInfo（CPU が実行に使うオペコード表）だけを
-// 情報源にするので、CPU が実行できる命令だけを解読し、CPU が止まるオペコードは DB と表示する。
+// 命令の表は持たない。core の decodeInstruction（CPU が実行に使う命令の表）だけを
+// 情報源にするので、CPU が実行できる命令だけを解読し、CPU が止まる並びは DB と表示する。
 // 数値は 0x と大文字の 16 進で、アセンブラ（@asm80/core）がそのまま読める書式にする。
 
-import { getInstructionInfo } from '../core';
+import { decodeInstruction } from '../core';
+import type { InstructionInfo, PeekFunction } from '../core';
 import type { SourceMap, SourceMapEntry } from './types';
+
+export type { PeekFunction };
 
 const ADDRESS_SPACE_SIZE = 0x10000;
 
@@ -16,7 +19,7 @@ export const MAX_DATA_BYTES_PER_LINE = 8;
  * 行の種類。
  *
  * - `'instruction'`: 命令として解読した
- * - `'unimplemented'`: 命令の位置だが、CPU がまだ実装していないオペコード（実行するとそこで止まる）
+ * - `'unimplemented'`: 命令の位置だが、CPU が実装していない並び（実行するとそこで止まる）
  * - `'data'`: データ（ソースマップがデータとしている、または命令の切れ目に収まらない半端なバイト）
  */
 export type DisassembledLineKind = 'instruction' | 'unimplemented' | 'data';
@@ -30,9 +33,6 @@ export interface DisassembledLine {
   readonly text: string;
   readonly kind: DisassembledLineKind;
 }
-
-/** メモリの副作用のない読み出し（`MemoryBus.peek`）。 */
-export type PeekFunction = (address: number) => number;
 
 function hex8(value: number): string {
   return `0x${(value & 0xFF).toString(16).toUpperCase().padStart(2, '0')}`;
@@ -66,40 +66,60 @@ function dataLine(
   return { address, bytes, text: `DB ${bytes.map(hex8).join(',')}`, kind };
 }
 
+function toSigned8(value: number): number {
+  return value >= 0x80 ? value - 0x100 : value;
+}
+
+/**
+ * ニーモニックの中の記号を、実際の値に置き換える。
+ *
+ * `src/assembler/index.ts` には載せない。テストから直接確かめるために export している。
+ *
+ * @param bytes 命令全体のバイト列（`info.length` 個）。
+ * @param address 命令の先頭アドレス（相対ジャンプの飛び先の計算に使う）。
+ */
+export function formatInstruction(info: InstructionInfo, bytes: readonly number[], address: number): string {
+  let text = info.mnemonic;
+  for (const { symbol, offset } of info.operands) {
+    const low = bytes[offset]!;
+    if (symbol === 'd') {
+      // `(IX+d)` の変位は符号付き 8bit。負なら `(IX-0x03)` と書く。
+      const displacement = toSigned8(low);
+      const sign = displacement < 0 ? '-' : '+';
+      text = text.replace('+d)', `${sign}${hex8(Math.abs(displacement))})`);
+    } else if (symbol === 'n') {
+      text = text.replace(/\bn\b/, hex8(low));
+    } else if (symbol === 'nn') {
+      text = text.replace(/\bnn\b/, hex16(low | (bytes[offset + 1]! << 8)));
+    } else {
+      // 相対ジャンプの変位は符号付き 8bit。基準は次の命令のアドレス。
+      text = text.replace(/\be\b/, hex16(address + info.length + toSigned8(low)));
+    }
+  }
+  return text;
+}
+
 /**
  * `address` にある 1 命令を解読する（CPU がそこを実行したときに読む形）。
  *
  * - 即値は実際の値にする: `LD B,0x12`、`JP NZ,0x1234`、`LD (0x4000),A`
  * - 相対ジャンプ（`JR` / `DJNZ`）は、飛び先の絶対アドレスにする: `JR 0x0009`
- * - 未実装のオペコードは、1 バイトの `DB 0xNN`（`kind: 'unimplemented'`）にする
+ * - `(IX+d)` / `(IY+d)` の変位は、符号つきで書く: `LD A,(IX+0x05)`、`LD (IY-0x03),0x12`
+ * - 未実装の並びは、CPU が見たバイト列（1・2・4 バイト）を 1 行の `DB` にする
+ *   （`DB 0xED,0x00`。`kind: 'unimplemented'`）
  *
  * @throws `address` が 0x0000–0xFFFF の整数でない場合。
  */
 export function disassemble(peek: PeekFunction, address: number): DisassembledLine {
   assertAddress(address, 'Address');
 
-  const info = getInstructionInfo(peek(address));
+  const { info, length } = decodeInstruction(peek, address);
   if (info === undefined) {
-    return dataLine(peek, address, 1, 'unimplemented');
+    return dataLine(peek, address, length, 'unimplemented');
   }
 
-  const bytes = readBytes(peek, address, info.length);
-  let text = info.mnemonic;
-  if (info.operand !== 'none') {
-    const low = bytes[1]!;
-    let value: string;
-    if (info.operand === 'n') {
-      value = hex8(low);
-    } else if (info.operand === 'nn') {
-      value = hex16(low | (bytes[2]! << 8));
-    } else {
-      // 変位は符号付き 8bit。基準は次の命令のアドレス（この命令は 2 バイト）。
-      const displacement = low >= 0x80 ? low - 0x100 : low;
-      value = hex16(address + info.length + displacement);
-    }
-    text = text.replace(new RegExp(`\\b${info.operand}\\b`), value);
-  }
-  return { address, bytes, text, kind: 'instruction' };
+  const bytes = readBytes(peek, address, length);
+  return { address, bytes, text: formatInstruction(info, bytes, address), kind: 'instruction' };
 }
 
 export interface DisassembleRangeOptions {
@@ -139,7 +159,7 @@ function nextEntryStart(entries: readonly SourceMapEntry[], address: number): nu
  *    命令として解読する（切れ目をまたいでも切らない）。
  * 2. 対応表にあるアドレスは、対応表の行の切れ目に従う。
  *    - 命令の行: メモリの内容がその長さの命令なら、命令として表示する。
- *      未実装のオペコードなら、行全体を 1 行の `DB`（`'unimplemented'`）にする。
+ *      未実装の並びなら、行全体を 1 行の `DB`（`'unimplemented'`）にする。
  *      長さが合わない（アセンブルの後でメモリが書き換わった）なら、3 と同じに扱う。
  *    - データの行: `DB` にする（1 行に最大 `MAX_DATA_BYTES_PER_LINE` バイト）。
  * 3. 対応表に無いアドレスは、手前から順に命令として解読する。
@@ -215,6 +235,6 @@ function nextLine(
   if (atPc || cursor + decoded.bytes.length <= boundary) {
     return decoded;
   }
-  // 切れ目をまたぐので命令ではない。切れ目までの半端なバイト（1〜2 個）をデータにする。
+  // 切れ目をまたぐので命令ではない。切れ目までの半端なバイト（1〜3 個）をデータにする。
   return dataLine(peek, cursor, boundary - cursor);
 }

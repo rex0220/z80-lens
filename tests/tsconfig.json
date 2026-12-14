@@ -5,5 +5,5 @@
     "jsx": "react-jsx",
     "types": ["node"]
   },
-  "include": ["./**/*.ts", "./**/*.tsx", "../vitest.config.ts", "../vite.config.ts"]
+  "include": ["./**/*.ts", "./**/*.tsx", "../vitest.config.ts", "../vitest.zexdoc.config.ts", "../vite.config.ts"]
 }

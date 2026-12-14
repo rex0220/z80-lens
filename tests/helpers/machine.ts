@@ -4,6 +4,7 @@
 
 import { MappedMemory, PortIOBus, Z80Cpu } from '../../src/core';
 import type { CpuState, IODevice, MemoryRegion, StepResult } from '../../src/core';
+import type { InstructionSet } from '../../src/core/cpu/instructions/index';
 
 /**
  * 全ポートに割り当てる記録用の I/O デバイス。
@@ -40,6 +41,8 @@ export interface TestMachineOptions {
   regions?: readonly MemoryRegion[];
   /** リセット直後の状態に上書きする値。 */
   state?: Partial<CpuState>;
+  /** 命令の表の組。既定は、実装済みの命令すべて。取り出しの流れを仮の命令で確かめるときに渡す。 */
+  instructionSet?: InstructionSet;
 }
 
 export interface RunSummary {
@@ -86,9 +89,8 @@ function hex(value: number, digits: number): string {
 }
 
 function unimplementedError(result: StepResult): Error {
-  return new Error(
-    `Unimplemented opcode ${hex(result.bytes[0] ?? 0, 2)} at ${hex(result.pc, 4)}`,
-  );
+  const bytes = result.bytes.map((byte) => hex(byte, 2)).join(' ');
+  return new Error(`Unimplemented opcode ${bytes} at ${hex(result.pc, 4)}`);
 }
 
 export function createTestMachine(options: TestMachineOptions = {}): TestMachine {
@@ -103,7 +105,7 @@ export function createTestMachine(options: TestMachineOptions = {}): TestMachine
   const ioDevice = new RecordingIODevice();
   io.attach(ALL_PORTS, ioDevice);
 
-  const cpu = new Z80Cpu(memory, io);
+  const cpu = new Z80Cpu(memory, io, { instructionSet: options.instructionSet });
   cpu.setState({ PC: origin, ...options.state });
 
   const step = (): StepResult => cpu.step();

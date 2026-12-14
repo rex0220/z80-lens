@@ -1,6 +1,7 @@
-// プレフィックスなし命令のオペコード表を組み立てる。
+// 命令の表（プレフィックスなしと、プレフィックスごとの 6 つ）を組み立てる。
 
 import { OpcodeTable } from '../opcode-table';
+import type { IndexedBitHandler } from '../opcode-table';
 import { registerAccumulator } from './accumulator';
 import { registerArithmetic16 } from './arithmetic16';
 import { registerArithmetic8 } from './arithmetic8';
@@ -10,6 +11,35 @@ import { registerIO } from './io';
 import { registerJump } from './jump';
 import { registerLoad16 } from './load16';
 import { registerLoad8 } from './load8';
+
+/** プレフィックスのバイト。プレフィックスなしの表（`main`）には、この 4 つを登録しない。 */
+export const PREFIX_CB = 0xCB;
+export const PREFIX_DD = 0xDD;
+export const PREFIX_ED = 0xED;
+export const PREFIX_FD = 0xFD;
+
+/**
+ * CPU が実行できる命令のすべて。バイト列の形ごとに、表を 1 つずつ持つ。
+ *
+ * | 表 | バイト列 |
+ * | :--- | :--- |
+ * | `main` | `xx` |
+ * | `cb` | `CB xx` |
+ * | `ed` | `ED xx` |
+ * | `dd` / `fd` | `DD xx` / `FD xx`（`IX` / `IY` を使う命令） |
+ * | `ddcb` / `fdcb` | `DD CB d xx` / `FD CB d xx` |
+ *
+ * どの表でも、登録されていないオペコードは「未実装」で、CPU はそこで止まる。
+ */
+export interface InstructionSet {
+  readonly main: OpcodeTable;
+  readonly cb: OpcodeTable;
+  readonly ed: OpcodeTable;
+  readonly dd: OpcodeTable;
+  readonly fd: OpcodeTable;
+  readonly ddcb: OpcodeTable<IndexedBitHandler>;
+  readonly fdcb: OpcodeTable<IndexedBitHandler>;
+}
 
 /**
  * プレフィックスなしの命令をすべて登録した表を作る。
@@ -31,9 +61,63 @@ export function createMainOpcodeTable(): OpcodeTable {
 }
 
 /**
- * プレフィックスなし命令の表。
+ * 表の組が、取り出しの流れ（`Z80Cpu` と `decode.ts`）の前提を満たすことを確かめる。
  *
- * 組み立て後は変更しない。CPU（実行）と `getInstructionInfo`（逆アセンブラ用の情報）が、
- * この 1 つの表を共有する。
+ * - `main` にプレフィックスの 4 つが登録されていない（登録されていると、プレフィックスとして
+ *   扱われず、その先の表へ進めなくなる）
+ * - `dd` / `fd` に `0xCB` が登録されていない（`DD CB` / `FD CB` は `ddcb` / `fdcb` へ進む）
+ *
+ * @throws 満たさない場合。
  */
-export const MAIN_OPCODE_TABLE: OpcodeTable = createMainOpcodeTable();
+export function assertValidInstructionSet(set: InstructionSet): void {
+  for (const prefix of [PREFIX_CB, PREFIX_DD, PREFIX_ED, PREFIX_FD]) {
+    const definition = set.main.lookup(prefix);
+    if (definition !== undefined) {
+      throw new Error(
+        `Prefix 0x${prefix.toString(16).toUpperCase()} must not be defined in the main table ` +
+          `("${definition.mnemonic}")`,
+      );
+    }
+  }
+  for (const [name, table] of [
+    ['DD', set.dd],
+    ['FD', set.fd],
+  ] as const) {
+    const definition = table.lookup(PREFIX_CB);
+    if (definition !== undefined) {
+      throw new Error(
+        `Opcode 0xCB must not be defined in the ${name} table ("${definition.mnemonic}")`,
+      );
+    }
+  }
+}
+
+/**
+ * 実装済みの命令をすべて登録した、表の組を作る。
+ *
+ * プレフィックスの 6 つの表は、Phase 4 のステップごとに中身を足していく（今は空）。
+ */
+export function createInstructionSet(): InstructionSet {
+  const set: InstructionSet = Object.freeze({
+    main: createMainOpcodeTable(),
+    cb: new OpcodeTable(),
+    ed: new OpcodeTable(),
+    dd: new OpcodeTable(),
+    fd: new OpcodeTable(),
+    ddcb: new OpcodeTable<IndexedBitHandler>(),
+    fdcb: new OpcodeTable<IndexedBitHandler>(),
+  });
+  assertValidInstructionSet(set);
+  return set;
+}
+
+/**
+ * CPU が既定で使う表の組。
+ *
+ * 組み立て後は変更しない。CPU（実行）と `decodeInstruction`（逆アセンブラ用の情報）が、
+ * この 1 組を共有する。
+ */
+export const INSTRUCTION_SET: InstructionSet = createInstructionSet();
+
+/** プレフィックスなし命令の表（`INSTRUCTION_SET.main`）。 */
+export const MAIN_OPCODE_TABLE: OpcodeTable = INSTRUCTION_SET.main;

@@ -634,7 +634,7 @@ describe('step', () => {
     expect(snapshot().stop).toEqual({
       cause: 'halted',
       address: snapshot().cpu.PC,
-      opcode: undefined,
+      bytes: undefined,
     });
     expect(snapshot()).toMatchObject({ totalSteps: 3, totalTStates: 7 + 7 + 4 });
   });
@@ -655,21 +655,21 @@ describe('step', () => {
     expect(snapshot().lastStep).toBe(halted.lastStep);
   });
 
-  it('未実装の命令では、実行せずに止まり、オペコードとアドレスを知らせる', async () => {
+  it('未実装の命令では、実行せずに止まり、バイト列とアドレスを知らせる', async () => {
     const { workbench, snapshot } = await loaded(UNIMPLEMENTED);
     workbench.step();
     expect(snapshot().stop).toBeUndefined();
     const before = snapshot().cpu;
 
     workbench.step();
-    expect(snapshot().stop).toEqual({ cause: 'unimplemented', address: 0x0001, opcode: 0xED });
+    expect(snapshot().stop).toEqual({ cause: 'unimplemented', address: 0x0001, bytes: [0xED, 0xB0] });
     expect(snapshot().cpu).toEqual(before);
     expect(snapshot()).toMatchObject({ totalSteps: 1, totalTStates: 4 });
     expect(snapshot().lastStep?.status).toBe('unimplemented');
 
     // 何度押しても同じ。
     workbench.step();
-    expect(snapshot().stop).toEqual({ cause: 'unimplemented', address: 0x0001, opcode: 0xED });
+    expect(snapshot().stop).toEqual({ cause: 'unimplemented', address: 0x0001, bytes: [0xED, 0xB0] });
     expect(snapshot()).toMatchObject({ totalSteps: 1, totalTStates: 4 });
   });
 
@@ -792,7 +792,7 @@ describe('run / pause', () => {
     expect(snapshot().stop).toEqual({
       cause: 'paused',
       address: snapshot().cpu.PC,
-      opcode: undefined,
+      bytes: undefined,
     });
     expect(notifications()).toBe(count + 1);
     expect(clock.pendingCount).toBe(0);
@@ -835,7 +835,7 @@ describe('run / pause', () => {
     expect(snapshot().stop).toEqual({
       cause: 'halted',
       address: snapshot().cpu.PC,
-      opcode: undefined,
+      bytes: undefined,
     });
     expect(snapshot()).toMatchObject({ totalSteps: 3, totalTStates: 18 });
     expect(snapshot().cpu).toMatchObject({ A: 0x12, B: 0x34, halted: true });
@@ -855,14 +855,14 @@ describe('run / pause', () => {
     expect(notifications()).toBe(count + 1);
   });
 
-  it('未実装の命令で止まり、オペコードとアドレスを知らせる', async () => {
+  it('未実装の命令で止まり、バイト列とアドレスを知らせる', async () => {
     const { workbench, clock, snapshot } = await loaded(UNIMPLEMENTED);
     workbench.setSpeed('1k');
     workbench.run();
     clock.frame();
     clock.frame(16);
     expect(snapshot().running).toBe(false);
-    expect(snapshot().stop).toEqual({ cause: 'unimplemented', address: 0x0001, opcode: 0xED });
+    expect(snapshot().stop).toEqual({ cause: 'unimplemented', address: 0x0001, bytes: [0xED, 0xB0] });
     expect(snapshot()).toMatchObject({ totalSteps: 1, totalTStates: 4 });
     expect(snapshot().lastStep?.status).toBe('unimplemented');
   });
@@ -872,7 +872,7 @@ describe('run / pause', () => {
     workbench.run();
     clock.frame();
     expect(snapshot().running).toBe(false);
-    expect(snapshot().stop).toEqual({ cause: 'unimplemented', address: 0x0000, opcode: 0xDD });
+    expect(snapshot().stop).toEqual({ cause: 'unimplemented', address: 0x0000, bytes: [0xDD, 0x21] });
     expect(snapshot().totalSteps).toBe(0);
   });
 });
@@ -1158,7 +1158,7 @@ describe('ブレークポイント', () => {
     clock.frame();
     clock.frame(16);
     expect(snapshot().running).toBe(false);
-    expect(snapshot().stop).toEqual({ cause: 'breakpoint', address: COUNTER_JR, opcode: undefined });
+    expect(snapshot().stop).toEqual({ cause: 'breakpoint', address: COUNTER_JR, bytes: undefined });
     expect(snapshot().cpu.PC).toBe(COUNTER_JR);
     // XOR A、INC A、OUT の 3 命令だけ実行した。
     expect(snapshot().totalSteps).toBe(3);
@@ -1203,7 +1203,7 @@ describe('ブレークポイント', () => {
     clock.frames(5);
     workbench.toggleBreakpoint(COUNTER_OUT);
     clock.frame(16);
-    expect(snapshot().stop).toEqual({ cause: 'breakpoint', address: COUNTER_OUT, opcode: undefined });
+    expect(snapshot().stop).toEqual({ cause: 'breakpoint', address: COUNTER_OUT, bytes: undefined });
   });
 
   it('外した後は止まらない', async () => {
@@ -1308,7 +1308,7 @@ describe('ソースの行のブレークポイント', () => {
     workbench.run();
     clock.frame();
     clock.frame(16);
-    expect(snapshot().stop).toEqual({ cause: 'breakpoint', address: COUNTER_JR, opcode: undefined });
+    expect(snapshot().stop).toEqual({ cause: 'breakpoint', address: COUNTER_JR, bytes: undefined });
   });
 
   it('マクロの本体の行は、展開したすべての場所の印をまとめて外す', async () => {

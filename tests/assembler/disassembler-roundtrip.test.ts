@@ -65,9 +65,14 @@ function sourceOf(base: number, lines: readonly DisassembledLine[]): string {
 }
 
 describe('往復: 実装済みの全オペコード', () => {
-  const instructions = DEFINED.flatMap((info) =>
-    OPERAND_SAMPLES[info.operand].map((operand) => [info.opcode, ...operand]),
-  );
+  const instructions = DEFINED.flatMap((info) => {
+    // プレフィックスなしの命令は、即値を 0 個か 1 個だけ持ち、変位 d は持たない
+    const symbol = info.operands[0]?.symbol ?? 'none';
+    if (info.operands.length > 1 || symbol === 'd') {
+      throw new Error(`Unexpected operands in an unprefixed instruction: ${info.mnemonic}`);
+    }
+    return OPERAND_SAMPLES[symbol].map((operand) => [info.opcode, ...operand]);
+  });
 
   it('検査の対象は 245 オペコード、即値の値を変えて 573 命令', () => {
     expect(DEFINED).toHaveLength(245);
@@ -128,8 +133,17 @@ describe('往復: 実装済みの全オペコード', () => {
 
 describe('往復: 未実装のオペコード', () => {
   it('DB の表記も、アセンブルすると元のバイトに戻る', async () => {
-    const { memory, lines, end } = layout(0x0100, UNIMPLEMENTED.map((opcode) => [opcode]));
+    // プレフィックスは、次のバイトまでが 1 行になる（DD CB / FD CB は 4 バイト）
+    const sequences = [
+      ...UNIMPLEMENTED.map((opcode) =>
+        [0xCB, 0xDD, 0xED, 0xFD].includes(opcode) ? [opcode, 0x00] : [opcode],
+      ),
+      [0xDD, 0xCB, 0x05, 0x06],
+      [0xFD, 0xCB, 0xFB, 0xFE],
+    ];
+    const { memory, lines, end } = layout(0x0100, sequences);
     expect(UNIMPLEMENTED).toHaveLength(11);
+    expect(lines.map(({ bytes }) => bytes)).toEqual(sequences);
     expect(lines.every(({ kind }) => kind === 'unimplemented')).toBe(true);
 
     const program = await assemble(sourceOf(0x0100, lines));

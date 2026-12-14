@@ -322,7 +322,9 @@ describe('まだ実装していない 11 オペコード', () => {
 
       expect(result.status).toBe('unimplemented');
       expect(result.pc).toBe(0x0100);
-      expect(result.bytes).toEqual([opcode]);
+      // プレフィックスは、次のバイトまで見て「未実装」と決まる（その 2 バイトを返す）
+      const isPrefix = [0xCB, 0xDD, 0xED, 0xFD].includes(opcode);
+      expect(result.bytes).toEqual(isPrefix ? [opcode, 0x10] : [opcode]);
       expect(result.tStates).toBe(0);
       expect(result.stateChanges).toEqual([]);
       expect(result.memoryReads).toEqual([]);

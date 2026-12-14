@@ -1,8 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import { getInstructionInfo } from '../../../src/core';
-import type { InstructionInfo, InstructionOperand } from '../../../src/core';
-import { operandOf } from '../../../src/core/cpu/instruction-info';
+import type { InstructionInfo, OperandSymbol } from '../../../src/core';
+import { buildInstructionInfos, operandsOf } from '../../../src/core/cpu/instruction-info';
 import { createMainOpcodeTable } from '../../../src/core/cpu/instructions/index';
+import { OpcodeTable } from '../../../src/core/cpu/opcode-table';
+import type { IndexedBitHandler } from '../../../src/core/cpu/opcode-table';
 import { createTestMachine } from '../../helpers/machine';
 
 const ALL_OPCODES = Array.from({ length: 0x100 }, (_, opcode) => opcode);
@@ -16,9 +18,17 @@ function defined(): InstructionInfo[] {
   );
 }
 
-function opcodesWith(operand: InstructionOperand): number[] {
+/** プレフィックスなしの命令は、記号を 0 個か 1 個だけ持つ。その 1 個（無ければ `'none'`）。 */
+type MainOperand = OperandSymbol | 'none';
+
+function operandOf(info: InstructionInfo): MainOperand {
+  expect(info.operands.length, info.mnemonic).toBeLessThanOrEqual(1);
+  return info.operands[0]?.symbol ?? 'none';
+}
+
+function opcodesWith(operand: MainOperand): number[] {
   return defined()
-    .filter((info) => info.operand === operand)
+    .filter((info) => operandOf(info) === operand)
     .map((info) => info.opcode);
 }
 
@@ -47,6 +57,12 @@ describe('getInstructionInfo: 対象の範囲', () => {
     expect(getInstructionInfo(0x1CB)).toBeUndefined();
   });
 
+  it('プレフィックスの 4 つは、1 バイトでは命令が決まらないので undefined', () => {
+    for (const prefix of [0xCB, 0xDD, 0xED, 0xFD]) {
+      expect(getInstructionInfo(prefix), `prefix ${prefix}`).toBeUndefined();
+    }
+  });
+
   it('同じオペコードには同じオブジェクトを返し、それは変更できない', () => {
     const info = getInstructionInfo(0x3E)!;
     expect(getInstructionInfo(0x3E)).toBe(info);
@@ -55,7 +71,7 @@ describe('getInstructionInfo: 対象の範囲', () => {
 });
 
 describe('getInstructionInfo: 即値の種類と長さ', () => {
-  it.each<[number, string, InstructionOperand, number]>([
+  it.each<[number, string, MainOperand, number]>([
     [0x00, 'NOP', 'none', 1],
     [0x76, 'HALT', 'none', 1],
     [0x41, 'LD B,C', 'none', 1],
@@ -78,7 +94,14 @@ describe('getInstructionInfo: 即値の種類と長さ', () => {
     [0xC9, 'RET', 'none', 1],
     [0xE0, 'RET PO', 'none', 1],
   ])('0x%s は %s（即値 %s、%d バイト）', (opcode, mnemonic, operand, length) => {
-    expect(getInstructionInfo(opcode)).toEqual({ opcode, mnemonic, operand, length });
+    expect(getInstructionInfo(opcode)).toEqual({
+      prefix: [],
+      opcode,
+      mnemonic,
+      length,
+      // プレフィックスなしの命令の即値は、オペコードのすぐ後（先頭から 1 バイト目）にある
+      operands: operand === 'none' ? [] : [{ symbol: operand, offset: 1 }],
+    });
   });
 
   it('即値の種類ごとのオペコードは、ちょうどこの一覧', () => {
@@ -96,16 +119,17 @@ describe('getInstructionInfo: 即値の種類と長さ', () => {
   });
 
   it('長さは、即値の種類から決まる（none: 1、n / e: 2、nn: 3）', () => {
-    const lengths = { none: 1, n: 2, e: 2, nn: 3 };
+    const lengths = { none: 1, n: 2, e: 2, nn: 3, d: 2 };
     for (const info of defined()) {
-      expect(info.length, info.mnemonic).toBe(lengths[info.operand]);
+      expect(info.length, info.mnemonic).toBe(lengths[operandOf(info)]);
     }
   });
 
   it('ニーモニックは、即値の記号をちょうど 1 つ（即値なしなら 0 個）含む', () => {
     for (const info of defined()) {
-      const symbols = info.mnemonic.match(/\b(nn|n|e)\b/g) ?? [];
-      expect(symbols, info.mnemonic).toEqual(info.operand === 'none' ? [] : [info.operand]);
+      const symbols: string[] = info.mnemonic.match(/\b(nn|n|e|d)\b/g) ?? [];
+      expect(symbols, info.mnemonic).toEqual(info.operands.map((operand) => operand.symbol));
+      expect(symbols.includes('d'), info.mnemonic).toBe(false);
     }
   });
 
@@ -129,32 +153,130 @@ describe('getInstructionInfo: 即値の種類と長さ', () => {
   });
 });
 
-describe('operandOf: ニーモニックから即値の種類を決める', () => {
-  it.each<[string, InstructionOperand]>([
-    ['NOP', 'none'],
-    ['LD B,C', 'none'],
-    ['LD B,n', 'n'],
-    ['OUT (n),A', 'n'],
-    ['IN A,(n)', 'n'],
-    ['LD (nn),HL', 'nn'],
-    ['JP NZ,nn', 'nn'],
-    ['JR e', 'e'],
-    ['DJNZ e', 'e'],
-    // レジスタ名・条件名の中の大文字の N / E は、記号ではない
-    ['LD E,E', 'none'],
-    ['JP NC,nn', 'nn'],
-    ['RET NZ', 'none'],
-    ['LD E,n', 'n'],
+describe('operandsOf: ニーモニックから即値と変位の記号を取り出す', () => {
+  it.each<[string, OperandSymbol[]]>([
+    ['NOP', []],
+    ['LD B,C', []],
+    ['LD B,n', ['n']],
+    ['OUT (n),A', ['n']],
+    ['IN A,(n)', ['n']],
+    ['LD (nn),HL', ['nn']],
+    ['JP NZ,nn', ['nn']],
+    ['JR e', ['e']],
+    ['DJNZ e', ['e']],
+    // レジスタ名・条件名の中の大文字の N / E / D は、記号ではない
+    ['LD E,E', []],
+    ['LD D,D', []],
+    ['JP NC,nn', ['nn']],
+    ['RET NZ', []],
+    ['LD E,n', ['n']],
+    ['LD D,n', ['n']],
+    ['ADD HL,DE', []],
     // 16 進の数値の中の文字は、記号ではない
-    ['RST 0x38', 'none'],
-    ['RST 0x0e', 'none'],
-  ])('%s → %s', (mnemonic, operand) => {
-    expect(operandOf(mnemonic)).toBe(operand);
+    ['RST 0x38', []],
+    ['RST 0x0e', []],
+    ['RST 0x0d', []],
+    // 変位（Phase 4 の IX / IY の命令）
+    ['LD A,(IX+d)', ['d']],
+    ['LD (IY+d),D', ['d']],
+    ['LD D,(IX+d)', ['d']],
+    ['LD (IX+d),n', ['d', 'n']],
+    ['BIT 3,(IY+d)', ['d']],
+    ['JP (IX)', []],
+    ['LD IXH,n', ['n']],
+    ['LD (nn),IX', ['nn']],
+  ])('%s → %j', (mnemonic, symbols) => {
+    expect(operandsOf(mnemonic)).toEqual(symbols);
   });
 
-  it('記号が 2 つ以上あるニーモニックは例外にする（表の誤りを起動時に見つける）', () => {
-    for (const mnemonic of ['LD (nn),n', 'LD n,n', 'JR e,e', 'LD (nn),nn', 'CALL nn,e']) {
-      expect(() => operandOf(mnemonic), mnemonic).toThrow(/more than one operand symbol/);
+  it('Z80 の命令にあり得ない記号の並びは例外にする（表の誤りを起動時に見つける）', () => {
+    for (const mnemonic of [
+      'LD (nn),n',
+      'LD n,n',
+      'JR e,e',
+      'LD (nn),nn',
+      'CALL nn,e',
+      'LD n,(IX+d)', // 変位と即値は、この順（d, n）でしか現れない
+      'LD (IX+d),nn',
+      'LD (IX+d),(IY+d)',
+      'JR (IX+d),e',
+    ]) {
+      expect(() => operandsOf(mnemonic), mnemonic).toThrow(/invalid operand sequence/);
     }
+  });
+});
+
+describe('buildInstructionInfos: 表 1 つぶんの情報', () => {
+  const noop = (): number => 4;
+
+  it('プレフィックスの長さだけ、即値の位置と命令の長さがずれる', () => {
+    const table = new OpcodeTable();
+    table.define(0x46, 'LD B,(IX+d)', noop);
+    table.define(0x36, 'LD (IX+d),n', noop);
+    table.define(0x21, 'LD IX,nn', noop);
+    table.define(0xE9, 'JP (IX)', noop);
+
+    const infos = buildInstructionInfos(table, [0xDD]);
+    expect(infos).toHaveLength(0x100);
+    expect(infos[0x46]).toEqual({
+      prefix: [0xDD],
+      opcode: 0x46,
+      mnemonic: 'LD B,(IX+d)',
+      length: 3,
+      operands: [{ symbol: 'd', offset: 2 }],
+    });
+    expect(infos[0x36]).toEqual({
+      prefix: [0xDD],
+      opcode: 0x36,
+      mnemonic: 'LD (IX+d),n',
+      length: 4,
+      operands: [
+        { symbol: 'd', offset: 2 },
+        { symbol: 'n', offset: 3 },
+      ],
+    });
+    expect(infos[0x21]).toMatchObject({ length: 4, operands: [{ symbol: 'nn', offset: 2 }] });
+    expect(infos[0xE9]).toMatchObject({ length: 2, operands: [] });
+    expect(infos.filter((info) => info !== undefined)).toHaveLength(4);
+  });
+
+  it('DD CB d xx の表は、変位が最後のオペコードの前（先頭から 2 バイト目）で、長さは 4', () => {
+    const table = new OpcodeTable<IndexedBitHandler>();
+    table.define(0x06, 'RLC (IX+d)', noop);
+    table.define(0x5E, 'BIT 3,(IX+d)', noop);
+
+    const infos = buildInstructionInfos(table, [0xDD, 0xCB], true);
+    expect(infos[0x06]).toEqual({
+      prefix: [0xDD, 0xCB],
+      opcode: 0x06,
+      mnemonic: 'RLC (IX+d)',
+      length: 4,
+      operands: [{ symbol: 'd', offset: 2 }],
+    });
+    expect(infos[0x5E]).toMatchObject({ length: 4, operands: [{ symbol: 'd', offset: 2 }] });
+  });
+
+  it('DD CB d xx の表に、変位をちょうど 1 つ持たない命令があれば例外にする', () => {
+    for (const mnemonic of ['RLC B', 'LD (IX+d),n', 'LD A,n']) {
+      const table = new OpcodeTable<IndexedBitHandler>();
+      table.define(0x00, mnemonic, noop);
+      expect(() => buildInstructionInfos(table, [0xDD, 0xCB], true), mnemonic).toThrow(
+        /exactly one "d"/,
+      );
+    }
+  });
+
+  it('返した情報は変更できず、渡したプレフィックスの配列とは別物', () => {
+    const table = new OpcodeTable();
+    table.define(0x36, 'LD (IX+d),n', noop);
+    const prefix = [0xDD];
+    const info = buildInstructionInfos(table, prefix)[0x36]!;
+    prefix[0] = 0xFD;
+
+    expect(info.prefix).toEqual([0xDD]);
+    expect(Object.isFrozen(info)).toBe(true);
+    expect(Object.isFrozen(info.prefix)).toBe(true);
+    expect(Object.isFrozen(info.operands)).toBe(true);
+    expect(Object.isFrozen(info.operands[0])).toBe(true);
   });
 });

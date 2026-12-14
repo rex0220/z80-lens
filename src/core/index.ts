@@ -11,6 +11,7 @@ export { PortIOBus } from './bus/port-io-bus';
 export type { IODevice } from './bus/port-io-bus';
 
 export { Z80Cpu } from './cpu/z80';
+export type { Z80CpuOptions } from './cpu/z80';
 export type {
   IOEvent,
   MemoryRead,
@@ -30,8 +31,9 @@ export {
   getHL,
 } from './cpu/state';
 export type { CpuState, CpuStateFieldType, CpuStateKey } from './cpu/state';
-export { getInstructionInfo } from './cpu/instruction-info';
-export type { InstructionInfo, InstructionOperand } from './cpu/instruction-info';
+export { decodeInstruction, getInstructionInfo } from './cpu/decode';
+export type { DecodedInstruction, PeekFunction } from './cpu/decode';
+export type { InstructionInfo, InstructionOperand, OperandSymbol } from './cpu/instruction-info';
 export {
   CONDITIONS,
   FLAG_3,

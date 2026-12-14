@@ -12,7 +12,7 @@ import {
   FLAG_S,
   FLAG_Z,
   REGISTER_LABELS,
-  getInstructionInfo,
+  decodeInstruction,
 } from '../../core';
 import type { CpuState, CpuStateKey, StepResult } from '../../core';
 import { hex16, hex8 } from './format';
@@ -122,11 +122,11 @@ const NO_KEYS: ReadonlySet<CpuStateKey> = new Set();
  * 停止中の 1 サイクルと、未実装で進めなかった命令は、入れ替えではない。
  */
 export function swapKindOf(lastStep: StepResult | undefined): SwapKind | undefined {
-  const opcode = lastStep?.bytes[0];
-  if (lastStep?.status !== 'executed' || opcode === undefined) {
+  if (lastStep?.status !== 'executed' || lastStep.bytes.length === 0) {
     return undefined;
   }
-  const mnemonic = getInstructionInfo(opcode)?.mnemonic;
+  const bytes = lastStep.bytes;
+  const mnemonic = decodeInstruction((address) => bytes[address] ?? 0, 0).info?.mnemonic;
   return mnemonic === undefined ? undefined : SWAP_KINDS.get(mnemonic);
 }
 

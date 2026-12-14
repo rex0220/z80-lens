@@ -45,8 +45,11 @@ export interface StopNotice {
   readonly cause: StopCause;
   /** 止まったときの `PC`。 */
   readonly address: number;
-  /** `'unimplemented'` のときの、未実装のオペコード。それ以外では undefined。 */
-  readonly opcode: number | undefined;
+  /**
+   * `'unimplemented'` のときの、命令が決まらなかったバイト列（プレフィックスを含む 1・2・4 バイト）。
+   * それ以外では undefined。
+   */
+  readonly bytes: readonly number[] | undefined;
 }
 
 /** ボードに載っているプログラム。 */
@@ -297,7 +300,7 @@ export class Workbench {
     const cpu = this.board.cpu;
     if (cpu.halted) {
       // 停止した CPU は、Phase 2 では Reset するまで動かない（runBatch と同じ扱い）。
-      this.stop = { cause: 'halted', address: cpu.pc, opcode: undefined };
+      this.stop = { cause: 'halted', address: cpu.pc, bytes: undefined };
       this.publish();
       return;
     }
@@ -305,12 +308,12 @@ export class Workbench {
     const result = this.board.step();
     this.lastStep = result;
     if (result.status === 'unimplemented') {
-      this.stop = { cause: 'unimplemented', address: result.pc, opcode: result.bytes[0] };
+      this.stop = { cause: 'unimplemented', address: result.pc, bytes: result.bytes };
       // 何も変わっていないので、演出するものが無い。
       this.effect = undefined;
     } else {
       this.stop = result.halted
-        ? { cause: 'halted', address: cpu.pc, opcode: undefined }
+        ? { cause: 'halted', address: cpu.pc, bytes: undefined }
         : undefined;
       this.effect = ++this.effectSerial;
     }
@@ -382,7 +385,7 @@ export class Workbench {
     }
     const cpu = this.board.cpu;
     if (cpu.halted) {
-      this.stop = { cause: 'halted', address: cpu.pc, opcode: undefined };
+      this.stop = { cause: 'halted', address: cpu.pc, bytes: undefined };
       this.publish();
       return;
     }
@@ -399,7 +402,7 @@ export class Workbench {
       return;
     }
     this.scheduler.stop();
-    this.stop = { cause: 'paused', address: this.board.cpu.pc, opcode: undefined };
+    this.stop = { cause: 'paused', address: this.board.cpu.pc, bytes: undefined };
     this.publish();
   }
 
@@ -623,7 +626,7 @@ export class Workbench {
       this.stop = {
         cause: report.stopReason,
         address: this.board.cpu.pc,
-        opcode: report.stopReason === 'unimplemented' ? last?.bytes[0] : undefined,
+        bytes: report.stopReason === 'unimplemented' ? last?.bytes : undefined,
       };
     } else if (report.steps === 0 && !measured) {
       // 遅い速度では、1 命令も実行しないフレームが続く。何も変わっていないので知らせない。
@@ -652,7 +655,7 @@ export class Workbench {
     this.lastStep = this.board.lastStep;
     this.effect = this.lastStep === undefined ? undefined : ++this.effectSerial;
     // Pause やブレークポイントで止まった、という知らせは、動かす前の位置のものなので消す。
-    this.stop = cpu.halted ? { cause: 'halted', address: cpu.pc, opcode: undefined } : undefined;
+    this.stop = cpu.halted ? { cause: 'halted', address: cpu.pc, bytes: undefined } : undefined;
     if (publish) {
       this.publish();
     }

@@ -351,15 +351,45 @@ describe('Z80Cpu: 未実装オペコード', () => {
 
     expect(counts.read).toBe(0);
     expect(counts.write).toBe(0);
-    expect(counts.peek).toBe(1);
+    expect(counts.peek).toBeGreaterThan(0);
   });
 
-  it('プレフィックス（CB・DD・ED・FD）も未実装として扱う', () => {
+  it('プレフィックスの先を調べるときも、バスの read / write を呼ばない', () => {
+    for (const program of [
+      [0xCB, 0x00],
+      [0xED, 0x00],
+      [0xDD, 0x00],
+      [0xFD, 0x00],
+      [0xDD, 0xCB, 0x05, 0x06],
+      [0xFD, 0xCB, 0x05, 0x06],
+    ]) {
+      const { bus, counts } = createCountingMemory(program);
+      const cpu = new Z80Cpu(bus, new PortIOBus());
+
+      expect(cpu.step().status, `${program}`).toBe('unimplemented');
+
+      expect(counts.read, `${program}`).toBe(0);
+      expect(counts.write, `${program}`).toBe(0);
+      expect(counts.peek, `${program}`).toBeGreaterThan(0);
+    }
+  });
+
+  it('プレフィックス（CB・DD・ED・FD）の先が未実装なら、プレフィックスと次のバイトを返す', () => {
     for (const prefix of [0xCB, 0xDD, 0xED, 0xFD]) {
-      const machine = createTestMachine({ program: [prefix, 0x00] });
+      const machine = createTestMachine({ program: [prefix, 0x00, 0x11, 0x22] });
       const result = machine.cpu.step();
       expect(result.status).toBe('unimplemented');
-      expect(result.bytes).toEqual([prefix]);
+      expect(result.bytes).toEqual([prefix, 0x00]);
+      expect(machine.state().PC).toBe(0x0000);
+    }
+  });
+
+  it('DD CB d xx / FD CB d xx の先が未実装なら、4 バイトを返す', () => {
+    for (const prefix of [0xDD, 0xFD]) {
+      const machine = createTestMachine({ program: [prefix, 0xCB, 0x05, 0x06, 0x33] });
+      const result = machine.cpu.step();
+      expect(result.status).toBe('unimplemented');
+      expect(result.bytes).toEqual([prefix, 0xCB, 0x05, 0x06]);
       expect(machine.state().PC).toBe(0x0000);
     }
   });

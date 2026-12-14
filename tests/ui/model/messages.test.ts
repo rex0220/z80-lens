@@ -11,7 +11,7 @@ describe('describeRunState', () => {
   });
 
   it('実行中は、前に止まった理由が残っていても「実行中」', () => {
-    expect(describeRunState(true, { cause: 'paused', address: 0x1234, opcode: undefined })).toBe(
+    expect(describeRunState(true, { cause: 'paused', address: 0x1234, bytes: undefined })).toBe(
       '実行中',
     );
   });
@@ -21,42 +21,55 @@ describe('describeRunState', () => {
   });
 
   it('Pause', () => {
-    expect(describeRunState(false, { cause: 'paused', address: 0x000E, opcode: undefined })).toBe(
+    expect(describeRunState(false, { cause: 'paused', address: 0x000E, bytes: undefined })).toBe(
       'Pause で停止（PC = 0x000E）',
     );
   });
 
   it('ブレークポイント', () => {
     expect(
-      describeRunState(false, { cause: 'breakpoint', address: 0xABCD, opcode: undefined }),
+      describeRunState(false, { cause: 'breakpoint', address: 0xABCD, bytes: undefined }),
     ).toBe('ブレークポイントで停止（0xABCD）');
   });
 
   it('HALT は、次にできることを添える', () => {
-    const text = describeRunState(false, { cause: 'halted', address: 0x0005, opcode: undefined });
+    const text = describeRunState(false, { cause: 'halted', address: 0x0005, bytes: undefined });
     expect(text).toContain('HALT');
     expect(text).toContain('Reset');
   });
 
   it('未実装の命令は、オペコードとアドレスを出す', () => {
-    expect(describeRunState(false, { cause: 'unimplemented', address: 0x0001, opcode: 0xED })).toBe(
-      '未実装の命令 0xED で停止（0x0001）',
-    );
-    expect(describeRunState(false, { cause: 'unimplemented', address: 0x0010, opcode: 0x07 })).toBe(
+    expect(describeRunState(false, { cause: 'unimplemented', address: 0x0010, bytes: [0x07] })).toBe(
       '未実装の命令 0x07 で停止（0x0010）',
     );
   });
 
+  it('プレフィックスつきの未実装の並びは、CPU が見たバイトをすべて出す', () => {
+    expect(
+      describeRunState(false, { cause: 'unimplemented', address: 0x0001, bytes: [0xED, 0x0A] }),
+    ).toBe('未実装の命令 0xED 0x0A で停止（0x0001）');
+    expect(
+      describeRunState(false, {
+        cause: 'unimplemented',
+        address: 0x4000,
+        bytes: [0xDD, 0xCB, 0x05, 0x06],
+      }),
+    ).toBe('未実装の命令 0xDD 0xCB 0x05 0x06 で停止（0x4000）');
+  });
+
   it('未実装の命令のオペコードが分からなくても、文になる', () => {
     expect(
-      describeRunState(false, { cause: 'unimplemented', address: 0x0001, opcode: undefined }),
+      describeRunState(false, { cause: 'unimplemented', address: 0x0001, bytes: undefined }),
     ).toBe('未実装の命令で停止（0x0001）');
+    expect(describeRunState(false, { cause: 'unimplemented', address: 0x0001, bytes: [] })).toBe(
+      '未実装の命令で停止（0x0001）',
+    );
   });
 
   it('4 つの理由で、文がすべて違う', () => {
     const causes = ['paused', 'breakpoint', 'halted', 'unimplemented'] as const;
     const texts = causes.map((cause) =>
-      describeRunState(false, { cause, address: 0x0000, opcode: 0x00 }),
+      describeRunState(false, { cause, address: 0x0000, bytes: [0x00] }),
     );
     expect(new Set(texts).size).toBe(4);
   });
