@@ -5,7 +5,7 @@
 | Phase | 状態 |
 | :--- | :--- |
 | Phase 1: コア基盤（MVP） | **実装完了**（8 節の全ステップが完了。Codex レビュー待ち） |
-| Phase 2: 周辺 I/O・アセンブラ統合・基本 UI | **設計合意済み・実装中**（ヘッドレス層のステップ 0〜5 が完了し、Codex レビュー待ち。UI のステップ 6〜10 は未着手。進み具合は P2-11 節、決定事項は P2-12 節） |
+| Phase 2: 周辺 I/O・アセンブラ統合・基本 UI | **設計合意済み・実装中**（ヘッドレス層のステップ 0〜5 が完了し、Codex レビュー待ち。UI はステップ 6 の土台まで完了。進み具合は P2-11 節、決定事項は P2-12 節） |
 | Phase 3〜4 | 未着手（各 Phase の着手時に節を追加する） |
 
 ---
@@ -364,7 +364,7 @@ export interface StepResult {
 * 配列は step ごとに新しく作るので、以前の `StepResult` が後の step で書き換わることはない（履歴にそのまま積める）。
 * `memoryWrites` の `oldValue` は、書き込みの直前に `peek` で取る（`read` を使うと、将来のメモリマップド I/O で副作用が出るため）。
 * ROM への書き込みは `status: 'rom-protected'` の項目として残るので、UI は保護違反を表示できる。
-* Phase 1 では毎回すべてを記録する。高速実行時の記録の間引きは、連続実行ループを作る Phase 2 で実測してから決める。記録は記録係（`StepRecorder`）1 か所に閉じているので、命令の処理を変えずに切り替えられる。
+* Phase 1 では毎回すべてを記録する。高速実行時の記録の間引きは、連続実行ループを作る Phase 2 で実測してから決める（→ Phase 2 のステップ 6 でブラウザで実測し、全記録のままで足りるので入れないと決めた。P2-8.3）。記録は記録係（`StepRecorder`）1 か所に閉じているので、命令の処理を変えずに切り替えられる。
   * 参考値（Phase 1 完了時点、開発機の Node.js 24、すべて記録したまま）: メモリを埋めるループで約 190 万命令 / 秒、約 1,300 万 T ステート / 秒。実機 4MHz（400 万 T ステート / 秒）の 3 倍ほどで、ブラウザ上での値は Phase 2 で測り直す。
 * **巻き戻しとやり直し**: `stateChanges` と、`status` が `'written'` の `memoryWrites` を新しい順に旧値へ戻すと、実行前の状態とメモリに一致する。古い順に新値を当て直すと、実行後に一致する（結合テストで確認している）。`'rom-protected'` と `'unmapped'` の書き込みは、メモリが変わっていないので戻す対象にしない。
 * `ioEvents` はポートの読み書きの記録で、デバイス側の内部状態（受信バッファの残りなど）は含まない。デバイスの巻き戻しは、デバイスを作る Phase 2 と履歴を作る Phase 3 で設計する。
@@ -907,52 +907,108 @@ const SAMPLE_PROGRAMS: readonly SampleProgram[]; // 表示する順（やさし�
 
 #### P2-8.1 依存と構成
 
-| 用途 | パッケージ（2026-12-13 時点の版） |
-| :--- | :--- |
-| 画面 | `react` / `react-dom` 19.3、`vite` 8.4、`@vitejs/plugin-react` 6.3 |
-| スタイル | `tailwindcss` / `@tailwindcss/vite` 4.3 |
-| コードエディタ | CodeMirror 6（`@codemirror/state` / `view` / `commands`、MIT） |
-| テスト | `happy-dom`、`@testing-library/react`（コンポーネントの煙テストだけに使う） |
-| 静的検査 | `eslint`、`typescript-eslint`、`eslint-plugin-react-hooks` |
+| 用途 | パッケージ（導入した版） | 導入 |
+| :--- | :--- | :--- |
+| 画面 | `react` / `react-dom` 19.3、`vite` 8.4、`@vitejs/plugin-react` 6.3 | ステップ 6 |
+| スタイル | `tailwindcss` / `@tailwindcss/vite` 4.3 | ステップ 6 |
+| テスト | `happy-dom` 21、`@testing-library/react` 16（コンポーネントの煙テストだけに使う） | ステップ 6 |
+| 静的検査 | `oxlint` 1.97（React のフックの規則を検査する。ESLint から変えた理由は P2-12 (c)） | ステップ 6 |
+| コードエディタ | CodeMirror 6（`@codemirror/state` / `view` / `commands`、MIT） | ステップ 7 |
 
 状態管理のライブラリは入れない。React 標準の `useSyncExternalStore` で足りる。
 
 ```
 src/ui/
-├── main.tsx                 # エントリーポイント
+├── main.tsx                 # エントリーポイント（Workbench を 1 つ作り、最初のサンプルを載せる）
 ├── App.tsx                  # 画面全体のレイアウト
-├── model/                   # React に依存しない UI のロジック（Vitest で直接テストする）
+├── browser-clock.ts         # ブラウザの時計と requestAnimationFrame（FrameClock の実装）
+├── theme.css                # 配色（CSS 変数）と Tailwind の読み込み
+├── tsconfig.json            # DOM の型と JSX を足した設定
+├── model/                   # React にも DOM にも依存しない UI のロジック（Vitest で直接テストする）
 │   ├── workbench.ts         # ボード・アセンブル結果・ブレークポイント・実行状態を束ねる
-│   ├── run-scheduler.ts     # フレームごとの実行量の計算（時計は外から渡す）
-│   ├── terminal.ts          # ターミナルの画面バッファ、改行の変換、ローカルエコー
-│   └── format.ts            # 16 進・10 進・2 進の表示
-├── hooks/                   # useWorkbench など
-├── panels/                  # パネルごとのコンポーネント
-└── theme.css                # 配色（CSS 変数）と Tailwind の読み込み
+│   ├── run-scheduler.ts     # 速度の選択肢、フレームごとの実行量の計算、実測の速度
+│   ├── register-view.ts     # レジスタとフラグの表示内容（並び順、値、どれを強調するか）
+│   ├── messages.ts          # 画面に出す文（止まった理由、累計、実測の速度、次の命令）
+│   ├── format.ts            # 16 進・10 進・2 進などの表示
+│   └── terminal.ts          # ターミナルの画面バッファ、改行の変換、ローカルエコー（ステップ 9）
+├── hooks/
+│   └── use-workbench.ts     # スナップショットの購読（useSyncExternalStore）
+└── panels/                  # パネルごとのコンポーネント
+    ├── Panel.tsx            # パネルの枠
+    ├── ControlPanel.tsx     # 実行コントロール
+    ├── RegisterPanel.tsx    # レジスタ
+    └── FlagPanel.tsx        # フラグ
 ```
+
+`model/` は、DOM の型を含めない `tsconfig.json`（プロジェクト直下）でも型チェックする。`window` や `requestAnimationFrame` を直接使うと、そこで型エラーになる。
 
 #### P2-8.2 状態の持ち方と描画の間引き
 
-* ボード（CPU・メモリ・デバイス）は React の外にある `Workbench` が持つ。変更可能なオブジェクトで、React の state には入れない。
-* `Workbench` は「スナップショット」（その時点のレジスタ、直前の `StepResult`、デバイスの状態、実行状態、版番号）を作り、`subscribe` / `getSnapshot` で React に渡す。
-* **スナップショットを作るのは、連続実行中は 1 フレームに 1 回だけ。** 1 命令ごとに React を再描画しない。停止中は操作（Step、Reset、スイッチの切り替えなど）のたびに作る。
-* 64KB のメモリはスナップショットに複製しない。メモリダンプは表示中の行だけを `peek` で読む。
+* ボード（CPU・メモリ・デバイス）は React の外にある `Workbench` が持つ。変更可能なオブジェクトで、React の state には入れない。`main.tsx` が 1 つだけ作り、`App` に渡す。
+* `Workbench` は「スナップショット」を作り、`subscribe` / `getSnapshot` で React に渡す。スナップショットは凍結した写しで、作り直すまでは `getSnapshot` が同じオブジェクトを返す（`useSyncExternalStore` の前提）。
+* **スナップショットを作るのは、連続実行中は 1 フレームに 1 回だけ。** 1 命令ごとに React を再描画しない。停止中は操作（Step、Reset、速度の選択、ブレークポイントの切り替えなど）のたびに 1 回作る。
+* 遅い速度では 1 命令も実行しないフレームが続く。そのフレームでは何も変わっていないので、スナップショットを作り直さない（実測の速度が新しく出たフレームを除く）。
+* 64KB のメモリはスナップショットに複製しない。メモリダンプは表示中の行だけを `workbench.board.memory.peek` で読む。
 * ハイライトは、スナップショットが持つ直前の `StepResult` から作る: `stateChanges`（変化したレジスタ）、`changedFlags`、`memoryReads` / `memoryWrites`（読み書きしたアドレス）。
+
+```ts
+interface WorkbenchSnapshot {
+  readonly version: number;                    // 作り直すたびに 1 増える
+  readonly cpu: Readonly<CpuState>;
+  readonly lastStep: StepResult | undefined;   // 直前に実行した命令。Reset・配置の直後は undefined
+  readonly running: boolean;
+  readonly stop: StopNotice | undefined;       // 止まっている理由（cause / address / opcode）
+  readonly totalSteps: number;                 // Reset・配置の後に実行した命令数
+  readonly totalTStates: number;
+  readonly speedId: string;                    // SPEED_OPTIONS の id
+  readonly measuredSpeed: MeasuredSpeed | undefined;
+  readonly breakpoints: ReadonlySet<number>;   // 変えるたびに新しい集合になる
+  readonly program: LoadedProgram | undefined; // { source, assembled }
+}
+```
+
+`Workbench` の操作:
+
+| 操作 | 動き |
+| :--- | :--- |
+| `loadSource(source)` | アセンブルしてボードに載せる。成功したら連続実行を止め、実行の記録（直前の命令・止まった理由・累計・実測の速度）を消し、ブレークポイントをすべて外す。エラーなら何も変えず、知らせもしない。結果は `'loaded'` / `'failed'` / `'superseded'`（アセンブルの間に次の `loadSource` が呼ばれた。古い結果は載せない） |
+| `step()` | 1 命令を実行する。連続実行中は何もしない。停止した CPU（`HALT`）では実行せず、理由だけ知らせる。未実装の命令では実行せず、オペコードとアドレスを知らせる。ブレークポイントの上でも実行する |
+| `run()` / `pause()` | 連続実行の開始と停止。`run()` はその場では実行せず、次のフレームから進める。停止した CPU では始めない |
+| `reset()` | 連続実行を止め、ボードを Reset し、実行の記録を消す。メモリ・DIP スイッチ・ブレークポイント・速度は変えない |
+| `setSpeed(id)` | 速度を選ぶ。実行中でも変えられる |
+| `toggleBreakpoint(address)` / `clearBreakpoints()` | ブレークポイントの設定・解除（画面はステップ 7） |
+
+止まった理由（`StopNotice.cause`）は `'paused'` / `'breakpoint'` / `'halted'` / `'unimplemented'` の 4 つ。Step の後と Reset の後は、知らせる理由が無いので `undefined` になる。
 
 #### P2-8.3 実行ループと速度
 
-`run-scheduler.ts` が、フレームごとに経過時間から「今回進める量」を計算し、`runBatch`（P2-4.2）を呼ぶ。時計と `requestAnimationFrame` は外から渡すので、テストでは偽の時計で動かせる。
+`run-scheduler.ts` の `RunScheduler` が、フレームごとに経過時間から「今回進める量」を計算し、`Workbench` を通して `runBatch`（P2-4.2）を呼ぶ。時計と `requestAnimationFrame` は `FrameClock` として外から渡すので、テストでは偽の時計で動かせる。
 
 | 速度 | 単位 | 1 フレームの上限 |
 | :--- | :--- | :--- |
-| 1 / 10 / 100 / 1k / 10k | **命令 / 秒** | 経過時間 × 速度（端数は次のフレームへ繰り越す） |
-| 4MHz（実機相当） | **T ステート / 秒** | 経過時間 × 4,000,000 T ステート |
-| 最高速 | — | 1 フレームの処理時間が約 8 ミリ秒になるまで |
+| 1 / 10 / 100 / 1k / 10k | **命令 / 秒** | 経過時間 × 速度（1 命令に満たない端数は次のフレームへ繰り越す） |
+| 4MHz（実機相当） | **T ステート / 秒** | 経過時間 × 4,000,000 T ステート（最後の命令で越えた分は、次のフレームの上限から引く） |
+| 最高速 | — | 2,000 命令ずつ実行し、1 フレームの処理時間が 8 ミリ秒を越えたらやめる |
 
-* 単位が 2 種類あることが画面で分かるよう、速度の選択肢と現在値には単位を付けて表示する（`100 inst/s`、`4 MHz (T-states/s)` など）。
+* 既定の速度は 100 inst/s。
+* 単位が 2 種類あることが画面で分かるよう、速度の選択肢と実測の値には単位を付けて表示する（`100 inst/s`、`4 MHz (T-states/s)`、実測は `329 k inst/s・4.00 M T-states/s` のように両方）。
+* **開始した最初のフレームでは、待たずに 1 命令を実行する。** 1 inst/s で `Run` を押してから 1 秒間何も起きない、ということが無いようにするため。この 1 命令に限り、ブレークポイントを無視する（ブレークポイントで止まった位置から再開できるようにするため。`runBatch` の `ignoreBreakpointAtStart`）。
 * タブが裏に回って長く止まった後に一気に進まないよう、1 フレームの経過時間は 100 ミリ秒までとして計算する。
+* 速度を変えたときと、止めてから始め直したときは、繰り越していた端数を捨てる。
 * 連続実行は、ブレークポイント、`HALT`、未実装の命令、`Pause` のいずれかで止まる。止まった理由を画面に出す。
-* **記録の間引き**（Phase 1 の 6 節で保留した件）: ヘッドレスでは全記録のまま 4MHz の約 3 倍の速度が出ているので、まず全記録のままブラウザで実測する。4MHz に届かない場合だけ、連続実行中の記録を軽くする切り替えを足す。
+* 最高速では、時計が進まない環境でもフレームが終わるよう、1 フレームのまとまりを 1,000 回までにしている。
+* **実測の速度**: `SpeedMeter` が、500 ミリ秒ぶんのフレームがたまるごとに、その間の平均（命令 / 秒と T ステート / 秒）を出す。
+
+**ブラウザでの実測**（2026-12-14、Chrome、LED カウンタのサンプル、全記録のまま。開発サーバーと本番ビルドで同じ値）:
+
+| 速度の設定 | 実測 | フレームレート |
+| :--- | :--- | :--- |
+| 100 inst/s | 99〜101 inst/s | 60 fps |
+| 10,000 inst/s | 10.0 k inst/s | 60 fps |
+| 4 MHz | 4.00 M T-states/s（329 k inst/s） | 60 fps |
+| 最高速 | 12.6 M T-states/s（1.04 M inst/s）。実機 4MHz の約 3.2 倍 | 60 fps |
+
+**記録の間引きは入れない**（Phase 1 の 6 節で保留した件）。全記録（1 命令ごとの `StepResult`）のままで、4MHz が設定どおりに出て、最高速でも 60 fps を保てている。最高速は 1 フレームのうち 8 ミリ秒しか使っていないので、実行そのものの速さは約 26 M T-states/s に相当する。この値はレジスタとフラグのパネルだけを表示した状態のもので、パネルが増えた後の値は仕上げ（ステップ 10）で測り直す。
 
 #### P2-8.4 画面構成
 
@@ -977,9 +1033,9 @@ src/ui/
 
 | パネル | Phase 2 で作る内容 |
 | :--- | :--- |
-| 実行コントロール | `Run` / `Pause` / `Step` / `Reset`、速度の選択、停止理由・実行した命令数・T ステートの表示。`Step Back` は Phase 3 |
-| レジスタ | 主レジスタ・裏レジスタ・`IX` `IY` `SP` `PC` `I` `R` を 16 進・10 進・2 進で表示。直前の命令で変化したものを強調。`IFF1` / `IFF2` / `IM` / `HALT` も表示 |
-| フラグ | `S` `Z` `H` `P/V` `N` `C` を独立したバッジで表示し、変化したものを強調 |
+| 実行コントロール | `Run` / `Pause` / `Step` / `Reset`、速度の選択、停止理由・実行した命令数・T ステート・実測の速度の表示、次に実行する命令 1 行（アドレス・バイト列・ニーモニック）。`Step Back` は Phase 3 |
+| レジスタ | 主レジスタ・裏レジスタ・`IX` `IY` `SP` `PC` `I` `R` を 16 進・10 進・2 進で表示。8bit を組にした `BC` `DE` `HL` も 16bit の値として並べる。直前の命令で変化したものを強調（`B` か `C` が変われば `BC` も）。`IFF1` / `IFF2` / `IM` / `HALT` も表示。10 進は符号なしで、符号つきの値はツールチップに出す |
+| フラグ | `S` `Z` `H` `P/V` `N` `C` を独立したバッジで表示し、変化したものを強調。未定義のビット 5・3 はバッジにしない（`F` の 16 進の値には含まれる） |
 | ソース | 編集、`Assemble` ボタン、エラーの行表示（行番号は `1〜総行数` に収める）、実行中の行の強調、行番号の横をクリックしてブレークポイントを設定・解除 |
 | 逆アセンブル | `PC` の周辺を表示し、実行中の行を強調。行をクリックしてアドレス単位のブレークポイントを設定・解除。ソースの行と連動する |
 | メモリダンプ | 64KB を 16 バイト × 4096 行で表示（見えている行だけを描画する）。アドレスを入力して移動。ROM / RAM / 未割り当てを色分け。直前に読んだバイトと書いたバイトを別の色で強調 |
@@ -997,30 +1053,47 @@ src/ui/
 
 #### P2-8.6 テーマ
 
-Dracula 系の配色を CSS 変数として `theme.css` に置き、Tailwind からはその変数を参照する。背景は `#282A36`（純黒は使わない）。強調の色は役割で固定する: 変化したレジスタ・フラグ、メモリの読み出し、メモリの書き込み、実行中の行、ブレークポイント、ROM 領域、エラー。
+Dracula 系の配色を `theme.css` の `@theme`（Tailwind 4 の CSS 変数）に置き、コンポーネントからは `bg-panel`、`text-changed` のような名前で使う。純黒は使わない。
+
+| 名前 | 色 | 用途 |
+| :--- | :--- | :--- |
+| `canvas` / `panel` / `raised` / `line` | `#21222C` / `#282A36` / `#343746` / `#44475A` | ページの背景 / パネルの背景 / ボタンと入力欄 / 罫線 |
+| `ink` / `muted` / `faint` | `#F8F8F2` / `#A4AFD6` / `#8B96C6` | 本文 / 補足とラベル / 立っていないフラグと無効な操作 |
+| `changed` | `#FFB86C` | 直前の命令で変化したレジスタ・フラグ |
+| `mem-read` / `mem-write` | `#8BE9FD` / `#FF79C6` | メモリの読み出し / 書き込み |
+| `current` / `breakpoint` | `#F1FA8C` / `#FF5555` | 実行中の行 / ブレークポイント |
+| `rom` / `error` | `#BD93F9` / `#FF5555` | ROM 領域 / エラー |
+| `ok` / `accent` | `#50FA7B` / `#BD93F9` | 実行中・立っているフラグ / フォーカスの縁取り |
+
+* 補足の文字色は、Dracula の `#6272A4`（パネルの背景に対するコントラスト比 3.0）では読みにくいので、明るくした `#A4AFD6`（同 6.6）と `#8B96C6`（同 4.9）を使う。
+* 変化の強調は色だけに頼らない: レジスタの行には `•` の印を、フラグのバッジには外側の縁取りを付け、どちらにも読み上げ用の「（変化）」を入れる。
+* キーボードで操作するときのフォーカスは、`accent` の縁取りで示す。
 
 ### P2-9. 開発環境の変更
 
 | 項目 | 変更 |
 | :--- | :--- |
-| 依存 | 実行時: `react`、`react-dom`、`@asm80/core`（版を固定）、CodeMirror。開発時: `vite`、`@vitejs/plugin-react`、`tailwindcss`、`@tailwindcss/vite`、`@types/react`、`@types/react-dom`、`happy-dom`、`@testing-library/react`、ESLint 一式 |
-| `tsconfig.json` | 対象を `src/core`、`src/assembler`、`src/roms` に絞る。DOM の型も Node.js の型も入れない状態を保つ |
-| `src/ui/tsconfig.json`（新規） | 上を継承し、`lib` に `DOM` を足し、`jsx` を `react-jsx` にする |
+| 依存 | 実行時: `react`、`react-dom`、`@asm80/core`（版を固定）、CodeMirror（ステップ 7）。開発時: `vite`、`@vitejs/plugin-react`、`tailwindcss`、`@tailwindcss/vite`、`@types/react`、`@types/react-dom`、`happy-dom`、`@testing-library/react`、`@testing-library/dom`、`oxlint` |
+| `tsconfig.json` | 対象を `src/core`、`src/assembler`、`src/roms`、`src/ui/model` に絞る。DOM の型も Node.js の型も入れない状態を保つ |
+| `src/ui/tsconfig.json`（新規） | 上を継承し、`lib` に `DOM` を足し、`jsx` を `react-jsx` にし、`vite/client` の型（スタイルシートの import 用）を入れる。対象は `src/ui` 全体 |
 | `tests/tsconfig.json` | UI のテスト用に `DOM` と `jsx` を足す |
-| npm scripts | `dev`（Vite）、`build`、`preview`、`lint` を足す。`typecheck` は 3 つの設定を順に検査する |
-| `vitest.config.ts` | 既定は今までどおり `node` 環境。`tests/ui/panels/` だけ `happy-dom` 環境で動かす |
+| npm scripts | `dev`（Vite）、`build`、`preview`、`lint`（oxlint）を足す。`typecheck` は 3 つの設定（直下、`src/ui`、`tests`）を順に検査する |
+| `vitest.config.ts` | 2 つのプロジェクトに分ける。`node`: `tests/**/*.test.ts`（今までどおり）。`dom`: `tests/ui/panels/**/*.test.tsx` だけを `happy-dom` 環境で動かす |
+| `vite.config.ts`（新規） | React と Tailwind のプラグイン |
+| `.oxlintrc.json`（新規） | `correctness` の規則と、React のフックの規則（`rules-of-hooks`、`exhaustive-deps`）をエラーにする。書き方の好みにあたる 4 規則（`new Array(n)` の禁止など）は無効にしている |
 | `index.html` | プロジェクト直下に置く（Vite の慣例） |
 
-このうち、ステップ 3 で済ませたのは `@asm80/core` の追加（`dependencies` に `1.3.0` を固定）だけで、設定ファイルは変えていない（`tsconfig.json` の対象は `src` のままで、`src/assembler/` も DOM と Node.js の型なしで検査される）。残りは UI の土台（ステップ 6）で行う。
+ステップ 3 で `@asm80/core` を追加し（`dependencies` に `1.3.0` を固定）、残りは UI の土台（ステップ 6）で済ませた。CodeMirror だけは、エディタを作るステップ 7 で入れる。
 
-**import の境界**を純粋性テストで守る（Phase 1 の検査を広げる）。`src/core/` は `tests/core/purity.test.ts`、`src/assembler/` は `tests/assembler/boundaries.test.ts`、`src/roms/` は `tests/roms/boundaries.test.ts` が検査する:
+**import の境界**を純粋性テストで守る（Phase 1 の検査を広げる）。`src/core/` は `tests/core/purity.test.ts`、`src/assembler/` は `tests/assembler/boundaries.test.ts`、`src/roms/` は `tests/roms/boundaries.test.ts`、`src/ui/` は `tests/ui/boundaries.test.ts` が検査する:
 
 | 置き場所 | import してよいもの |
 | :--- | :--- |
 | `src/core/` | `src/core/` の中だけ（今までどおり） |
 | `src/assembler/` | `src/core/index.ts`、`src/assembler/` の中。`@asm80/core` は `asm80-adapter.ts` だけ |
 | `src/roms/` | `src/roms/` の中だけ（データだけを置く。core・assembler・npm パッケージは import しない）。逆に、core と assembler は `src/roms/` を import しない |
-| `src/ui/` | `src/core/index.ts`、`src/assembler/index.ts`、`src/roms/`、UI 用のパッケージ。core と assembler の内部ファイルは直接 import しない |
+| `src/ui/` | `src/ui/` の中、`src/core/index.ts`、`src/assembler/index.ts`、`src/roms/`、UI 用のパッケージ（`react`、`react-dom`）。core と assembler の内部ファイルは直接 import しない |
+| `src/ui/model/` | `src/ui/model/` の中、`src/core/index.ts`、`src/assembler/index.ts` だけ。React もほかのパッケージも import しない |
 
 ### P2-10. テスト方針
 
@@ -1042,13 +1115,14 @@ Dracula 系の配色を CSS 変数として `theme.css` に置き、Tailwind か
 | 逆アセンブラ | 書式（8bit / 16bit / 相対ジャンプの飛び先と回り込み）、未実装オペコードの `DB` 表示と CPU の停止との一致、先読みしないこと、`0xFFFF` をまたぐ命令、切れ目の決め方（対応表なし / あり / `pc` との組み合わせ、メモリが書き換わった場合）、行をつなぐとメモリと一致すること |
 | 逆アセンブラの往復 | 全オペコード（573 命令 × 4 アドレス）の「逆アセンブル → アセンブル → 一致」、未実装とデータの `DB`、プログラム全体をアセンブルし直しても同じ動きをすること |
 | サンプル | 全 8 本に共通の検査（書式、アセンブル、ROM への配置、命令の行が実装済みの命令であること、未実装で止まらないこと、PC がいつも命令の行の先頭にあること、リセット後の再現）、サンプルごとの動作（LED の 300 回分の出力、DIP スイッチの 256 通り、7 つの演算の結果とフラグ・コメントとの一致、ROM への書き込みの無視、UART の文字列、エコーの 255 通りのバイトと Break、再帰の深さとスタックに残る値、7 セグの 0〜F の形、表と裏の入れ替え）、`src/roms/` の import の境界 |
-| UI のロジック（`model/`） | 速度ごとの 1 フレームの実行量（偽の時計）、停止理由の反映、スナップショットが 1 フレーム 1 回であること、ターミナルの改行・エコー・行数の上限、表示の書式 |
-| UI のコンポーネント | 主要な操作の煙テスト（Step でレジスタ表示が変わる、DIP スイッチのクリックが値に反映される、など）。見た目は実際のブラウザで確かめる |
+| UI のロジック（`model/`） | **スケジューラ**（偽の時計）: 速度ごとの 1 フレームの実行量、端数の繰り越し、T ステートの越えた分の扱い、経過時間の上限、最高速の打ち切り、止まる理由、開始・停止・再開、速度の変更、実測の速度。**Workbench**: スナップショットが変わらないこと・1 フレーム 1 回であること、`loadSource` の 3 つの結果と競合、Step / Run / Pause / Reset、4 つの止まる理由、ブレークポイント、全サンプルを載せて動かすこと。**表示**: 数値の書式、レジスタとフラグの並び・値・強調、画面に出す文。ターミナル（改行・エコー・行数の上限）はステップ 9 |
+| UI のコンポーネント | 主要な操作の煙テスト（起動直後の表示、Step でレジスタとフラグの表示・強調が変わる、Run / Pause / Reset で押せる操作が入れ替わる、速度の選択、描き直しが 1 フレームに 1 回であること。DIP スイッチのクリックなどはステップ 9）。見た目は実際のブラウザで確かめる |
+| UI の import の境界 | `src/ui/` と `src/ui/model/` が import してよいもの、ほかの層が `src/ui/` を import していないこと |
 | import の境界 | P2-9 の表のとおりであること |
 
 ### P2-11. 実装計画
 
-Phase 1 と同じく、各ステップが Codex レビューの 1 単位・1 コミットで、ステップごとに `npm run typecheck` と `npm run test` を通して報告する。0〜5 はヘッドレスで完結し、6 以降が UI。
+Phase 1 と同じく、各ステップが Codex レビューの 1 単位・1 コミットで、ステップごとに `npm run typecheck` と `npm run test` を通して報告する（ステップ 6 からは `npm run lint` と `npm run build` も通す）。0〜5 はヘッドレスで完結し、6 以降が UI。
 
 | # | ステップ | 内容 | 状態 |
 | :--- | :--- | :--- | :--- |
@@ -1058,7 +1132,7 @@ Phase 1 と同じく、各ステップが Codex レビューの 1 単位・1 コ
 | 3 | アセンブラの組み込み | `@asm80/core` の追加、`AssemblerAdapter`、ソースマップ、import の境界の検査 | 完了 |
 | 4 | 逆アセンブラ | `getInstructionInfo`、`disassemble`、`disassembleRange`、全オペコードの往復テスト | 完了 |
 | 5 | サンプル | 8 本のサンプルと、そのヘッドレス実行テスト | 完了 |
-| 6 | UI の土台 | Vite / React / Tailwind / ESLint の導入、設定の分割、テーマ、`Workbench`、実行ループ、実行コントロール、レジスタとフラグのパネル。ブラウザでの速度の実測 | 未着手 |
+| 6 | UI の土台 | Vite / React / Tailwind / oxlint の導入、設定の分割、テーマ、`Workbench`、実行ループ、実行コントロール、レジスタとフラグのパネル。ブラウザでの速度の実測 | 完了 |
 | 7 | コードのパネル | エディタ、アセンブルとエラー表示、逆アセンブル、実行行の連動、ブレークポイント、サンプルの読み込み | 未着手 |
 | 8 | メモリとスタック | メモリダンプ（移動、色分け、読み書きの強調）、スタック | 未着手 |
 | 9 | デバイス | UART ターミナル、LED、DIP スイッチ、7 セグ | 未着手 |
@@ -1094,7 +1168,7 @@ Phase 2 の完了条件: 上記のテストがすべて通り、`npm run typeche
 | 状態管理 | ライブラリを入れず、`useSyncExternalStore` を使う（P2-8.2） |
 | 記録の間引き | まず全記録のままブラウザで実測し、足りない場合だけ入れる（P2-8.3） |
 | UI のテスト | ロジックは `model/` に寄せて Node.js 上でテストし、コンポーネントは煙テストと実ブラウザでの確認にとどめる（P2-10） |
-| ESLint | UI の土台と同時に入れる（React のフックの規則を検査するため）。整形ツールは入れない |
+| ESLint | UI の土台と同時に入れる（React のフックの規則を検査するため）。整形ツールは入れない。**実装では oxlint に変えた（(c) を参照）** |
 | `INCLUDE` | Phase 2 では対応しない（P2-5.1） |
 
 **(c) 実装の中で、合意した内容から変えたこと**
@@ -1102,6 +1176,10 @@ Phase 2 の完了条件: 上記のテストがすべて通り、`npm run typeche
 | 項目 | 内容 |
 | :--- | :--- |
 | アセンブラのエラーの行番号（ステップ 3） | 設計では「ずれる場合があるが許容し、UI が `1〜総行数` に収める」としていた。実装中に、ライブラリの文書に無いオプション（`relaxed`）を使うと、ずれる場合（届かない相対ジャンプ、範囲外のインデックス変位）でも本当の理由と行番号が取れることが分かったので、アダプタがその場合に限って取り直すようにした（P2-5.1）。`JR` が届かないのは学習者がよく出会う誤りで、汎用のメッセージと無関係な行番号では原因が分からないため。UI が範囲に収める決定は、安全策としてそのまま残す |
+| 静的検査のツール（ステップ 6） | 設計では ESLint（`typescript-eslint`、`eslint-plugin-react-hooks`）としていた。`typescript-eslint` 8.75 が対応する TypeScript は 6.0 までで、このプロジェクトの TypeScript 7（コンパイラの JavaScript API を持たない）では動かせない。TypeScript に依存せずに同じフックの規則（`rules-of-hooks`、`exhaustive-deps`）を検査できる **oxlint** に変えた。「フックの規則を検査する」「整形ツールは入れない」という目的は変わらない。既存のコードには書き方の好みの指摘が 23 件（4 規則）出たが、誤りではないので、その 4 規則は無効にしてコードは変えていない（P2-9） |
+| `model/` の型チェック（ステップ 6） | 設計では、直下の `tsconfig.json` の対象を core・assembler・roms としていた。`src/ui/model` も対象に足し、「React にも DOM にも依存しない」ことを型チェックでも守るようにした（P2-8.1） |
+| 開始直後の 1 命令（ステップ 6） | 設計では決めていなかった。`Run` を押した最初のフレームで、待たずに 1 命令を実行する（1 inst/s で 1 秒待たされないように）（P2-8.3） |
+| 起動時のプログラム（ステップ 6） | サンプルの選択とエディタはステップ 7 なので、それまでのあいだ、起動時に最初のサンプル（LED カウンタ）を載せる。あわせて、実行コントロールに「次の命令」を 1 行だけ出す（逆アセンブルのパネルができるまで、Step の対象が見えないため）。どちらもステップ 7 で、サンプルの選択と逆アセンブルのパネルに置き換えるか残すかを決める |
 | `src/roms/` の import（ステップ 5） | 設計では「何も import しない」としていた。型（`SampleProgram`）と一覧への集約のために、`src/roms/` の中に限って import する形に改めた。外（core・assembler・npm パッケージ）を import しない点は変わらない（P2-9） |
 | サンプルの待ち時間（ステップ 5） | 設計では待ち時間の長さを決めていなかった。既定の速度（100 inst/s）で見やすい `DELAY = 20` の 1 重ループとし、4MHz と最高速で速すぎる点は仕上げ（ステップ 10）でブラウザを見て決めることにした（P2-7） |
 | アセンブラの出力の検査（ステップ 3） | 設計では「重なる `ORG` と `0xFFFF` 越え」だけを挙げていた。ライブラリを調べると、16bit に収まらない値、負のアドレス、範囲外の `.ENT`、`.IF` で飛ばした行のバイト列もそのまま返ることが分かったので、これらもアダプタで受け止める（P2-5.1） |

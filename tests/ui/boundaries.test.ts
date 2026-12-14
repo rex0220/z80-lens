@@ -1,0 +1,149 @@
+import { join, sep } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { describe, expect, it } from 'vitest';
+import {
+  isRelativeImportInside,
+  listImports,
+  listTypeScriptFiles,
+  resolveRelativeImport,
+} from '../helpers/import-scan';
+
+// src/ui/ が import してよいもの（docs/architecture.md P2-9）:
+//
+// - src/ui/ の中（スタイルシートを含む）
+// - core と assembler の公開 API（それぞれの index.ts）。内部のファイルは直接 import しない
+// - src/roms/ の中
+// - UI 用のパッケージ（react、react-dom）
+//
+// そのうち src/ui/model/ は React に依存しないロジックで、import してよいのは
+// src/ui/model/ の中と、core・assembler の公開 API だけ。パッケージは import しない。
+const SRC_DIR = fileURLToPath(new URL('../../src', import.meta.url));
+const UI_DIR = join(SRC_DIR, 'ui');
+const MODEL_DIR = join(UI_DIR, 'model');
+const CORE_DIR = join(SRC_DIR, 'core');
+const ASSEMBLER_DIR = join(SRC_DIR, 'assembler');
+const ROMS_DIR = join(SRC_DIR, 'roms');
+
+const UI_PACKAGES = new Set(['react', 'react/jsx-runtime', 'react-dom', 'react-dom/client']);
+
+/** `specifier` が、core か assembler の公開 API（フォルダーそのものか、その index）を指すか。 */
+function isPublicApi(file: string, specifier: string): boolean {
+  if (!specifier.startsWith('../')) {
+    return false;
+  }
+  const target = resolveRelativeImport(file, specifier);
+  return [CORE_DIR, ASSEMBLER_DIR].some((dir) => target === dir || target === join(dir, 'index'));
+}
+
+/** `relativeFile`（src/ui/ からの相対パス）に書かれた `specifier` が、規則に合うか。 */
+function isAllowed(relativeFile: string, specifier: string): boolean {
+  const file = join(UI_DIR, relativeFile);
+  if (isPublicApi(file, specifier)) {
+    return true;
+  }
+  const inModel = relativeFile.startsWith(`model${sep}`);
+  if (inModel) {
+    return isRelativeImportInside(MODEL_DIR, file, specifier);
+  }
+  return (
+    UI_PACKAGES.has(specifier) ||
+    isRelativeImportInside(UI_DIR, file, specifier) ||
+    isRelativeImportInside(ROMS_DIR, file, specifier)
+  );
+}
+
+describe('規則そのもの（検査が空振りしないことの確認）', () => {
+  it.each([
+    ['main.tsx', 'react'],
+    ['main.tsx', 'react-dom/client'],
+    ['main.tsx', './App'],
+    ['main.tsx', './theme.css'],
+    ['main.tsx', '../assembler'],
+    ['main.tsx', '../core'],
+    ['main.tsx', '../core/index'],
+    ['main.tsx', '../roms/samples'],
+    ['main.tsx', '../roms/samples/types'],
+    ['App.tsx', './model/workbench'],
+    ['panels/RegisterPanel.tsx', '../model/format'],
+    ['panels/RegisterPanel.tsx', './Panel'],
+    ['panels/RegisterPanel.tsx', '../../core'],
+    ['hooks/use-workbench.ts', 'react'],
+    ['hooks/use-workbench.ts', '../model/workbench'],
+    ['model/workbench.ts', './run-scheduler'],
+    ['model/workbench.ts', '../../core'],
+    ['model/workbench.ts', '../../assembler'],
+    ['model/sub/file.ts', '../format'],
+    ['model/sub/file.ts', '../../../core'],
+  ])('%s から %s は許可', (file, specifier) => {
+    expect(isAllowed(file, specifier)).toBe(true);
+  });
+
+  it.each([
+    ['main.tsx', '../core/cpu/z80'],
+    ['main.tsx', '../core/board/board'],
+    ['main.tsx', '../assembler/asm80-adapter'],
+    ['main.tsx', '../assembler/disassembler'],
+    ['main.tsx', '@asm80/core'],
+    ['main.tsx', 'node:fs'],
+    ['main.tsx', 'vite'],
+    ['main.tsx', 'lodash'],
+    ['main.tsx', '..'],
+    ['main.tsx', '../../tests/helpers/fake-clock'],
+    ['main.tsx', ''],
+    ['panels/RegisterPanel.tsx', '../../core/cpu/state'],
+    ['panels/RegisterPanel.tsx', '../../core/cpu/flags'],
+    ['model/workbench.ts', 'react'],
+    ['model/workbench.ts', 'react-dom/client'],
+    ['model/workbench.ts', '../hooks/use-workbench'],
+    ['model/workbench.ts', '../App'],
+    ['model/workbench.ts', '../browser-clock'],
+    ['model/workbench.ts', '../theme.css'],
+    ['model/workbench.ts', '../../roms/samples'],
+    ['model/workbench.ts', '../../core/board/run'],
+    ['model/workbench.ts', '../../assembler/types'],
+    ['model/workbench.ts', '@asm80/core'],
+    ['model/sub/file.ts', '../../App'],
+  ])('%s から %s は違反', (file, specifier) => {
+    expect(isAllowed(file, specifier)).toBe(false);
+  });
+});
+
+describe('src/ui の import の境界', () => {
+  it('検査対象のファイルが存在する（検査の空振りを防ぐ）', () => {
+    expect(listTypeScriptFiles(UI_DIR).length).toBeGreaterThan(0);
+    expect(listTypeScriptFiles(MODEL_DIR).length).toBeGreaterThan(0);
+  });
+
+  it('.tsx のファイルと、スタイルシートの import も拾えている', () => {
+    const imports = listImports(UI_DIR);
+    const fromMain = imports
+      .filter(({ relativeFile }) => relativeFile === 'main.tsx')
+      .map(({ specifier }) => specifier);
+    expect(fromMain).toContain('react-dom/client');
+    expect(fromMain).toContain('./theme.css');
+    expect(fromMain).toContain('../roms/samples');
+  });
+
+  it('規則に合わない import が無い', () => {
+    const violations = listImports(UI_DIR)
+      .filter(({ relativeFile, specifier }) => !isAllowed(relativeFile, specifier))
+      .map(({ relativeFile, specifier }) => `${relativeFile} -> ${specifier}`);
+    expect(violations).toEqual([]);
+  });
+
+  it('src/ui/model は React を import していない', () => {
+    const reactUsers = listImports(MODEL_DIR).filter(({ specifier }) =>
+      specifier.startsWith('react'),
+    );
+    expect(reactUsers).toEqual([]);
+  });
+
+  it.each([
+    ['src/core', CORE_DIR],
+    ['src/assembler', ASSEMBLER_DIR],
+    ['src/roms', ROMS_DIR],
+  ])('%s は src/ui を import していない（依存は ui → ほかの層の一方向）', (_name, dir) => {
+    const backward = listImports(dir).filter(({ specifier }) => /(^|\/)ui(\/|$)/.test(specifier));
+    expect(backward).toEqual([]);
+  });
+});

@@ -1,0 +1,331 @@
+// 連続実行のスケジューラ: フレームごとに「今回進める量」を計算して、実行を頼む。
+//
+// 時計とフレームの予約（requestAnimationFrame）は外から受け取るので、DOM に依存しない。
+// テストでは偽の時計で動かせる。実行そのもの（runBatch の呼び出し）も外から受け取る。
+
+import type { RunLimits, RunSummary, StopReason } from '../../core';
+
+/**
+ * 実行速度。
+ *
+ * - `'instructions'`: 1 秒あたりの命令数（学習用の遅い速度。1 命令ずつ目で追える）
+ * - `'tStates'`: 1 秒あたりの T ステート数（実機のクロックに合わせる速度）
+ * - `'max'`: できるだけ速く
+ */
+export type SpeedSetting =
+  | { readonly kind: 'instructions'; readonly perSecond: number }
+  | { readonly kind: 'tStates'; readonly perSecond: number }
+  | { readonly kind: 'max' };
+
+export interface SpeedOption {
+  readonly id: string;
+  /** 画面に出す名前。単位が 2 種類あるので、必ず単位を含める。 */
+  readonly label: string;
+  readonly setting: SpeedSetting;
+}
+
+function instructions(id: string, perSecond: number, label: string): SpeedOption {
+  return Object.freeze({ id, label, setting: Object.freeze({ kind: 'instructions', perSecond }) });
+}
+
+/** 画面で選べる速度。遅い順に並ぶ。 */
+export const SPEED_OPTIONS: readonly SpeedOption[] = Object.freeze([
+  instructions('1', 1, '1 inst/s'),
+  instructions('10', 10, '10 inst/s'),
+  instructions('100', 100, '100 inst/s'),
+  instructions('1k', 1000, '1,000 inst/s'),
+  instructions('10k', 10_000, '10,000 inst/s'),
+  Object.freeze({
+    id: '4mhz',
+    label: '4 MHz (T-states/s)',
+    setting: Object.freeze({ kind: 'tStates', perSecond: 4_000_000 }),
+  }),
+  Object.freeze({ id: 'max', label: '最高速', setting: Object.freeze({ kind: 'max' }) }),
+]);
+
+/** 最初に選ばれている速度。 */
+export const DEFAULT_SPEED_ID = '100';
+
+export function findSpeedOption(id: string): SpeedOption | undefined {
+  return SPEED_OPTIONS.find((option) => option.id === id);
+}
+
+/**
+ * 1 フレームの経過時間として数える上限（ミリ秒）。
+ * タブが裏に回って長く止まった後に、止まっていた分を一気に実行しないようにする。
+ */
+export const MAX_FRAME_ELAPSED_MS = 100;
+
+/** 最高速のとき、1 フレームの中で実行に使う時間（ミリ秒）。残りは描画に使う。 */
+export const MAX_SPEED_FRAME_BUDGET_MS = 8;
+
+/** 最高速のとき、時計を見る間隔（命令数）。 */
+export const MAX_SPEED_CHUNK_STEPS = 2000;
+
+/**
+ * 最高速のとき、1 フレームに実行するまとまりの数の上限。
+ * 時計が進まない環境（壊れた時計・テストの偽の時計）でも、フレームが終わるようにする。
+ */
+export const MAX_SPEED_CHUNKS_PER_FRAME = 1000;
+
+/** 時計と、次のフレームの予約。ブラウザでは `performance.now` と `requestAnimationFrame`。 */
+export interface FrameClock {
+  /** 単調に増える現在時刻（ミリ秒）。 */
+  now(): number;
+  /** 次のフレームで `callback` を呼ぶよう予約し、取り消し用の番号を返す。 */
+  requestFrame(callback: () => void): number;
+  cancelFrame(handle: number): void;
+}
+
+/** スケジューラが実行を頼むときの上限。ブレークポイントの一覧は、実行する側が足す。 */
+export type FrameLimits = Pick<RunLimits, 'maxSteps' | 'maxTStates' | 'ignoreBreakpointAtStart'>;
+
+export type ExecuteBatch = (limits: FrameLimits) => RunSummary;
+
+/** 1 フレームの結果。 */
+export interface FrameReport {
+  /** このフレームで実行した命令数。 */
+  readonly steps: number;
+  /** このフレームで消費した T ステート数。 */
+  readonly tStates: number;
+  /** 前のフレームからの経過時間（ミリ秒。上限で切る前の値）。開始直後のフレームは 0。 */
+  readonly elapsedMs: number;
+  /** 実行が止まった理由。続いているなら undefined。 */
+  readonly stopReason: Exclude<StopReason, 'limit'> | undefined;
+  /** 最後に実行した命令の結果。このフレームで 1 命令も実行しなかったなら undefined。 */
+  readonly last: RunSummary['last'];
+}
+
+/**
+ * フレームごとに実行量を決めて `execute` を呼び、結果を `onFrame` に渡す。
+ *
+ * - 命令 / 秒: 経過時間 × 速度。1 命令に満たない端数は次のフレームへ繰り越す
+ * - T ステート / 秒: 経過時間 × 速度。命令の途中では止められないので、越えた分は次のフレームから引く
+ * - 最高速: 1 フレームの中で `MAX_SPEED_FRAME_BUDGET_MS` が過ぎるまで、まとまった命令数ずつ実行する
+ *
+ * 開始した最初のフレームでは、待たずに 1 命令（T ステートの速度でも 1 命令）を実行する。
+ * 1 inst/s で Run を押してから 1 秒間何も起きない、ということが無いようにするため。
+ *
+ * `onFrame` は 1 フレームに 1 回だけ呼ぶ。画面の更新（スナップショット）はそこで行う。
+ */
+export class RunScheduler {
+  private speedSetting: SpeedSetting;
+  private isRunning = false;
+  private frameHandle: number | undefined;
+  /** 前のフレームの時刻。開始してから最初のフレームまでは undefined。 */
+  private previousTime: number | undefined;
+  /** まだ実行していない量（命令数または T ステート数）。越えて実行した分は負になる。 */
+  private credit = 0;
+  /** 開始してから、まだ 1 度も `execute` を呼んでいない。 */
+  private isFirstBatch = true;
+
+  constructor(
+    private readonly clock: FrameClock,
+    private readonly execute: ExecuteBatch,
+    private readonly onFrame: (report: FrameReport) => void,
+    speed: SpeedSetting,
+  ) {
+    assertValidSpeed(speed);
+    this.speedSetting = speed;
+  }
+
+  get running(): boolean {
+    return this.isRunning;
+  }
+
+  get speed(): SpeedSetting {
+    return this.speedSetting;
+  }
+
+  /**
+   * 速度を変える。実行中でも変えられる。
+   * 繰り越していた端数は捨てる（単位の違う量を持ち越さないため）。
+   */
+  setSpeed(speed: SpeedSetting): void {
+    assertValidSpeed(speed);
+    this.speedSetting = speed;
+    this.credit = 0;
+  }
+
+  /** 連続実行を始める。すでに実行中なら何もしない。 */
+  start(): void {
+    if (this.isRunning) {
+      return;
+    }
+    this.isRunning = true;
+    this.previousTime = undefined;
+    this.isFirstBatch = true;
+    // 最初のフレームで 1 命令を実行するための分。
+    this.credit = 1;
+    this.requestNextFrame();
+  }
+
+  /** 連続実行を止める。予約済みのフレームは取り消す。止まっているなら何もしない。 */
+  stop(): void {
+    if (!this.isRunning) {
+      return;
+    }
+    this.isRunning = false;
+    if (this.frameHandle !== undefined) {
+      this.clock.cancelFrame(this.frameHandle);
+      this.frameHandle = undefined;
+    }
+  }
+
+  private requestNextFrame(): void {
+    this.frameHandle = this.clock.requestFrame(this.handleFrame);
+  }
+
+  private readonly handleFrame = (): void => {
+    this.frameHandle = undefined;
+    if (!this.isRunning) {
+      return;
+    }
+
+    const now = this.clock.now();
+    const elapsedMs = this.previousTime === undefined ? 0 : Math.max(0, now - this.previousTime);
+    this.previousTime = now;
+
+    const summary = this.runFrame(Math.min(elapsedMs, MAX_FRAME_ELAPSED_MS), now);
+    const stopReason = summary.stopReason === 'limit' ? undefined : summary.stopReason;
+
+    // 止まった・続けるを先に確定させてから知らせる（onFrame の中から running を読めるように）。
+    if (stopReason !== undefined) {
+      this.isRunning = false;
+    } else {
+      this.requestNextFrame();
+    }
+    this.onFrame({
+      steps: summary.steps,
+      tStates: summary.tStates,
+      elapsedMs,
+      stopReason,
+      last: summary.last,
+    });
+  };
+
+  /** 1 フレームぶん実行する。何も実行しなかった場合は、0 命令の `'limit'` を返す。 */
+  private runFrame(elapsedMs: number, now: number): RunSummary {
+    const speed = this.speedSetting;
+    if (speed.kind === 'max') {
+      return this.runAtMaxSpeed(now);
+    }
+
+    this.credit += (elapsedMs * speed.perSecond) / 1000;
+    const budget = Math.floor(this.credit);
+    if (budget < 1) {
+      return NOTHING_EXECUTED;
+    }
+
+    if (speed.kind === 'instructions') {
+      const summary = this.executeBatch({ maxSteps: budget });
+      // 途中で止まった場合も、残りは持ち越さない（止まれば実行は終わるので、どちらでも同じ）。
+      this.credit -= budget;
+      return summary;
+    }
+
+    const summary = this.executeBatch({ maxTStates: budget });
+    // 最後の命令の分だけ越えることがある。越えた分は負の値として残り、次のフレームから引かれる。
+    this.credit -= summary.tStates;
+    return summary;
+  }
+
+  private runAtMaxSpeed(now: number): RunSummary {
+    const deadline = now + MAX_SPEED_FRAME_BUDGET_MS;
+    let steps = 0;
+    let tStates = 0;
+    let last: RunSummary['last'];
+    // 必ず終わる: 時計が進まなくても、回数の上限で抜ける。
+    for (let chunk = 0; chunk < MAX_SPEED_CHUNKS_PER_FRAME; chunk++) {
+      const summary = this.executeBatch({ maxSteps: MAX_SPEED_CHUNK_STEPS });
+      steps += summary.steps;
+      tStates += summary.tStates;
+      last = summary.last ?? last;
+      if (summary.stopReason !== 'limit') {
+        return { steps, tStates, stopReason: summary.stopReason, last };
+      }
+      if (this.clock.now() >= deadline) {
+        break;
+      }
+    }
+    return { steps, tStates, stopReason: 'limit', last };
+  }
+
+  private executeBatch(limits: FrameLimits): RunSummary {
+    const ignoreBreakpointAtStart = this.isFirstBatch;
+    this.isFirstBatch = false;
+    return this.execute({ ...limits, ignoreBreakpointAtStart });
+  }
+}
+
+const NOTHING_EXECUTED: RunSummary = Object.freeze({
+  steps: 0,
+  tStates: 0,
+  stopReason: 'limit',
+  last: undefined,
+});
+
+function assertValidSpeed(speed: SpeedSetting): void {
+  if (speed.kind === 'max') {
+    return;
+  }
+  if (!Number.isFinite(speed.perSecond) || speed.perSecond <= 0) {
+    throw new RangeError(`Speed must be a positive finite number: ${speed.perSecond}`);
+  }
+}
+
+/** 実測した速度。 */
+export interface MeasuredSpeed {
+  readonly instructionsPerSecond: number;
+  readonly tStatesPerSecond: number;
+}
+
+/** 実測の速度を 1 回出すのに集める時間（ミリ秒）。短いと値がちらつき、長いと反応が遅い。 */
+export const SPEED_METER_WINDOW_MS = 500;
+
+/**
+ * 実際に出ている速度を、フレームの結果から測る。
+ *
+ * `SPEED_METER_WINDOW_MS` 以上たまるごとに、その間の平均を 1 回出す。
+ * 開始直後のフレーム（経過時間 0）で実行した分は、時間が測れないので数えない。
+ */
+export class SpeedMeter {
+  private steps = 0;
+  private tStates = 0;
+  private elapsedMs = 0;
+  private latest: MeasuredSpeed | undefined;
+
+  /** 最後に出した値。まだ 1 回も出していなければ undefined。 */
+  get value(): MeasuredSpeed | undefined {
+    return this.latest;
+  }
+
+  /** フレームの結果を足す。新しい値が出たら true。 */
+  add(report: Pick<FrameReport, 'steps' | 'tStates' | 'elapsedMs'>): boolean {
+    if (report.elapsedMs <= 0) {
+      return false;
+    }
+    this.steps += report.steps;
+    this.tStates += report.tStates;
+    this.elapsedMs += report.elapsedMs;
+    if (this.elapsedMs < SPEED_METER_WINDOW_MS) {
+      return false;
+    }
+    this.latest = Object.freeze({
+      instructionsPerSecond: (this.steps * 1000) / this.elapsedMs,
+      tStatesPerSecond: (this.tStates * 1000) / this.elapsedMs,
+    });
+    this.steps = 0;
+    this.tStates = 0;
+    this.elapsedMs = 0;
+    return true;
+  }
+
+  /** 集めている途中の分と、出した値を捨てる。 */
+  reset(): void {
+    this.steps = 0;
+    this.tStates = 0;
+    this.elapsedMs = 0;
+    this.latest = undefined;
+  }
+}
