@@ -8,21 +8,21 @@ import { createTestMachine } from '../../helpers/machine';
 // プレフィックスなしの 256 オペコードの一覧（Z80 のオペコード表を書き写したもの）
 //
 // 実装と同じ式で作ると誤りを見逃すので、規則的でない 0x00–0x3F と 0xC0–0xFF は
-// 1 つずつ手で書く。null はまだ実装していないオペコード（Phase 4 で実装する 11 個）。
+// 1 つずつ手で書く。null はまだ実装していないオペコード（DI / EI と、プレフィックスの 4 つ）。
 // ---------------------------------------------------------------------------
 
 type Row = readonly (string | null)[];
 
 const ROW_00: Row = [
-  'NOP', 'LD BC,nn', 'LD (BC),A', 'INC BC', 'INC B', 'DEC B', 'LD B,n', null,
-  "EX AF,AF'", 'ADD HL,BC', 'LD A,(BC)', 'DEC BC', 'INC C', 'DEC C', 'LD C,n', null,
+  'NOP', 'LD BC,nn', 'LD (BC),A', 'INC BC', 'INC B', 'DEC B', 'LD B,n', 'RLCA',
+  "EX AF,AF'", 'ADD HL,BC', 'LD A,(BC)', 'DEC BC', 'INC C', 'DEC C', 'LD C,n', 'RRCA',
 ];
 const ROW_10: Row = [
-  'DJNZ e', 'LD DE,nn', 'LD (DE),A', 'INC DE', 'INC D', 'DEC D', 'LD D,n', null,
-  'JR e', 'ADD HL,DE', 'LD A,(DE)', 'DEC DE', 'INC E', 'DEC E', 'LD E,n', null,
+  'DJNZ e', 'LD DE,nn', 'LD (DE),A', 'INC DE', 'INC D', 'DEC D', 'LD D,n', 'RLA',
+  'JR e', 'ADD HL,DE', 'LD A,(DE)', 'DEC DE', 'INC E', 'DEC E', 'LD E,n', 'RRA',
 ];
 const ROW_20: Row = [
-  'JR NZ,e', 'LD HL,nn', 'LD (nn),HL', 'INC HL', 'INC H', 'DEC H', 'LD H,n', null,
+  'JR NZ,e', 'LD HL,nn', 'LD (nn),HL', 'INC HL', 'INC H', 'DEC H', 'LD H,n', 'DAA',
   'JR Z,e', 'ADD HL,HL', 'LD HL,(nn)', 'DEC HL', 'INC L', 'DEC L', 'LD L,n', 'CPL',
 ];
 const ROW_30: Row = [
@@ -73,13 +73,11 @@ const EXPECTED: Row = [
   ...ROW_F0,
 ];
 
-/** まだ実装していない 11 オペコード。すべて Phase 4 で実装する（requirements.md の 6 節）。 */
+/**
+ * まだ実装していない 6 オペコード。Phase 4 の後のステップで実装する（DI / EI は割り込みのステップ）。
+ * プレフィックスの 4 つは、プレフィックスなしの表には最後まで登録しない（その先の表へ進む入り口）。
+ */
 const DEFERRED: readonly { opcode: number; mnemonic: string; phase: 4 }[] = [
-  { opcode: 0x07, mnemonic: 'RLCA', phase: 4 },
-  { opcode: 0x0F, mnemonic: 'RRCA', phase: 4 },
-  { opcode: 0x17, mnemonic: 'RLA', phase: 4 },
-  { opcode: 0x1F, mnemonic: 'RRA', phase: 4 },
-  { opcode: 0x27, mnemonic: 'DAA', phase: 4 },
   { opcode: 0xF3, mnemonic: 'DI', phase: 4 },
   { opcode: 0xFB, mnemonic: 'EI', phase: 4 },
   { opcode: 0xCB, mnemonic: 'プレフィックス CB', phase: 4 },
@@ -87,6 +85,9 @@ const DEFERRED: readonly { opcode: number; mnemonic: string; phase: 4 }[] = [
   { opcode: 0xED, mnemonic: 'プレフィックス ED', phase: 4 },
   { opcode: 0xFD, mnemonic: 'プレフィックス FD', phase: 4 },
 ];
+
+/** Phase 4 のステップ 1 で足した 5 オペコード（それまでは未実装だった）。 */
+const ADDED_IN_PHASE_4_STEP_1: readonly number[] = [0x07, 0x0F, 0x17, 0x1F, 0x27];
 
 /** Phase 2 の冒頭で足した 16 オペコード（それまでは未実装だった）。 */
 const ADDED_IN_PHASE_2: readonly number[] = [
@@ -118,13 +119,13 @@ describe('期待値の表そのものの確認', () => {
     expect(EXPECTED).toHaveLength(256);
   });
 
-  it('実装済みの命令は 245 個、まだ実装していないオペコードは 11 個', () => {
-    expect(EXPECTED.filter((mnemonic) => mnemonic !== null)).toHaveLength(245);
-    expect(EXPECTED.filter((mnemonic) => mnemonic === null)).toHaveLength(11);
+  it('実装済みの命令は 250 個、まだ実装していないオペコードは 6 個', () => {
+    expect(EXPECTED.filter((mnemonic) => mnemonic !== null)).toHaveLength(250);
+    expect(EXPECTED.filter((mnemonic) => mnemonic === null)).toHaveLength(6);
   });
 
-  it('まだ実装していないオペコードの一覧（11 個）と、表の null の位置が一致する', () => {
-    expect(DEFERRED).toHaveLength(11);
+  it('まだ実装していないオペコードの一覧（6 個）と、表の null の位置が一致する', () => {
+    expect(DEFERRED).toHaveLength(6);
     const nullOpcodes = EXPECTED.flatMap((mnemonic, opcode) => (mnemonic === null ? [opcode] : []));
     expect(DEFERRED.map((entry) => entry.opcode).sort((a, b) => a - b)).toEqual(nullOpcodes);
   });
@@ -135,6 +136,16 @@ describe('期待値の表そのものの確認', () => {
     for (const opcode of ADDED_IN_PHASE_2) {
       expect(EXPECTED[opcode], hex(opcode)).not.toBeNull();
     }
+  });
+
+  it('Phase 4 のステップ 1 で足した 5 個（RLCA / RRCA / RLA / RRA / DAA）も、実装済みの側に入っている', () => {
+    expect(ADDED_IN_PHASE_4_STEP_1.map((opcode) => EXPECTED[opcode])).toEqual([
+      'RLCA',
+      'RRCA',
+      'RLA',
+      'RRA',
+      'DAA',
+    ]);
   });
 
   it('同じニーモニックが 2 つのオペコードに割り当たっていない', () => {
@@ -158,11 +169,11 @@ describe('オペコード表の網羅', () => {
     expect(mismatches).toEqual([]);
   });
 
-  it('登録済みの命令は、ちょうど 245 個', () => {
-    expect(table.defined()).toHaveLength(245);
+  it('登録済みの命令は、ちょうど 250 個', () => {
+    expect(table.defined()).toHaveLength(250);
   });
 
-  it('グループごとの数: 8bit 転送 77 / 16bit 転送とスタック 15 / 算術・論理 100 / 分岐 42 / I/O 2 / 制御 2 / 交換 4 / A とフラグ 3', () => {
+  it('グループごとの数: 8bit 転送 77 / 16bit 転送とスタック 15 / 算術・論理 100 / 分岐 42 / I/O 2 / 制御 2 / 交換 4 / A とフラグ 8', () => {
     const count = (pattern: RegExp): number =>
       table.defined().filter((definition) => pattern.test(definition.mnemonic)).length;
 
@@ -174,12 +185,12 @@ describe('オペコード表の網羅', () => {
     expect(count(/^(IN|OUT) /)).toBe(2);
     expect(count(/^(NOP|HALT)$/)).toBe(2);
     expect(count(/^(EX|EXX)\b/)).toBe(4);
-    expect(count(/^(CPL|SCF|CCF)$/)).toBe(3);
-    expect(77 + 15 + 100 + 42 + 2 + 2 + 4 + 3).toBe(245);
+    expect(count(/^(RLCA|RRCA|RLA|RRA|DAA|CPL|SCF|CCF)$/)).toBe(8);
+    expect(77 + 15 + 100 + 42 + 2 + 2 + 4 + 8).toBe(250);
   });
 });
 
-describe('実装済みの 245 命令を 1 つずつ実行する', () => {
+describe('実装済みの 250 命令を 1 つずつ実行する', () => {
   const table = createMainOpcodeTable();
 
   it('すべて executed になり、ニーモニックの即値の記号どおりの長さだけバイトを読む', () => {
@@ -304,7 +315,7 @@ describe('1 命令のメモリ・I/O アクセスの数', () => {
   });
 });
 
-describe('まだ実装していない 11 オペコード', () => {
+describe('まだ実装していない 6 オペコード', () => {
   it.each(DEFERRED)(
     '$mnemonic（Phase $phase で実装）: unimplemented を返し、状態を一切変えない',
     ({ opcode }) => {

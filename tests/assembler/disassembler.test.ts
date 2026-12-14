@@ -126,7 +126,7 @@ describe('disassemble: 相対ジャンプ', () => {
 });
 
 describe('disassemble: 未実装のオペコード', () => {
-  it.each([0x07, 0x0F, 0x17, 0x1F, 0x27, 0xF3, 0xFB])(
+  it.each([0xF3, 0xFB])(
     '0x%s は 1 バイトの DB にして、未実装の印を付ける',
     (opcode) => {
       const line = one(0x0200, [opcode, 0x7E, 0x05]);
@@ -203,7 +203,7 @@ describe('disassemble: メモリの読み方', () => {
       [[0x00], [0x0100]],
       [[0x3E, 0x01], [0x0100, 0x0101]],
       [[0xC3, 0x00, 0x00], [0x0100, 0x0101, 0x0102]],
-      [[0x07], [0x0100]],
+      [[0xF3], [0x0100]],
       [[0xCB, 0x00], [0x0100, 0x0101]],
       [[0xED, 0x00], [0x0100, 0x0101]],
       [[0xDD, 0x7E, 0x05], [0x0100, 0x0101]],
@@ -522,13 +522,13 @@ describe('disassembleRange: 対応表の切れ目に従う', () => {
 
 describe('disassembleRange: 対応表の命令の行と、メモリの内容が合わない場合', () => {
   it('未実装のオペコードの行は、行全体を 1 行の DB（未実装）にする', () => {
-    // LD A,(IX+5) / RLCA / HALT
-    const { peek } = memoryWith({ 0x0000: [0xDD, 0x7E, 0x05, 0x07, 0x76] });
+    // LD A,(IX+5) / DI / HALT
+    const { peek } = memoryWith({ 0x0000: [0xDD, 0x7E, 0x05, 0xF3, 0x76] });
     const sourceMap = createSourceMap([code(1, 0, 3), code(2, 3, 1), code(3, 4, 1)]);
 
     expect(disassembleRange(peek, 0, 5, { sourceMap })).toEqual([
       { address: 0, bytes: [0xDD, 0x7E, 0x05], text: 'DB 0xDD,0x7E,0x05', kind: 'unimplemented' },
-      { address: 3, bytes: [0x07], text: 'DB 0x07', kind: 'unimplemented' },
+      { address: 3, bytes: [0xF3], text: 'DB 0xF3', kind: 'unimplemented' },
       { address: 4, bytes: [0x76], text: 'HALT', kind: 'instruction' },
     ]);
   });

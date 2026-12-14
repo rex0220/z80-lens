@@ -99,9 +99,9 @@ describe('createMainOpcodeTable', () => {
     expect(table.lookup(0x76)?.mnemonic).toBe('HALT');
   });
 
-  it('Phase 4 で実装する命令（DI・EI・DAA・ローテート・プレフィックス）は未登録', () => {
+  it('まだ実装していない DI・EI と、プレフィックスの 4 つは未登録', () => {
     const table = createMainOpcodeTable();
-    for (const opcode of [0xF3, 0xFB, 0x27, 0x07, 0x0F, 0x17, 0x1F, 0xCB, 0xDD, 0xED, 0xFD]) {
+    for (const opcode of [0xF3, 0xFB, 0xCB, 0xDD, 0xED, 0xFD]) {
       expect(table.lookup(opcode)).toBeUndefined();
     }
   });

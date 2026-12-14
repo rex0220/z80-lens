@@ -9,8 +9,8 @@ import { createTestMachine } from '../../helpers/machine';
 
 const ALL_OPCODES = Array.from({ length: 0x100 }, (_, opcode) => opcode);
 
-/** Phase 4 まで実装しないオペコード（ローテート、DAA、DI / EI、プレフィックス）。 */
-const UNIMPLEMENTED = [0x07, 0x0F, 0x17, 0x1F, 0x27, 0xCB, 0xDD, 0xED, 0xF3, 0xFB, 0xFD];
+/** 1 バイトでは情報の無いオペコード（まだ実装していない DI / EI と、プレフィックスの 4 つ）。 */
+const UNIMPLEMENTED = [0xCB, 0xDD, 0xED, 0xF3, 0xFB, 0xFD];
 
 function defined(): InstructionInfo[] {
   return ALL_OPCODES.map((opcode) => getInstructionInfo(opcode)).filter(
@@ -33,8 +33,8 @@ function opcodesWith(operand: MainOperand): number[] {
 }
 
 describe('getInstructionInfo: 対象の範囲', () => {
-  it('実装済みの 245 オペコードの情報を返し、未実装の 11 オペコードは undefined', () => {
-    expect(defined()).toHaveLength(245);
+  it('実装済みの 250 オペコードの情報を返し、残りの 6 オペコードは undefined', () => {
+    expect(defined()).toHaveLength(250);
     expect(ALL_OPCODES.filter((opcode) => getInstructionInfo(opcode) === undefined)).toEqual(
       UNIMPLEMENTED,
     );
@@ -115,7 +115,7 @@ describe('getInstructionInfo: 即値の種類と長さ', () => {
       0xE2, 0xE4, 0xEA, 0xEC, 0xF2, 0xF4, 0xFA, 0xFC,
     ]);
     expect(opcodesWith('e')).toEqual([0x10, 0x18, 0x20, 0x28, 0x30, 0x38]);
-    expect(opcodesWith('none')).toHaveLength(245 - 18 - 26 - 6);
+    expect(opcodesWith('none')).toHaveLength(250 - 18 - 26 - 6);
   });
 
   it('長さは、即値の種類から決まる（none: 1、n / e: 2、nn: 3）', () => {

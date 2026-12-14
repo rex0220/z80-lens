@@ -6,9 +6,14 @@ import {
   ccf,
   cp8,
   cpl8,
+  daa,
   dec8,
   inc8,
   or8,
+  rla,
+  rlca,
+  rra,
+  rrca,
   scf,
   sub8,
   xor8,
@@ -576,6 +581,12 @@ describe('結果の範囲', () => {
         check('xor8', xor8(a, b));
         check('inc8', inc8(a, b));
         check('dec8', dec8(a, b));
+        check('rlca', rlca(a, b));
+        check('rrca', rrca(a, b));
+        check('rla', rla(a, b));
+        check('rra', rra(a, b));
+        check('daa', daa(a, b));
+        check('cpl8', cpl8(a, b));
       }
     }
     expect(outOfRange).toEqual([]);
@@ -727,6 +738,326 @@ describe('ccf（CCF）', () => {
         const expected = packFlags({ ...before, H: before.C, N: false, C: !before.C }, a);
         if (ccf(a, flags) !== expected) {
           mismatches.push(`A=${hex(a)} F=${hex(flags)}`);
+        }
+      }
+    }
+    expect(mismatches).toEqual([]);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// RLCA / RRCA / RLA / RRA
+//
+// 参照実装は、8 つのビットを配列にして、1 つずつ置き直す。
+// ---------------------------------------------------------------------------
+
+function toBits(value: number): boolean[] {
+  return Array.from({ length: 8 }, (_, bit) => ((value >> bit) & 1) === 1);
+}
+
+function fromBits(bits: readonly boolean[]): number {
+  return bits.reduce((value, isSet, bit) => value + (isSet ? 2 ** bit : 0), 0);
+}
+
+type RotateName = 'rlca' | 'rrca' | 'rla' | 'rra';
+
+const ROTATES: Record<RotateName, (a: number, flags: number) => AluResult> = { rlca, rrca, rla, rra };
+
+/** 回した後のビット（bit0 から）と、押し出されたビット。 */
+function referenceRotate(name: RotateName, a: number, carryIn: boolean): { bits: boolean[]; out: boolean } {
+  const bits = toBits(a);
+  const [bit0, bit1, bit2, bit3, bit4, bit5, bit6, bit7] = bits as [
+    boolean, boolean, boolean, boolean, boolean, boolean, boolean, boolean,
+  ];
+  switch (name) {
+    case 'rlca':
+      return { bits: [bit7, bit0, bit1, bit2, bit3, bit4, bit5, bit6], out: bit7 };
+    case 'rrca':
+      return { bits: [bit1, bit2, bit3, bit4, bit5, bit6, bit7, bit0], out: bit0 };
+    case 'rla':
+      return { bits: [carryIn, bit0, bit1, bit2, bit3, bit4, bit5, bit6], out: bit7 };
+    case 'rra':
+      return { bits: [bit1, bit2, bit3, bit4, bit5, bit6, bit7, carryIn], out: bit0 };
+  }
+}
+
+describe('rlca / rrca / rla / rra（A を回す 4 命令）', () => {
+  it.each<[RotateName, number, FlagName[], number, FlagName[]]>([
+    // RLCA: bit7 が、bit0 と C へ入る
+    ['rlca', 0x81, [], 0x03, ['C']],
+    ['rlca', 0x40, ['C'], 0x80, []],
+    ['rlca', 0x01, [], 0x02, []],
+    // RRCA: bit0 が、bit7 と C へ入る
+    ['rrca', 0x81, [], 0xC0, ['C']],
+    ['rrca', 0x02, ['C'], 0x01, []],
+    ['rrca', 0x01, [], 0x80, ['C']],
+    // RLA: 元の C が bit0 へ、bit7 が C へ入る
+    ['rla', 0x80, [], 0x00, ['C']],
+    ['rla', 0x00, ['C'], 0x01, []],
+    ['rla', 0x81, ['C'], 0x03, ['C']],
+    // RRA: 元の C が bit7 へ、bit0 が C へ入る
+    ['rra', 0x01, [], 0x00, ['C']],
+    ['rra', 0x00, ['C'], 0x80, []],
+    ['rra', 0x81, ['C'], 0xC0, ['C']],
+  ])('%s: A = 0x%s、F = %j → A = 0x%s、F = %j', (name, a, flags, value, expected) => {
+    expect(ROTATES[name](a, F(...flags))).toEqual({ value, flags: F(...expected) });
+  });
+
+  it('H と N を消し、S・Z・P/V は元のまま（結果が 0 でも Z を立てず、bit7 が立っても S を立てない）', () => {
+    for (const name of ['rlca', 'rrca', 'rla', 'rra'] as const) {
+      // A = 0 は、回しても 0
+      expect(ROTATES[name](0x00, F('H', 'N')), name).toEqual({ value: 0x00, flags: F() });
+      expect(ROTATES[name](0x00, F('S', 'Z', 'PV', 'H', 'N')), name).toEqual({
+        value: 0x00,
+        flags: F('S', 'Z', 'PV'),
+      });
+    }
+    // 0x40 を左へ回すと 0x80（bit7 が立つ）
+    expect(rlca(0x40, F())).toEqual({ value: 0x80, flags: F() });
+    expect(rla(0x40, F())).toEqual({ value: 0x80, flags: F() });
+  });
+
+  it('未定義ビット 5 / 3 は、回した後の A から写す', () => {
+    expect(rlca(0x14, F('5', '3')).flags).toBe(F('5', '3')); //  結果 0x28
+    expect(rlca(0x00, F('5', '3')).flags).toBe(F()); //           結果 0x00
+    expect(rrca(0x50, F()).flags).toBe(F('5', '3')); //           結果 0x28
+    expect(rla(0x14, F()).flags).toBe(F('5', '3'));
+    expect(rra(0x50, F()).flags).toBe(F('5', '3'));
+  });
+
+  it('RLCA / RRCA は、元の C を使わない。RLA / RRA は使う', () => {
+    for (let a = 0; a <= 0xFF; a++) {
+      expect(rlca(a, F('C')).value).toBe(rlca(a, F()).value);
+      expect(rrca(a, F('C')).value).toBe(rrca(a, F()).value);
+      expect(rla(a, F('C')).value).toBe(rla(a, F()).value | 0x01);
+      expect(rra(a, F('C')).value).toBe(rra(a, F()).value | 0x80);
+    }
+  });
+
+  it('RLCA と RRCA は互いの逆。8 回で元に戻る', () => {
+    for (let a = 0; a <= 0xFF; a++) {
+      expect(rrca(rlca(a, 0).value, 0).value).toBe(a);
+      let left = a;
+      let right = a;
+      for (let count = 0; count < 8; count++) {
+        left = rlca(left, 0).value;
+        right = rrca(right, 0).value;
+      }
+      expect(left).toBe(a);
+      expect(right).toBe(a);
+    }
+  });
+
+  it('RLA / RRA は、C を含めた 9 ビットを回す。9 回で A も C も元に戻る', () => {
+    for (let a = 0; a <= 0xFF; a++) {
+      for (const carry of [0, FLAG_C]) {
+        let left: AluResult = { value: a, flags: carry };
+        let right: AluResult = { value: a, flags: carry };
+        for (let count = 0; count < 9; count++) {
+          left = rla(left.value, left.flags);
+          right = rra(right.value, right.flags);
+        }
+        expect(left).toEqual({ value: a, flags: (a & 0x28) | carry });
+        expect(right).toEqual({ value: a, flags: (a & 0x28) | carry });
+        // RRA は RLA の逆
+        const forward = rla(a, carry);
+        expect(rra(forward.value, forward.flags)).toEqual({ value: a, flags: (a & 0x28) | carry });
+      }
+    }
+  });
+
+  it('全入力（4 命令 × A 256 通り × F 256 通り）が参照実装と一致する', () => {
+    const mismatches: string[] = [];
+    for (const name of ['rlca', 'rrca', 'rla', 'rra'] as const) {
+      for (let a = 0; a <= 0xFF; a++) {
+        for (let flags = 0; flags <= 0xFF; flags++) {
+          const before = unpackFlags(flags);
+          const { bits, out } = referenceRotate(name, a, before.C);
+          const value = fromBits(bits);
+          const expected = packFlags({ ...before, H: false, N: false, C: out }, value);
+          const actual = ROTATES[name](a, flags);
+          if ((actual.value !== value || actual.flags !== expected) && mismatches.length < 5) {
+            mismatches.push(`${name} A=${hex(a)} F=${hex(flags)}`);
+          }
+        }
+      }
+    }
+    expect(mismatches).toEqual([]);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// DAA
+//
+// 本体は「条件から補正の値を組み立てる」書き方。参照実装は、Z80 の動きをまとめた表
+// （C・上の桁・H・下の桁の組み合わせ → 足す値、補正後の C、補正後の H）を、そのまま引く。
+// ---------------------------------------------------------------------------
+
+/** 上の桁（または下の桁）が `low`〜`high` の範囲にあるか。 */
+function within(nibble: number, low: number, high: number): boolean {
+  return nibble >= low && nibble <= high;
+}
+
+/** 補正で足す値（減算の後なら引く値）。 */
+function referenceDaaCorrection(carry: boolean, high: number, half: boolean, low: number): number {
+  if (!carry) {
+    if (within(low, 0x0, 0x9)) {
+      if (!half) {
+        return within(high, 0x0, 0x9) ? 0x00 : 0x60;
+      }
+      return within(high, 0x0, 0x9) ? 0x06 : 0x66;
+    }
+    // 下の桁が A〜F
+    return within(high, 0x0, 0x8) ? 0x06 : 0x66;
+  }
+  // C が立っている: 上の桁は必ず補正する
+  return within(low, 0x0, 0x9) && !half ? 0x60 : 0x66;
+}
+
+/** 補正後の C。 */
+function referenceDaaCarry(carry: boolean, high: number, low: number): boolean {
+  if (carry) {
+    return true;
+  }
+  return within(low, 0x0, 0x9) ? within(high, 0xA, 0xF) : within(high, 0x9, 0xF);
+}
+
+/** 補正後の H。 */
+function referenceDaaHalf(subtract: boolean, half: boolean, low: number): boolean {
+  if (!subtract) {
+    return within(low, 0xA, 0xF);
+  }
+  return half && within(low, 0x0, 0x5);
+}
+
+function referenceDaa(a: number, flags: number): AluResult {
+  const before = unpackFlags(flags);
+  const high = a >> 4;
+  const low = a & 0x0F;
+  const correction = referenceDaaCorrection(before.C, high, before.H, low);
+  const value = before.N
+    ? rippleSub(a, correction, 0, 8).value
+    : rippleAdd(a, correction, 0, 8).value;
+  const after: FlagSet = {
+    S: (value & 0x80) !== 0,
+    Z: value === 0,
+    H: referenceDaaHalf(before.N, before.H, low),
+    PV: countOnes(value) % 2 === 0,
+    N: before.N,
+    C: referenceDaaCarry(before.C, high, low),
+  };
+  return { value, flags: packFlags(after, value) };
+}
+
+/** 0〜99 の数を、BCD（上の桁を上位 4 ビット、下の桁を下位 4 ビット）にする。 */
+function toBcd(value: number): number {
+  return (Math.floor(value / 10) << 4) | (value % 10);
+}
+
+describe('daa（DAA）', () => {
+  it.each<[string, number, FlagName[], number, FlagName[]]>([
+    ['補正の要らない値は、そのまま', 0x42, [], 0x42, ['PV']],
+    ['15 + 27 = 0x3C → 42', 0x3C, [], 0x42, ['H', 'PV']],
+    ['19 + 28 = 0x41（H あり）→ 47', 0x41, ['H'], 0x47, ['PV']],
+    ['90 + 20 = 0xB0 → 10、桁上がり', 0xB0, [], 0x10, ['C']],
+    ['99 + 1 = 0x9A → 00、桁上がり', 0x9A, [], 0x00, ['Z', 'H', 'PV', 'C']],
+    ['91 + 91 = 0x22（C あり）→ 82、桁上がり', 0x22, ['C'], 0x82, ['S', 'PV', 'C']],
+    ['42 - 15 = 0x2D（N・H あり）→ 27', 0x2D, ['N', 'H'], 0x27, ['5', 'PV', 'N']],
+    ['10 - 20 = 0xF0（N・C あり）→ 90、借り', 0xF0, ['N', 'C'], 0x90, ['S', 'PV', 'N', 'C']],
+    ['0 - 1 = 0xFF（N・H・C あり）→ 99、借り', 0xFF, ['N', 'H', 'C'], 0x99, ['S', '3', 'PV', 'N', 'C']],
+  ])('%s', (_name, a, flags, value, expected) => {
+    expect(daa(a, F(...flags))).toEqual({ value, flags: F(...expected) });
+  });
+
+  it('N は変えない。一度立った C は、補正しても消えない', () => {
+    for (let a = 0; a <= 0xFF; a++) {
+      for (const flags of [F(), F('H'), F('N'), F('N', 'H')]) {
+        expect(daa(a, flags).flags & FLAG_N, `A=${hex(a)}`).toBe(flags & FLAG_N);
+        expect(daa(a, flags | FLAG_C).flags & FLAG_C, `A=${hex(a)}`).toBe(FLAG_C);
+      }
+    }
+  });
+
+  it('S・Z・P/V と、未定義ビット 5 / 3 は、補正した後の A から決まる（元の F に関係しない）', () => {
+    for (let a = 0; a <= 0xFF; a++) {
+      for (const flags of [F(), F('C'), F('H'), F('N'), F('N', 'H', 'C')]) {
+        const noise = F('S', 'Z', 'PV', '5', '3');
+        const clean = daa(a, flags);
+        expect(daa(a, flags | noise)).toEqual(clean);
+        expect(clean.flags & (FLAG_S | FLAG_Z | FLAG_5 | FLAG_3)).toBe(
+          referenceSignZero53(clean.value),
+        );
+      }
+    }
+  });
+
+  it('BCD の足し算: 0〜99 の 2 数（と桁上がり）を足して DAA すると、10 進の和になる', () => {
+    const problems: string[] = [];
+    for (let x = 0; x <= 99; x++) {
+      for (let y = 0; y <= 99; y++) {
+        for (const carryIn of [0, 1]) {
+          const sum = add8(toBcd(x), toBcd(y), carryIn === 1);
+          const adjusted = daa(sum.value, sum.flags);
+          const total = x + y + carryIn;
+          const ok =
+            adjusted.value === toBcd(total % 100) &&
+            ((adjusted.flags & FLAG_C) !== 0) === total > 99 &&
+            (adjusted.flags & FLAG_N) === 0;
+          if (!ok && problems.length < 5) {
+            problems.push(`${x} + ${y} + ${carryIn}: ${hex(adjusted.value)} F=${hex(adjusted.flags)}`);
+          }
+        }
+      }
+    }
+    expect(problems).toEqual([]);
+  });
+
+  it('BCD の引き算: 0〜99 の 2 数（と借り）を引いて DAA すると、10 進の差になる', () => {
+    const problems: string[] = [];
+    for (let x = 0; x <= 99; x++) {
+      for (let y = 0; y <= 99; y++) {
+        for (const borrowIn of [0, 1]) {
+          const difference = sub8(toBcd(x), toBcd(y), borrowIn === 1);
+          const adjusted = daa(difference.value, difference.flags);
+          const total = x - y - borrowIn;
+          const ok =
+            adjusted.value === toBcd((total + 100) % 100) &&
+            ((adjusted.flags & FLAG_C) !== 0) === total < 0 &&
+            (adjusted.flags & FLAG_N) !== 0;
+          if (!ok && problems.length < 5) {
+            problems.push(`${x} - ${y} - ${borrowIn}: ${hex(adjusted.value)} F=${hex(adjusted.flags)}`);
+          }
+        }
+      }
+    }
+    expect(problems).toEqual([]);
+  });
+
+  it('BCD の 1 増やし・1 減らし: INC / DEC の後の DAA でも、10 進の値になる', () => {
+    for (let x = 0; x <= 99; x++) {
+      // 09 → 0x0A → 10、99 → 0x9A → 00
+      const incremented = inc8(toBcd(x), 0);
+      expect(daa(incremented.value, incremented.flags).value, `${x} + 1`).toBe(toBcd((x + 1) % 100));
+      // 10 → 0x0F → 09、00 → 0xFF → 99
+      const decremented = dec8(toBcd(x), 0);
+      expect(daa(decremented.value, decremented.flags).value, `${x} - 1`).toBe(toBcd((x + 99) % 100));
+    }
+  });
+
+  it('全入力（A 256 通り × F 256 通り）が参照実装と一致する', () => {
+    const mismatches: string[] = [];
+    for (let a = 0; a <= 0xFF; a++) {
+      for (let flags = 0; flags <= 0xFF; flags++) {
+        const actual = daa(a, flags);
+        const expected = referenceDaa(a, flags);
+        if (
+          (actual.value !== expected.value || actual.flags !== expected.flags) &&
+          mismatches.length < 5
+        ) {
+          mismatches.push(
+            `A=${hex(a)} F=${hex(flags)}: got ${hex(actual.value)}/F=${hex(actual.flags)}, ` +
+              `want ${hex(expected.value)}/F=${hex(expected.flags)}`,
+          );
         }
       }
     }

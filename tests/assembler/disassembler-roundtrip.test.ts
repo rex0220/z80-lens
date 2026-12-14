@@ -74,10 +74,10 @@ describe('往復: 実装済みの全オペコード', () => {
     return OPERAND_SAMPLES[symbol].map((operand) => [info.opcode, ...operand]);
   });
 
-  it('検査の対象は 245 オペコード、即値の値を変えて 573 命令', () => {
-    expect(DEFINED).toHaveLength(245);
-    // 即値なし 195 + n 18×6 + nn 26×9 + e 6×6
-    expect(instructions).toHaveLength(195 + 18 * 6 + 26 * 9 + 6 * 6);
+  it('検査の対象は 250 オペコード、即値の値を変えて 578 命令', () => {
+    expect(DEFINED).toHaveLength(250);
+    // 即値なし 200 + n 18×6 + nn 26×9 + e 6×6
+    expect(instructions).toHaveLength(200 + 18 * 6 + 26 * 9 + 6 * 6);
   });
 
   // 相対ジャンプの飛び先が 16bit で回り込まない場所に置く
@@ -127,7 +127,7 @@ describe('往復: 実装済みの全オペコード', () => {
 
   it('逆アセンブルの結果は、どれも違う文字列（別の命令が同じ表記にならない）', () => {
     const { lines } = layout(0x0100, DEFINED.map((info) => [info.opcode, 0x12, 0x34].slice(0, info.length)));
-    expect(new Set(lines.map(({ text }) => text)).size).toBe(245);
+    expect(new Set(lines.map(({ text }) => text)).size).toBe(250);
   });
 });
 
@@ -142,7 +142,7 @@ describe('往復: 未実装のオペコード', () => {
       [0xFD, 0xCB, 0xFB, 0xFE],
     ];
     const { memory, lines, end } = layout(0x0100, sequences);
-    expect(UNIMPLEMENTED).toHaveLength(11);
+    expect(UNIMPLEMENTED).toHaveLength(6);
     expect(lines.map(({ bytes }) => bytes)).toEqual(sequences);
     expect(lines.every(({ kind }) => kind === 'unimplemented')).toBe(true);
 

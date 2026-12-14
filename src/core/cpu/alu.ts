@@ -217,3 +217,104 @@ export function ccf(a: number, flags: number): number {
   const carryWasSet = (flags & FLAG_C) !== 0;
   return kept | (carryWasSet ? FLAG_H : FLAG_C) | (a & FLAGS_53);
 }
+
+/**
+ * A を回す 4 命令（`RLCA` / `RRCA` / `RLA` / `RRA`）に共通のフラグ。
+ *
+ * C: 押し出されたビット / H: 0 / N: 0 / S・Z・P/V: 不変（`flags` から引き継ぐ）。
+ * ビット 5 / 3 は結果から写す。`CB` の `RLC A` などと違い、結果が 0 でも Z は立たない。
+ */
+function rotateAccumulatorFlags(value: number, carryOut: number, flags: number): number {
+  return (flags & (FLAG_S | FLAG_Z | FLAG_PV)) | (value & FLAGS_53) | (carryOut ? FLAG_C : 0);
+}
+
+/**
+ * `RLCA`: A を左へ 1 ビット回す。bit7 は、bit0 と C の両方へ入る。
+ *
+ * @param flags 現在の F レジスタ。
+ */
+export function rlca(a: number, flags: number): AluResult {
+  const before = a & 0xFF;
+  const carryOut = before >> 7;
+  const value = ((before << 1) | carryOut) & 0xFF;
+  return { value, flags: rotateAccumulatorFlags(value, carryOut, flags) };
+}
+
+/**
+ * `RRCA`: A を右へ 1 ビット回す。bit0 は、bit7 と C の両方へ入る。
+ *
+ * @param flags 現在の F レジスタ。
+ */
+export function rrca(a: number, flags: number): AluResult {
+  const before = a & 0xFF;
+  const carryOut = before & 0x01;
+  const value = (before >> 1) | (carryOut << 7);
+  return { value, flags: rotateAccumulatorFlags(value, carryOut, flags) };
+}
+
+/**
+ * `RLA`: A と C を合わせた 9 ビットを、左へ 1 ビット回す。bit7 は C へ、元の C は bit0 へ入る。
+ *
+ * @param flags 現在の F レジスタ（C を、回す値の一部として使う）。
+ */
+export function rla(a: number, flags: number): AluResult {
+  const before = a & 0xFF;
+  const carryOut = before >> 7;
+  const value = ((before << 1) | (flags & FLAG_C)) & 0xFF;
+  return { value, flags: rotateAccumulatorFlags(value, carryOut, flags) };
+}
+
+/**
+ * `RRA`: A と C を合わせた 9 ビットを、右へ 1 ビット回す。bit0 は C へ、元の C は bit7 へ入る。
+ *
+ * @param flags 現在の F レジスタ（C を、回す値の一部として使う）。
+ */
+export function rra(a: number, flags: number): AluResult {
+  const before = a & 0xFF;
+  const carryOut = before & 0x01;
+  const value = (before >> 1) | ((flags & FLAG_C) << 7);
+  return { value, flags: rotateAccumulatorFlags(value, carryOut, flags) };
+}
+
+/**
+ * `DAA`: 直前の加算・減算の結果（A）を、BCD（1 桁を 4 ビットで表した 10 進数）に直す。
+ *
+ * 直前が加算か減算かは N、桁上がり・借りは H と C から知る。
+ *
+ * - 下の桁の補正（0x06）: H が立っている、または下の桁が 9 を越えている
+ * - 上の桁の補正（0x60）: C が立っている、または A が 0x99 を越えている
+ * - N = 0 なら補正を足し、N = 1 なら引く
+ *
+ * S・Z: 結果から / P/V: パリティ / N: 不変 / C: 上の桁を補正したら 1（一度立った C は消えない）/
+ * H: 下の桁の補正で、bit4 への桁上がり（または bit4 からの借り）があったら 1。
+ * ビット 5 / 3 は結果から写す。
+ *
+ * @param flags 現在の F レジスタ。
+ */
+export function daa(a: number, flags: number): AluResult {
+  const before = a & 0xFF;
+  let correction = 0x00;
+  let carry = (flags & FLAG_C) !== 0;
+  if ((flags & FLAG_H) !== 0 || (before & 0x0F) > 0x09) {
+    correction |= 0x06;
+  }
+  if (carry || before > 0x99) {
+    correction |= 0x60;
+    carry = true;
+  }
+
+  const subtract = (flags & FLAG_N) !== 0;
+  const value = (subtract ? before - correction : before + correction) & 0xFF;
+
+  // 上の桁の補正（0x60）は bit4 を変えないので、bit4 が変わっていれば、
+  // 下の桁の補正が bit4 へ桁上がりした（または bit4 から借りた）ということ。
+  const halfCarry = (before ^ value) & FLAG_H;
+
+  const newFlags =
+    signZero53(value) |
+    halfCarry |
+    (hasEvenParity(value) ? FLAG_PV : 0) |
+    (flags & FLAG_N) |
+    (carry ? FLAG_C : 0);
+  return { value, flags: newFlags };
+}
