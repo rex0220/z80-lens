@@ -3,9 +3,12 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import { StrictMode } from 'react';
 import { afterEach, describe, expect, it } from 'vitest';
 import { createAsm80Adapter } from '../../../src/assembler';
+import { TINY_BASIC } from '../../../src/roms/basic';
+import { PRESET_PROGRAMS } from '../../../src/roms/presets';
 import { SAMPLE_PROGRAMS } from '../../../src/roms/samples';
 import { App } from '../../../src/ui/App';
 import { errorLinesIn, gutterMarkersIn } from '../../../src/ui/editor/marks';
+import { SPEED_OPTIONS } from '../../../src/ui/model/run-scheduler';
 import { Workbench } from '../../../src/ui/model/workbench';
 import { FakeClock } from '../../helpers/fake-clock';
 
@@ -124,6 +127,10 @@ function pressedBreakpoints(): string[] {
 
 function sampleSelect(): HTMLSelectElement {
   return screen.getByRole<HTMLSelectElement>('combobox', { name: 'サンプル' });
+}
+
+function speedSelect(): HTMLSelectElement {
+  return screen.getByRole<HTMLSelectElement>('combobox', { name: '速度' });
 }
 
 function sample(index: number) {
@@ -517,13 +524,53 @@ describe('逆アセンブルのパネル', () => {
 });
 
 describe('サンプルの選択', () => {
-  it('サンプルの一覧を、決めた順に並べる', async () => {
+  it('サンプルの一覧を決めた順に並べ、最後に BASIC を置く', async () => {
     await renderApp();
     const options = within(sampleSelect()).getAllByRole<HTMLOptionElement>('option');
-    expect(options.map((option) => option.value)).toEqual(['', ...SAMPLE_PROGRAMS.map(({ id }) => id)]);
+    expect(options.map((option) => option.value)).toEqual(['', ...PRESET_PROGRAMS.map(({ id }) => id)]);
     expect(options.slice(1).map((option) => option.textContent)).toEqual(
-      SAMPLE_PROGRAMS.map(({ title }) => title),
+      PRESET_PROGRAMS.map(({ title }) => title),
     );
+    expect(options.at(-1)?.value).toBe(TINY_BASIC.id);
+  });
+
+  it('勧める速度は、どれも速度の選択肢にある', () => {
+    const ids = SPEED_OPTIONS.map(({ id }) => id);
+    for (const { recommendedSpeedId } of PRESET_PROGRAMS) {
+      if (recommendedSpeedId !== undefined) {
+        expect(ids).toContain(recommendedSpeedId);
+      }
+    }
+  });
+
+  it('BASIC を選ぶと、速度を勧める速度（4 MHz）にして読み込む', async () => {
+    const { workbench } = await renderApp(sample(0).source);
+    expect(speedSelect().value).toBe('100');
+    fireEvent.change(sampleSelect(), { target: { value: TINY_BASIC.id } });
+    await waitFor(() => {
+      expect(workbench.getSnapshot().program?.source).toBe(TINY_BASIC.source);
+    });
+    expect(speedSelect().value).toBe('4mhz');
+    expect(sampleSelect().value).toBe(TINY_BASIC.id);
+    expect(sourceState().state).toBe('clean');
+  });
+
+  it('速度を勧めないサンプルを選んでも、速度は変えない', async () => {
+    const { workbench } = await renderApp(TINY_BASIC.source);
+    fireEvent.change(speedSelect(), { target: { value: '10k' } });
+    fireEvent.change(sampleSelect(), { target: { value: sample(1).id } });
+    await waitFor(() => {
+      expect(workbench.getSnapshot().program?.source).toBe(sample(1).source);
+    });
+    expect(speedSelect().value).toBe('10k');
+  });
+
+  it('確かめて「やめる」なら、速度も変えない', async () => {
+    const { workbench } = await renderApp(PROGRAM);
+    fireEvent.change(sampleSelect(), { target: { value: TINY_BASIC.id } });
+    click('やめる');
+    expect(speedSelect().value).toBe('100');
+    expect(workbench.getSnapshot().program?.source).toBe(PROGRAM);
   });
 
   it('選ぶと、エディタに入れてアセンブルし、ボードに載せる', async () => {

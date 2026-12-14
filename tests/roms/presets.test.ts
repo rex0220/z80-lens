@@ -1,0 +1,28 @@
+import { describe, expect, it } from 'vitest';
+import { TINY_BASIC } from '../../src/roms/basic';
+import { PRESET_PROGRAMS } from '../../src/roms/presets';
+import { SAMPLE_PROGRAMS } from '../../src/roms/samples';
+
+// 画面の「サンプル」の選択に並べる一覧（docs/architecture.md P4-8 (c)）。
+// 勧める速度が、画面の速度の選択肢にあることは tests/ui/panels/code-panels.test.tsx で確かめる。
+
+describe('プリセットの一覧', () => {
+  it('サンプルを決めた順に並べ、最後に BASIC を置く。一覧は変えられない', () => {
+    expect(PRESET_PROGRAMS).toEqual([...SAMPLE_PROGRAMS, TINY_BASIC]);
+    expect(PRESET_PROGRAMS.at(-1)?.id).toBe('tiny-basic');
+    expect(Object.isFrozen(PRESET_PROGRAMS)).toBe(true);
+  });
+
+  it('id と表示名は重ならない。id は英小文字・数字・ハイフンだけ', () => {
+    expect(new Set(PRESET_PROGRAMS.map(({ id }) => id)).size).toBe(PRESET_PROGRAMS.length);
+    expect(new Set(PRESET_PROGRAMS.map(({ title }) => title)).size).toBe(PRESET_PROGRAMS.length);
+    for (const { id } of PRESET_PROGRAMS) {
+      expect(id).toMatch(/^[a-z0-9]+(-[a-z0-9]+)*$/);
+    }
+  });
+
+  it('速度を勧めるのは BASIC だけ（サンプルは、選んでも速度を変えない）', () => {
+    const recommending = PRESET_PROGRAMS.filter(({ recommendedSpeedId }) => recommendedSpeedId !== undefined);
+    expect(recommending.map(({ id }) => id)).toEqual(['tiny-basic']);
+  });
+});

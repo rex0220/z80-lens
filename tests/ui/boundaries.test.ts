@@ -89,6 +89,7 @@ describe('規則そのもの（検査が空振りしないことの確認）', (
     ['editor/SourceEditor.tsx', 'react'],
     ['panels/SourcePanel.tsx', '../editor/SourceEditor'],
     ['panels/SampleSelect.tsx', '../../roms/samples'],
+    ['panels/SampleSelect.tsx', '../../roms/presets'],
   ])('%s から %s は許可', (file, specifier) => {
     expect(isAllowed(file, specifier)).toBe(true);
   });
@@ -114,6 +115,7 @@ describe('規則そのもの（検査が空振りしないことの確認）', (
     ['model/workbench.ts', '../browser-clock'],
     ['model/workbench.ts', '../theme.css'],
     ['model/workbench.ts', '../../roms/samples'],
+    ['model/workbench.ts', '../../roms/presets'],
     ['model/workbench.ts', '../../core/board/run'],
     ['model/workbench.ts', '../../assembler/types'],
     ['model/workbench.ts', '@asm80/core'],

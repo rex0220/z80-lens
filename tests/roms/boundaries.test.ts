@@ -24,6 +24,10 @@ describe('規則そのもの（検査が空振りしないことの確認）', (
     ['samples/led-counter.ts', './types'],
     ['index.ts', './samples'],
     ['basic/index.ts', '../samples/types'],
+    ['basic/index.ts', './tiny-basic'],
+    ['basic/tiny-basic.ts', '../samples/types'],
+    ['presets.ts', './basic'],
+    ['presets.ts', './samples'],
   ])('%s から %s は許可', (file, specifier) => {
     expect(isAllowed(file, specifier)).toBe(true);
   });
@@ -37,6 +41,8 @@ describe('規則そのもの（検査が空振りしないことの確認）', (
     ['samples/index.ts', '..'],
     ['index.ts', '.'],
     ['index.ts', '../core'],
+    ['presets.ts', '../ui/model/run-scheduler'],
+    ['basic/tiny-basic.ts', '../../core'],
     ['samples/index.ts', '@asm80/core'],
     ['samples/index.ts', 'react'],
     ['samples/index.ts', 'node:fs'],
@@ -57,6 +63,10 @@ describe('src/roms の import の境界', () => {
       .map(({ specifier }) => specifier);
     expect(fromIndex).toContain('./led-counter');
     expect(fromIndex).toContain('./types');
+    const fromPresets = listImports(ROMS_DIR)
+      .filter(({ relativeFile }) => relativeFile === 'presets.ts')
+      .map(({ specifier }) => specifier);
+    expect(fromPresets).toEqual(expect.arrayContaining(['./basic', './samples']));
   });
 
   it('src/roms の外を import していない', () => {

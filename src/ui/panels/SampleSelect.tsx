@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { SAMPLE_PROGRAMS } from '../../roms/samples';
+import { PRESET_PROGRAMS } from '../../roms/presets';
 import { matchingSampleId, wouldLoseEdits } from '../model/sample-choice';
 import type { Workbench, WorkbenchSnapshot } from '../model/workbench';
 
@@ -9,19 +9,23 @@ interface SampleSelectProps {
 }
 
 /**
- * サンプルの選択。選ぶと、エディタに入れてアセンブルし、ボードに載せる。
+ * サンプルの選択（サンプルと BASIC）。選ぶと、エディタに入れてアセンブルし、ボードに載せる。
+ * 勧める速度があれば、読み込む前にその速度にする。
  * 利用者が書いた内容が失われるときだけ、読み込む前に確かめる。
  */
 export function SampleSelect({ workbench, snapshot }: SampleSelectProps) {
   const [pendingId, setPendingId] = useState<string>();
-  const currentId = matchingSampleId(SAMPLE_PROGRAMS, snapshot.source) ?? '';
-  const pending = SAMPLE_PROGRAMS.find((sample) => sample.id === pendingId);
-  const current = SAMPLE_PROGRAMS.find((sample) => sample.id === currentId);
+  const currentId = matchingSampleId(PRESET_PROGRAMS, snapshot.source) ?? '';
+  const pending = PRESET_PROGRAMS.find((sample) => sample.id === pendingId);
+  const current = PRESET_PROGRAMS.find((sample) => sample.id === currentId);
 
   const load = (id: string): void => {
-    const sample = SAMPLE_PROGRAMS.find((candidate) => candidate.id === id);
+    const sample = PRESET_PROGRAMS.find((candidate) => candidate.id === id);
     setPendingId(undefined);
     if (sample !== undefined) {
+      if (sample.recommendedSpeedId !== undefined) {
+        workbench.setSpeed(sample.recommendedSpeedId);
+      }
       void workbench.loadSource(sample.source);
     }
   };
@@ -29,7 +33,7 @@ export function SampleSelect({ workbench, snapshot }: SampleSelectProps) {
   const choose = (id: string): void => {
     if (id === '') {
       setPendingId(undefined);
-    } else if (wouldLoseEdits(SAMPLE_PROGRAMS, snapshot.source)) {
+    } else if (wouldLoseEdits(PRESET_PROGRAMS, snapshot.source)) {
       setPendingId(id);
     } else {
       load(id);
@@ -47,7 +51,7 @@ export function SampleSelect({ workbench, snapshot }: SampleSelectProps) {
           className="max-w-64 rounded border border-line bg-raised px-2 py-1.5 text-sm text-ink"
         >
           <option value="">{currentId === '' ? '（編集した内容）' : '選んで読み込む'}</option>
-          {SAMPLE_PROGRAMS.map((sample) => (
+          {PRESET_PROGRAMS.map((sample) => (
             <option key={sample.id} value={sample.id}>
               {sample.title}
             </option>

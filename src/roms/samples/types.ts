@@ -12,4 +12,9 @@ export interface SampleProgram {
   readonly description: string;
   /** Z80 アセンブリのソース。CPU が実装している命令だけで書く。 */
   readonly source: string;
+  /**
+   * 勧める速度（画面の速度の選択肢の id。`src/ui/model/run-scheduler.ts` の `SPEED_OPTIONS`）。
+   * 一覧から読み込むときに、この速度にする。無ければ、速度は変えない。
+   */
+  readonly recommendedSpeedId?: string;
 }
