@@ -316,7 +316,14 @@ describe('1 命令のメモリ・I/O アクセスの数', () => {
 });
 
 describe('まだ実装していない 6 オペコード', () => {
-  it.each(DEFERRED)(
+  // CB の先（CB xx）は 256 個すべて実装済みなので、止まる並びが無い（cb-coverage.test.ts）
+  const stillStopping = DEFERRED.filter(({ opcode }) => opcode !== 0xCB);
+
+  it('CB 以外の 5 個は、次のバイトが 0x10 のとき、まだ止まる', () => {
+    expect(stillStopping.map(({ opcode }) => opcode)).toEqual([0xF3, 0xFB, 0xDD, 0xED, 0xFD]);
+  });
+
+  it.each(stillStopping)(
     '$mnemonic（Phase $phase で実装）: unimplemented を返し、状態を一切変えない',
     ({ opcode }) => {
       const machine = createTestMachine({
@@ -334,7 +341,7 @@ describe('まだ実装していない 6 オペコード', () => {
       expect(result.status).toBe('unimplemented');
       expect(result.pc).toBe(0x0100);
       // プレフィックスは、次のバイトまで見て「未実装」と決まる（その 2 バイトを返す）
-      const isPrefix = [0xCB, 0xDD, 0xED, 0xFD].includes(opcode);
+      const isPrefix = [0xDD, 0xED, 0xFD].includes(opcode);
       expect(result.bytes).toEqual(isPrefix ? [opcode, 0x10] : [opcode]);
       expect(result.tStates).toBe(0);
       expect(result.stateChanges).toEqual([]);

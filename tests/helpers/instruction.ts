@@ -76,19 +76,29 @@ export function executeOne(options: ExecuteOptions): ExecutedInstruction {
 /**
  * 命令を 1 つ実行した後に期待する状態を作る。
  *
- * `before` から、`PC` を命令の長さ `length` だけ進め、`R` を 1 進め、`changes` を重ねる。
+ * `before` から、`PC` を命令の長さ `length` だけ進め、`R` をオペコードの取り出しの回数
+ * `opcodeFetches` だけ進め、`changes` を重ねる。
  * これと実行後の状態を `toEqual` で比べれば、「指定したもの以外は何も変わっていない」
  * （フラグを含む）ことまで確かめられる。
+ *
+ * @param opcodeFetches オペコードの取り出し（M1 サイクル）の回数。プレフィックスなしの命令は 1、
+ *                      プレフィックスつきの命令（`CB xx` など）は 2。
  */
 export function expectedAfter(
   before: CpuState,
   length: number,
   changes: Partial<CpuState> = {},
+  opcodeFetches = 1,
 ): CpuState {
   return {
     ...before,
     PC: (before.PC + length) & 0xFFFF,
-    R: (before.R & 0x80) | ((before.R + 1) & 0x7F),
+    R: (before.R & 0x80) | ((before.R + opcodeFetches) & 0x7F),
     ...changes,
   };
+}
+
+/** `CB xx` の命令（2 バイト、オペコードの取り出し 2 回）を 1 つ実行した後に期待する状態を作る。 */
+export function expectedAfterCb(before: CpuState, changes: Partial<CpuState> = {}): CpuState {
+  return expectedAfter(before, 2, changes, 2);
 }

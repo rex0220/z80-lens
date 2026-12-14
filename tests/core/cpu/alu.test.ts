@@ -3,6 +3,7 @@ import {
   add16,
   add8,
   and8,
+  bit8,
   ccf,
   cp8,
   cpl8,
@@ -10,11 +11,21 @@ import {
   dec8,
   inc8,
   or8,
+  res8,
+  rl8,
   rla,
+  rlc8,
   rlca,
+  rr8,
   rra,
+  rrc8,
   rrca,
   scf,
+  set8,
+  sla8,
+  sll8,
+  sra8,
+  srl8,
   sub8,
   xor8,
 } from '../../../src/core/cpu/alu';
@@ -1062,5 +1073,359 @@ describe('daa（DAA）', () => {
       }
     }
     expect(mismatches).toEqual([]);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// CB のローテート・シフト（RLC / RRC / RL / RR / SLA / SRA / SLL / SRL）
+//
+// 参照実装は、A を回す 4 命令と同じく、8 つのビットを配列にして 1 つずつ置き直す。
+// フラグは、1 つずつ真偽値で決めてから F を組み立てる。
+// ---------------------------------------------------------------------------
+
+type ShiftName = 'rlc8' | 'rrc8' | 'rl8' | 'rr8' | 'sla8' | 'sra8' | 'sll8' | 'srl8';
+
+const SHIFT_NAMES: readonly ShiftName[] = ['rlc8', 'rrc8', 'rl8', 'rr8', 'sla8', 'sra8', 'sll8', 'srl8'];
+
+const SHIFTS: Record<ShiftName, (operand: number, flags: number) => AluResult> = {
+  rlc8,
+  rrc8,
+  rl8,
+  rr8,
+  sla8,
+  sra8,
+  sll8,
+  srl8,
+};
+
+/** ずらした（回した）後のビット（bit0 から）と、押し出されたビット。 */
+function referenceShift(name: ShiftName, operand: number, carryIn: boolean): { bits: boolean[]; out: boolean } {
+  const [bit0, bit1, bit2, bit3, bit4, bit5, bit6, bit7] = toBits(operand) as [
+    boolean, boolean, boolean, boolean, boolean, boolean, boolean, boolean,
+  ];
+  switch (name) {
+    case 'rlc8':
+      return { bits: [bit7, bit0, bit1, bit2, bit3, bit4, bit5, bit6], out: bit7 };
+    case 'rrc8':
+      return { bits: [bit1, bit2, bit3, bit4, bit5, bit6, bit7, bit0], out: bit0 };
+    case 'rl8':
+      return { bits: [carryIn, bit0, bit1, bit2, bit3, bit4, bit5, bit6], out: bit7 };
+    case 'rr8':
+      return { bits: [bit1, bit2, bit3, bit4, bit5, bit6, bit7, carryIn], out: bit0 };
+    case 'sla8':
+      return { bits: [false, bit0, bit1, bit2, bit3, bit4, bit5, bit6], out: bit7 };
+    case 'sra8':
+      return { bits: [bit1, bit2, bit3, bit4, bit5, bit6, bit7, bit7], out: bit0 };
+    case 'sll8':
+      return { bits: [true, bit0, bit1, bit2, bit3, bit4, bit5, bit6], out: bit7 };
+    case 'srl8':
+      return { bits: [bit1, bit2, bit3, bit4, bit5, bit6, bit7, false], out: bit0 };
+  }
+}
+
+describe('rlc8 / rrc8 / rl8 / rr8 / sla8 / sra8 / sll8 / srl8（CB のローテート・シフト）', () => {
+  it.each<[ShiftName, number, FlagName[], number, FlagName[]]>([
+    // RLC: bit7 が、bit0 と C へ入る
+    ['rlc8', 0x81, [], 0x03, ['PV', 'C']],
+    ['rlc8', 0x40, ['C'], 0x80, ['S']],
+    ['rlc8', 0x00, ['C'], 0x00, ['Z', 'PV']],
+    // RRC: bit0 が、bit7 と C へ入る
+    ['rrc8', 0x81, [], 0xC0, ['S', 'PV', 'C']],
+    ['rrc8', 0x02, ['C'], 0x01, []],
+    ['rrc8', 0x01, [], 0x80, ['S', 'C']],
+    // RL: 元の C が bit0 へ、bit7 が C へ入る
+    ['rl8', 0x80, [], 0x00, ['Z', 'PV', 'C']],
+    ['rl8', 0x00, ['C'], 0x01, []],
+    ['rl8', 0x81, ['C'], 0x03, ['PV', 'C']],
+    // RR: 元の C が bit7 へ、bit0 が C へ入る
+    ['rr8', 0x01, [], 0x00, ['Z', 'PV', 'C']],
+    ['rr8', 0x00, ['C'], 0x80, ['S']],
+    ['rr8', 0x81, ['C'], 0xC0, ['S', 'PV', 'C']],
+    // SLA: bit0 に 0 が入る（元の C は使わない）
+    ['sla8', 0x81, ['C'], 0x02, ['C']],
+    ['sla8', 0x80, [], 0x00, ['Z', 'PV', 'C']],
+    ['sla8', 0x41, [], 0x82, ['S', 'PV']],
+    // SRA: bit7（符号）が残る
+    ['sra8', 0x81, [], 0xC0, ['S', 'PV', 'C']],
+    ['sra8', 0x80, ['C'], 0xC0, ['S', 'PV']],
+    ['sra8', 0x01, [], 0x00, ['Z', 'PV', 'C']],
+    ['sra8', 0x7E, [], 0x3F, ['5', '3', 'PV']],
+    // SLL: bit0 に 1 が入る
+    ['sll8', 0x80, [], 0x01, ['C']],
+    ['sll8', 0x00, ['C'], 0x01, []],
+    ['sll8', 0x41, [], 0x83, ['S']],
+    // SRL: bit7 に 0 が入る
+    ['srl8', 0x81, ['C'], 0x40, ['C']],
+    ['srl8', 0x01, [], 0x00, ['Z', 'PV', 'C']],
+    ['srl8', 0x80, [], 0x40, []],
+  ])('%s: 値 = 0x%s、F = %j → 値 = 0x%s、F = %j', (name, operand, flags, value, expected) => {
+    expect(SHIFTS[name](operand, F(...flags))).toEqual({ value, flags: F(...expected) });
+  });
+
+  it('S・Z・P/V は結果から決まり、H と N は消える（元の F のどのビットも残らない）', () => {
+    for (const name of SHIFT_NAMES) {
+      for (const operand of [0x00, 0x01, 0x40, 0x7F, 0x80, 0xFF]) {
+        // C だけは RL / RR が使うので、C 以外をすべて立てた F と、すべて消した F を比べる
+        for (const carry of [0, FLAG_C]) {
+          expect(SHIFTS[name](operand, 0xFE | carry), `${name} ${hex(operand)}`).toEqual(
+            SHIFTS[name](operand, carry),
+          );
+        }
+        expect(SHIFTS[name](operand, 0xFF).flags & (FLAG_H | FLAG_N), `${name} ${hex(operand)}`).toBe(0);
+      }
+    }
+  });
+
+  it('RLC A などは、A を回す 1 バイトの命令と値・C が同じで、S・Z・P/V の決め方だけが違う', () => {
+    const pairs = [
+      [rlc8, rlca],
+      [rrc8, rrca],
+      [rl8, rla],
+      [rr8, rra],
+    ] as const;
+    for (const [shift, rotateAccumulator] of pairs) {
+      for (let a = 0; a <= 0xFF; a++) {
+        for (const carry of [0, FLAG_C]) {
+          const wide = shift(a, carry);
+          const narrow = rotateAccumulator(a, carry);
+          expect(wide.value).toBe(narrow.value);
+          expect(wide.flags & (FLAG_C | FLAG_5 | FLAG_3)).toBe(narrow.flags);
+        }
+      }
+    }
+    // 結果が 0 のとき: CB の命令は Z と P/V を立て、1 バイトの命令は立てない
+    expect(rlc8(0x00).flags).toBe(F('Z', 'PV'));
+    expect(rlca(0x00, F()).flags).toBe(F());
+  });
+
+  it('元の C を使うのは RL と RR だけ', () => {
+    for (let operand = 0; operand <= 0xFF; operand++) {
+      for (const name of ['rlc8', 'rrc8', 'sla8', 'sra8', 'sll8', 'srl8'] as const) {
+        expect(SHIFTS[name](operand, F('C')), name).toEqual(SHIFTS[name](operand, F()));
+      }
+      expect(rl8(operand, F('C')).value).toBe(rl8(operand, F()).value | 0x01);
+      expect(rr8(operand, F('C')).value).toBe(rr8(operand, F()).value | 0x80);
+    }
+  });
+
+  it('シフトは 2 倍・1/2 の計算になる（SLA: 2 倍、SLL: 2 倍 + 1、SRL: 符号なしの 1/2、SRA: 符号付きの 1/2）', () => {
+    for (let operand = 0; operand <= 0xFF; operand++) {
+      expect(sla8(operand).value).toBe((operand * 2) % 256);
+      expect(sll8(operand).value).toBe((operand * 2 + 1) % 256);
+      expect(srl8(operand).value).toBe(Math.floor(operand / 2));
+      // 符号付きの 1/2 は、負の数でも小さい側へ丸める（-1 → -1、-3 → -2）
+      expect(toSigned8(sra8(operand).value)).toBe(Math.floor(toSigned8(operand) / 2));
+      // あふれた分（2 倍で 256 以上、1/2 の余り）が C に入る
+      expect(sla8(operand).flags & FLAG_C).toBe(operand >= 0x80 ? FLAG_C : 0);
+      expect(sll8(operand).flags & FLAG_C).toBe(operand >= 0x80 ? FLAG_C : 0);
+      expect(srl8(operand).flags & FLAG_C).toBe(operand % 2);
+      expect(sra8(operand).flags & FLAG_C).toBe(operand % 2);
+    }
+  });
+
+  it('RLC と RRC は互いの逆で、8 回で元に戻る。RL と RR は C を含めた 9 ビットを回し、9 回で元に戻る', () => {
+    for (let operand = 0; operand <= 0xFF; operand++) {
+      expect(rrc8(rlc8(operand).value).value).toBe(operand);
+      let left = operand;
+      let right = operand;
+      for (let count = 0; count < 8; count++) {
+        left = rlc8(left).value;
+        right = rrc8(right).value;
+      }
+      expect(left).toBe(operand);
+      expect(right).toBe(operand);
+
+      for (const carry of [0, FLAG_C]) {
+        let leftWide: AluResult = { value: operand, flags: carry };
+        let rightWide: AluResult = { value: operand, flags: carry };
+        for (let count = 0; count < 9; count++) {
+          leftWide = rl8(leftWide.value, leftWide.flags);
+          rightWide = rr8(rightWide.value, rightWide.flags);
+        }
+        expect([leftWide.value, leftWide.flags & FLAG_C]).toEqual([operand, carry]);
+        expect([rightWide.value, rightWide.flags & FLAG_C]).toEqual([operand, carry]);
+        const forward = rl8(operand, carry);
+        const back = rr8(forward.value, forward.flags);
+        expect([back.value, back.flags & FLAG_C]).toEqual([operand, carry]);
+      }
+    }
+  });
+
+  it('オペランドは下位 8bit だけを使う', () => {
+    for (const name of SHIFT_NAMES) {
+      for (const carry of [0, FLAG_C]) {
+        expect(SHIFTS[name](0x1A5, carry), name).toEqual(SHIFTS[name](0xA5, carry));
+        expect(SHIFTS[name](-1, carry), name).toEqual(SHIFTS[name](0xFF, carry));
+        // bit7 が 0 の値: 上位のごみを、押し出されたビット（C）と取り違えない
+        expect(SHIFTS[name](0x100, carry), name).toEqual(SHIFTS[name](0x00, carry));
+        expect(SHIFTS[name](0x17F, carry), name).toEqual(SHIFTS[name](0x7F, carry));
+      }
+    }
+  });
+
+  it('全入力（8 命令 × 値 256 通り × F 256 通り）が参照実装と一致する', () => {
+    const mismatches: string[] = [];
+    for (const name of SHIFT_NAMES) {
+      for (let operand = 0; operand <= 0xFF; operand++) {
+        for (let flags = 0; flags <= 0xFF; flags++) {
+          const { bits, out } = referenceShift(name, operand, (flags & FLAG_C) !== 0);
+          const value = fromBits(bits);
+          const expected = packFlags(
+            {
+              S: bits[7] === true,
+              Z: bits.every((isSet) => !isSet),
+              H: false,
+              PV: countOnes(value) % 2 === 0,
+              N: false,
+              C: out,
+            },
+            value,
+          );
+          const actual = SHIFTS[name](operand, flags);
+          if ((actual.value !== value || actual.flags !== expected) && mismatches.length < 5) {
+            mismatches.push(`${name} value=${hex(operand)} F=${hex(flags)}`);
+          }
+        }
+      }
+    }
+    expect(mismatches).toEqual([]);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// BIT / RES / SET
+// ---------------------------------------------------------------------------
+
+describe('bit8（BIT b,r / BIT b,(HL)）', () => {
+  it.each<[number, number, FlagName[], FlagName[]]>([
+    // 調べたビットが 1: Z = 0
+    [0, 0x01, [], ['H']],
+    [6, 0x40, [], ['H']],
+    // 調べたビットが 0: Z = 1。P/V も Z と同じ値になる
+    [0, 0xD6, [], ['Z', 'PV', 'H']],
+    [6, 0x00, [], ['Z', 'PV', 'H']],
+    // bit7 を調べて立っていたときだけ、S が立つ
+    [7, 0x80, [], ['S', 'H']],
+    [7, 0x00, [], ['Z', 'PV', 'H']],
+    [7, 0x40, [], ['Z', 'PV', 'H']],
+    [6, 0xC0, [], ['H']],
+    // C は元のまま。N は消える
+    [0, 0x01, ['C', 'N'], ['H', 'C']],
+    [0, 0x00, ['C'], ['Z', 'PV', 'H', 'C']],
+    [0, 0x00, ['S', 'N'], ['Z', 'PV', 'H']],
+  ])('BIT %i: 値 = 0x%s、F = %j → F = %j', (bit, operand, flags, expected) => {
+    expect(bit8(bit, operand, F(...flags))).toBe(F(...expected));
+  });
+
+  it('未定義ビット 5 / 3 は、調べたビットではなく、調べた値から写す', () => {
+    expect(bit8(0, 0x28, F())).toBe(F('Z', 'PV', 'H', '5', '3'));
+    expect(bit8(0, 0x29, F())).toBe(F('H', '5', '3'));
+    expect(bit8(5, 0x20, F())).toBe(F('H', '5'));
+    expect(bit8(3, 0x08, F('5', '3'))).toBe(F('H', '3'));
+    expect(bit8(1, 0x02, F('5', '3'))).toBe(F('H'));
+  });
+
+  it('ビットの番号ごとに、その 1 ビットだけを見る', () => {
+    for (let bit = 0; bit <= 7; bit++) {
+      expect(bit8(bit, 1 << bit, 0) & FLAG_Z, `bit ${bit}`).toBe(0);
+      expect(bit8(bit, 0xFF ^ (1 << bit), 0) & FLAG_Z, `bit ${bit}`).toBe(FLAG_Z);
+    }
+  });
+
+  it('値は下位 8bit だけを使う', () => {
+    expect(bit8(0, 0x100, 0)).toBe(bit8(0, 0x00, 0));
+    expect(bit8(7, 0x17F, 0)).toBe(bit8(7, 0x7F, 0));
+    expect(bit8(7, -1, 0)).toBe(bit8(7, 0xFF, 0));
+  });
+
+  it('ビットの番号は下位 3bit だけを使う（8 は 0、15 は 7 と同じ）', () => {
+    for (const operand of [0x00, 0x01, 0x80, 0xFF, 0x1FF]) {
+      expect(bit8(8, operand, 0)).toBe(bit8(0, operand, 0));
+      expect(bit8(15, operand, 0)).toBe(bit8(7, operand, 0));
+    }
+  });
+
+  it('全入力（ビット 8 通り × 値 256 通り × F 256 通り）が参照実装と一致する', () => {
+    const mismatches: string[] = [];
+    for (let bit = 0; bit <= 7; bit++) {
+      for (let operand = 0; operand <= 0xFF; operand++) {
+        const isSet = toBits(operand)[bit] === true;
+        for (let flags = 0; flags <= 0xFF; flags++) {
+          const expected = packFlags(
+            {
+              S: bit === 7 && isSet,
+              Z: !isSet,
+              H: true,
+              PV: !isSet,
+              N: false,
+              C: (flags & FLAG_C) !== 0,
+            },
+            operand,
+          );
+          if (bit8(bit, operand, flags) !== expected && mismatches.length < 5) {
+            mismatches.push(`BIT ${bit} value=${hex(operand)} F=${hex(flags)}`);
+          }
+        }
+      }
+    }
+    expect(mismatches).toEqual([]);
+  });
+});
+
+describe('res8 / set8（RES b,m / SET b,m）', () => {
+  it.each([
+    [0, 0xFF, 0xFE],
+    [3, 0xFF, 0xF7],
+    [7, 0xFF, 0x7F],
+    [7, 0x80, 0x00],
+    [4, 0xEF, 0xEF], // もともと 0 なら変わらない
+  ])('RES %i: 0x%s → 0x%s', (bit, operand, expected) => {
+    expect(res8(bit, operand)).toBe(expected);
+  });
+
+  it.each([
+    [0, 0x00, 0x01],
+    [3, 0x00, 0x08],
+    [7, 0x00, 0x80],
+    [7, 0x7F, 0xFF],
+    [4, 0x10, 0x10], // もともと 1 なら変わらない
+  ])('SET %i: 0x%s → 0x%s', (bit, operand, expected) => {
+    expect(set8(bit, operand)).toBe(expected);
+  });
+
+  it('全入力（ビット 8 通り × 値 256 通り）で、そのビットだけが変わる', () => {
+    for (let bit = 0; bit <= 7; bit++) {
+      for (let operand = 0; operand <= 0xFF; operand++) {
+        const cleared = toBits(operand);
+        cleared[bit] = false;
+        const raised = toBits(operand);
+        raised[bit] = true;
+        expect(res8(bit, operand), `RES ${bit},${hex(operand)}`).toBe(fromBits(cleared));
+        expect(set8(bit, operand), `SET ${bit},${hex(operand)}`).toBe(fromBits(raised));
+      }
+    }
+  });
+
+  it('RES の後は BIT が Z = 1、SET の後は Z = 0 になる', () => {
+    for (let bit = 0; bit <= 7; bit++) {
+      for (const operand of [0x00, 0x55, 0xAA, 0xFF]) {
+        expect(bit8(bit, res8(bit, operand), 0) & FLAG_Z).toBe(FLAG_Z);
+        expect(bit8(bit, set8(bit, operand), 0) & FLAG_Z).toBe(0);
+      }
+    }
+  });
+
+  it('値は下位 8bit だけを使い、結果も 8bit に収まる', () => {
+    expect(res8(0, 0x1FF)).toBe(0xFE);
+    expect(set8(0, 0x100)).toBe(0x01);
+    expect(res8(7, -1)).toBe(0x7F);
+    expect(set8(7, -256)).toBe(0x80);
+  });
+
+  it('ビットの番号は下位 3bit だけを使う（8 は 0、15 は 7 と同じ）', () => {
+    expect(res8(8, 0xFF)).toBe(0xFE);
+    expect(res8(15, 0xFF)).toBe(0x7F);
+    expect(set8(8, 0x00)).toBe(0x01);
+    expect(set8(15, 0x00)).toBe(0x80);
   });
 });

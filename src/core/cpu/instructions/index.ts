@@ -5,12 +5,14 @@ import type { IndexedBitHandler } from '../opcode-table';
 import { registerAccumulator } from './accumulator';
 import { registerArithmetic16 } from './arithmetic16';
 import { registerArithmetic8 } from './arithmetic8';
+import { registerBit } from './bit';
 import { registerControl } from './control';
 import { registerExchange } from './exchange';
 import { registerIO } from './io';
 import { registerJump } from './jump';
 import { registerLoad16 } from './load16';
 import { registerLoad8 } from './load8';
+import { registerRotateShift } from './rotate';
 
 /** プレフィックスのバイト。プレフィックスなしの表（`main`）には、この 4 つを登録しない。 */
 export const PREFIX_CB = 0xCB;
@@ -61,6 +63,21 @@ export function createMainOpcodeTable(): OpcodeTable {
 }
 
 /**
+ * `CB xx` の命令をすべて登録した表を作る（256 個すべてが埋まる）。
+ *
+ * | オペコード | 命令 |
+ * | :--- | :--- |
+ * | `00`–`3F` | ローテート・シフト（rotate.ts） |
+ * | `40`–`FF` | `BIT` / `RES` / `SET`（bit.ts） |
+ */
+export function createCbOpcodeTable(): OpcodeTable {
+  const table = new OpcodeTable();
+  registerRotateShift(table);
+  registerBit(table);
+  return table;
+}
+
+/**
  * 表の組が、取り出しの流れ（`Z80Cpu` と `decode.ts`）の前提を満たすことを確かめる。
  *
  * - `main` にプレフィックスの 4 つが登録されていない（登録されていると、プレフィックスとして
@@ -95,12 +112,13 @@ export function assertValidInstructionSet(set: InstructionSet): void {
 /**
  * 実装済みの命令をすべて登録した、表の組を作る。
  *
- * プレフィックスの 6 つの表は、Phase 4 のステップごとに中身を足していく（今は空）。
+ * プレフィックスの表は、Phase 4 のステップごとに中身を足していく
+ * （`cb` は登録済み。残りの 5 つは、今は空）。
  */
 export function createInstructionSet(): InstructionSet {
   const set: InstructionSet = Object.freeze({
     main: createMainOpcodeTable(),
-    cb: new OpcodeTable(),
+    cb: createCbOpcodeTable(),
     ed: new OpcodeTable(),
     dd: new OpcodeTable(),
     fd: new OpcodeTable(),

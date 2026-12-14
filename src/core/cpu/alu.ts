@@ -318,3 +318,126 @@ export function daa(a: number, flags: number): AluResult {
     (carry ? FLAG_C : 0);
   return { value, flags: newFlags };
 }
+
+/**
+ * `CB` のローテート・シフト 8 種に共通のフラグ。
+ *
+ * S・Z: 結果から / P/V: パリティ / H: 0 / N: 0 / C: 押し出されたビット。
+ * ビット 5 / 3 は結果から写す。A を回す 4 命令（`RLCA` など）と違い、S・Z・P/V も結果から決まる。
+ */
+function shiftFlags(value: number, carryOut: number): number {
+  return signZero53(value) | (hasEvenParity(value) ? FLAG_PV : 0) | (carryOut ? FLAG_C : 0);
+}
+
+/**
+ * `RLC m`: 左へ 1 ビット回す。bit7 は、bit0 と C の両方へ入る。
+ *
+ * ローテート・シフトの 8 つの関数のうち、現在の F を受け取るのは、C を回す値の一部にする
+ * `RL` と `RR` だけ。ほかの 6 つは、値だけから結果と新しい F が決まる。
+ */
+export function rlc8(operand: number): AluResult {
+  const before = operand & 0xFF;
+  const carryOut = before >> 7;
+  const value = ((before << 1) | carryOut) & 0xFF;
+  return { value, flags: shiftFlags(value, carryOut) };
+}
+
+/** `RRC m`: 右へ 1 ビット回す。bit0 は、bit7 と C の両方へ入る。 */
+export function rrc8(operand: number): AluResult {
+  const before = operand & 0xFF;
+  const carryOut = before & 0x01;
+  const value = (before >> 1) | (carryOut << 7);
+  return { value, flags: shiftFlags(value, carryOut) };
+}
+
+/**
+ * `RL m`: 値と C を合わせた 9 ビットを、左へ 1 ビット回す。bit7 は C へ、元の C は bit0 へ入る。
+ *
+ * @param flags 現在の F レジスタ（C を、回す値の一部として使う）。
+ */
+export function rl8(operand: number, flags: number): AluResult {
+  const before = operand & 0xFF;
+  const carryOut = before >> 7;
+  const value = ((before << 1) | (flags & FLAG_C)) & 0xFF;
+  return { value, flags: shiftFlags(value, carryOut) };
+}
+
+/**
+ * `RR m`: 値と C を合わせた 9 ビットを、右へ 1 ビット回す。bit0 は C へ、元の C は bit7 へ入る。
+ *
+ * @param flags 現在の F レジスタ（C を、回す値の一部として使う）。
+ */
+export function rr8(operand: number, flags: number): AluResult {
+  const before = operand & 0xFF;
+  const carryOut = before & 0x01;
+  const value = (before >> 1) | ((flags & FLAG_C) << 7);
+  return { value, flags: shiftFlags(value, carryOut) };
+}
+
+/** `SLA m`: 左へ 1 ビットずらす（符号なし・符号付きのどちらでも 2 倍）。bit7 は C へ、bit0 には 0 が入る。 */
+export function sla8(operand: number): AluResult {
+  const before = operand & 0xFF;
+  const value = (before << 1) & 0xFF;
+  return { value, flags: shiftFlags(value, before >> 7) };
+}
+
+/** `SRA m`: 右へ 1 ビットずらす（符号付きの 1/2）。bit0 は C へ入り、bit7（符号）は元のまま残る。 */
+export function sra8(operand: number): AluResult {
+  const before = operand & 0xFF;
+  const value = (before >> 1) | (before & 0x80);
+  return { value, flags: shiftFlags(value, before & 0x01) };
+}
+
+/**
+ * `SLL m`（非公開の命令）: 左へ 1 ビットずらし、bit0 には 1 が入る。bit7 は C へ入る。
+ *
+ * マニュアルには無いが、実機にあり、`ZEXDOC` が検査する（P4-1）。
+ */
+export function sll8(operand: number): AluResult {
+  const before = operand & 0xFF;
+  const value = ((before << 1) | 0x01) & 0xFF;
+  return { value, flags: shiftFlags(value, before >> 7) };
+}
+
+/** `SRL m`: 右へ 1 ビットずらす（符号なしの 1/2）。bit0 は C へ、bit7 には 0 が入る。 */
+export function srl8(operand: number): AluResult {
+  const before = operand & 0xFF;
+  const value = before >> 1;
+  return { value, flags: shiftFlags(value, before & 0x01) };
+}
+
+/**
+ * `BIT b,m`: 値の bit `b` を調べ、結果をフラグだけに残す（値は変えない）。新しい F を返す。
+ *
+ * Z: 調べたビットが 0 なら 1 / H: 1 / N: 0 / C: 不変（`flags` から引き継ぐ）。
+ * マニュアルで「不定」の 2 つは、実機と同じ値にする: P/V は Z と同じ、S は bit7 を調べて
+ * 立っていたときだけ 1。
+ *
+ * ビット 5 / 3 は、調べた値から写す。実機も `BIT b,r` ではそうなる。`BIT b,(HL)` では、実機は
+ * CPU の中の別のレジスタ（外から見えない）の値を写すので、ここだけは実機と一致しない
+ * （その状態を持たない方針。5.6）。
+ *
+ * @param bit 調べるビットの番号（0〜7。下位 3bit だけを使う）。
+ * @param flags 現在の F レジスタ。
+ */
+export function bit8(bit: number, operand: number, flags: number): number {
+  // 1 ビットだけを取り出すので、`tested` は 0 か、そのビットの重み（0x01〜0x80）になる。
+  const tested = operand & (1 << (bit & 0x07));
+  return (
+    (tested & FLAG_S) |
+    (tested === 0 ? FLAG_Z | FLAG_PV : 0) |
+    (operand & FLAGS_53) |
+    FLAG_H |
+    (flags & FLAG_C)
+  );
+}
+
+/** `RES b,m`: 値の bit `b`（0〜7。下位 3bit だけを使う）を 0 にする。フラグは変えない。 */
+export function res8(bit: number, operand: number): number {
+  return operand & ~(1 << (bit & 0x07)) & 0xFF;
+}
+
+/** `SET b,m`: 値の bit `b`（0〜7。下位 3bit だけを使う）を 1 にする。フラグは変えない。 */
+export function set8(bit: number, operand: number): number {
+  return (operand | (1 << (bit & 0x07))) & 0xFF;
+}

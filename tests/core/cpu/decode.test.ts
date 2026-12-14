@@ -262,6 +262,12 @@ describe('decodeInstruction / getInstructionInfo: 既定の表', () => {
     for (let opcode = 0; opcode <= 0xFF; opcode++) {
       const { info, length } = decodeInstruction(() => opcode, 0);
       const definition = table.lookup(opcode);
+      if ([0xCB, 0xDD, 0xED, 0xFD].includes(opcode)) {
+        // プレフィックスは表に無く、その先の表へ進む（info があれば、プレフィックスつきの命令）
+        expect(definition, `opcode ${opcode}`).toBeUndefined();
+        expect(info?.prefix[0] ?? opcode, `opcode ${opcode}`).toBe(opcode);
+        continue;
+      }
       expect(info?.mnemonic, `opcode ${opcode}`).toBe(definition?.mnemonic);
       if (definition !== undefined) {
         expect(info?.prefix, `opcode ${opcode}`).toEqual([]);

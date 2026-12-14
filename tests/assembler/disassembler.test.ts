@@ -125,6 +125,48 @@ describe('disassemble: 相対ジャンプ', () => {
   });
 });
 
+describe('disassemble: CB の命令（CB xx）', () => {
+  it('2 バイトの命令として読む（その先のバイトは読まない）', () => {
+    expect(one(0x0200, [0xCB, 0x00, 0x99])).toEqual({
+      address: 0x0200,
+      bytes: [0xCB, 0x00],
+      text: 'RLC B',
+      kind: 'instruction',
+    });
+  });
+
+  it('ローテート・シフト、BIT / RES / SET の書式', () => {
+    expect(one(0x0000, [0xCB, 0x0E]).text).toBe('RRC (HL)');
+    expect(one(0x0000, [0xCB, 0x17]).text).toBe('RL A');
+    expect(one(0x0000, [0xCB, 0x2A]).text).toBe('SRA D');
+    expect(one(0x0000, [0xCB, 0x36]).text).toBe('SLL (HL)');
+    expect(one(0x0000, [0xCB, 0x3F]).text).toBe('SRL A');
+    expect(one(0x0000, [0xCB, 0x7E]).text).toBe('BIT 7,(HL)');
+    expect(one(0x0000, [0xCB, 0x40]).text).toBe('BIT 0,B');
+    expect(one(0x0000, [0xCB, 0x86]).text).toBe('RES 0,(HL)');
+    expect(one(0x0000, [0xCB, 0xFF]).text).toBe('SET 7,A');
+  });
+
+  it('レジスタ名の D や E を、変位の記号 d・e と取り違えない（ビットの番号も即値ではない）', () => {
+    expect(one(0x0000, [0xCB, 0x9B, 0x12])).toMatchObject({ bytes: [0xCB, 0x9B], text: 'RES 3,E' });
+    expect(one(0x0000, [0xCB, 0xD2, 0x12])).toMatchObject({ bytes: [0xCB, 0xD2], text: 'SET 2,D' });
+    expect(one(0x0000, [0xCB, 0x23, 0x12])).toMatchObject({ bytes: [0xCB, 0x23], text: 'SLA E' });
+  });
+
+  it('0xFFFF に CB があれば、続きを 0x0000 から読む。範囲で読むときは、命令とみなさず DB にする', () => {
+    const memory = memoryWith({ 0xFFFF: [0xCB], 0x0000: [0x00] });
+    expect(disassemble(memory.peek, 0xFFFF)).toEqual({
+      address: 0xFFFF,
+      bytes: [0xCB, 0x00],
+      text: 'RLC B',
+      kind: 'instruction',
+    });
+    expect(disassembleRange(memory.peek, 0xFFFF, 0x10000)).toEqual([
+      { address: 0xFFFF, bytes: [0xCB], text: 'DB 0xCB', kind: 'data' },
+    ]);
+  });
+});
+
 describe('disassemble: 未実装のオペコード', () => {
   it.each([0xF3, 0xFB])(
     '0x%s は 1 バイトの DB にして、未実装の印を付ける',
@@ -139,7 +181,7 @@ describe('disassemble: 未実装のオペコード', () => {
     },
   );
 
-  it.each([0xCB, 0xDD, 0xED, 0xFD])(
+  it.each([0xDD, 0xED, 0xFD])(
     'プレフィックス 0x%s の先が未実装なら、次のバイトまでの 2 バイトを 1 行の DB にする',
     (prefix) => {
       const line = one(0x0200, [prefix, 0x7E, 0x05]);
@@ -187,7 +229,7 @@ describe('disassemble: 未実装のオペコード', () => {
 
   it('CPU がその場所で止まることと一致する', () => {
     const board = new Board();
-    board.loadProgram({ entry: 0x4000, segments: [{ address: 0x4000, bytes: [0x00, 0xCB, 0x00] }] });
+    board.loadProgram({ entry: 0x4000, segments: [{ address: 0x4000, bytes: [0x00, 0xED, 0x00] }] });
     const peek = (address: number) => board.memory.peek(address);
 
     board.step();
@@ -290,10 +332,10 @@ describe('disassembleRange: 対応表なし', () => {
   });
 
   it('未実装の並びは 1 行の DB にして、その次のバイトから続ける', () => {
-    const { peek } = memoryWith({ 0x0000: [0x00, 0xCB, 0x00, 0xF3, 0x76] });
+    const { peek } = memoryWith({ 0x0000: [0x00, 0xED, 0x00, 0xF3, 0x76] });
     expect(disassembleRange(peek, 0x0000, 0x0005).map(({ text, kind }) => [text, kind])).toEqual([
       ['NOP', 'instruction'],
-      ['DB 0xCB,0x00', 'unimplemented'],
+      ['DB 0xED,0x00', 'unimplemented'],
       ['DB 0xF3', 'unimplemented'],
       ['HALT', 'instruction'],
     ]);

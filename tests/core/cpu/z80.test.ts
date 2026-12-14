@@ -356,7 +356,6 @@ describe('Z80Cpu: 未実装オペコード', () => {
 
   it('プレフィックスの先を調べるときも、バスの read / write を呼ばない', () => {
     for (const program of [
-      [0xCB, 0x00],
       [0xED, 0x00],
       [0xDD, 0x00],
       [0xFD, 0x00],
@@ -374,8 +373,9 @@ describe('Z80Cpu: 未実装オペコード', () => {
     }
   });
 
-  it('プレフィックス（CB・DD・ED・FD）の先が未実装なら、プレフィックスと次のバイトを返す', () => {
-    for (const prefix of [0xCB, 0xDD, 0xED, 0xFD]) {
+  it('プレフィックス（DD・ED・FD）の先が未実装なら、プレフィックスと次のバイトを返す', () => {
+    // CB の先は 256 個すべて実装済みなので、止まる並びが無い
+    for (const prefix of [0xDD, 0xED, 0xFD]) {
       const machine = createTestMachine({ program: [prefix, 0x00, 0x11, 0x22] });
       const result = machine.cpu.step();
       expect(result.status).toBe('unimplemented');

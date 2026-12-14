@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { createAsm80Adapter, disassemble, disassembleRange } from '../../src/assembler';
 import type { AssembledProgram, DisassembledLine } from '../../src/assembler';
-import { Board, getInstructionInfo, runBatch } from '../../src/core';
+import { Board, decodeInstruction, getInstructionInfo, runBatch } from '../../src/core';
 import type { InstructionInfo } from '../../src/core';
 
 // 往復の検査: 機械語 → 逆アセンブル → アセンブル（@asm80/core）→ 同じ機械語。
@@ -131,12 +131,67 @@ describe('往復: 実装済みの全オペコード', () => {
   });
 });
 
+describe('往復: CB の全命令（CB xx）', () => {
+  const instructions = Array.from({ length: 0x100 }, (_, opcode) => [0xCB, opcode]);
+
+  it('256 個すべてが命令として読め、即値も変位も持たない', () => {
+    for (const bytes of instructions) {
+      const { info, length } = decodeInstruction((address) => bytes[address] ?? 0, 0);
+      expect(info?.prefix, `${bytes}`).toEqual([0xCB]);
+      expect(info?.operands, `${bytes}`).toEqual([]);
+      expect(length, `${bytes}`).toBe(2);
+    }
+  });
+
+  it('逆アセンブル → アセンブルで元のバイト列に戻る（非公開の SLL を含む）', async () => {
+    const base = 0x4000;
+    const { memory, lines, end } = layout(base, instructions);
+
+    expect(lines.map(({ bytes }) => bytes)).toEqual(instructions);
+    expect(lines.every(({ kind }) => kind === 'instruction')).toBe(true);
+
+    const program = await assemble(sourceOf(base, lines));
+
+    // 行ごとに比べて、違いがあれば命令の名前で報告する
+    const mismatches: string[] = [];
+    for (const [index, line] of lines.entries()) {
+      const entry = program.sourceMap.entries.find(({ line: number }) => number === index + 2);
+      const assembled =
+        entry === undefined
+          ? undefined
+          : [...program.segments[0]!.bytes.subarray(entry.address - base, entry.address - base + entry.length)];
+      if (entry?.address !== line.address || JSON.stringify(assembled) !== JSON.stringify(line.bytes)) {
+        mismatches.push(`${line.text}: ${JSON.stringify(line.bytes)} -> ${JSON.stringify(assembled)}`);
+      }
+    }
+    expect(mismatches).toEqual([]);
+
+    expect([...program.segments[0]!.bytes]).toEqual([...memory.subarray(base, end)]);
+    expect(program.sourceMap.entries.every(({ kind }) => kind === 'code')).toBe(true);
+  });
+
+  it('範囲をまとめて逆アセンブルしても、1 命令ずつと同じ結果になる', () => {
+    const { peek, lines, end } = layout(0x0100, instructions);
+    expect(disassembleRange(peek, 0x0100, end)).toEqual(lines);
+  });
+
+  it('逆アセンブルの結果は、どれも違う文字列で、プレフィックスなしの命令とも重ならない', () => {
+    const { lines } = layout(0x0100, instructions);
+    const texts = new Set(lines.map(({ text }) => text));
+    expect(texts.size).toBe(256);
+    for (const info of DEFINED) {
+      expect(texts.has(info.mnemonic), info.mnemonic).toBe(false);
+    }
+  });
+});
+
 describe('往復: 未実装のオペコード', () => {
   it('DB の表記も、アセンブルすると元のバイトに戻る', async () => {
-    // プレフィックスは、次のバイトまでが 1 行になる（DD CB / FD CB は 4 バイト）
+    // プレフィックスは、次のバイトまでが 1 行になる（DD CB / FD CB は 4 バイト）。
+    // CB の先は 256 個すべて実装済みなので、未実装の並びが無い
     const sequences = [
-      ...UNIMPLEMENTED.map((opcode) =>
-        [0xCB, 0xDD, 0xED, 0xFD].includes(opcode) ? [opcode, 0x00] : [opcode],
+      ...UNIMPLEMENTED.filter((opcode) => opcode !== 0xCB).map((opcode) =>
+        [0xDD, 0xED, 0xFD].includes(opcode) ? [opcode, 0x00] : [opcode],
       ),
       [0xDD, 0xCB, 0x05, 0x06],
       [0xFD, 0xCB, 0xFB, 0xFE],
