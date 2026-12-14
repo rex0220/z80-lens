@@ -1,11 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import type { RunSummary, StopReason } from '../../../src/core';
 import {
+  CHUNK_STEPS,
   DEFAULT_SPEED_ID,
+  FRAME_BUDGET_MS,
+  MAX_CHUNKS_PER_FRAME,
   MAX_FRAME_ELAPSED_MS,
-  MAX_SPEED_CHUNKS_PER_FRAME,
-  MAX_SPEED_CHUNK_STEPS,
-  MAX_SPEED_FRAME_BUDGET_MS,
   RunScheduler,
   SPEED_METER_WINDOW_MS,
   SPEED_OPTIONS,
@@ -58,8 +58,13 @@ function createHarness(speed: SpeedSetting): Harness {
       (limits) => {
         calls.push(limits);
         harness.onExecute?.();
-        const steps =
-          limits.maxSteps ?? Math.ceil((limits.maxTStates ?? 0) / T_STATES_PER_STEP);
+        // 命令数と T ステートのうち、先に届くほうの上限まで実行したことにする。
+        const steps = Math.min(
+          limits.maxSteps ?? Number.POSITIVE_INFINITY,
+          limits.maxTStates === undefined
+            ? Number.POSITIVE_INFINITY
+            : Math.ceil(limits.maxTStates / T_STATES_PER_STEP),
+        );
         const full: RunSummary = {
           steps,
           tStates: steps * T_STATES_PER_STEP,
@@ -335,7 +340,7 @@ describe('T ステート / 秒', () => {
     const { clock, scheduler, calls } = createHarness(tStatesPerSecond(4_000_000));
     scheduler.start();
     clock.frame();
-    expect(calls).toEqual([{ maxTStates: 1, ignoreBreakpointAtStart: true }]);
+    expect(calls).toEqual([{ maxTStates: 1, maxSteps: CHUNK_STEPS, ignoreBreakpointAtStart: true }]);
   });
 
   it('経過時間 × 速度ぶんの T ステートを上限にする', () => {
@@ -345,7 +350,29 @@ describe('T ステート / 秒', () => {
     harness.respondWith({ steps: 1, tStates: 1 });
     clock.frame();
     clock.frame(16);
-    expect(calls[1]).toEqual({ maxTStates: 64_000, ignoreBreakpointAtStart: false });
+    expect(calls[1]).toEqual({
+      maxTStates: 64_000,
+      maxSteps: CHUNK_STEPS,
+      ignoreBreakpointAtStart: false,
+    });
+  });
+
+  it(`${CHUNK_STEPS} 命令ずつに分けて実行し、残りの T ステートを次のまとまりの上限にする`, () => {
+    const harness = createHarness(tStatesPerSecond(4_000_000));
+    const { clock, scheduler, calls, reports } = harness;
+    scheduler.start();
+    harness.respondWith({ steps: 1, tStates: 1 });
+    clock.frame();
+    clock.frame(16);
+    // 64,000 T ステート。偽の実行役は 1 まとまりで 2,000 命令（8,000 T ステート）を実行する。
+    const frame = calls.slice(1);
+    expect(frame.map(({ maxTStates }) => maxTStates)).toEqual([
+      64_000, 56_000, 48_000, 40_000, 32_000, 24_000, 16_000, 8_000,
+    ]);
+    expect(frame.every(({ maxSteps }) => maxSteps === CHUNK_STEPS)).toBe(true);
+    // 知らせるのは、フレームに 1 回だけ。
+    expect(reports).toHaveLength(2);
+    expect(reports[1]).toMatchObject({ steps: 16_000, tStates: 64_000, stopReason: undefined });
   });
 
   it('最後の命令で越えた分は、次のフレームの上限から引く', () => {
@@ -358,6 +385,7 @@ describe('T ステート / 秒', () => {
     clock.frame(16);
     harness.respondWith({ steps: 16_000, tStates: 63_993 });
     clock.frame(16);
+    harness.respondWith({ steps: 16_000, tStates: 64_000 });
     clock.frame(16);
     expect(calls.map(({ maxTStates }) => maxTStates)).toEqual([1, 64_000, 63_993, 64_000]);
   });
@@ -407,8 +435,134 @@ describe('T ステート / 秒', () => {
   });
 });
 
+describe('T ステート / 秒: 1 フレームの時間の上限', () => {
+  /** 最初のフレーム（1 命令）を済ませて、2 フレーム目から確かめられるようにする。 */
+  function started(): Harness {
+    const harness = createHarness(tStatesPerSecond(4_000_000));
+    harness.scheduler.start();
+    harness.respondWith({ steps: 1, tStates: 1 });
+    harness.clock.frame();
+    harness.calls.length = 0;
+    harness.reports.length = 0;
+    return harness;
+  }
+
+  it(`${FRAME_BUDGET_MS} ミリ秒が過ぎたら、上限に届いていなくても、そのフレームを終える`, () => {
+    const harness = started();
+    const { clock, calls, reports } = harness;
+    // 1 まとまり（2,000 命令）に 3 ミリ秒かかる、遅い CPU。
+    harness.onExecute = () => {
+      clock.time += 3;
+    };
+    clock.frame(16);
+    // 3・6・9 ミリ秒。3 まとまり目で 8 ミリ秒を越える。
+    expect(calls).toHaveLength(3);
+    expect(reports).toHaveLength(1);
+    expect(reports[0]).toMatchObject({ steps: 3 * CHUNK_STEPS, tStates: 24_000, stopReason: undefined });
+    expect(harness.scheduler.running).toBe(true);
+  });
+
+  it(`ちょうど ${FRAME_BUDGET_MS} ミリ秒でも終える`, () => {
+    const harness = started();
+    harness.onExecute = () => {
+      harness.clock.time += 4;
+    };
+    harness.clock.frame(16);
+    expect(harness.calls).toHaveLength(2);
+  });
+
+  it('1 回の実行が長引いても、次のまとまりには入らない', () => {
+    const harness = started();
+    harness.onExecute = () => {
+      harness.clock.time += 50;
+    };
+    harness.clock.frame(16);
+    expect(harness.calls).toHaveLength(1);
+  });
+
+  it('時間切れで実行しなかった分は、次のフレームへ持ち越さない', () => {
+    const harness = started();
+    const { clock, calls } = harness;
+    harness.onExecute = () => {
+      clock.time += 3;
+    };
+    clock.frame(16); // 64,000 のうち 24,000 だけ実行し、9 ミリ秒かかった
+    calls.length = 0;
+    harness.onExecute = undefined;
+    clock.frame(16);
+    // 次のフレームの上限は、前のフレームの始まりからの経過時間（9 + 16 ミリ秒）ぶんだけ。
+    // 実行しなかった 40,000 は足されない。
+    expect(calls[0]?.maxTStates).toBe(25 * 4000);
+  });
+
+  it('遅い CPU でも、フレームが長くなり続けない（毎フレーム、同じ量で頭打ちになる）', () => {
+    const harness = started();
+    const { clock, reports } = harness;
+    harness.onExecute = () => {
+      clock.time += 3;
+    };
+    clock.frames(20, 16);
+    expect(reports).toHaveLength(20);
+    expect(reports.every(({ steps }) => steps === 3 * CHUNK_STEPS)).toBe(true);
+  });
+
+  it('時間内に上限まで実行できたら、時間が残っていても終える', () => {
+    const harness = started();
+    harness.onExecute = () => {
+      harness.clock.time += 0.5;
+    };
+    harness.clock.frame(16);
+    // 64,000 T ステート = 8 まとまり（4 ミリ秒）。
+    expect(harness.calls).toHaveLength(8);
+    expect(harness.reports[0]).toMatchObject({ tStates: 64_000 });
+  });
+
+  it('途中で止まったら、そのフレームはそこで終える', () => {
+    const harness = started();
+    const { clock, calls, reports } = harness;
+    harness.respondWith({});
+    harness.respondWith({ steps: 30, tStates: 120, stopReason: 'halted' });
+    clock.frame(16);
+    expect(calls).toHaveLength(2);
+    expect(reports[0]).toMatchObject({
+      steps: CHUNK_STEPS + 30,
+      tStates: CHUNK_STEPS * T_STATES_PER_STEP + 120,
+      stopReason: 'halted',
+    });
+    expect(harness.scheduler.running).toBe(false);
+  });
+
+  it('ブレークポイントを無視するのは、開始して最初のまとまりだけ', () => {
+    const harness = createHarness(tStatesPerSecond(4_000_000));
+    const { clock, scheduler, calls } = harness;
+    scheduler.start();
+    clock.frame();
+    clock.frame(16);
+    expect(calls.map(({ ignoreBreakpointAtStart }) => ignoreBreakpointAtStart)).toEqual([
+      true,
+      ...new Array<boolean>(calls.length - 1).fill(false),
+    ]);
+    expect(calls.length).toBeGreaterThan(2);
+  });
+
+  it('命令 / 秒の速度は分けない（1 フレームの量が少ないので）', () => {
+    const harness = createHarness(perSecond(10_000));
+    const { clock, scheduler, calls } = harness;
+    harness.onExecute = () => {
+      clock.time += 50;
+    };
+    scheduler.start();
+    clock.frame();
+    clock.frame(100);
+    expect(calls).toEqual([
+      { maxSteps: 1, ignoreBreakpointAtStart: true },
+      { maxSteps: 1000, ignoreBreakpointAtStart: false },
+    ]);
+  });
+});
+
 describe('最高速', () => {
-  it(`${MAX_SPEED_FRAME_BUDGET_MS} ミリ秒が過ぎるまで、${MAX_SPEED_CHUNK_STEPS} 命令ずつ実行する`, () => {
+  it(`${FRAME_BUDGET_MS} ミリ秒が過ぎるまで、${CHUNK_STEPS} 命令ずつ実行する`, () => {
     const harness = createHarness(MAX);
     const { clock, scheduler, calls, reports } = harness;
     harness.onExecute = () => {
@@ -416,13 +570,13 @@ describe('最高速', () => {
     };
     scheduler.start();
     clock.frame();
-    expect(calls).toHaveLength(MAX_SPEED_FRAME_BUDGET_MS);
-    expect(calls.every(({ maxSteps }) => maxSteps === MAX_SPEED_CHUNK_STEPS)).toBe(true);
+    expect(calls).toHaveLength(FRAME_BUDGET_MS);
+    expect(calls.every(({ maxSteps }) => maxSteps === CHUNK_STEPS)).toBe(true);
     expect(calls.every(({ maxTStates }) => maxTStates === undefined)).toBe(true);
     expect(reports).toHaveLength(1);
     expect(reports[0]).toMatchObject({
-      steps: MAX_SPEED_FRAME_BUDGET_MS * MAX_SPEED_CHUNK_STEPS,
-      tStates: MAX_SPEED_FRAME_BUDGET_MS * MAX_SPEED_CHUNK_STEPS * T_STATES_PER_STEP,
+      steps: FRAME_BUDGET_MS * CHUNK_STEPS,
+      tStates: FRAME_BUDGET_MS * CHUNK_STEPS * T_STATES_PER_STEP,
       stopReason: undefined,
     });
   });
@@ -464,8 +618,8 @@ describe('最高速', () => {
     expect(calls).toHaveLength(3);
     expect(reports).toEqual([
       {
-        steps: MAX_SPEED_CHUNK_STEPS * 2 + 30,
-        tStates: MAX_SPEED_CHUNK_STEPS * 2 * T_STATES_PER_STEP + 120,
+        steps: CHUNK_STEPS * 2 + 30,
+        tStates: CHUNK_STEPS * 2 * T_STATES_PER_STEP + 120,
         elapsedMs: 0,
         stopReason: 'halted',
         last: undefined,
@@ -474,11 +628,11 @@ describe('最高速', () => {
     expect(scheduler.running).toBe(false);
   });
 
-  it(`時計が進まなくても、${MAX_SPEED_CHUNKS_PER_FRAME} 回でフレームを終える`, () => {
+  it(`時計が進まなくても、${MAX_CHUNKS_PER_FRAME} 回でフレームを終える`, () => {
     const { clock, scheduler, calls, reports } = createHarness(MAX);
     scheduler.start();
     clock.frame();
-    expect(calls).toHaveLength(MAX_SPEED_CHUNKS_PER_FRAME);
+    expect(calls).toHaveLength(MAX_CHUNKS_PER_FRAME);
     expect(reports).toHaveLength(1);
     expect(scheduler.running).toBe(true);
   });
@@ -729,7 +883,7 @@ describe('速度の変更', () => {
     harness.onExecute = undefined;
     clock.frame(16);
     // 1 フレーム目の実行役が時計を 8 ミリ秒進めたので、経過時間は 24 ミリ秒。
-    expect(calls.map(({ maxSteps }) => maxSteps)).toEqual([MAX_SPEED_CHUNK_STEPS, 24]);
+    expect(calls.map(({ maxSteps }) => maxSteps)).toEqual([CHUNK_STEPS, 24]);
   });
 
   it.each([0, -1, Number.NaN, Number.POSITIVE_INFINITY])('速度 %s は拒否する', (rate) => {

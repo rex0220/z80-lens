@@ -56,17 +56,23 @@ export function findSpeedOption(id: string): SpeedOption | undefined {
  */
 export const MAX_FRAME_ELAPSED_MS = 100;
 
-/** 最高速のとき、1 フレームの中で実行に使う時間（ミリ秒）。残りは描画に使う。 */
-export const MAX_SPEED_FRAME_BUDGET_MS = 8;
+/**
+ * 1 フレームの中で実行に使う時間の上限（ミリ秒）。残りは描画に使う。
+ *
+ * 最高速では、この時間いっぱいまで実行する。T ステート / 秒の速度では、ふつうはこれよりずっと早く
+ * 1 フレームぶんを終えるが、CPU が遅い（省電力のコアで動いている、ほかの処理で混んでいる）ときは
+ * ここで打ち切る。打ち切らないと、遅れたぶん次のフレームの実行量が増え、画面の更新が止まってしまう。
+ */
+export const FRAME_BUDGET_MS = 8;
 
-/** 最高速のとき、時計を見る間隔（命令数）。 */
-export const MAX_SPEED_CHUNK_STEPS = 2000;
+/** 時計を見る間隔（命令数）。最高速と T ステート / 秒の速度では、この命令数ずつ実行する。 */
+export const CHUNK_STEPS = 2000;
 
 /**
- * 最高速のとき、1 フレームに実行するまとまりの数の上限。
- * 時計が進まない環境（壊れた時計・テストの偽の時計）でも、フレームが終わるようにする。
+ * 1 フレームに実行するまとまりの数の上限。
+ * 時計が進まない環境（壊れた時計・テストの偽の時計）でも、最高速のフレームが終わるようにする。
  */
-export const MAX_SPEED_CHUNKS_PER_FRAME = 1000;
+export const MAX_CHUNKS_PER_FRAME = 1000;
 
 /** 時計と、次のフレームの予約。ブラウザでは `performance.now` と `requestAnimationFrame`。 */
 export interface FrameClock {
@@ -100,8 +106,9 @@ export interface FrameReport {
  * フレームごとに実行量を決めて `execute` を呼び、結果を `onFrame` に渡す。
  *
  * - 命令 / 秒: 経過時間 × 速度。1 命令に満たない端数は次のフレームへ繰り越す
- * - T ステート / 秒: 経過時間 × 速度。命令の途中では止められないので、越えた分は次のフレームから引く
- * - 最高速: 1 フレームの中で `MAX_SPEED_FRAME_BUDGET_MS` が過ぎるまで、まとまった命令数ずつ実行する
+ * - T ステート / 秒: 経過時間 × 速度。命令の途中では止められないので、越えた分は次のフレームから引く。
+ *   `FRAME_BUDGET_MS` が過ぎても終わらなければ、そこで打ち切り、残りは捨てる
+ * - 最高速: 1 フレームの中で `FRAME_BUDGET_MS` が過ぎるまで、まとまった命令数ずつ実行する
  *
  * 開始した最初のフレームでは、待たずに 1 命令（T ステートの速度でも 1 命令）を実行する。
  * 1 inst/s で Run を押してから 1 秒間何も起きない、ということが無いようにするため。
@@ -208,7 +215,7 @@ export class RunScheduler {
   private runFrame(elapsedMs: number, now: number): RunSummary {
     const speed = this.speedSetting;
     if (speed.kind === 'max') {
-      return this.runAtMaxSpeed(now);
+      return this.runInChunks(now, undefined);
     }
 
     this.credit += (elapsedMs * speed.perSecond) / 1000;
@@ -224,25 +231,40 @@ export class RunScheduler {
       return summary;
     }
 
-    const summary = this.executeBatch({ maxTStates: budget });
+    const summary = this.runInChunks(now, budget);
     // 最後の命令の分だけ越えることがある。越えた分は負の値として残り、次のフレームから引かれる。
-    this.credit -= summary.tStates;
+    // 時間切れで上限に届かなかった分は、持ち越さずに捨てる（遅れを取り戻そうとして、
+    // 次のフレームがさらに長くならないように）。
+    this.credit -= Math.max(summary.tStates, budget);
     return summary;
   }
 
-  private runAtMaxSpeed(now: number): RunSummary {
-    const deadline = now + MAX_SPEED_FRAME_BUDGET_MS;
+  /**
+   * `CHUNK_STEPS` 命令ずつ、時計を見ながら実行する。
+   *
+   * @param tStateBudget このフレームで実行する T ステート数。最高速（上限なし）なら undefined。
+   *   上限に届くか、`FRAME_BUDGET_MS` が過ぎたら終える。
+   */
+  private runInChunks(now: number, tStateBudget: number | undefined): RunSummary {
+    const deadline = now + FRAME_BUDGET_MS;
     let steps = 0;
     let tStates = 0;
     let last: RunSummary['last'];
     // 必ず終わる: 時計が進まなくても、回数の上限で抜ける。
-    for (let chunk = 0; chunk < MAX_SPEED_CHUNKS_PER_FRAME; chunk++) {
-      const summary = this.executeBatch({ maxSteps: MAX_SPEED_CHUNK_STEPS });
+    for (let chunk = 0; chunk < MAX_CHUNKS_PER_FRAME; chunk++) {
+      const summary = this.executeBatch(
+        tStateBudget === undefined
+          ? { maxSteps: CHUNK_STEPS }
+          : { maxSteps: CHUNK_STEPS, maxTStates: tStateBudget - tStates },
+      );
       steps += summary.steps;
       tStates += summary.tStates;
       last = summary.last ?? last;
       if (summary.stopReason !== 'limit') {
         return { steps, tStates, stopReason: summary.stopReason, last };
+      }
+      if (tStateBudget !== undefined && tStates >= tStateBudget) {
+        break;
       }
       if (this.clock.now() >= deadline) {
         break;
