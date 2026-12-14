@@ -214,7 +214,8 @@ describe('表と裏の入れ替え', () => {
       expect(swapKindOf(stepOf([], [0xE3]))).toBeUndefined(); // EX (SP),HL
       expect(swapKindOf(stepOf([], [0xEB]))).toBeUndefined(); // EX DE,HL
       expect(swapKindOf(stepOf([], [0x3E, 0x08]))).toBeUndefined(); // LD A,0x08（2 バイト目は見ない）
-      expect(swapKindOf(stepOf([], [0xED, 0xB0]))).toBeUndefined(); // 表に無いオペコード
+      expect(swapKindOf(stepOf([], [0xED, 0xB0]))).toBeUndefined(); // LDIR
+      expect(swapKindOf(stepOf([], [0xED, 0x00]))).toBeUndefined(); // 表に無いオペコード
     });
 
     it('直前の命令が無い、バイトが無い場合は undefined', () => {

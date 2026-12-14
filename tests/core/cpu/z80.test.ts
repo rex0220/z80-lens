@@ -3,15 +3,15 @@ import { MappedMemory, PortIOBus, Z80Cpu, createResetState } from '../../../src/
 import type { IOBus, MemoryBus, StepResult } from '../../../src/core';
 import { CPU_STATE_KEYS, PACKED_STATE_LENGTH } from '../../../src/core/cpu/state';
 import { ACCESS_FETCH, ACCESS_WRITE } from '../../../src/core/cpu/step-trace';
-import { createTestMachine } from '../../helpers/machine';
+import { UNIMPLEMENTED_BYTES, createTestMachine } from '../../helpers/machine';
 
 const NOP = 0x00;
 const HALT = 0x76;
-/** Phase 1 では実装しないオペコード（DI）。 */
-const UNIMPLEMENTED = 0xF3;
+/** 未実装で止まるバイト列（ED 00）。 */
+const UNIMPLEMENTED = UNIMPLEMENTED_BYTES;
 
 /** バスの呼び出しを種類ごとに数える MemoryBus。 */
-function createCountingMemory(program: number[]) {
+function createCountingMemory(program: readonly number[]) {
   const inner = new MappedMemory([{ start: 0x0000, size: 0x10000, kind: 'ram' }]);
   inner.load(0x0000, program);
   const counts = { read: 0, peek: 0, write: 0 };
@@ -302,7 +302,7 @@ describe('Z80Cpu: HALT', () => {
 describe('Z80Cpu: 未実装オペコード', () => {
   it('状態を一切変えず、unimplemented を返す（StepResult の全体）', () => {
     const machine = createTestMachine({
-      program: [UNIMPLEMENTED],
+      program: UNIMPLEMENTED,
       origin: 0x0100,
       state: { A: 0x12, F: 0x34, SP: 0x8000, R: 0x05 },
     });
@@ -313,7 +313,7 @@ describe('Z80Cpu: 未実装オペコード', () => {
     expect(result).toEqual({
       status: 'unimplemented',
       pc: 0x0100,
-      bytes: [UNIMPLEMENTED],
+      bytes: UNIMPLEMENTED,
       tStates: 0,
       halted: false,
       stateChanges: [],
@@ -329,7 +329,7 @@ describe('Z80Cpu: 未実装オペコード', () => {
   });
 
   it('同じ場所で step を呼び直しても、同じ結果になる', () => {
-    const machine = createTestMachine({ program: [NOP, UNIMPLEMENTED] });
+    const machine = createTestMachine({ program: [NOP, ...UNIMPLEMENTED] });
     machine.step();
     const before = machine.state();
 
@@ -344,7 +344,7 @@ describe('Z80Cpu: 未実装オペコード', () => {
   });
 
   it('バスの read / write を呼ばない（peek だけで判定する）', () => {
-    const { bus, counts } = createCountingMemory([UNIMPLEMENTED]);
+    const { bus, counts } = createCountingMemory(UNIMPLEMENTED);
     const cpu = new Z80Cpu(bus, new PortIOBus());
 
     cpu.step();
@@ -395,7 +395,7 @@ describe('Z80Cpu: 未実装オペコード', () => {
   });
 
   it('例外を投げない', () => {
-    const machine = createTestMachine({ program: [UNIMPLEMENTED] });
+    const machine = createTestMachine({ program: UNIMPLEMENTED });
     expect(() => machine.cpu.step()).not.toThrow();
   });
 });
@@ -459,7 +459,7 @@ describe('Z80Cpu: pc と halted（状態を複製しない読み出し）', () =
   });
 
   it('未実装のオペコードでは pc は動かない', () => {
-    const machine = createTestMachine({ program: [UNIMPLEMENTED] });
+    const machine = createTestMachine({ program: UNIMPLEMENTED });
     machine.cpu.step();
     expect(machine.cpu.pc).toBe(0x0000);
   });
@@ -511,7 +511,7 @@ describe('Z80Cpu: advance（結果のオブジェクトを作らない実行）'
   });
 
   it('未実装のオペコードでは 0 を返し、状態を一切変えない', () => {
-    const machine = createTestMachine({ program: [UNIMPLEMENTED] });
+    const machine = createTestMachine({ program: UNIMPLEMENTED });
     const before = machine.state();
     expect(machine.cpu.advance()).toBe(0);
     expect(machine.cpu.advance()).toBe(0);
@@ -519,7 +519,7 @@ describe('Z80Cpu: advance（結果のオブジェクトを作らない実行）'
   });
 
   it('未実装のオペコードでは、バスの read / write を呼ばない', () => {
-    const { bus, counts } = createCountingMemory([UNIMPLEMENTED]);
+    const { bus, counts } = createCountingMemory(UNIMPLEMENTED);
     const cpu = new Z80Cpu(bus, new PortIOBus());
     cpu.advance();
     expect(counts.read).toBe(0);
@@ -593,13 +593,13 @@ describe('Z80Cpu: lastResult', () => {
   });
 
   it('未実装のオペコードの結果を返す（前の命令の記録が混ざらない）', () => {
-    const machine = createTestMachine({ program: [...[0x32, 0x00, 0x80], UNIMPLEMENTED] });
+    const machine = createTestMachine({ program: [...[0x32, 0x00, 0x80], ...UNIMPLEMENTED] });
     machine.cpu.advance();
     machine.cpu.advance();
     expect(machine.cpu.lastResult()).toEqual({
       status: 'unimplemented',
       pc: 0x0003,
-      bytes: [UNIMPLEMENTED],
+      bytes: UNIMPLEMENTED,
       tStates: 0,
       halted: false,
       stateChanges: [],
@@ -622,7 +622,7 @@ describe('Z80Cpu: lastResult', () => {
   });
 
   it('未実装で止まった後に、別の場所から実行した命令は executed になる', () => {
-    const machine = createTestMachine({ program: [UNIMPLEMENTED, NOP] });
+    const machine = createTestMachine({ program: [...UNIMPLEMENTED, NOP] });
     expect(machine.cpu.step().status).toBe('unimplemented');
     machine.cpu.setState({ PC: 0x0001 });
     expect(machine.cpu.step()).toMatchObject({ status: 'executed', pc: 0x0001, bytes: [NOP] });
@@ -729,7 +729,7 @@ describe('Z80Cpu: lastTrace（履歴が写すための記録）', () => {
     expect(machine.cpu.lastTrace?.tStates).toBe(4);
     expect(machine.cpu.lastTrace?.accessCount).toBe(0);
 
-    const other = createTestMachine({ program: [UNIMPLEMENTED] });
+    const other = createTestMachine({ program: UNIMPLEMENTED });
     other.cpu.advance();
     expect(other.cpu.lastTrace?.status).toBe('unimplemented');
     expect(other.cpu.lastTrace?.tStates).toBe(0);

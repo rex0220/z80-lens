@@ -1,7 +1,8 @@
 // 取り出しの流れ（プレフィックス → 表 → 命令）を確かめるための、仮の命令の表。
 //
-// プレフィックスなしの表は本物。プレフィックスの 6 つの表には、形の違う仮の命令を、
-// 規則的に（とびとびに）登録する。命令の中身は、取り出すバイト数と、呼ばれたことが
+// プレフィックスなしの表は、本物から `DI` / `EI` の 2 つを抜いたもの（本物の表は、プレフィックスの
+// 4 つ以外がすべて埋まっているので、「表に無い 1 バイト」を確かめるための穴を空ける）。
+// プレフィックスの 6 つの表には、形の違う仮の命令を、規則的に（とびとびに）登録する。命令の中身は、取り出すバイト数と、呼ばれたことが
 // 分かる印だけを持つ。
 
 import type { InstructionSet } from '../../src/core/cpu/instructions/index';
@@ -44,6 +45,20 @@ export const FAKE_DEFINED = Object.freeze({
 });
 
 const ALL_OPCODES = Array.from({ length: 0x100 }, (_, opcode) => opcode);
+
+/** 仮の表の組で、プレフィックスなしの表から抜いてあるオペコード（本物では `DI` と `EI`）。 */
+export const FAKE_MAIN_HOLES: readonly number[] = Object.freeze([0xF3, 0xFB]);
+
+/** 本物のプレフィックスなしの表から、`FAKE_MAIN_HOLES` を抜いた表を作る。 */
+function createMainTableWithHoles(): OpcodeTable {
+  const table = new OpcodeTable();
+  for (const { opcode, mnemonic, execute } of createMainOpcodeTable().defined()) {
+    if (!FAKE_MAIN_HOLES.includes(opcode)) {
+      table.define(opcode, mnemonic, execute);
+    }
+  }
+  return table;
+}
 
 export function createFakeInstructionSet(): FakeInstructionSet {
   const calls: FakeCall[] = [];
@@ -101,6 +116,6 @@ export function createFakeInstructionSet(): FakeInstructionSet {
     }
   }
 
-  const set: InstructionSet = { main: createMainOpcodeTable(), cb, ed, dd, fd, ddcb, fdcb };
+  const set: InstructionSet = { main: createMainTableWithHoles(), cb, ed, dd, fd, ddcb, fdcb };
   return { set, calls };
 }

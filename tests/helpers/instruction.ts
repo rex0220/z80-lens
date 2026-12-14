@@ -102,3 +102,16 @@ export function expectedAfter(
 export function expectedAfterCb(before: CpuState, changes: Partial<CpuState> = {}): CpuState {
   return expectedAfter(before, 2, changes, 2);
 }
+
+/**
+ * `ED xx` の命令（オペコードの取り出し 2 回）を 1 つ実行した後に期待する状態を作る。
+ *
+ * @param length 命令全体のバイト数（即値が無ければ 2、`nn` があれば 4）。
+ */
+export function expectedAfterEd(
+  before: CpuState,
+  length: number,
+  changes: Partial<CpuState> = {},
+): CpuState {
+  return expectedAfter(before, length, changes, 2);
+}

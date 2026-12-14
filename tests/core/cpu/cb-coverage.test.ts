@@ -139,8 +139,9 @@ describe('CB の表の網羅', () => {
     );
   });
 
-  it('ほかのプレフィックスの表（ED・DD・FD・DD CB・FD CB）は、まだ空', () => {
-    expect(INSTRUCTION_SET.ed.defined()).toEqual([]);
+  it('CB の命令は、ほかの表に入っていない（DD・FD・DD CB・FD CB は、まだ空）', () => {
+    const cbMnemonics = new Set(EXPECTED);
+    expect(INSTRUCTION_SET.ed.defined().filter(({ mnemonic }) => cbMnemonics.has(mnemonic))).toEqual([]);
     expect(INSTRUCTION_SET.dd.defined()).toEqual([]);
     expect(INSTRUCTION_SET.fd.defined()).toEqual([]);
     expect(INSTRUCTION_SET.ddcb.defined()).toEqual([]);

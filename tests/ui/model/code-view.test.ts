@@ -461,10 +461,11 @@ describe('buildDisassemblyView', () => {
   });
 
   it('未実装の命令の行は、DB として表示する', async () => {
-    const { snapshot, peek } = await load('        ORG 0\n        LDIR\n        NOP\n');
+    // IN F,(C)（ED 70）は、アセンブラは組み立てるが、マニュアルに無いので実装しない命令
+    const { snapshot, peek } = await load('        ORG 0\n        IN F,(C)\n        NOP\n');
     const rows = buildDisassemblyView(peek, snapshot()).blocks[0]?.rows ?? [];
     expect(rows.map(({ text, kind }) => [text, kind])).toEqual([
-      ['DB 0xED,0xB0', 'unimplemented'],
+      ['DB 0xED,0x70', 'unimplemented'],
       ['NOP', 'instruction'],
     ]);
   });

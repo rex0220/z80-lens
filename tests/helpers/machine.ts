@@ -32,6 +32,14 @@ export class RecordingIODevice implements IODevice {
   }
 }
 
+/**
+ * 既定の命令の表で、未実装で止まるバイト列の例（`ED 00`。`ED` の表の、最後まで命令が入らない場所）。
+ *
+ * プレフィックスなしの 1 バイトは、プレフィックスの 4 つを除いてすべて命令なので、
+ * 未実装の例は 2 バイト以上になる。
+ */
+export const UNIMPLEMENTED_BYTES: readonly number[] = Object.freeze([0xED, 0x00]);
+
 export interface TestMachineOptions {
   /** 機械語のバイト列。`origin` から配置する。 */
   program?: ArrayLike<number>;

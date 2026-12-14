@@ -4,7 +4,8 @@ import type { RunLimits, StepResult } from '../../../src/core';
 
 const NOP = 0x00;
 const HALT = 0x76;
-const DI = 0xF3; // Phase 4 で実装する（まだ未実装の）オペコード
+/** 未実装で止まるバイト列（ED 00。ED の表の、最後まで命令が入らない場所）。 */
+const UNIMPLEMENTED = [0xED, 0x00] as const;
 
 function createBoard(program: readonly number[], entry = 0x0000): Board {
   const board = new Board();
@@ -251,20 +252,20 @@ describe('runBatch: HALT', () => {
 
 describe('runBatch: 未実装のオペコード', () => {
   it('その手前まで実行して unimplemented を返す。状態は未実装の命令の位置のまま', () => {
-    const board = createBoard([NOP, 0x3E, 0x12, DI, HALT]);
+    const board = createBoard([NOP, 0x3E, 0x12, ...UNIMPLEMENTED, HALT]);
 
     const summary = runBatch(board, { maxSteps: 100 });
 
     expect(summary.steps).toBe(2);
     expect(summary.tStates).toBe(4 + 7);
     expect(summary.stopReason).toBe('unimplemented');
-    expect(summary.last).toMatchObject({ status: 'unimplemented', pc: 0x0003, bytes: [DI] });
+    expect(summary.last).toMatchObject({ status: 'unimplemented', pc: 0x0003, bytes: UNIMPLEMENTED });
     expect(board.cpu.pc).toBe(0x0003);
     expect(board.cpu.getState().A).toBe(0x12);
   });
 
   it('同じ場所でもう一度呼んでも、同じ結果になる（先へ進まない）', () => {
-    const board = createBoard([DI, HALT]);
+    const board = createBoard([...UNIMPLEMENTED, HALT]);
     const first = runBatch(board, { maxSteps: 100 });
     const second = runBatch(board, { maxSteps: 100 });
 
@@ -372,7 +373,7 @@ describe('runBatch: ブレークポイント', () => {
   });
 
   it('未実装のオペコードの上のブレークポイントは、breakpoint として止まる', () => {
-    const board = createBoard([NOP, DI]);
+    const board = createBoard([NOP, ...UNIMPLEMENTED]);
     const summary = runBatch(board, { maxSteps: 100, breakpoints: new Set([0x0001]) });
     expect(summary).toMatchObject({ steps: 1, stopReason: 'breakpoint' });
   });
@@ -513,12 +514,12 @@ describe('runBatch: last', () => {
   });
 
   it('未実装のオペコードで止まったときは、1 命令も進めていなくても、そのオペコードを示す結果', () => {
-    const board = createBoard([DI]);
+    const board = createBoard([...UNIMPLEMENTED]);
 
     const summary = runBatch(board, { maxSteps: 100 });
 
     expect(summary).toMatchObject({ steps: 0, tStates: 0, stopReason: 'unimplemented' });
-    expect(summary.last).toMatchObject({ status: 'unimplemented', pc: 0x0000, bytes: [DI] });
+    expect(summary.last).toMatchObject({ status: 'unimplemented', pc: 0x0000, bytes: UNIMPLEMENTED });
   });
 
   it('履歴の記録を止めていても、同じ結果を返す', () => {
@@ -566,7 +567,7 @@ describe('runBatch: 履歴と累計', () => {
   });
 
   it('未実装のオペコードで止まった分は、累計に入らない', () => {
-    const board = createBoard([NOP, NOP, DI]);
+    const board = createBoard([NOP, NOP, ...UNIMPLEMENTED]);
 
     runBatch(board, { maxSteps: 100 });
     runBatch(board, { maxSteps: 100 });

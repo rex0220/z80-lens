@@ -1,10 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import { createResetState } from '../../src/core';
-import { RecordingIODevice, createTestMachine } from './machine';
+import { RecordingIODevice, UNIMPLEMENTED_BYTES, createTestMachine } from './machine';
 
 const NOP = 0x00;
 const HALT = 0x76;
-const UNIMPLEMENTED = 0xF3; // DI（Phase 1 では実装しない）
+const UNIMPLEMENTED = UNIMPLEMENTED_BYTES; // ED 00
 
 describe('createTestMachine', () => {
   it('既定では全域 RAM で、PC は 0x0000、それ以外はリセット直後の状態', () => {
@@ -92,8 +92,8 @@ describe('stepN', () => {
   });
 
   it('未実装のオペコードに出会うと、アドレスとオペコードを示して例外になる', () => {
-    const machine = createTestMachine({ program: [NOP, UNIMPLEMENTED] });
-    expect(() => machine.stepN(5)).toThrow(/0xF3.*0x0001/);
+    const machine = createTestMachine({ program: [NOP, ...UNIMPLEMENTED] });
+    expect(() => machine.stepN(5)).toThrow(/0xED 0x00.*0x0001/);
   });
 });
 
@@ -129,7 +129,7 @@ describe('runUntilHalt', () => {
   });
 
   it('未実装のオペコードに出会うと例外になる', () => {
-    const machine = createTestMachine({ program: [NOP, UNIMPLEMENTED, HALT] });
-    expect(() => machine.runUntilHalt()).toThrow(/0xF3.*0x0001/);
+    const machine = createTestMachine({ program: [NOP, ...UNIMPLEMENTED, HALT] });
+    expect(() => machine.runUntilHalt()).toThrow(/0xED 0x00.*0x0001/);
   });
 });

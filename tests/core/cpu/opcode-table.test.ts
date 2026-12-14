@@ -88,9 +88,9 @@ describe('createMainOpcodeTable', () => {
     expect(summarize(first)).toEqual(summarize(second));
 
     // 一方に登録を足しても、もう一方には影響しない。
-    first.define(0xF3, 'DI', () => 4);
-    expect(first.lookup(0xF3)?.mnemonic).toBe('DI');
-    expect(second.lookup(0xF3)).toBeUndefined();
+    first.define(0xCB, 'EXTRA', () => 4);
+    expect(first.lookup(0xCB)?.mnemonic).toBe('EXTRA');
+    expect(second.lookup(0xCB)).toBeUndefined();
   });
 
   it('制御命令: 0x00 は NOP、0x76 は HALT', () => {
@@ -99,10 +99,11 @@ describe('createMainOpcodeTable', () => {
     expect(table.lookup(0x76)?.mnemonic).toBe('HALT');
   });
 
-  it('まだ実装していない DI・EI と、プレフィックスの 4 つは未登録', () => {
+  it('プレフィックスの 4 つだけが未登録（ほかの 252 個は、すべて命令）', () => {
     const table = createMainOpcodeTable();
-    for (const opcode of [0xF3, 0xFB, 0xCB, 0xDD, 0xED, 0xFD]) {
-      expect(table.lookup(opcode)).toBeUndefined();
-    }
+    const missing = Array.from({ length: 0x100 }, (_, opcode) => opcode).filter(
+      (opcode) => table.lookup(opcode) === undefined,
+    );
+    expect(missing).toEqual([0xCB, 0xDD, 0xED, 0xFD]);
   });
 });

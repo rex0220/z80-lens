@@ -1,9 +1,10 @@
-// CB のローテート・シフト命令: RLC / RRC / RL / RR / SLA / SRA / SLL / SRL
+// CB のローテート・シフト命令: RLC / RRC / RL / RR / SLA / SRA / SLL / SRL と、
+// ED の、4 ビット単位のローテート: RLD / RRD
 //
 // 演算とフラグの計算は alu.ts の純粋関数が行う。A だけを回す 1 バイトの命令
 // （RLCA / RRCA / RLA / RRA）は accumulator.ts にある。
 
-import { rl8, rlc8, rr8, rrc8, sla8, sll8, sra8, srl8 } from '../alu';
+import { rl8, rlc8, rld, rr8, rrc8, rrd, sla8, sll8, sra8, srl8 } from '../alu';
 import type { AluResult } from '../alu';
 import type { OpcodeTable } from '../opcode-table';
 import { getHL } from '../state';
@@ -63,5 +64,28 @@ export function registerRotateShift(table: OpcodeTable): void {
         });
       }
     }
+  }
+}
+
+/**
+ * `ED` の表に、4 ビット単位のローテートを登録する: `RRD`（`ED 67`）と `RLD`（`ED 6F`）。
+ *
+ * A の下位 4 ビットと `(HL)` の 8 ビットを、1 桁（4 ビット）ずつ回す。18 T ステート。
+ */
+export function registerDigitRotate(table: OpcodeTable): void {
+  const operations = [
+    { opcode: 0x67, mnemonic: 'RRD', calculate: rrd },
+    { opcode: 0x6F, mnemonic: 'RLD', calculate: rld },
+  ] as const;
+
+  for (const { opcode, mnemonic, calculate } of operations) {
+    table.define(opcode, mnemonic, (cpu) => {
+      const address = getHL(cpu.state);
+      const result = calculate(cpu.state.A, cpu.read8(address), cpu.state.F);
+      cpu.write8(address, result.memory);
+      cpu.state.A = result.a;
+      cpu.state.F = result.flags;
+      return 18;
+    });
   }
 }

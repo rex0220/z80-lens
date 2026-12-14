@@ -883,7 +883,7 @@ describe('Board: 命令数と T ステート数の累計', () => {
 
   it('未実装のオペコードでは増えない', () => {
     const board = new Board();
-    board.loadProgram(image(0x0000, { 0x0000: [NOP, 0xF3] })); // DI は Phase 4 で実装する
+    board.loadProgram(image(0x0000, { 0x0000: [NOP, 0xED, 0x00] })); // ED 00 は命令ではない
     board.step();
 
     expect(board.advance()).toBe(0);
@@ -974,12 +974,12 @@ describe('Board: lastStep', () => {
 
   it('未実装のオペコードで止まった後は、そのオペコードを示す結果', () => {
     const board = new Board();
-    board.loadProgram(image(0x0000, { 0x0000: [NOP, 0xF3] }));
+    board.loadProgram(image(0x0000, { 0x0000: [NOP, 0xED, 0x00] }));
     board.step();
 
     expect(board.advance()).toBe(0);
 
-    expect(board.lastStep).toMatchObject({ status: 'unimplemented', pc: 0x0001, bytes: [0xF3], tStates: 0 });
+    expect(board.lastStep).toMatchObject({ status: 'unimplemented', pc: 0x0001, bytes: [0xED, 0x00], tStates: 0 });
     // 位置を動かすと、その位置の命令の結果に戻る
     board.history.seek(0);
     expect(board.lastStep).toBeUndefined();

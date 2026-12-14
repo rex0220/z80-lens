@@ -2,17 +2,19 @@
 
 import { OpcodeTable } from '../opcode-table';
 import type { IndexedBitHandler } from '../opcode-table';
-import { registerAccumulator } from './accumulator';
-import { registerArithmetic16 } from './arithmetic16';
+import { registerAccumulator, registerAccumulatorEd } from './accumulator';
+import { registerArithmetic16, registerArithmetic16Ed } from './arithmetic16';
 import { registerArithmetic8 } from './arithmetic8';
 import { registerBit } from './bit';
+import { registerBlock } from './block';
 import { registerControl } from './control';
 import { registerExchange } from './exchange';
-import { registerIO } from './io';
+import { registerInterruptControl } from './interrupt';
+import { registerIO, registerIOEd } from './io';
 import { registerJump } from './jump';
-import { registerLoad16 } from './load16';
+import { registerLoad16, registerLoad16Ed } from './load16';
 import { registerLoad8 } from './load8';
-import { registerRotateShift } from './rotate';
+import { registerDigitRotate, registerRotateShift } from './rotate';
 
 /** プレフィックスのバイト。プレフィックスなしの表（`main`）には、この 4 つを登録しない。 */
 export const PREFIX_CB = 0xCB;
@@ -59,6 +61,7 @@ export function createMainOpcodeTable(): OpcodeTable {
   registerIO(table);
   registerExchange(table);
   registerAccumulator(table);
+  registerInterruptControl(table);
   return table;
 }
 
@@ -74,6 +77,28 @@ export function createCbOpcodeTable(): OpcodeTable {
   const table = new OpcodeTable();
   registerRotateShift(table);
   registerBit(table);
+  return table;
+}
+
+/**
+ * `ED xx` の命令を登録した表を作る。
+ *
+ * | オペコード | 命令 |
+ * | :--- | :--- |
+ * | `40`–`7F` の一部 | `IN r,(C)` / `OUT (C),r`、`ADC HL,ss` / `SBC HL,ss`、`LD (nn),dd` / `LD dd,(nn)`、`NEG`、`RLD` / `RRD` |
+ * | `A0`–`BB` の一部 | ブロック命令（block.ts） |
+ *
+ * 割り込みまわり（`IM`、`RETI` / `RETN`、`LD A,I` など）は、Phase 4 のステップ 5 で足す。
+ * それ以外の場所（マニュアルに無い並び）は、登録しない（未実装で止まる。P4-2 (b)）。
+ */
+export function createEdOpcodeTable(): OpcodeTable {
+  const table = new OpcodeTable();
+  registerIOEd(table);
+  registerArithmetic16Ed(table);
+  registerLoad16Ed(table);
+  registerAccumulatorEd(table);
+  registerDigitRotate(table);
+  registerBlock(table);
   return table;
 }
 
@@ -113,13 +138,13 @@ export function assertValidInstructionSet(set: InstructionSet): void {
  * 実装済みの命令をすべて登録した、表の組を作る。
  *
  * プレフィックスの表は、Phase 4 のステップごとに中身を足していく
- * （`cb` は登録済み。残りの 5 つは、今は空）。
+ * （`cb` と、`ed` の割り込みまわり以外は登録済み。残りの 4 つは、今は空）。
  */
 export function createInstructionSet(): InstructionSet {
   const set: InstructionSet = Object.freeze({
     main: createMainOpcodeTable(),
     cb: createCbOpcodeTable(),
-    ed: new OpcodeTable(),
+    ed: createEdOpcodeTable(),
     dd: new OpcodeTable(),
     fd: new OpcodeTable(),
     ddcb: new OpcodeTable<IndexedBitHandler>(),

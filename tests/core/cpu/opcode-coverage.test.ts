@@ -8,7 +8,7 @@ import { createTestMachine } from '../../helpers/machine';
 // プレフィックスなしの 256 オペコードの一覧（Z80 のオペコード表を書き写したもの）
 //
 // 実装と同じ式で作ると誤りを見逃すので、規則的でない 0x00–0x3F と 0xC0–0xFF は
-// 1 つずつ手で書く。null はまだ実装していないオペコード（DI / EI と、プレフィックスの 4 つ）。
+// 1 つずつ手で書く。null はプレフィックスの 4 つ（この表には登録せず、その先の表へ進む入り口）。
 // ---------------------------------------------------------------------------
 
 type Row = readonly (string | null)[];
@@ -42,8 +42,8 @@ const ROW_E0: Row = [
   'RET PE', 'JP (HL)', 'JP PE,nn', 'EX DE,HL', 'CALL PE,nn', null, 'XOR n', 'RST 0x28',
 ];
 const ROW_F0: Row = [
-  'RET P', 'POP AF', 'JP P,nn', null, 'CALL P,nn', 'PUSH AF', 'OR n', 'RST 0x30',
-  'RET M', 'LD SP,HL', 'JP M,nn', null, 'CALL M,nn', null, 'CP n', 'RST 0x38',
+  'RET P', 'POP AF', 'JP P,nn', 'DI', 'CALL P,nn', 'PUSH AF', 'OR n', 'RST 0x30',
+  'RET M', 'LD SP,HL', 'JP M,nn', 'EI', 'CALL M,nn', null, 'CP n', 'RST 0x38',
 ];
 
 /** 0x40–0x7F: `LD 行,列`。ただし 0x76 は HALT。 */
@@ -74,20 +74,21 @@ const EXPECTED: Row = [
 ];
 
 /**
- * まだ実装していない 6 オペコード。Phase 4 の後のステップで実装する（DI / EI は割り込みのステップ）。
- * プレフィックスの 4 つは、プレフィックスなしの表には最後まで登録しない（その先の表へ進む入り口）。
+ * プレフィックスの 4 つ。プレフィックスなしの表には登録しない（その先の表へ進む入り口）。
+ * これ以外の 252 オペコードは、すべて命令。
  */
-const DEFERRED: readonly { opcode: number; mnemonic: string; phase: 4 }[] = [
-  { opcode: 0xF3, mnemonic: 'DI', phase: 4 },
-  { opcode: 0xFB, mnemonic: 'EI', phase: 4 },
-  { opcode: 0xCB, mnemonic: 'プレフィックス CB', phase: 4 },
-  { opcode: 0xDD, mnemonic: 'プレフィックス DD', phase: 4 },
-  { opcode: 0xED, mnemonic: 'プレフィックス ED', phase: 4 },
-  { opcode: 0xFD, mnemonic: 'プレフィックス FD', phase: 4 },
+const PREFIXES: readonly { opcode: number; mnemonic: string }[] = [
+  { opcode: 0xCB, mnemonic: 'プレフィックス CB' },
+  { opcode: 0xDD, mnemonic: 'プレフィックス DD' },
+  { opcode: 0xED, mnemonic: 'プレフィックス ED' },
+  { opcode: 0xFD, mnemonic: 'プレフィックス FD' },
 ];
 
 /** Phase 4 のステップ 1 で足した 5 オペコード（それまでは未実装だった）。 */
 const ADDED_IN_PHASE_4_STEP_1: readonly number[] = [0x07, 0x0F, 0x17, 0x1F, 0x27];
+
+/** Phase 4 のステップ 3 で足した 2 オペコード（DI / EI。それまでは未実装だった）。 */
+const ADDED_IN_PHASE_4_STEP_3: readonly number[] = [0xF3, 0xFB];
 
 /** Phase 2 の冒頭で足した 16 オペコード（それまでは未実装だった）。 */
 const ADDED_IN_PHASE_2: readonly number[] = [
@@ -119,15 +120,15 @@ describe('期待値の表そのものの確認', () => {
     expect(EXPECTED).toHaveLength(256);
   });
 
-  it('実装済みの命令は 250 個、まだ実装していないオペコードは 6 個', () => {
-    expect(EXPECTED.filter((mnemonic) => mnemonic !== null)).toHaveLength(250);
-    expect(EXPECTED.filter((mnemonic) => mnemonic === null)).toHaveLength(6);
+  it('命令は 252 個、命令でないオペコード（プレフィックス）は 4 個', () => {
+    expect(EXPECTED.filter((mnemonic) => mnemonic !== null)).toHaveLength(252);
+    expect(EXPECTED.filter((mnemonic) => mnemonic === null)).toHaveLength(4);
   });
 
-  it('まだ実装していないオペコードの一覧（6 個）と、表の null の位置が一致する', () => {
-    expect(DEFERRED).toHaveLength(6);
+  it('プレフィックスの一覧（4 個）と、表の null の位置が一致する', () => {
+    expect(PREFIXES).toHaveLength(4);
     const nullOpcodes = EXPECTED.flatMap((mnemonic, opcode) => (mnemonic === null ? [opcode] : []));
-    expect(DEFERRED.map((entry) => entry.opcode).sort((a, b) => a - b)).toEqual(nullOpcodes);
+    expect(PREFIXES.map((entry) => entry.opcode)).toEqual(nullOpcodes);
   });
 
   it('Phase 2 の冒頭で足した 16 個は、すべて実装済みの側に入っている', () => {
@@ -146,6 +147,10 @@ describe('期待値の表そのものの確認', () => {
       'RRA',
       'DAA',
     ]);
+  });
+
+  it('Phase 4 のステップ 3 で足した 2 個（DI / EI）も、実装済みの側に入っている', () => {
+    expect(ADDED_IN_PHASE_4_STEP_3.map((opcode) => EXPECTED[opcode])).toEqual(['DI', 'EI']);
   });
 
   it('同じニーモニックが 2 つのオペコードに割り当たっていない', () => {
@@ -169,11 +174,11 @@ describe('オペコード表の網羅', () => {
     expect(mismatches).toEqual([]);
   });
 
-  it('登録済みの命令は、ちょうど 250 個', () => {
-    expect(table.defined()).toHaveLength(250);
+  it('登録済みの命令は、ちょうど 252 個', () => {
+    expect(table.defined()).toHaveLength(252);
   });
 
-  it('グループごとの数: 8bit 転送 77 / 16bit 転送とスタック 15 / 算術・論理 100 / 分岐 42 / I/O 2 / 制御 2 / 交換 4 / A とフラグ 8', () => {
+  it('グループごとの数: 8bit 転送 77 / 16bit 転送とスタック 15 / 算術・論理 100 / 分岐 42 / I/O 2 / 制御 2 / 交換 4 / A とフラグ 8 / 割り込みの制御 2', () => {
     const count = (pattern: RegExp): number =>
       table.defined().filter((definition) => pattern.test(definition.mnemonic)).length;
 
@@ -186,11 +191,12 @@ describe('オペコード表の網羅', () => {
     expect(count(/^(NOP|HALT)$/)).toBe(2);
     expect(count(/^(EX|EXX)\b/)).toBe(4);
     expect(count(/^(RLCA|RRCA|RLA|RRA|DAA|CPL|SCF|CCF)$/)).toBe(8);
-    expect(77 + 15 + 100 + 42 + 2 + 2 + 4 + 8).toBe(250);
+    expect(count(/^(DI|EI)$/)).toBe(2);
+    expect(77 + 15 + 100 + 42 + 2 + 2 + 4 + 8 + 2).toBe(252);
   });
 });
 
-describe('実装済みの 250 命令を 1 つずつ実行する', () => {
+describe('プレフィックスなしの 252 命令を 1 つずつ実行する', () => {
   const table = createMainOpcodeTable();
 
   it('すべて executed になり、ニーモニックの即値の記号どおりの長さだけバイトを読む', () => {
@@ -315,16 +321,13 @@ describe('1 命令のメモリ・I/O アクセスの数', () => {
   });
 });
 
-describe('まだ実装していない 6 オペコード', () => {
-  // CB の先（CB xx）は 256 個すべて実装済みなので、止まる並びが無い（cb-coverage.test.ts）
-  const stillStopping = DEFERRED.filter(({ opcode }) => opcode !== 0xCB);
-
-  it('CB 以外の 5 個は、次のバイトが 0x10 のとき、まだ止まる', () => {
-    expect(stillStopping.map(({ opcode }) => opcode)).toEqual([0xF3, 0xFB, 0xDD, 0xED, 0xFD]);
-  });
+describe('プレフィックスの先が未実装の並び', () => {
+  // CB の先（CB xx）は 256 個すべて実装済みなので、止まる並びが無い（cb-coverage.test.ts）。
+  // DD 10・ED 10・FD 10 は、どのステップでも命令にならない並び
+  const stillStopping = PREFIXES.filter(({ opcode }) => opcode !== 0xCB);
 
   it.each(stillStopping)(
-    '$mnemonic（Phase $phase で実装）: unimplemented を返し、状態を一切変えない',
+    '$mnemonic の次が 0x10: unimplemented を返し、状態を一切変えない',
     ({ opcode }) => {
       const machine = createTestMachine({
         origin: 0x0100,
@@ -341,8 +344,7 @@ describe('まだ実装していない 6 オペコード', () => {
       expect(result.status).toBe('unimplemented');
       expect(result.pc).toBe(0x0100);
       // プレフィックスは、次のバイトまで見て「未実装」と決まる（その 2 バイトを返す）
-      const isPrefix = [0xDD, 0xED, 0xFD].includes(opcode);
-      expect(result.bytes).toEqual(isPrefix ? [opcode, 0x10] : [opcode]);
+      expect(result.bytes).toEqual([opcode, 0x10]);
       expect(result.tStates).toBe(0);
       expect(result.stateChanges).toEqual([]);
       expect(result.memoryReads).toEqual([]);

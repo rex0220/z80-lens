@@ -441,3 +441,193 @@ export function res8(bit: number, operand: number): number {
 export function set8(bit: number, operand: number): number {
   return (operand | (1 << (bit & 0x07))) & 0xFF;
 }
+
+/**
+ * `ADC HL,ss`。16bit の、C つきの加算。`ADD HL,ss` と違い、S・Z・P/V も結果から決まる。
+ *
+ * S: 結果の bit15 / Z: 結果（16bit）が 0 / H: bit11 からの桁上げ /
+ * P/V: 符号付き 16bit のオーバーフロー / N: 0 / C: bit15 からの桁上げ。
+ * ビット 5 / 3 には結果の上位バイトの bit5 / bit3 が写る。
+ *
+ * @param carryIn 現在の C フラグ。
+ */
+export function adc16(a: number, b: number, carryIn: boolean): AluResult {
+  const left = a & 0xFFFF;
+  const right = b & 0xFFFF;
+  const sum = left + right + (carryIn ? 1 : 0);
+  const value = sum & 0xFFFF;
+
+  // 8bit の add8 と同じ考え方を、上位バイトに当てはめる。
+  const halfCarry = ((left ^ right ^ value) & 0x1000) !== 0;
+  const overflow = ((left ^ value) & (right ^ value) & 0x8000) !== 0;
+
+  const flags =
+    ((value >> 8) & (FLAG_S | FLAGS_53)) |
+    (value === 0 ? FLAG_Z : 0) |
+    (halfCarry ? FLAG_H : 0) |
+    (overflow ? FLAG_PV : 0) |
+    (sum > 0xFFFF ? FLAG_C : 0);
+  return { value, flags };
+}
+
+/**
+ * `SBC HL,ss`。16bit の、C つきの減算。
+ *
+ * S: 結果の bit15 / Z: 結果（16bit）が 0 / H: bit12 からの借り /
+ * P/V: 符号付き 16bit のオーバーフロー / N: 1 / C: 借り。
+ * ビット 5 / 3 には結果の上位バイトの bit5 / bit3 が写る。
+ *
+ * @param carryIn 現在の C フラグ。
+ */
+export function sbc16(a: number, b: number, carryIn: boolean): AluResult {
+  const left = a & 0xFFFF;
+  const right = b & 0xFFFF;
+  const difference = left - right - (carryIn ? 1 : 0);
+  const value = difference & 0xFFFF;
+
+  const halfBorrow = ((left ^ right ^ value) & 0x1000) !== 0;
+  // 2 つのオペランドの符号が違い、結果の符号が引かれる数の符号と違えば、範囲を越えている。
+  const overflow = ((left ^ right) & (left ^ value) & 0x8000) !== 0;
+
+  const flags =
+    ((value >> 8) & (FLAG_S | FLAGS_53)) |
+    (value === 0 ? FLAG_Z : 0) |
+    (halfBorrow ? FLAG_H : 0) |
+    (overflow ? FLAG_PV : 0) |
+    FLAG_N |
+    (difference < 0 ? FLAG_C : 0);
+  return { value, flags };
+}
+
+/**
+ * `NEG`: A の符号を反転する（`0 - A`）。フラグは `SUB` と同じ決まり。
+ *
+ * P/V は A が `0x80` のとき（反転しても `0x80` のまま）、C は A が 0 でないときに立つ。
+ */
+export function neg8(a: number): AluResult {
+  return sub8(0, a);
+}
+
+/**
+ * 値から S・Z・P/V（パリティ）を決め、H と N を消し、C を引き継ぐ。ビット 5 / 3 は値から写す。
+ *
+ * `IN r,(C)` と、`RLD` / `RRD`（A について）に共通の決まり。
+ */
+function signZeroParityKeepCarry(value: number, flags: number): number {
+  return signZero53(value) | (hasEvenParity(value) ? FLAG_PV : 0) | (flags & FLAG_C);
+}
+
+/**
+ * `IN r,(C)` のフラグ。`IN A,(n)` と違い、読んだ値でフラグが変わる。新しい F を返す。
+ *
+ * S・Z: 読んだ値から / P/V: パリティ / H: 0 / N: 0 / C: 不変。
+ *
+ * @param value ポートから読んだ値。
+ * @param flags 現在の F レジスタ。
+ */
+export function in8Flags(value: number, flags: number): number {
+  return signZeroParityKeepCarry(value & 0xFF, flags);
+}
+
+/** `RLD` / `RRD` の結果: 新しい A、`(HL)` に書く値、新しい F。 */
+export interface DigitRotateResult {
+  readonly a: number;
+  readonly memory: number;
+  readonly flags: number;
+}
+
+/**
+ * `RLD`: A の下位 4 ビットと `(HL)` の 8 ビット、合わせて 3 桁（1 桁 = 4 ビット）を、左へ 1 桁回す。
+ *
+ * `(HL)` の下の桁 → `(HL)` の上の桁 → A の下の桁 → `(HL)` の下の桁。A の上の桁は変わらない。
+ * BCD の数を 1 桁ずらす（10 倍する）ための命令。
+ *
+ * S・Z: 新しい A から / P/V: 新しい A のパリティ / H: 0 / N: 0 / C: 不変。
+ *
+ * @param memory `(HL)` の値。
+ * @param flags 現在の F レジスタ。
+ */
+export function rld(a: number, memory: number, flags: number): DigitRotateResult {
+  const operand = memory & 0xFF;
+  const newA = (a & 0xF0) | (operand >> 4);
+  const newMemory = ((operand << 4) | (a & 0x0F)) & 0xFF;
+  return { a: newA, memory: newMemory, flags: signZeroParityKeepCarry(newA, flags) };
+}
+
+/**
+ * `RRD`: A の下位 4 ビットと `(HL)` の 8 ビット、合わせて 3 桁を、右へ 1 桁回す（`RLD` の逆）。
+ *
+ * A の下の桁 → `(HL)` の上の桁 → `(HL)` の下の桁 → A の下の桁。A の上の桁は変わらない。
+ *
+ * S・Z: 新しい A から / P/V: 新しい A のパリティ / H: 0 / N: 0 / C: 不変。
+ *
+ * @param memory `(HL)` の値。
+ * @param flags 現在の F レジスタ。
+ */
+export function rrd(a: number, memory: number, flags: number): DigitRotateResult {
+  const operand = memory & 0xFF;
+  const newA = (a & 0xF0) | (operand & 0x0F);
+  const newMemory = ((a & 0x0F) << 4) | (operand >> 4);
+  return { a: newA, memory: newMemory, flags: signZeroParityKeepCarry(newA, flags) };
+}
+
+/**
+ * 非公開のビット 5 / 3 を、ブロック転送・比較の決まりで作る:
+ * `value` の bit1 がビット 5 へ、bit3 がビット 3 へ入る。
+ */
+function blockFlags53(value: number): number {
+  return ((value & 0x02) !== 0 ? FLAG_5 : 0) | (value & FLAG_3);
+}
+
+/**
+ * ブロック転送（`LDI` / `LDD` / `LDIR` / `LDDR`）の 1 回ぶんのフラグ。新しい F を返す。
+ *
+ * H: 0 / N: 0 / P/V: `BC` がまだ 0 でなければ 1 / S・Z・C: 不変。
+ * ビット 5 / 3 は、実機と同じく「A + 転送した値」の bit1 / bit3 から作る。
+ *
+ * @param value 転送した 1 バイト。
+ * @param remaining 1 減らした後の `BC`。
+ * @param flags 現在の F レジスタ。
+ */
+export function blockTransferFlags(a: number, value: number, remaining: number, flags: number): number {
+  return (
+    (flags & (FLAG_S | FLAG_Z | FLAG_C)) |
+    blockFlags53((a + value) & 0xFF) |
+    ((remaining & 0xFFFF) !== 0 ? FLAG_PV : 0)
+  );
+}
+
+/**
+ * ブロック比較（`CPI` / `CPD` / `CPIR` / `CPDR`）の 1 回ぶんのフラグ。新しい F を返す。
+ *
+ * S・Z・H: `A - value` の比較（`CP`）と同じ / N: 1 / P/V: `BC` がまだ 0 でなければ 1 / C: 不変。
+ * ビット 5 / 3 は、実機と同じく「A - value - H」の bit1 / bit3 から作る。
+ *
+ * @param value `(HL)` から読んだ 1 バイト。
+ * @param remaining 1 減らした後の `BC`。
+ * @param flags 現在の F レジスタ。
+ */
+export function blockCompareFlags(a: number, value: number, remaining: number, flags: number): number {
+  const compared = sub8(a, value);
+  const halfBorrow = (compared.flags & FLAG_H) !== 0 ? 1 : 0;
+  return (
+    (compared.flags & (FLAG_S | FLAG_Z | FLAG_H)) |
+    blockFlags53((compared.value - halfBorrow) & 0xFF) |
+    ((remaining & 0xFFFF) !== 0 ? FLAG_PV : 0) |
+    FLAG_N |
+    (flags & FLAG_C)
+  );
+}
+
+/**
+ * ブロック入出力（`INI` / `IND` / `OUTI` / `OUTD` と、くり返す形）の 1 回ぶんのフラグ。新しい F を返す。
+ *
+ * Z: `B` が 0 になったら 1 / N: 1。マニュアルで「不定」の S・H・P/V と、C、ビット 5 / 3 は変えない
+ * （実機は込み入った決まりで変えるが、再現しない。P4-4）。
+ *
+ * @param remaining 1 減らした後の `B`。
+ * @param flags 現在の F レジスタ。
+ */
+export function blockIoFlags(remaining: number, flags: number): number {
+  return (flags & ~FLAG_Z & 0xFF) | ((remaining & 0xFF) === 0 ? FLAG_Z : 0) | FLAG_N;
+}

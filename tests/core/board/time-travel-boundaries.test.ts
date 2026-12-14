@@ -293,7 +293,7 @@ describe('リングのあふれと外部入力の分岐', () => {
 
 describe('Board と runBatch の複合境界', () => {
   it('再生、実行、未実装の順で止まり UART 出力を重複させない', () => {
-    const board = boot([0xD3, 0x00, 0x00, 0xF3]);
+    const board = boot([0xD3, 0x00, 0x00, 0xED, 0x00]);
     board.cpu.setState({ A: 0x41 });
     board.advance();
     expect(board.uart.takeOutput()).toEqual([0x41]);
@@ -303,7 +303,7 @@ describe('Board と runBatch の複合境界', () => {
 
     expect(result).toMatchObject({
       steps: 2, tStates: 15, stopReason: 'unimplemented',
-      last: { status: 'unimplemented', pc: 0x0103, bytes: [0xF3] },
+      last: { status: 'unimplemented', pc: 0x0103, bytes: [0xED, 0x00] },
     });
     expect(board.uart.takeOutput()).toEqual([]);
     expect(board.history.length).toBe(2);

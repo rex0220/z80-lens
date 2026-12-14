@@ -33,7 +33,7 @@ const HALTING = `
 const UNIMPLEMENTED = `
         ORG  0x0000
         NOP
-        DB   0xED,0xB0
+        DB   0xED,0x00
 `;
 
 const BROKEN = `
@@ -662,14 +662,14 @@ describe('step', () => {
     const before = snapshot().cpu;
 
     workbench.step();
-    expect(snapshot().stop).toEqual({ cause: 'unimplemented', address: 0x0001, bytes: [0xED, 0xB0] });
+    expect(snapshot().stop).toEqual({ cause: 'unimplemented', address: 0x0001, bytes: [0xED, 0x00] });
     expect(snapshot().cpu).toEqual(before);
     expect(snapshot()).toMatchObject({ totalSteps: 1, totalTStates: 4 });
     expect(snapshot().lastStep?.status).toBe('unimplemented');
 
     // 何度押しても同じ。
     workbench.step();
-    expect(snapshot().stop).toEqual({ cause: 'unimplemented', address: 0x0001, bytes: [0xED, 0xB0] });
+    expect(snapshot().stop).toEqual({ cause: 'unimplemented', address: 0x0001, bytes: [0xED, 0x00] });
     expect(snapshot()).toMatchObject({ totalSteps: 1, totalTStates: 4 });
   });
 
@@ -862,7 +862,7 @@ describe('run / pause', () => {
     clock.frame();
     clock.frame(16);
     expect(snapshot().running).toBe(false);
-    expect(snapshot().stop).toEqual({ cause: 'unimplemented', address: 0x0001, bytes: [0xED, 0xB0] });
+    expect(snapshot().stop).toEqual({ cause: 'unimplemented', address: 0x0001, bytes: [0xED, 0x00] });
     expect(snapshot()).toMatchObject({ totalSteps: 1, totalTStates: 4 });
     expect(snapshot().lastStep?.status).toBe('unimplemented');
   });

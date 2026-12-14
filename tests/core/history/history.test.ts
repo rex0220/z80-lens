@@ -242,7 +242,7 @@ describe('History: 実行して記録する（最新の位置での advance）',
 
   it('未実装のオペコードでは 0 を返し、記録しない', () => {
     const machine = createRecorded();
-    machine.memory.load(0x0003, [0xF3]); // DI（未実装）
+    machine.memory.load(0x0003, [0xED, 0x00]); // ED 00（未実装）
     machine.history.advance();
     const before = snapshot(machine);
 
@@ -1262,7 +1262,7 @@ describe('History: 命令数と T ステート数の累計', () => {
 
   it('未実装のオペコードは数えない', () => {
     const machine = createRecorded();
-    machine.memory.load(0x0003, [0xF3]); // DI（未実装）
+    machine.memory.load(0x0003, [0xED, 0x00]); // ED 00（未実装）
     const { history } = machine;
     history.advance();
     const before = totalsOf(history);
@@ -1290,7 +1290,7 @@ describe('History: 命令数と T ステート数の累計', () => {
 
   it('記録を止めていて未実装のオペコードに当たっても、数えない', () => {
     const machine = createRecorded();
-    machine.memory.load(0x0003, [0xF3]);
+    machine.memory.load(0x0003, [0xED, 0x00]);
     machine.history.setRecording(false);
     machine.history.advance();
 

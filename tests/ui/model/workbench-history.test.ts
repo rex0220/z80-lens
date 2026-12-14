@@ -30,7 +30,7 @@ const HALTING = `
 const UNIMPLEMENTED = `
         ORG  0x0000
         NOP
-        DB   0xED,0xB0
+        DB   0xED,0x00
 `;
 
 /** "Hi" を送り、その後は届いた文字を送り返す。 */

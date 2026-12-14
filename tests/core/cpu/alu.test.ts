@@ -1,25 +1,34 @@
 import { describe, expect, it } from 'vitest';
 import {
+  adc16,
   add16,
   add8,
   and8,
   bit8,
+  blockCompareFlags,
+  blockIoFlags,
+  blockTransferFlags,
   ccf,
   cp8,
   cpl8,
   daa,
   dec8,
+  in8Flags,
   inc8,
+  neg8,
   or8,
   res8,
   rl8,
   rla,
   rlc8,
   rlca,
+  rld,
   rr8,
   rra,
   rrc8,
   rrca,
+  rrd,
+  sbc16,
   scf,
   set8,
   sla8,
@@ -1427,5 +1436,498 @@ describe('res8 / set8（RES b,m / SET b,m）', () => {
     expect(res8(15, 0xFF)).toBe(0x7F);
     expect(set8(8, 0x00)).toBe(0x01);
     expect(set8(15, 0x00)).toBe(0x80);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// ADC HL,ss / SBC HL,ss
+//
+// 参照実装は、ADD HL,ss と同じく、1 ビットずつの桁上げ（借り）を追う。
+// ---------------------------------------------------------------------------
+
+function toSigned16(value: number): number {
+  return value >= 0x8000 ? value - 0x10000 : value;
+}
+
+/** 境界値の総当たりと、固定の種から作った疑似乱数の組。 */
+function pairs16(): [number, number][] {
+  const boundaries = [
+    0x0000, 0x0001, 0x00FF, 0x0100, 0x07FF, 0x0800, 0x0FFF, 0x1000, 0x1FFF, 0x2000, 0x2800,
+    0x7FFE, 0x7FFF, 0x8000, 0x8001, 0xEFFF, 0xF000, 0xF800, 0xFFFE, 0xFFFF,
+  ];
+  const pairs: [number, number][] = [];
+  for (const a of boundaries) {
+    for (const b of boundaries) {
+      pairs.push([a, b]);
+    }
+  }
+  let seed = 0x0BAD_5EED;
+  const next16 = (): number => {
+    seed = (Math.imul(seed, 1_103_515_245) + 12_345) >>> 0;
+    return (seed >>> 8) & 0xFFFF;
+  };
+  for (let i = 0; i < 20_000; i++) {
+    pairs.push([next16(), next16()]);
+  }
+  return pairs;
+}
+
+describe('adc16（ADC HL,ss）', () => {
+  it.each([
+    { a: 0x0000, b: 0x0000, carry: false, value: 0x0000, flags: F('Z') },
+    { a: 0x0000, b: 0x0000, carry: true, value: 0x0001, flags: F() },
+    { a: 0x1234, b: 0x0101, carry: true, value: 0x1336, flags: F() },
+    // bit11 からの桁上げ（H）。C だけで桁が上がる場合も含む
+    { a: 0x0FFF, b: 0x0001, carry: false, value: 0x1000, flags: F('H') },
+    { a: 0x0FFF, b: 0x0000, carry: true, value: 0x1000, flags: F('H') },
+    // 下位バイトの桁上げは H にならない
+    { a: 0x00FF, b: 0x0001, carry: false, value: 0x0100, flags: F() },
+    // 符号付きのあふれ（P/V）と、結果の bit15（S）
+    { a: 0x7FFF, b: 0x0001, carry: false, value: 0x8000, flags: F('S', 'H', 'PV') },
+    { a: 0x7FFF, b: 0x0000, carry: true, value: 0x8000, flags: F('S', 'H', 'PV') },
+    { a: 0x8000, b: 0x8000, carry: false, value: 0x0000, flags: F('Z', 'PV', 'C') },
+    // bit15 からの桁上げ（C）。16bit の結果が 0 なら Z（下位バイトだけが 0 では立たない）
+    { a: 0xFFFF, b: 0x0001, carry: false, value: 0x0000, flags: F('Z', 'H', 'C') },
+    { a: 0xFFFF, b: 0x0000, carry: true, value: 0x0000, flags: F('Z', 'H', 'C') },
+    // 0x100 + 0xF00 は bit11 からも桁が上がる
+    { a: 0x0100, b: 0xFF00, carry: false, value: 0x0000, flags: F('Z', 'H', 'C') },
+    { a: 0x0001, b: 0xFFFF, carry: false, value: 0x0000, flags: F('Z', 'H', 'C') },
+    { a: 0x8000, b: 0x8000, carry: true, value: 0x0001, flags: F('PV', 'C') },
+    // ビット 5 / 3 は結果の上位バイト（0x28）から写る。下位バイトからは写らない
+    { a: 0x2000, b: 0x0800, carry: false, value: 0x2800, flags: F('5', '3') },
+    { a: 0x0020, b: 0x0008, carry: false, value: 0x0028, flags: F() },
+  ])('$a + $b + C（$carry）', ({ a, b, carry, value, flags }) => {
+    expect(adc16(a, b, carry)).toEqual({ value, flags });
+  });
+
+  it('境界値の総当たりと疑似乱数の入力で、参照実装と一致する', () => {
+    const mismatches: string[] = [];
+    for (const carry of [false, true]) {
+      for (const [a, b] of pairs16()) {
+        const { value, carries } = rippleAdd(a, b, carry ? 1 : 0, 16);
+        const signedSum = toSigned16(a) + toSigned16(b) + (carry ? 1 : 0);
+        const want = {
+          value,
+          flags:
+            ((value & 0x8000) !== 0 ? FLAG_S : 0) |
+            (value === 0 ? FLAG_Z : 0) |
+            ((value & 0x2000) !== 0 ? FLAG_5 : 0) |
+            ((value & 0x0800) !== 0 ? FLAG_3 : 0) |
+            ((carries & 0x0800) !== 0 ? FLAG_H : 0) |
+            (signedSum < -32768 || signedSum > 32767 ? FLAG_PV : 0) |
+            ((carries & 0x8000) !== 0 ? FLAG_C : 0),
+        };
+        const got = adc16(a, b, carry);
+        if ((got.value !== want.value || got.flags !== want.flags) && mismatches.length < 5) {
+          mismatches.push(`a=${hex(a, 4)} b=${hex(b, 4)} C=${carry}: got ${hex(got.value, 4)}/F=${hex(got.flags)}`);
+        }
+      }
+    }
+    expect(mismatches).toEqual([]);
+  });
+
+  it('オペランドは下位 16bit だけを使う', () => {
+    expect(adc16(0x1_FFFF, 0x1_0001, true)).toEqual(adc16(0xFFFF, 0x0001, true));
+    expect(adc16(-1, 0x0001, false)).toEqual(adc16(0xFFFF, 0x0001, false));
+    expect(adc16(0x1_0000, 0x1_0000, false)).toEqual(adc16(0x0000, 0x0000, false));
+  });
+});
+
+describe('sbc16（SBC HL,ss）', () => {
+  it.each([
+    { a: 0x0000, b: 0x0000, carry: false, value: 0x0000, flags: F('Z', 'N') },
+    { a: 0x1234, b: 0x0101, carry: false, value: 0x1133, flags: F('N') },
+    { a: 0x1234, b: 0x0101, carry: true, value: 0x1132, flags: F('N') },
+    // 同じ値を引くと 0。C つきなら 0xFFFF（借り）
+    { a: 0x4000, b: 0x4000, carry: false, value: 0x0000, flags: F('Z', 'N') },
+    { a: 0x4000, b: 0x4000, carry: true, value: 0xFFFF, flags: F('S', '5', 'H', '3', 'N', 'C') },
+    // bit12 からの借り（H）
+    { a: 0x1000, b: 0x0001, carry: false, value: 0x0FFF, flags: F('H', '3', 'N') },
+    { a: 0x1000, b: 0x0000, carry: true, value: 0x0FFF, flags: F('H', '3', 'N') },
+    // 下位バイトの借りは H にならない
+    { a: 0x0100, b: 0x0001, carry: false, value: 0x00FF, flags: F('N') },
+    // 符号付きのあふれ（P/V）
+    { a: 0x8000, b: 0x0001, carry: false, value: 0x7FFF, flags: F('5', 'H', '3', 'PV', 'N') },
+    { a: 0x7FFF, b: 0xFFFF, carry: false, value: 0x8000, flags: F('S', 'PV', 'N', 'C') },
+    // 借り（C）
+    { a: 0x0000, b: 0x0001, carry: false, value: 0xFFFF, flags: F('S', '5', 'H', '3', 'N', 'C') },
+    { a: 0x0000, b: 0x0000, carry: true, value: 0xFFFF, flags: F('S', '5', 'H', '3', 'N', 'C') },
+  ])('$a - $b - C（$carry）', ({ a, b, carry, value, flags }) => {
+    expect(sbc16(a, b, carry)).toEqual({ value, flags });
+  });
+
+  it('境界値の総当たりと疑似乱数の入力で、参照実装と一致する', () => {
+    const mismatches: string[] = [];
+    for (const carry of [false, true]) {
+      for (const [a, b] of pairs16()) {
+        const { value, carries } = rippleSub(a, b, carry ? 1 : 0, 16);
+        const signedDifference = toSigned16(a) - toSigned16(b) - (carry ? 1 : 0);
+        const want = {
+          value,
+          flags:
+            ((value & 0x8000) !== 0 ? FLAG_S : 0) |
+            (value === 0 ? FLAG_Z : 0) |
+            ((value & 0x2000) !== 0 ? FLAG_5 : 0) |
+            ((value & 0x0800) !== 0 ? FLAG_3 : 0) |
+            ((carries & 0x0800) !== 0 ? FLAG_H : 0) |
+            (signedDifference < -32768 || signedDifference > 32767 ? FLAG_PV : 0) |
+            FLAG_N |
+            ((carries & 0x8000) !== 0 ? FLAG_C : 0),
+        };
+        const got = sbc16(a, b, carry);
+        if ((got.value !== want.value || got.flags !== want.flags) && mismatches.length < 5) {
+          mismatches.push(`a=${hex(a, 4)} b=${hex(b, 4)} C=${carry}: got ${hex(got.value, 4)}/F=${hex(got.flags)}`);
+        }
+      }
+    }
+    expect(mismatches).toEqual([]);
+  });
+
+  it('ADC の逆: a + b + C の結果から b と C を引くと、a に戻る', () => {
+    for (const carry of [false, true]) {
+      for (const [a, b] of pairs16().slice(0, 2000)) {
+        expect(sbc16(adc16(a, b, carry).value, b, carry).value).toBe(a);
+      }
+    }
+  });
+
+  it('オペランドは下位 16bit だけを使う', () => {
+    expect(sbc16(0x1_0000, 0x1_0001, true)).toEqual(sbc16(0x0000, 0x0001, true));
+    expect(sbc16(-1, 0x0001, false)).toEqual(sbc16(0xFFFF, 0x0001, false));
+    // 引く数の上位のごみで、借り（C）が立ってはいけない
+    expect(sbc16(0x0005, 0x1_0000, false)).toEqual(sbc16(0x0005, 0x0000, false));
+    expect(sbc16(0x0005, 0x1_0000, false).flags & FLAG_C).toBe(0);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// NEG
+// ---------------------------------------------------------------------------
+
+describe('neg8（NEG）', () => {
+  it.each<[number, number, FlagName[]]>([
+    [0x00, 0x00, ['Z', 'N']],
+    [0x01, 0xFF, ['S', '5', 'H', '3', 'N', 'C']],
+    [0xFF, 0x01, ['H', 'N', 'C']],
+    [0x10, 0xF0, ['S', '5', 'N', 'C']],
+    // 0x80（-128）は、反転しても 0x80 のまま（あふれ）
+    [0x80, 0x80, ['S', 'PV', 'N', 'C']],
+    [0x7F, 0x81, ['S', 'H', 'N', 'C']],
+  ])('A = 0x%s → A = 0x%s、F = %j', (a, value, flags) => {
+    expect(neg8(a)).toEqual({ value, flags: F(...flags) });
+  });
+
+  it('全入力（A 256 通り）: 値は符号を反転したもの。P/V は 0x80 のときだけ、C は 0 以外のとき', () => {
+    for (let a = 0; a <= 0xFF; a++) {
+      const { value, flags } = neg8(a);
+      expect(toSigned8(value), hex(a)).toBe(a === 0x80 ? -128 : 0 - toSigned8(a));
+      expect(flags, hex(a)).toBe(
+        ((value & 0x80) !== 0 ? FLAG_S : 0) |
+          (value === 0 ? FLAG_Z : 0) |
+          (value & (FLAG_5 | FLAG_3)) |
+          ((a & 0x0F) !== 0 ? FLAG_H : 0) |
+          (a === 0x80 ? FLAG_PV : 0) |
+          FLAG_N |
+          (a !== 0 ? FLAG_C : 0),
+      );
+      // 2 回で元に戻る
+      expect(neg8(value).value, hex(a)).toBe(a);
+    }
+  });
+
+  it('A は下位 8bit だけを使う', () => {
+    expect(neg8(0x101)).toEqual(neg8(0x01));
+    expect(neg8(-1)).toEqual(neg8(0xFF));
+  });
+});
+
+// ---------------------------------------------------------------------------
+// IN r,(C) のフラグ
+// ---------------------------------------------------------------------------
+
+describe('in8Flags（IN r,(C)）', () => {
+  it.each<[number, FlagName[], FlagName[]]>([
+    [0x00, [], ['Z', 'PV']],
+    [0x01, [], []],
+    [0x03, [], ['PV']],
+    [0x80, [], ['S']],
+    [0xFF, [], ['S', '5', '3', 'PV']],
+    // C は元のまま。H と N は消える
+    [0x01, ['C', 'H', 'N'], ['C']],
+    [0x00, ['S', 'H', 'N'], ['Z', 'PV']],
+  ])('値 = 0x%s、F = %j → F = %j', (value, flags, expected) => {
+    expect(in8Flags(value, F(...flags))).toBe(F(...expected));
+  });
+
+  it('全入力（値 256 通り × F 256 通り）が参照実装と一致する', () => {
+    const mismatches: string[] = [];
+    for (let value = 0; value <= 0xFF; value++) {
+      for (let flags = 0; flags <= 0xFF; flags++) {
+        const expected = packFlags(
+          {
+            S: value >= 0x80,
+            Z: value === 0,
+            H: false,
+            PV: countOnes(value) % 2 === 0,
+            N: false,
+            C: (flags & FLAG_C) !== 0,
+          },
+          value,
+        );
+        if (in8Flags(value, flags) !== expected && mismatches.length < 5) {
+          mismatches.push(`value=${hex(value)} F=${hex(flags)}`);
+        }
+      }
+    }
+    expect(mismatches).toEqual([]);
+  });
+
+  it('値は下位 8bit だけを使う', () => {
+    expect(in8Flags(0x100, 0)).toBe(in8Flags(0x00, 0));
+    expect(in8Flags(0x180, 0)).toBe(in8Flags(0x80, 0));
+  });
+});
+
+// ---------------------------------------------------------------------------
+// RLD / RRD
+//
+// 参照実装は、3 つの桁（A の下の桁、(HL) の上の桁、(HL) の下の桁）を取り出して並べ直す。
+// ---------------------------------------------------------------------------
+
+describe('rld / rrd（4 ビット単位のローテート）', () => {
+  it('RLD: (HL) の下の桁 → (HL) の上の桁 → A の下の桁 → (HL) の下の桁（マニュアルの例）', () => {
+    // A = 0x7A、(HL) = 0x31 → A = 0x73、(HL) = 0x1A
+    expect(rld(0x7A, 0x31, F())).toEqual({ a: 0x73, memory: 0x1A, flags: F('5') });
+  });
+
+  it('RRD: A の下の桁 → (HL) の上の桁 → (HL) の下の桁 → A の下の桁（マニュアルの例）', () => {
+    // A = 0x84、(HL) = 0x20 → A = 0x80、(HL) = 0x42
+    expect(rrd(0x84, 0x20, F())).toEqual({ a: 0x80, memory: 0x42, flags: F('S') });
+  });
+
+  it('S・Z・P/V は新しい A から決まり、H と N は消え、C は元のまま', () => {
+    expect(rld(0x0F, 0x0F, F('H', 'N')).flags).toBe(F('Z', 'PV')); //       A = 0x00
+    expect(rld(0x0F, 0x0F, F('C', 'H', 'N')).flags).toBe(F('Z', 'PV', 'C'));
+    expect(rrd(0x80, 0x03, F('C')).flags).toBe(F('S', 'C')); //             A = 0x83（1 が 3 個で、パリティは奇数）
+    expect(rrd(0x80, 0x01, F()).flags).toBe(F('S', 'PV')); //               A = 0x81（1 が 2 個で、偶数）
+    expect(rrd(0x00, 0x30, F('Z', 'S')).flags).toBe(F('Z', 'PV')); //       A = 0x00
+  });
+
+  it('全入力（A 256 通り × (HL) 256 通り × C の有無）が参照実装と一致する', () => {
+    const mismatches: string[] = [];
+    for (let a = 0; a <= 0xFF; a++) {
+      for (let memory = 0; memory <= 0xFF; memory++) {
+        const aHigh = Math.floor(a / 16);
+        const aLow = a % 16;
+        const memoryHigh = Math.floor(memory / 16);
+        const memoryLow = memory % 16;
+        for (const before of [0x00, 0xFF]) {
+          const flagsOf = (newA: number): number =>
+            packFlags(
+              {
+                S: newA >= 0x80,
+                Z: newA === 0,
+                H: false,
+                PV: countOnes(newA) % 2 === 0,
+                N: false,
+                C: (before & FLAG_C) !== 0,
+              },
+              newA,
+            );
+          const leftA = aHigh * 16 + memoryHigh;
+          const left = { a: leftA, memory: memoryLow * 16 + aLow, flags: flagsOf(leftA) };
+          const rightA = aHigh * 16 + memoryLow;
+          const right = { a: rightA, memory: aLow * 16 + memoryHigh, flags: flagsOf(rightA) };
+
+          const gotLeft = rld(a, memory, before);
+          const gotRight = rrd(a, memory, before);
+          if (JSON.stringify(gotLeft) !== JSON.stringify(left) && mismatches.length < 5) {
+            mismatches.push(`RLD A=${hex(a)} (HL)=${hex(memory)} F=${hex(before)}`);
+          }
+          if (JSON.stringify(gotRight) !== JSON.stringify(right) && mismatches.length < 5) {
+            mismatches.push(`RRD A=${hex(a)} (HL)=${hex(memory)} F=${hex(before)}`);
+          }
+        }
+      }
+    }
+    expect(mismatches).toEqual([]);
+  });
+
+  it('RRD は RLD の逆。どちらも 3 回で元に戻る', () => {
+    for (const a of [0x00, 0x12, 0x7A, 0xF0, 0xFF]) {
+      for (const memory of [0x00, 0x34, 0x31, 0x0F, 0xFF]) {
+        const forward = rld(a, memory, 0);
+        const back = rrd(forward.a, forward.memory, 0);
+        expect([back.a, back.memory]).toEqual([a, memory]);
+
+        let left = { a, memory };
+        let right = { a, memory };
+        for (let count = 0; count < 3; count++) {
+          left = rld(left.a, left.memory, 0);
+          right = rrd(right.a, right.memory, 0);
+        }
+        expect([left.a, left.memory]).toEqual([a, memory]);
+        expect([right.a, right.memory]).toEqual([a, memory]);
+      }
+    }
+  });
+
+  it('BCD の数を 1 桁ずらす: A = 0 で RLD すると、(HL) の 2 桁が 10 倍になり、あふれた桁が A に入る', () => {
+    expect(rld(0x00, 0x12, 0)).toMatchObject({ a: 0x01, memory: 0x20 });
+    expect(rrd(0x00, 0x12, 0)).toMatchObject({ a: 0x02, memory: 0x01 });
+  });
+
+  it('A と (HL) は下位 8bit だけを使う', () => {
+    expect(rld(0x17A, 0x131, 0)).toEqual(rld(0x7A, 0x31, 0));
+    expect(rrd(0x184, 0x120, 0)).toEqual(rrd(0x84, 0x20, 0));
+    expect(rld(-1, -1, 0)).toEqual(rld(0xFF, 0xFF, 0));
+    expect(rrd(-1, -1, 0)).toEqual(rrd(0xFF, 0xFF, 0));
+  });
+});
+
+// ---------------------------------------------------------------------------
+// ブロック命令のフラグ
+// ---------------------------------------------------------------------------
+
+describe('blockTransferFlags（LDI / LDD / LDIR / LDDR）', () => {
+  it('H と N を消し、P/V は BC が残っていれば 1。S・Z・C は元のまま', () => {
+    expect(blockTransferFlags(0x00, 0x00, 1, F('H', 'N'))).toBe(F('PV'));
+    expect(blockTransferFlags(0x00, 0x00, 0, F('H', 'N', 'PV'))).toBe(F());
+    expect(blockTransferFlags(0x00, 0x00, 0xFFFF, F('S', 'Z', 'C'))).toBe(F('S', 'Z', 'PV', 'C'));
+    expect(blockTransferFlags(0x00, 0x00, 0, F('S', 'Z', 'C', 'H', 'N', 'PV'))).toBe(F('S', 'Z', 'C'));
+    // 下位バイトだけが 0（BC = 0x0100）でも、残っている
+    expect(blockTransferFlags(0x00, 0x00, 0x0100, F())).toBe(F('PV'));
+  });
+
+  it('未定義ビット 5 / 3 は、A + 転送した値 の bit1 / bit3 から作る', () => {
+    expect(blockTransferFlags(0x00, 0x02, 0, F())).toBe(F('5')); //   0x02: bit1
+    expect(blockTransferFlags(0x00, 0x08, 0, F())).toBe(F('3')); //   0x08: bit3
+    expect(blockTransferFlags(0x01, 0x09, 0, F())).toBe(F('5', '3')); // 0x0A
+    expect(blockTransferFlags(0xFF, 0x0B, 0, F())).toBe(F('5', '3')); // 0x10A → 0x0A（8bit に切る）
+    expect(blockTransferFlags(0x00, 0x20, 0, F('5', '3'))).toBe(F()); // 0x20 の bit5 は使わない
+  });
+
+  it('全入力（A 256 × 値 256 × BC の有無 × F 4 通り）が参照実装と一致する', () => {
+    const mismatches: string[] = [];
+    for (let a = 0; a <= 0xFF; a++) {
+      for (let value = 0; value <= 0xFF; value++) {
+        const sum = (a + value) % 256;
+        for (const remaining of [0, 1]) {
+          for (const before of [0x00, 0xFF, F('S', 'C'), F('Z', 'H', 'N')]) {
+            const set = unpackFlags(before);
+            const expected =
+              packFlags({ ...set, H: false, N: false, PV: remaining !== 0 }, 0) |
+              (Math.floor(sum / 2) % 2 === 1 ? FLAG_5 : 0) |
+              (Math.floor(sum / 8) % 2 === 1 ? FLAG_3 : 0);
+            if (blockTransferFlags(a, value, remaining, before) !== expected && mismatches.length < 5) {
+              mismatches.push(`A=${hex(a)} value=${hex(value)} BC=${remaining} F=${hex(before)}`);
+            }
+          }
+        }
+      }
+    }
+    expect(mismatches).toEqual([]);
+  });
+
+  it('BC は 16bit で見る（下位バイトだけが 0 でも、残っている。上位のごみは見ない）', () => {
+    expect(blockTransferFlags(0, 0, 0x0100, 0) & FLAG_PV).toBe(FLAG_PV);
+    expect(blockTransferFlags(0, 0, 0x1_0000, 0) & FLAG_PV).toBe(0);
+  });
+});
+
+describe('blockCompareFlags（CPI / CPD / CPIR / CPDR）', () => {
+  it('S・Z・H は A - 値 の比較と同じ。N は 1、P/V は BC が残っていれば 1、C は元のまま', () => {
+    // 一致: Z
+    expect(blockCompareFlags(0x42, 0x42, 1, F())).toBe(F('Z', 'PV', 'N'));
+    expect(blockCompareFlags(0x42, 0x42, 0, F('C'))).toBe(F('Z', 'N', 'C'));
+    // A < 値: S と、借り（H）。CP と違って C は変えない
+    expect(blockCompareFlags(0x00, 0x01, 0, F()) & (FLAG_S | FLAG_Z | FLAG_H | FLAG_N | FLAG_C)).toBe(
+      F('S', 'H', 'N'),
+    );
+    expect(blockCompareFlags(0x00, 0x01, 0, F('C')) & FLAG_C).toBe(FLAG_C);
+    // A > 値
+    expect(blockCompareFlags(0x10, 0x01, 1, F()) & (FLAG_S | FLAG_Z | FLAG_H | FLAG_PV)).toBe(F('H', 'PV'));
+  });
+
+  it('全入力（A 256 × 値 256 × BC の有無 × C の有無）が参照実装と一致する', () => {
+    const mismatches: string[] = [];
+    for (let a = 0; a <= 0xFF; a++) {
+      for (let value = 0; value <= 0xFF; value++) {
+        const { value: difference, carries } = rippleSub(a, value, 0, 8);
+        const half = (carries & 0x08) !== 0;
+        // 未定義ビット 5 / 3 は、A - 値 - H の bit1 / bit3 から作る
+        const adjusted = (difference - (half ? 1 : 0) + 256) % 256;
+        for (const remaining of [0, 1]) {
+          for (const before of [0x00, 0xFF]) {
+            const expected =
+              packFlags(
+                {
+                  S: difference >= 0x80,
+                  Z: difference === 0,
+                  H: half,
+                  PV: remaining !== 0,
+                  N: true,
+                  C: (before & FLAG_C) !== 0,
+                },
+                0,
+              ) |
+              (Math.floor(adjusted / 2) % 2 === 1 ? FLAG_5 : 0) |
+              (Math.floor(adjusted / 8) % 2 === 1 ? FLAG_3 : 0);
+            if (blockCompareFlags(a, value, remaining, before) !== expected && mismatches.length < 5) {
+              mismatches.push(`A=${hex(a)} value=${hex(value)} BC=${remaining} F=${hex(before)}`);
+            }
+          }
+        }
+      }
+    }
+    expect(mismatches).toEqual([]);
+  });
+
+  it('S・Z・H は、CP（cp8）と同じ値', () => {
+    for (let a = 0; a <= 0xFF; a += 7) {
+      for (let value = 0; value <= 0xFF; value += 5) {
+        const mask = FLAG_S | FLAG_Z | FLAG_H;
+        expect(blockCompareFlags(a, value, 0, 0) & mask).toBe(cp8(a, value) & mask);
+      }
+    }
+  });
+
+  it('BC は 16bit で見る（下位バイトだけが 0 でも、残っている）', () => {
+    expect(blockCompareFlags(0, 0, 0x0100, 0) & FLAG_PV).toBe(FLAG_PV);
+    expect(blockCompareFlags(0, 0, 0x10000, 0) & FLAG_PV).toBe(0);
+  });
+});
+
+describe('blockIoFlags（INI / IND / OUTI / OUTD と、くり返す形）', () => {
+  it('Z は B が 0 になったら 1、N は 1。ほかのビットは元のまま', () => {
+    expect(blockIoFlags(0, F())).toBe(F('Z', 'N'));
+    expect(blockIoFlags(1, F())).toBe(F('N'));
+    expect(blockIoFlags(0xFF, F('Z'))).toBe(F('N'));
+    expect(blockIoFlags(1, 0xFF)).toBe(0xFF & ~FLAG_Z);
+    expect(blockIoFlags(0, 0xFF)).toBe(0xFF);
+    expect(blockIoFlags(0, F('S', 'H', 'PV', 'C', '5', '3'))).toBe(F('S', 'Z', 'H', 'PV', 'N', 'C', '5', '3'));
+  });
+
+  it('全入力（B 256 通り × F 256 通り）', () => {
+    const mismatches: string[] = [];
+    for (let remaining = 0; remaining <= 0xFF; remaining++) {
+      for (let flags = 0; flags <= 0xFF; flags++) {
+        const set = unpackFlags(flags);
+        const expected = packFlags({ ...set, Z: remaining === 0, N: true }, flags);
+        if (blockIoFlags(remaining, flags) !== expected) {
+          mismatches.push(`B=${remaining} F=${flags}`);
+        }
+      }
+    }
+    expect(mismatches).toEqual([]);
+  });
+
+  it('B は下位 8bit だけを使う', () => {
+    expect(blockIoFlags(0x100, 0)).toBe(blockIoFlags(0x00, 0));
+  });
+
+  it('F も下位 8bit だけを使い、結果は 8bit に収まる', () => {
+    expect(blockIoFlags(1, 0x1FF)).toBe(0xFF & ~FLAG_Z);
+    expect(blockIoFlags(0, 0x100)).toBe(F('Z', 'N'));
   });
 });

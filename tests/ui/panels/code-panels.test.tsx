@@ -488,10 +488,11 @@ describe('逆アセンブルのパネル', () => {
   });
 
   it('未実装の命令は、DB として表示し、未実装と分かるようにする', async () => {
-    await renderApp('        ORG  0x0000\n        LDIR\n');
+    // IN F,(C)（ED 70）は、アセンブラは組み立てるが、マニュアルに無いので実装しない命令
+    await renderApp('        ORG  0x0000\n        IN F,(C)\n');
     const row = document.querySelector('tr[data-address="0000"]');
     expect(row?.getAttribute('data-kind')).toBe('unimplemented');
-    expect(row?.textContent).toContain('DB 0xED,0xB0');
+    expect(row?.textContent).toContain('DB 0xED,0x70');
     expect(row?.textContent).toContain('未実装');
   });
 

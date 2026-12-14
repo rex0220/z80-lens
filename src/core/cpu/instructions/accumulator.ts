@@ -1,7 +1,7 @@
 // A レジスタとフラグだけを操作する命令:
-// RLCA / RRCA / RLA / RRA / DAA / CPL / SCF / CCF
+// RLCA / RRCA / RLA / RRA / DAA / CPL / SCF / CCF と、ED の NEG
 
-import { ccf, cpl8, daa, rla, rlca, rra, rrca, scf } from '../alu';
+import { ccf, cpl8, daa, neg8, rla, rlca, rra, rrca, scf } from '../alu';
 import type { AluResult } from '../alu';
 import type { OpcodeTable } from '../opcode-table';
 
@@ -36,5 +36,15 @@ export function registerAccumulator(table: OpcodeTable): void {
   table.define(0x3F, 'CCF', (cpu) => {
     cpu.state.F = ccf(cpu.state.A, cpu.state.F);
     return 4;
+  });
+}
+
+/** `ED` の表に、`NEG`（`ED 44`）を登録する。A ← 0 - A。8 T ステート。 */
+export function registerAccumulatorEd(table: OpcodeTable): void {
+  table.define(0x44, 'NEG', (cpu) => {
+    const result = neg8(cpu.state.A);
+    cpu.state.A = result.value;
+    cpu.state.F = result.flags;
+    return 8;
   });
 }

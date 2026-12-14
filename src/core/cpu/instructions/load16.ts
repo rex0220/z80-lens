@@ -1,4 +1,4 @@
-// 16bit 転送命令とスタック操作: LD（16bit）/ PUSH / POP
+// 16bit 転送命令とスタック操作: LD（16bit）/ PUSH / POP と、ED の LD (nn),dd / LD dd,(nn)
 //
 // POP AF（F を丸ごと読み込む）を除き、どの命令もフラグを変えない。
 // メモリ上の 16bit データは、すべて下位バイトが低位アドレス（リトルエンディアン）。
@@ -53,6 +53,34 @@ function registerStack(table: OpcodeTable): void {
     table.define(0xC1 | (code << 4), `POP ${register.name}`, (cpu) => {
       register.set(cpu.state, cpu.pop16());
       return 10;
+    });
+  }
+}
+
+/**
+ * `ED` の表に、16bit レジスタとメモリのあいだの転送を登録する。
+ *
+ * - `LD (nn),dd`: `ED 01 dd0 011`（`ED 43` / `53` / `63` / `73`）。下位を `(nn)` へ、上位を `(nn+1)` へ書く
+ * - `LD dd,(nn)`: `ED 01 dd1 011`（`ED 4B` / `5B` / `6B` / `7B`）。`(nn)` を下位へ、`(nn+1)` を上位へ読む
+ *
+ * どれも 4 バイト、20 T ステートで、フラグを変えない。
+ *
+ * `dd` = `HL` の 2 つ（`ED 63` / `ED 6B`）は、プレフィックスなしの `LD (nn),HL`（`22`）/ `LD HL,(nn)`（`2A`）と
+ * 同じ動きの、長い形。マニュアルの表に載っているので実装する。ニーモニックが同じなので、
+ * 逆アセンブルした結果をアセンブルし直すと、短い形（3 バイト）になる。
+ */
+export function registerLoad16Ed(table: OpcodeTable): void {
+  for (const [code, register] of OPERANDS16_DD.entries()) {
+    table.define(0x43 | (code << 4), `LD (nn),${register.name}`, (cpu) => {
+      const address = cpu.fetch16();
+      cpu.write16(address, register.get(cpu.state));
+      return 20;
+    });
+
+    table.define(0x4B | (code << 4), `LD ${register.name},(nn)`, (cpu) => {
+      const address = cpu.fetch16();
+      register.set(cpu.state, cpu.read16(address));
+      return 20;
     });
   }
 }

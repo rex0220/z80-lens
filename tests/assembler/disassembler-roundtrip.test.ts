@@ -74,10 +74,10 @@ describe('往復: 実装済みの全オペコード', () => {
     return OPERAND_SAMPLES[symbol].map((operand) => [info.opcode, ...operand]);
   });
 
-  it('検査の対象は 250 オペコード、即値の値を変えて 578 命令', () => {
-    expect(DEFINED).toHaveLength(250);
-    // 即値なし 200 + n 18×6 + nn 26×9 + e 6×6
-    expect(instructions).toHaveLength(200 + 18 * 6 + 26 * 9 + 6 * 6);
+  it('検査の対象は 252 オペコード、即値の値を変えて 580 命令', () => {
+    expect(DEFINED).toHaveLength(252);
+    // 即値なし 202 + n 18×6 + nn 26×9 + e 6×6
+    expect(instructions).toHaveLength(202 + 18 * 6 + 26 * 9 + 6 * 6);
   });
 
   // 相対ジャンプの飛び先が 16bit で回り込まない場所に置く
@@ -127,7 +127,7 @@ describe('往復: 実装済みの全オペコード', () => {
 
   it('逆アセンブルの結果は、どれも違う文字列（別の命令が同じ表記にならない）', () => {
     const { lines } = layout(0x0100, DEFINED.map((info) => [info.opcode, 0x12, 0x34].slice(0, info.length)));
-    expect(new Set(lines.map(({ text }) => text)).size).toBe(250);
+    expect(new Set(lines.map(({ text }) => text)).size).toBe(252);
   });
 });
 
@@ -185,19 +185,121 @@ describe('往復: CB の全命令（CB xx）', () => {
   });
 });
 
+describe('往復: ED の全命令（ED xx）', () => {
+  /** `ED` の表に入っている命令のオペコード（2 バイト目）。 */
+  const OPCODES = Array.from({ length: 0x100 }, (_, opcode) => opcode).filter(
+    (opcode) => decodeInstruction((address) => [0xED, opcode][address] ?? 0, 0).info !== undefined,
+  );
+
+  /**
+   * HL の長い形。表記が短い形（`22` / `2A`）と同じなので、アセンブラは短い形を出す
+   * （バイト列は戻らない。動きは同じ）。
+   */
+  const HL_LONG_FORMS = [0x63, 0x6B];
+
+  function instructionsOf(opcodes: readonly number[]): number[][] {
+    return opcodes.flatMap((opcode) => {
+      const { info } = decodeInstruction((address) => [0xED, opcode][address] ?? 0, 0);
+      const symbol = info?.operands[0]?.symbol ?? 'none';
+      if (symbol === 'd') {
+        throw new Error(`Unexpected displacement in an ED instruction: ${info?.mnemonic}`);
+      }
+      return OPERAND_SAMPLES[symbol].map((operand) => [0xED, opcode, ...operand]);
+    });
+  }
+
+  it('検査の対象は 49 オペコード。即値を持つのは、nn の 8 個だけ', () => {
+    expect(OPCODES).toHaveLength(49);
+    const withOperand = OPCODES.filter((opcode) => {
+      const { info, length } = decodeInstruction((address) => [0xED, opcode][address] ?? 0, 0);
+      expect(info?.prefix, `${opcode}`).toEqual([0xED]);
+      expect(length, `${opcode}`).toBe(info?.operands.length === 0 ? 2 : 4);
+      return info?.operands.length !== 0;
+    });
+    expect(withOperand).toEqual([0x43, 0x4B, 0x53, 0x5B, 0x63, 0x6B, 0x73, 0x7B]);
+    for (const opcode of withOperand) {
+      const { info } = decodeInstruction((address) => [0xED, opcode][address] ?? 0, 0);
+      // nn は、ED とオペコードの後ろ（3 バイト目から）
+      expect(info?.operands, `${opcode}`).toEqual([{ symbol: 'nn', offset: 2 }]);
+    }
+  });
+
+  it('逆アセンブル → アセンブルで元のバイト列に戻る（HL の長い形の 2 つを除く 47 オペコード、95 命令）', async () => {
+    const instructions = instructionsOf(OPCODES.filter((opcode) => !HL_LONG_FORMS.includes(opcode)));
+    expect(instructions).toHaveLength(41 + 6 * 9);
+
+    const base = 0x4000;
+    const { memory, lines, end } = layout(base, instructions);
+
+    expect(lines.map(({ bytes }) => bytes)).toEqual(instructions);
+    expect(lines.every(({ kind }) => kind === 'instruction')).toBe(true);
+
+    const program = await assemble(sourceOf(base, lines));
+
+    const mismatches: string[] = [];
+    for (const [index, line] of lines.entries()) {
+      const entry = program.sourceMap.entries.find(({ line: number }) => number === index + 2);
+      const assembled =
+        entry === undefined
+          ? undefined
+          : [...program.segments[0]!.bytes.subarray(entry.address - base, entry.address - base + entry.length)];
+      if (entry?.address !== line.address || JSON.stringify(assembled) !== JSON.stringify(line.bytes)) {
+        mismatches.push(`${line.text}: ${JSON.stringify(line.bytes)} -> ${JSON.stringify(assembled)}`);
+      }
+    }
+    expect(mismatches).toEqual([]);
+
+    expect([...program.segments[0]!.bytes]).toEqual([...memory.subarray(base, end)]);
+    expect(program.sourceMap.entries.every(({ kind }) => kind === 'code')).toBe(true);
+  });
+
+  it('HL の長い形（ED 63 / ED 6B）は、アセンブルし直すと短い形（22 / 2A）になる', async () => {
+    const instructions = instructionsOf(HL_LONG_FORMS);
+    expect(instructions).toHaveLength(2 * 9);
+    const { lines } = layout(0x4000, instructions);
+    expect(lines.every(({ kind }) => kind === 'instruction')).toBe(true);
+
+    const program = await assemble(sourceOf(0x4000, lines));
+
+    const expected = instructions.flatMap(([, opcode, low, high]) => [opcode === 0x63 ? 0x22 : 0x2A, low, high]);
+    expect([...program.segments[0]!.bytes]).toEqual(expected);
+  });
+
+  it('範囲をまとめて逆アセンブルしても、1 命令ずつと同じ結果になる', () => {
+    const { peek, lines, end } = layout(0x0100, instructionsOf(OPCODES));
+    expect(disassembleRange(peek, 0x0100, end)).toEqual(lines);
+  });
+
+  it('逆アセンブルの結果が、プレフィックスなしの命令や CB の命令と重なるのは、HL の長い形だけ', () => {
+    const others = new Set([
+      ...layout(0x0100, Array.from({ length: 0x100 }, (_, opcode) => [0xCB, opcode])).lines.map(({ text }) => text),
+      ...layout(
+        0x0100,
+        DEFINED.map((info) => [info.opcode, ...(info.operands[0]?.symbol === 'nn' ? [0x34, 0x12] : [0x34])]),
+      ).lines.map(({ text }) => text),
+    ]);
+    const { lines } = layout(
+      0x0100,
+      OPCODES.map((opcode) => [0xED, opcode, 0x34, 0x12]),
+    );
+    const texts = lines.map(({ text }) => text);
+    expect(new Set(texts).size).toBe(49);
+    expect(lines.filter(({ text }) => others.has(text)).map(({ bytes }) => bytes[1])).toEqual(HL_LONG_FORMS);
+  });
+});
+
 describe('往復: 未実装のオペコード', () => {
   it('DB の表記も、アセンブルすると元のバイトに戻る', async () => {
+    // プレフィックスなしの 1 バイトで命令でないのは、プレフィックスの 4 つだけ。
     // プレフィックスは、次のバイトまでが 1 行になる（DD CB / FD CB は 4 バイト）。
     // CB の先は 256 個すべて実装済みなので、未実装の並びが無い
     const sequences = [
-      ...UNIMPLEMENTED.filter((opcode) => opcode !== 0xCB).map((opcode) =>
-        [0xDD, 0xED, 0xFD].includes(opcode) ? [opcode, 0x00] : [opcode],
-      ),
+      ...UNIMPLEMENTED.filter((opcode) => opcode !== 0xCB).map((opcode) => [opcode, 0x00]),
       [0xDD, 0xCB, 0x05, 0x06],
       [0xFD, 0xCB, 0xFB, 0xFE],
     ];
     const { memory, lines, end } = layout(0x0100, sequences);
-    expect(UNIMPLEMENTED).toHaveLength(6);
+    expect(UNIMPLEMENTED).toEqual([0xCB, 0xDD, 0xED, 0xFD]);
     expect(lines.map(({ bytes }) => bytes)).toEqual(sequences);
     expect(lines.every(({ kind }) => kind === 'unimplemented')).toBe(true);
 
