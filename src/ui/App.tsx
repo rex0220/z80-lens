@@ -3,9 +3,11 @@ import type { Workbench } from './model/workbench';
 import { ControlPanel } from './panels/ControlPanel';
 import { DisassemblyPanel } from './panels/DisassemblyPanel';
 import { FlagPanel } from './panels/FlagPanel';
+import { MemoryPanel } from './panels/MemoryPanel';
 import { RegisterPanel } from './panels/RegisterPanel';
 import { SampleSelect } from './panels/SampleSelect';
 import { SourcePanel } from './panels/SourcePanel';
+import { StackPanel } from './panels/StackPanel';
 
 interface AppProps {
   readonly workbench: Workbench;
@@ -28,23 +30,35 @@ export function App({ workbench }: AppProps) {
         <ControlPanel workbench={workbench} snapshot={snapshot} />
       </header>
 
-      {/*
-        幅に応じた並べ方（コードとレジスタが、なるべく 1 画面に収まるようにする）:
-        - 2xl 以上: ソース | 逆アセンブル | フラグとレジスタ
-        - xl: ソース | フラグとレジスタ。逆アセンブルはソースの下
-        - lg: ソース | 逆アセンブル。フラグとレジスタはその下
-        - それより狭い画面: 縦に積む
-      */}
-      <main className="grid gap-3 lg:grid-cols-[minmax(0,1fr)_22rem] xl:grid-cols-[minmax(0,1fr)_39rem] 2xl:grid-cols-[minmax(0,1fr)_22rem_39rem]">
-        <div className="min-w-0 xl:col-start-1 xl:row-start-1">
-          <SourcePanel workbench={workbench} snapshot={snapshot} />
+      <main className="flex flex-col gap-3">
+        {/*
+          コードとレジスタ。幅に応じた並べ方（なるべく 1 画面に収まるようにする）:
+          - 2xl 以上: ソース | 逆アセンブル | フラグとレジスタ
+          - xl: ソース | フラグとレジスタ。逆アセンブルはソースの下
+          - lg: ソース | 逆アセンブル。フラグとレジスタはその下
+          - それより狭い画面: 縦に積む
+        */}
+        <div className="grid gap-3 lg:grid-cols-[minmax(0,1fr)_22rem] xl:grid-cols-[minmax(0,1fr)_39rem] 2xl:grid-cols-[minmax(0,1fr)_22rem_39rem]">
+          <div className="min-w-0 xl:col-start-1 xl:row-start-1">
+            <SourcePanel workbench={workbench} snapshot={snapshot} />
+          </div>
+          <div className="min-w-0 xl:col-start-1 xl:row-start-2 2xl:col-start-2 2xl:row-start-1">
+            <DisassemblyPanel workbench={workbench} snapshot={snapshot} />
+          </div>
+          <div className="grid min-w-0 content-start gap-3 lg:col-span-2 xl:col-span-1 xl:col-start-2 xl:row-span-2 xl:row-start-1 2xl:col-start-3 2xl:row-span-1">
+            <FlagPanel snapshot={snapshot} />
+            <RegisterPanel snapshot={snapshot} />
+          </div>
         </div>
-        <div className="min-w-0 xl:col-start-1 xl:row-start-2 2xl:col-start-2 2xl:row-start-1">
-          <DisassemblyPanel workbench={workbench} snapshot={snapshot} />
-        </div>
-        <div className="grid min-w-0 content-start gap-3 lg:col-span-2 xl:col-span-1 xl:col-start-2 xl:row-span-2 xl:row-start-1 2xl:col-start-3 2xl:row-span-1">
-          <FlagPanel snapshot={snapshot} />
-          <RegisterPanel snapshot={snapshot} />
+
+        {/* メモリとスタック。lg 以上: メモリ | スタック。それより狭い画面: 縦に積む。 */}
+        <div className="grid gap-3 lg:grid-cols-[minmax(0,1fr)_22rem]">
+          <div className="min-w-0">
+            <MemoryPanel workbench={workbench} snapshot={snapshot} />
+          </div>
+          <div className="min-w-0">
+            <StackPanel workbench={workbench} snapshot={snapshot} />
+          </div>
         </div>
       </main>
     </div>

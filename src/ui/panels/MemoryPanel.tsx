@@ -1,0 +1,354 @@
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import type { FormEvent } from 'react';
+import { hex16, hex8 } from '../model/format';
+import {
+  MEMORY_ACCESS_LABELS,
+  buildAccessMap,
+  followTarget,
+  formatAddressRange,
+  summarizeAccesses,
+} from '../model/memory-access';
+import type { MemoryAccessKind } from '../model/memory-access';
+import {
+  MEMORY_BYTES_PER_ROW,
+  MEMORY_ROW_COUNT,
+  MEMORY_ROW_HEIGHT,
+  buildMemoryRow,
+  createRegionLookup,
+  parseAddressInput,
+  rowOfAddress,
+  scrollTopOfRow,
+  scrollTopToReveal,
+  visibleRowWindow,
+} from '../model/memory-view';
+import type { MemoryCellKind, MemoryRow } from '../model/memory-view';
+import type { Workbench, WorkbenchSnapshot } from '../model/workbench';
+import { Panel } from './Panel';
+import { accessClass } from './access-style';
+
+interface MemoryPanelProps {
+  readonly workbench: Workbench;
+  readonly snapshot: WorkbenchSnapshot;
+}
+
+/** 番地・領域・16 バイト・ASCII。 */
+const COLUMN_COUNT = MEMORY_BYTES_PER_ROW + 3;
+
+const COLUMN_OFFSETS = Array.from({ length: MEMORY_BYTES_PER_ROW }, (_, offset) => offset);
+
+const KIND_TEXT: Readonly<Record<MemoryCellKind, string>> = {
+  rom: 'text-rom',
+  ram: 'text-ink',
+  unmapped: 'text-faint',
+};
+
+const KIND_LABELS: Readonly<Record<MemoryCellKind, string>> = {
+  rom: 'ROM',
+  ram: 'RAM',
+  unmapped: '—',
+};
+
+/** 文字で出す順（命令の流れの順: 取り出して、読んで、書く）。 */
+const SUMMARY_ORDER: readonly MemoryAccessKind[] = ['fetch', 'read', 'write', 'blocked'];
+
+interface RowProps {
+  readonly row: MemoryRow;
+  /** この行の中にある、移動先として指定されたアドレス。無ければ undefined。 */
+  readonly target: number | undefined;
+}
+
+/** メモリダンプの 1 行。内容が変わった行だけを描き直す（連続実行中は毎フレーム届くため）。 */
+const MemoryTableRow = memo(
+  function MemoryTableRow({ row, target }: RowProps) {
+    const kind = row.cells[0]?.kind ?? 'unmapped';
+    return (
+      <tr data-row-address={hex16(row.address)} style={{ height: MEMORY_ROW_HEIGHT }}>
+        <th scope="row" className={`px-2 py-0 text-left font-semibold ${KIND_TEXT[kind]}`}>
+          {hex16(row.address)}
+        </th>
+        <td className={`py-0 pr-2 font-sans text-xs ${KIND_TEXT[kind]}`}>{KIND_LABELS[kind]}</td>
+        {row.cells.map((cell, offset) => (
+          <td
+            key={cell.address}
+            data-address={hex16(cell.address)}
+            data-kind={cell.kind}
+            data-access={cell.access}
+            data-target={cell.address === target ? 'true' : undefined}
+            title={
+              cell.access === undefined
+                ? undefined
+                : `${hex16(cell.address)}: ${MEMORY_ACCESS_LABELS[cell.access]}`
+            }
+            className={`px-1 py-0 text-center ${offset === 8 ? 'border-l border-line' : ''} ${
+              KIND_TEXT[cell.kind]
+            } ${accessClass(cell.access)} ${cell.address === target ? 'ring-2 ring-accent ring-inset' : ''}`}
+          >
+            {hex8(cell.value)}
+          </td>
+        ))}
+        <td className="py-0 pr-2 pl-3 whitespace-pre text-muted">{row.ascii}</td>
+      </tr>
+    );
+  },
+  (previous, next) =>
+    previous.row.address === next.row.address &&
+    previous.row.signature === next.row.signature &&
+    previous.target === next.target,
+);
+
+interface JumpButtonProps {
+  readonly label: string;
+  readonly address: number;
+  readonly onJump: (address: number) => void;
+}
+
+function JumpButton({ label, address, onJump }: JumpButtonProps) {
+  return (
+    <button
+      type="button"
+      onClick={() => onJump(address)}
+      title={`${hex16(address)} へ移動`}
+      className="rounded border border-line px-2 py-1 font-mono text-xs text-ink hover:bg-raised"
+    >
+      {label}
+    </button>
+  );
+}
+
+/**
+ * メモリダンプ: 64KB を 16 進と ASCII で表示する。
+ * 見えている行だけを描き、ROM / RAM を区別し、直前の命令が読み書きしたバイトを強調する。
+ */
+export function MemoryPanel({ workbench, snapshot }: MemoryPanelProps) {
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const [scrollTop, setScrollTop] = useState(0);
+  const [viewportHeight, setViewportHeight] = useState(0);
+  const [addressText, setAddressText] = useState('');
+  const [invalid, setInvalid] = useState(false);
+  const [target, setTarget] = useState<number>();
+  const [follow, setFollow] = useState(true);
+
+  const { memory } = workbench.board;
+  const { lastStep, cpu } = snapshot;
+  const regions = memory.regions();
+  const kindOf = useMemo(() => createRegionLookup(regions), [regions]);
+  const accessMap = useMemo(() => buildAccessMap(lastStep), [lastStep]);
+  const summary = useMemo(() => summarizeAccesses(accessMap), [accessMap]);
+
+  // 行が見えている部分の高さ（見出しの行を除く）を測る。枠の大きさが変わったら測り直す。
+  useEffect(() => {
+    const container = scrollRef.current;
+    if (container === null) {
+      return;
+    }
+    const measure = (): void => {
+      const header = container.querySelector('thead')?.getBoundingClientRect().height ?? 0;
+      setViewportHeight(Math.max(container.clientHeight - header, 0));
+    };
+    measure();
+    if (typeof ResizeObserver === 'undefined') {
+      return;
+    }
+    const observer = new ResizeObserver(measure);
+    observer.observe(container);
+    return () => observer.disconnect();
+  }, []);
+
+  /** 枠をスクロールする。端を越える位置は、枠が実際に動いた位置に直して覚える。 */
+  const scrollTo = useCallback((top: number) => {
+    const container = scrollRef.current;
+    if (container === null) {
+      return;
+    }
+    container.scrollTop = top;
+    setScrollTop(container.scrollTop);
+  }, []);
+
+  /** `address` の行を枠のいちばん上に出し、そのバイトに印を付ける。 */
+  const jumpTo = useCallback(
+    (address: number) => {
+      setTarget(address & 0xFFFF);
+      scrollTo(scrollTopOfRow(rowOfAddress(address)));
+    },
+    [scrollTo],
+  );
+
+  // 直前の命令が読み書きした場所が見えていなければ、そこへ移動する。
+  useEffect(() => {
+    const address = follow ? followTarget(lastStep) : undefined;
+    const container = scrollRef.current;
+    if (address === undefined || container === null) {
+      return;
+    }
+    const top = scrollTopToReveal(address, container.scrollTop, viewportHeight);
+    if (top !== undefined) {
+      scrollTo(top);
+    }
+  }, [lastStep, follow, viewportHeight, scrollTo]);
+
+  const submit = (event: FormEvent): void => {
+    event.preventDefault();
+    const address = parseAddressInput(addressText);
+    setInvalid(address === undefined);
+    if (address !== undefined) {
+      jumpTo(address);
+    }
+  };
+
+  // メモリは実行で書き換わるので、スナップショットごとに、見えている行だけを読み直す。
+  const rowWindow = visibleRowWindow(scrollTop, viewportHeight);
+  const rows = Array.from({ length: rowWindow.count }, (_, index) =>
+    buildMemoryRow((address) => memory.peek(address), kindOf, accessMap, rowWindow.first + index),
+  );
+  const rowsAfter = MEMORY_ROW_COUNT - rowWindow.first - rowWindow.count;
+  const shownKinds = SUMMARY_ORDER.filter((kind) => summary[kind].length > 0);
+
+  return (
+    <Panel title="メモリ">
+      <div className="flex flex-col gap-2">
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+          <form onSubmit={submit} className="flex items-center gap-2" noValidate>
+            <label className="flex items-center gap-2 text-sm text-muted">
+              番地
+              <input
+                type="text"
+                value={addressText}
+                onChange={(event) => {
+                  setAddressText(event.target.value);
+                  setInvalid(false);
+                }}
+                placeholder="4000"
+                maxLength={6}
+                spellCheck={false}
+                autoComplete="off"
+                aria-invalid={invalid}
+                aria-describedby={invalid ? 'memory-address-error' : undefined}
+                className={`w-20 rounded border bg-raised px-2 py-1 font-mono text-sm text-ink ${
+                  invalid ? 'border-error' : 'border-line'
+                }`}
+              />
+            </label>
+            <button
+              type="submit"
+              className="rounded border border-line px-3 py-1 text-sm font-semibold text-ink hover:bg-raised"
+            >
+              移動
+            </button>
+          </form>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <JumpButton label="PC" address={cpu.PC} onJump={jumpTo} />
+            <JumpButton label="SP" address={cpu.SP} onJump={jumpTo} />
+            {regions.map((region) => (
+              <JumpButton
+                key={region.start}
+                label={`${region.name ?? KIND_LABELS[region.kind]} ${hex16(region.start)}`}
+                address={region.start}
+                onJump={jumpTo}
+              />
+            ))}
+          </div>
+
+          <label className="flex items-center gap-2 text-sm text-muted">
+            <input
+              type="checkbox"
+              checked={follow}
+              onChange={(event) => setFollow(event.target.checked)}
+              className="accent-accent"
+            />
+            読み書きした場所へ移動
+          </label>
+        </div>
+
+        {invalid ? (
+          <p id="memory-address-error" role="alert" className="m-0 text-sm text-error">
+            番地は 16 進数（0000〜FFFF）で入力してください。
+          </p>
+        ) : null}
+
+        <div
+          ref={scrollRef}
+          role="group"
+          aria-label="メモリの内容"
+          tabIndex={0}
+          onScroll={(event) => setScrollTop(event.currentTarget.scrollTop)}
+          className="h-[23.5rem] overflow-auto rounded border border-line"
+        >
+          <table
+            aria-rowcount={MEMORY_ROW_COUNT + 1}
+            className="border-collapse font-mono text-sm whitespace-nowrap"
+          >
+            <thead className="sticky top-0 z-10 bg-raised text-xs text-muted">
+              <tr>
+                <th scope="col" className="px-2 py-1 text-left font-normal">
+                  番地
+                </th>
+                <th scope="col" className="py-1 pr-2 text-left font-normal">
+                  領域
+                </th>
+                {COLUMN_OFFSETS.map((offset) => (
+                  <th
+                    key={offset}
+                    scope="col"
+                    className={`px-1 py-1 text-center font-normal ${offset === 8 ? 'border-l border-line' : ''}`}
+                  >
+                    +{offset.toString(16).toUpperCase()}
+                  </th>
+                ))}
+                <th scope="col" className="py-1 pr-2 pl-3 text-left font-normal">
+                  ASCII
+                </th>
+              </tr>
+            </thead>
+            <tbody>
+              {/* 描いていない行のぶんの高さ。スクロールバーの長さと位置を、4096 行ぶんに保つ。 */}
+              {rowWindow.first > 0 ? (
+                <tr aria-hidden="true" style={{ height: rowWindow.first * MEMORY_ROW_HEIGHT }}>
+                  <td colSpan={COLUMN_COUNT} className="p-0" />
+                </tr>
+              ) : null}
+              {rows.map((row) => (
+                <MemoryTableRow
+                  key={row.address}
+                  row={row}
+                  target={
+                    target !== undefined && rowOfAddress(target) === rowOfAddress(row.address)
+                      ? target
+                      : undefined
+                  }
+                />
+              ))}
+              {rowsAfter > 0 ? (
+                <tr aria-hidden="true" style={{ height: rowsAfter * MEMORY_ROW_HEIGHT }}>
+                  <td colSpan={COLUMN_COUNT} className="p-0" />
+                </tr>
+              ) : null}
+            </tbody>
+          </table>
+        </div>
+
+        <p data-memory-access="summary" className="m-0 flex flex-wrap items-center gap-x-3 gap-y-1 text-sm">
+          <span className="text-muted">直前の命令:</span>
+          {shownKinds.length === 0 ? <span className="text-faint">メモリの読み書きなし</span> : null}
+          {shownKinds.map((kind) => (
+            <span key={kind} data-access-kind={kind} className="flex flex-wrap items-center gap-1">
+              <span className={`rounded px-1 font-mono ${accessClass(kind)}`}>00</span>
+              <span className="text-muted">{MEMORY_ACCESS_LABELS[kind]}</span>
+              {summary[kind].map((range) => (
+                <button
+                  key={range.start}
+                  type="button"
+                  onClick={() => jumpTo(range.start)}
+                  title={`${hex16(range.start)} へ移動`}
+                  className="rounded px-1 font-mono text-ink underline hover:bg-raised"
+                >
+                  {formatAddressRange(range)}
+                </button>
+              ))}
+            </span>
+          ))}
+        </p>
+      </div>
+    </Panel>
+  );
+}
