@@ -7,6 +7,7 @@
 //
 // 位置 p の状態は「p 番目の記録（添字 p - 1）の命令を実行した直後」。記録 1 件は、
 // 実行前の CPU の状態、命令が行ったメモリ・I/O アクセス、デバイスに起きた変化を持つ。
+// 割り込みの受け付けも、命令と同じ 1 件の記録になる（戻り先を積む書き込みを持つ）。
 // 戻すときは記録の旧値を当て、進めるときは新値を当てる（命令を実行し直さない）。
 
 import type { MemoryBus } from '../bus/types';
@@ -24,9 +25,23 @@ export interface HistoryOptions {
   capacity?: number;
 }
 
-/** 記録の種類（`StepStatus` のうち、記録するもの）。 */
+/** 記録の種類（`StepStatus` のうち、記録するもの。割り込みの受け付けは、種類ごとに分ける）。 */
 const STATUS_EXECUTED = 0;
 const STATUS_HALTED = 1;
+const STATUS_INTERRUPT_INT = 2;
+const STATUS_INTERRUPT_NMI = 3;
+
+/** 記録の種類を、CPU の記録（`StepTrace`）から決める。 */
+function statusCodeOf(trace: StepTrace): number {
+  switch (trace.status) {
+    case 'halted':
+      return STATUS_HALTED;
+    case 'interrupt':
+      return trace.interrupt === 'NMI' ? STATUS_INTERRUPT_NMI : STATUS_INTERRUPT_INT;
+    default:
+      return STATUS_EXECUTED;
+  }
+}
 
 /**
  * CPU・メモリ・デバイスの履歴。
@@ -192,7 +207,7 @@ export class History {
   // -------------------------------------------------------------------------
 
   /**
-   * 1 命令（停止中なら 1 サイクル）先へ進む。
+   * 1 命令（停止中なら 1 サイクル、割り込みが来ていれば、その受け付け）先へ進む。
    *
    * - 最新の位置では、CPU に実行させ、その記録を足す（いっぱいなら、いちばん古い記録を捨てる）。
    *   記録を切っているときは、実行するだけ
@@ -344,7 +359,13 @@ export class History {
       scratch.accessNewValue[index] = this.accessNewValue[accessBase + index] ?? 0;
     }
     scratch.accessCount = accessCount;
-    scratch.status = this.statuses[slot] === STATUS_HALTED ? 'halted' : 'executed';
+    const statusCode = this.statuses[slot];
+    if (statusCode === STATUS_INTERRUPT_INT || statusCode === STATUS_INTERRUPT_NMI) {
+      scratch.status = 'interrupt';
+      scratch.interrupt = statusCode === STATUS_INTERRUPT_NMI ? 'NMI' : 'INT';
+    } else {
+      scratch.status = statusCode === STATUS_HALTED ? 'halted' : 'executed';
+    }
     scratch.tStates = this.tStates[slot] ?? 0;
 
     // 実行後の状態は、次の記録の「実行前の状態」。最後の記録だけは、最新の位置の状態。
@@ -440,7 +461,7 @@ export class History {
       this.accessNewValue[accessBase + index] = trace.accessNewValue[index] ?? 0;
     }
     this.accessCount[slot] = accessCount;
-    this.statuses[slot] = trace.status === 'halted' ? STATUS_HALTED : STATUS_EXECUTED;
+    this.statuses[slot] = statusCodeOf(trace);
     this.tStates[slot] = trace.tStates;
 
     if (this.pending.length > 0) {

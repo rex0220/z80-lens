@@ -16,8 +16,13 @@ import type { CpuStateKey } from './state';
  * - `'executed'`: 1 命令を実行した（`HALT` 命令そのものの実行を含む）
  * - `'halted'`: 停止中だったので命令を取り出さず、1 サイクルだけ進めた
  * - `'unimplemented'`: 未実装の命令だったので何もしていない（状態は一切変わっていない）
+ * - `'interrupt'`: 割り込みを受け付けた（命令は実行していない。戻り先を積んで、割り込み処理の
+ *   先頭へ `PC` を移した）
  */
-export type StepStatus = 'executed' | 'halted' | 'unimplemented';
+export type StepStatus = 'executed' | 'halted' | 'unimplemented' | 'interrupt';
+
+/** 割り込みの種類: マスクできる割り込み（`'INT'`）と、マスクできない割り込み（`'NMI'`）。 */
+export type InterruptKind = 'INT' | 'NMI';
 
 /** 状態フィールド 1 つの変化。真偽値のフィールドは 0 / 1 で表す。 */
 export interface StateChange {
@@ -53,11 +58,16 @@ export interface IOEvent {
 
 export interface StepResult {
   readonly status: StepStatus;
-  /** この step の開始時の PC。`'executed'` なら実行した命令の先頭アドレス。 */
+  /** 受け付けた割り込みの種類。`status` が `'interrupt'` のときだけ入る。 */
+  readonly interrupt: InterruptKind | undefined;
+  /**
+   * この step の開始時の PC。`'executed'` なら実行した命令の先頭アドレス、
+   * `'interrupt'` ならスタックへ積んだ戻り先。
+   */
   readonly pc: number;
   /**
    * 命令のバイト列（プレフィックス・オペコード・即値と変位）。
-   * `'halted'` では空。`'unimplemented'` では、CPU が命令を決めるために見たバイト列
+   * `'halted'` と `'interrupt'` では空（命令を取り出していない）。`'unimplemented'` では、CPU が命令を決めるために見たバイト列
    * （プレフィックスなしは 1 バイト、`CB xx` / `ED xx` / `DD xx` / `FD xx` は 2 バイト、
    * `DD CB d xx` / `FD CB d xx` は 4 バイト）。
    */

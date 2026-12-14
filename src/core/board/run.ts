@@ -30,10 +30,17 @@ export interface RunLimits {
  *
  * - `'limit'`: `maxSteps` または `maxTStates` に達した（続きは次の呼び出しで実行できる）
  * - `'breakpoint'`: 次に実行する命令がブレークポイントだった（その命令はまだ実行していない）
- * - `'halted'`: `HALT` 命令を実行した、または最初から停止状態だった
+ * - `'halted'`: `HALT` で停止していて、割り込みでは起きない（`IFF1` が 0）。`reset()` まで動かない
+ * - `'waiting'`: `HALT` で停止していて、割り込みを待っている（`IFF1` が 1 で、まだ来ていない）。
+ *   何も進めずに戻る。割り込みが来た後で呼べば、受け付けて続きを実行する
  * - `'unimplemented'`: 未実装のオペコードに出会った（状態は変わっていない）
  */
-export type StopReason = 'limit' | 'breakpoint' | 'halted' | 'unimplemented';
+export type StopReason = 'limit' | 'breakpoint' | 'halted' | 'waiting' | 'unimplemented';
+
+/** 停止（`HALT`）していて、受け付けられる割り込みも来ていない CPU の、止まった理由。 */
+function haltReason(cpu: Board['cpu']): 'halted' | 'waiting' {
+  return cpu.iff1 ? 'waiting' : 'halted';
+}
 
 export interface RunSummary {
   /** 実行した命令数。 */
@@ -68,7 +75,13 @@ function validateLimits(maxSteps: number | undefined, maxTStates: number | undef
  * 1 命令ごとの確認の順序:
  * 1. ブレークポイント（次に実行する命令のアドレス）
  * 2. 上限（`maxSteps` / `maxTStates`）
- * 3. 命令を実行し、未実装・停止（`HALT`）を確認
+ * 3. 命令を実行し（割り込みが来ていれば、受け付ける。これも 1 命令に数える）、未実装・停止
+ *    （`HALT`）を確認
+ *
+ * 停止（`HALT`）した CPU は、受け付けられる割り込みが来ていれば、受け付けて続ける。
+ * 来ていなければ、何も進めずに戻る（`'waiting'` / `'halted'`）。待っているあいだ、命令数も
+ * T ステートも `R` も進めず、履歴にも記録しない（実機は 4 T ずつ進むが、再現しない。
+ * `Board.step()` は、停止中の 1 サイクルを進める）。
  *
  * ブレークポイントを上限より先に見るので、上限ちょうどでブレークポイントに着いた場合も
  * `'breakpoint'` を返す。
@@ -97,9 +110,9 @@ export function runBatch(board: Board, limits: RunLimits): RunSummary {
   let steps = 0;
   let tStates = 0;
 
-  // 停止した CPU は、Phase 2 では reset() まで動かない。何も実行せずに返す。
-  if (cpu.halted) {
-    return { steps, tStates, stopReason: 'halted', last: undefined };
+  // 停止した CPU は、割り込みが来ていなければ動かない。何も実行せずに返す。
+  if (cpu.halted && !cpu.interruptPending) {
+    return { steps, tStates, stopReason: haltReason(cpu), last: undefined };
   }
 
   // このループは必ず終わる: 1 周ごとに return するか、steps が 1、tStates が 4 以上増え、
@@ -123,8 +136,8 @@ export function runBatch(board: Board, limits: RunLimits): RunSummary {
     }
     steps++;
     tStates += consumed;
-    if (cpu.halted) {
-      return { steps, tStates, stopReason: 'halted', last: board.lastStep };
+    if (cpu.halted && !cpu.interruptPending) {
+      return { steps, tStates, stopReason: haltReason(cpu), last: board.lastStep };
     }
   }
 }

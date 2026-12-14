@@ -449,12 +449,137 @@ describe('Uart: 制御レジスタ（bit2 = 受信割り込みの許可）', () 
     expect(uart.getState()).toMatchObject({ rxInterruptEnabled: true, rxCount: 0 });
   });
 
-  it('ステータスには現れず、受信の動作も変えない（Phase 2 では保持するだけ）', () => {
+  it('ステータスには現れず、受信の動作も変えない', () => {
     const uart = new Uart();
     uart.write(STATUS, UART_CONTROL_RX_INTERRUPT_ENABLE);
     expect(uart.read(STATUS)).toBe(UART_STATUS_TX_READY);
     uart.receive(0x41);
     expect(uart.read(DATA)).toBe(0x41);
+  });
+});
+
+describe('Uart: 受信割り込みの要求（interruptRequested）', () => {
+  it('「許可（bit2）が 1」かつ「受信 FIFO が空でない」あいだだけ、真', () => {
+    const uart = new Uart();
+    expect(uart.interruptRequested).toBe(false);
+
+    // 許可だけ（FIFO は空）
+    uart.write(STATUS, UART_CONTROL_RX_INTERRUPT_ENABLE);
+    expect(uart.interruptRequested).toBe(false);
+
+    // 許可があり、FIFO にデータがある
+    uart.receive([0x41, 0x42]);
+    expect(uart.interruptRequested).toBe(true);
+
+    // 1 文字読んでも、まだ残っている
+    expect(uart.read(DATA)).toBe(0x41);
+    expect(uart.interruptRequested).toBe(true);
+
+    // 最後の 1 文字を読むと、下がる
+    expect(uart.read(DATA)).toBe(0x42);
+    expect(uart.interruptRequested).toBe(false);
+  });
+
+  it('許可が無ければ、FIFO にデータがあっても偽', () => {
+    const uart = new Uart();
+    uart.receive(0x41);
+    expect(uart.interruptRequested).toBe(false);
+    uart.write(STATUS, UART_CONTROL_RX_INTERRUPT_ENABLE);
+    expect(uart.interruptRequested).toBe(true);
+    // 許可を解除すると下がる（FIFO の中身は残る）
+    uart.write(STATUS, 0x00);
+    expect(uart.interruptRequested).toBe(false);
+    expect(uart.peekReceived()).toEqual([0x41]);
+  });
+
+  it('FIFO を消すと下がる（許可を保って消しても、許可ごと消しても）', () => {
+    for (const control of [
+      UART_CONTROL_RX_INTERRUPT_ENABLE | UART_CONTROL_CLEAR_RX,
+      UART_CONTROL_CLEAR_RX,
+    ]) {
+      const uart = new Uart();
+      uart.write(STATUS, UART_CONTROL_RX_INTERRUPT_ENABLE);
+      uart.receive(0x41);
+      expect(uart.interruptRequested).toBe(true);
+      uart.write(STATUS, control);
+      expect(uart.interruptRequested).toBe(false);
+    }
+  });
+
+  it('Break（Ctrl+C）は 0x03 を FIFO に入れるので、受信割り込みとして届く', () => {
+    const uart = new Uart();
+    uart.write(STATUS, UART_CONTROL_RX_INTERRUPT_ENABLE);
+    uart.sendBreak();
+    expect(uart.interruptRequested).toBe(true);
+    // Break フラグを消しても、0x03 を読むまでは下がらない
+    uart.write(STATUS, UART_CONTROL_RX_INTERRUPT_ENABLE | UART_CONTROL_CLEAR_BREAK);
+    expect(uart.interruptRequested).toBe(true);
+    expect(uart.read(DATA)).toBe(UART_BREAK_CHARACTER);
+    expect(uart.interruptRequested).toBe(false);
+  });
+
+  it('Break フラグだけ（0x03 が満杯で捨てられた）では、新しい要求にならない', () => {
+    const uart = new Uart({ rxCapacity: 1 });
+    uart.receive(0x41);
+    uart.sendBreak();
+    expect(uart.getState().breakDetected).toBe(true);
+    // 要求は、先に入っていた 1 文字のぶん
+    uart.write(STATUS, UART_CONTROL_RX_INTERRUPT_ENABLE);
+    expect(uart.interruptRequested).toBe(true);
+    uart.read(DATA);
+    expect(uart.interruptRequested).toBe(false);
+    expect(uart.getState().breakDetected).toBe(true);
+  });
+
+  it('読んでも状態は変わらず、変化も届けない', () => {
+    const uart = new Uart();
+    uart.write(STATUS, UART_CONTROL_RX_INTERRUPT_ENABLE);
+    uart.receive(0x41);
+    let changes = 0;
+    uart.changeListener = () => {
+      changes++;
+    };
+    const before = uart.getState();
+    for (let i = 0; i < 3; i++) {
+      expect(uart.interruptRequested).toBe(true);
+    }
+    expect(uart.getState()).toEqual(before);
+    expect(changes).toBe(0);
+  });
+
+  it('reset で下がる', () => {
+    const uart = new Uart();
+    uart.write(STATUS, UART_CONTROL_RX_INTERRUPT_ENABLE);
+    uart.receive(0x41);
+    uart.reset();
+    expect(uart.interruptRequested).toBe(false);
+    // 許可も消えているので、次の受信でも上がらない
+    uart.receive(0x42);
+    expect(uart.interruptRequested).toBe(false);
+  });
+
+  it('巻き戻し（変化の undo / redo）に合わせて、上がり下がりする', () => {
+    const uart = new Uart();
+    const changes: { undo(): void; redo(): void }[] = [];
+    uart.changeListener = (change) => {
+      changes.push(change);
+    };
+    uart.write(STATUS, UART_CONTROL_RX_INTERRUPT_ENABLE); // 0: 許可
+    uart.receive(0x41); //                                   1: 受信
+    uart.read(DATA); //                                      2: 読み出し
+    expect(changes).toHaveLength(3);
+    expect(uart.interruptRequested).toBe(false);
+
+    changes[2]?.undo();
+    expect(uart.interruptRequested).toBe(true);
+    changes[1]?.undo();
+    expect(uart.interruptRequested).toBe(false);
+    changes[1]?.redo();
+    expect(uart.interruptRequested).toBe(true);
+    changes[1]?.undo();
+    changes[0]?.undo();
+    changes[1]?.redo();
+    expect(uart.interruptRequested).toBe(false);
   });
 });
 

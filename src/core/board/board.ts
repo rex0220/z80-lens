@@ -25,6 +25,15 @@ export interface BoardOptions {
   historyCapacity?: number;
 }
 
+/**
+ * INT を受け付けたときにデータバスに載る値（固定）。
+ *
+ * ポートマップが要件で決まっていて、ベクタを設定するポートを足せないので、何もつながっていない
+ * バスの値（`0xFF`）にする。`IM 0` では `RST 38H`（`IM 1` と同じ場所）になり、`IM 2` では
+ * `I` × 256 + `0xFF` の番地から飛び先を読む。
+ */
+export const INTERRUPT_BUS_VALUE = 0xFF;
+
 /** メモリに置く、連続したバイト列 1 つ。 */
 export interface ProgramSegment {
   /** 先頭アドレス（0x0000–0xFFFF）。 */
@@ -127,6 +136,10 @@ function checkProgramImage(image: ProgramImage): CheckedProgramImage {
  *
  * ポート 0x20 は予約で、デバイスを割り当てない。
  *
+ * 割り込み: INT の線は、UART の受信割り込み（`uart.interruptRequested`）だけにつながっている。
+ * NMI の発生元は置かない（CPU の `requestNmi()` を直接呼ぶことはできるが、履歴の過去の位置では
+ * 呼ばないこと。CPU の状態を直接書き換えるのと同じ扱いになる）。
+ *
  * 命令を進める入口は `step()` / `advance()`（と、それを使う `runBatch`）だけ。CPU・メモリ・
  * デバイスの巻き戻しは `history` で行う。履歴を持っているあいだに、`cpu.setState` や
  * `memory.load` でボードを直接書き換えたときは、`history.clear()` を呼ぶこと。
@@ -152,7 +165,15 @@ export class Board {
     this.io.attach(this.leds.ports, this.leds);
     this.io.attach(this.dip.ports, this.dip);
     this.io.attach(this.sevenSegment.ports, this.sevenSegment);
-    this.cpu = new Z80Cpu(this.memory, this.io);
+    const uart = this.uart;
+    this.cpu = new Z80Cpu(this.memory, this.io, {
+      interrupts: {
+        get intRequested(): boolean {
+          return uart.interruptRequested;
+        },
+        busValue: INTERRUPT_BUS_VALUE,
+      },
+    });
     const historyCapacity = options.historyCapacity;
     this.history = new History(
       this.cpu,
@@ -213,7 +234,7 @@ export class Board {
   }
 
   /**
-   * 1 命令（停止中なら 1 サイクル）先へ進み、起きたことを返す。
+   * 1 命令（停止中なら 1 サイクル、割り込みが来ていれば、その受け付け）先へ進み、起きたことを返す。
    *
    * 最新の位置では実行して履歴に記録し、過去の位置では次の記録を当てる（実行し直さない）。
    * 1 命令ごとに結果のオブジェクトを作るので、連続実行（`runBatch`）は `advance()` を使う。
@@ -231,8 +252,7 @@ export class Board {
   /**
    * `step()` と同じだけ進む。結果のオブジェクトを作らない。
    *
-   * UI の Step も連続実行も、CPU を直接ではなくここを通して進める
-   * （Phase 4 で、デバイスからの割り込み要求を 1 命令ごとに CPU へ渡す場所になる）。
+   * UI の Step も連続実行も、CPU を直接ではなくここを通して進める。
    *
    * @returns 消費した T ステート数。未実装のオペコードなら 0（何も変えていない）。
    */

@@ -7,6 +7,7 @@ import {
   FLAG_PV,
   FLAG_S,
   FLAG_Z,
+  REGISTER_LABELS,
   createResetState,
 } from '../../../src/core';
 import type { CpuState, CpuStateKey, StepResult } from '../../../src/core';
@@ -20,6 +21,7 @@ import {
 function stepWith(keys: readonly CpuStateKey[], changedFlags = 0): StepResult {
   return {
     status: 'executed',
+    interrupt: undefined,
     pc: 0x0000,
     bytes: [0x00],
     tStates: 4,
@@ -204,15 +206,21 @@ describe('buildRegisterGroups', () => {
     expect(changedLabels(distinctState(), stepWith(['IFF1', 'IFF2', 'IM', 'halted']))).toEqual([]);
   });
 
-  it('CPU の全状態が、レジスタか状態表示のどちらかに 1 回ずつ出ている', () => {
+  it('CPU の状態が、レジスタか状態表示のどちらかに 1 回ずつ出ている（割り込みの受け付けの 2 つを除く）', () => {
     const cpu = createResetState();
     const registers = buildRegisterGroups(cpu, undefined)
       .flatMap(({ rows }) => rows)
       .map(({ label }) => label)
       .filter((label) => !['BC', 'DE', 'HL'].includes(label));
     const statuses = buildStatusItems(cpu, undefined).map(({ label }) => label);
-    expect(registers.length + statuses.length).toBe(CPU_STATE_KEYS.length);
-    expect(new Set([...registers, ...statuses]).size).toBe(CPU_STATE_KEYS.length);
+    // eiDelay（EI の直後）と nmiPending（NMI の控え）の表示は、Phase 4 のステップ 6 で決める
+    const notShownYet = [REGISTER_LABELS.eiDelay, REGISTER_LABELS.nmiPending];
+    const shown = [...registers, ...statuses];
+    expect(shown.length).toBe(CPU_STATE_KEYS.length - notShownYet.length);
+    expect(new Set(shown).size).toBe(shown.length);
+    expect([...shown, ...notShownYet].sort()).toEqual(
+      CPU_STATE_KEYS.map((key) => REGISTER_LABELS[key]).sort(),
+    );
   });
 });
 

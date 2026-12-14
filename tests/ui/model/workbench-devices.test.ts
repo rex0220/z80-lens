@@ -583,3 +583,66 @@ describe('サンプルとデバイス', () => {
     );
   });
 });
+
+describe('割り込みで動くプログラム（Phase 4 ステップ 5。表示は、まだ変えていない）', () => {
+  /** 受信割り込みで、届いた文字を送り返す。主ループは HALT で待つだけ。 */
+  const INTERRUPT_ECHO = `
+        ORG  0x0000
+        LD   SP,0xF000
+        LD   A,0x04
+        OUT  (0x01),A
+        IM   1
+        EI
+WAIT:   HALT
+        JR   WAIT
+
+        ORG  0x0038
+        PUSH AF
+        IN   A,(0x00)
+        OUT  (0x00),A
+        POP  AF
+        EI
+        RETI
+`;
+
+  it('HALT で割り込みを待っているあいだも、連続実行は続く。文字を打つと、起きて送り返す', async () => {
+    const harness = await loaded(INTERRUPT_ECHO);
+    const { workbench, clock } = harness;
+    runFrames(harness);
+    expect(harness.snapshot()).toMatchObject({ running: true, stop: undefined, totalSteps: 6 });
+    expect(harness.snapshot().cpu).toMatchObject({ halted: true, IFF1: true });
+
+    // 待っているあいだは、命令数も T ステートも進まない
+    clock.frames(10, 20);
+    expect(harness.snapshot()).toMatchObject({ running: true, totalSteps: 6 });
+
+    expect(workbench.typeText('Hi')).toMatchObject({ sent: 2, refused: false });
+    clock.frames(3, 20);
+
+    expect(harness.lines()).toEqual(['Hi']);
+    expect(harness.snapshot()).toMatchObject({ running: true, stop: undefined });
+    expect(harness.snapshot().cpu).toMatchObject({ halted: true, IFF1: true, SP: 0xF000 });
+    // 1 文字ごとに、受け付け + 処理の 6 命令（7）。2 文字目は、RETI の直後に（主ループへ戻る前に）
+    // 受け付ける。最後に、主ループの JR と HALT（2）
+    expect(harness.snapshot().totalSteps).toBe(6 + 7 + 7 + 2);
+  });
+
+  it('割り込みを受け付けたステップも、履歴の 1 件として戻れる', async () => {
+    const harness = await loaded(INTERRUPT_ECHO);
+    const { workbench, clock } = harness;
+    runFrames(harness);
+    workbench.typeText('A');
+    clock.frames(3, 20);
+    workbench.pause();
+    expect(harness.snapshot().history.length).toBe(6 + 9);
+
+    // 受け付けの直後（位置 7）へ
+    workbench.seekHistory(7);
+    const accepted = harness.snapshot();
+    expect(accepted.lastStep).toMatchObject({ status: 'interrupt', interrupt: 'INT', pc: 0x000B, bytes: [] });
+    expect(accepted.cpu).toMatchObject({ PC: 0x0038, SP: 0xEFFE, IFF1: false, halted: false });
+
+    workbench.stepBack();
+    expect(harness.snapshot().cpu).toMatchObject({ PC: 0x000B, SP: 0xF000, IFF1: true, halted: true });
+  });
+});

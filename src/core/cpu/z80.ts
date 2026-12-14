@@ -2,7 +2,7 @@
 //
 // メモリと I/O には MemoryBus / IOBus だけを通して触れ、具体的な実装を知らない。
 
-import type { IOBus, MemoryBus } from '../bus/types';
+import type { InterruptSource, IOBus, MemoryBus } from '../bus/types';
 import { ExecutionContext } from './context';
 import {
   INSTRUCTION_SET,
@@ -23,11 +23,22 @@ import {
   unpackState,
 } from './state';
 import type { CpuState } from './state';
-import type { StepResult } from './step-result';
+import type { InterruptKind, StepResult } from './step-result';
 import { StepTrace, buildStepResult } from './step-trace';
 
 /** 停止中（HALT）の 1 サイクルで消費する T ステート数。実機は NOP を実行し続ける。 */
 const HALT_CYCLE_T_STATES = 4;
+
+/** NMI の処理の先頭（固定）。 */
+const NMI_ADDRESS = 0x0066;
+/** `IM 1` の INT の処理の先頭（`RST 38H` と同じ場所）。 */
+const INT_MODE_1_ADDRESS = 0x0038;
+
+/** 割り込みの受け付けで消費する T ステート数。 */
+const NMI_T_STATES = 11;
+/** `IM 0`（`RST p` を実行する）と `IM 1`。 */
+const INT_RST_T_STATES = 13;
+const INT_MODE_2_T_STATES = 19;
 
 /**
  * `buffer` の `offset` から、詰めた状態 1 つぶん（`PACKED_STATE_LENGTH` 個）が収まることを確かめる。
@@ -42,8 +53,9 @@ function assertPackedStateRange(buffer: Uint16Array, offset: number): void {
   }
 }
 
-/** 詰めた状態（`packState` の形）の中での、`PC` の位置。 */
+/** 詰めた状態（`packState` の形）の中での、`PC` と `eiDelay` の位置。 */
 const PACKED_PC = CPU_STATE_KEYS.indexOf('PC');
+const PACKED_EI_DELAY = CPU_STATE_KEYS.indexOf('eiDelay');
 
 export interface Z80CpuOptions {
   /**
@@ -51,6 +63,11 @@ export interface Z80CpuOptions {
    * 取り出しの流れを、仮の命令で確かめるテストのためのもの。
    */
   readonly instructionSet?: InstructionSet;
+  /**
+   * マスクできる割り込み（INT）の線。省くと、INT は来ない。
+   * NMI は、線ではなく `requestNmi()` で知らせる。
+   */
+  readonly interrupts?: InterruptSource;
 }
 
 export class Z80Cpu {
@@ -80,6 +97,9 @@ export class Z80Cpu {
   /** 命令の表の組。組み立て後は変更しないので、既定の組は全インスタンスで共有する。 */
   private readonly instructions: InstructionSet;
 
+  /** INT の線。つながっていなければ undefined。 */
+  private readonly interrupts: InterruptSource | undefined;
+
   /**
    * @throws `options.instructionSet` が、取り出しの流れの前提を満たさない場合
    *         （`assertValidInstructionSet`）。
@@ -94,6 +114,7 @@ export class Z80Cpu {
       assertValidInstructionSet(instructions);
     }
     this.instructions = instructions ?? INSTRUCTION_SET;
+    this.interrupts = options.interrupts;
     this.context = new ExecutionContext(this.state, memory, io, this.trace);
   }
 
@@ -119,6 +140,39 @@ export class Z80Cpu {
   /** `HALT` による停止状態か。`getState().halted` と同じ値だが、状態全体を複製しない。 */
   get halted(): boolean {
     return this.state.halted;
+  }
+
+  /** INT を受け付ける状態か（`IFF1`）。`getState().IFF1` と同じ値だが、状態全体を複製しない。 */
+  get iff1(): boolean {
+    return this.state.IFF1;
+  }
+
+  /**
+   * 次の `advance()` / `step()` が、割り込みの受け付けになるか（命令を実行しない）。
+   *
+   * NMI の控えがあるか、INT を受け付ける条件（`IFF1` が立っていて、直前の命令が `EI` でなく、
+   * INT の線が有効）がそろっているとき。読んでも何も変わらない。
+   */
+  get interruptPending(): boolean {
+    const state = this.state;
+    return (
+      state.nmiPending ||
+      (state.IFF1 && !state.eiDelay && this.interrupts !== undefined && this.interrupts.intRequested)
+    );
+  }
+
+  /**
+   * NMI（マスクできない割り込み）を知らせる。線の立ち下がり 1 回にあたる。
+   *
+   * 控えるだけで、受け付けは次の `advance()` / `step()` で行う（`IFF1` に関係なく、必ず受け付ける）。
+   * 受け付ける前に何度呼んでも、受け付けは 1 回。
+   *
+   * CPU の状態（`nmiPending`）を、命令の実行の外で変える。`setState` と同じく、直前の命令の
+   * 記録（`lastResult()`）は無効になる。
+   */
+  requestNmi(): void {
+    this.state.nmiPending = true;
+    this.traceIsCurrent = false;
   }
 
   /**
@@ -157,14 +211,15 @@ export class Z80Cpu {
    * 1 命令（停止中なら 1 サイクル）を実行する。結果のオブジェクトを作らない。
    *
    * 処理の順序:
-   * 1. 割り込みの受け付け（Phase 4 で追加。受け付けたら `halted` を解除する）
+   * 1. 割り込みの受け付け。受け付けたら、それだけで 1 ステップにする（命令は実行しない。
+   *    `halted` を解除し、戻り先を積んで、割り込み処理の先頭へ `PC` を移す）
    * 2. 停止中なら、命令を取り出さずに 1 サイクルだけ進める
    * 3. `PC` からのバイト列（プレフィックスがあれば 2〜4 バイト）を調べ、命令が決まらなければ
    *    （未実装）、何も変えずに返す
    * 4. 命令を実行する
    *
    * @returns 消費した T ステート数。未実装の並びなら 0（状態は一切変わっていない）。
-   *          実行した場合と停止中の 1 サイクルは、必ず 4 以上になる。
+   *          実行した場合・停止中の 1 サイクル・割り込みの受け付けは、必ず 4 以上になる。
    */
   advance(): number {
     const state = this.state;
@@ -173,11 +228,22 @@ export class Z80Cpu {
     // 途中で例外が出た場合に、中途半端な記録を結果として返さないようにする。
     this.traceIsCurrent = false;
 
-    // 1. （Phase 4）割り込みの受け付けはここに入る。
+    // 1. 割り込み。割り込みを使わないプログラムでは、`nmiPending` も `IFF1` も偽で、ここを素通りする。
+    //    NMI が INT より先。INT の線を読むのは、IFF1 が立っていて、直前の命令が EI でないときだけ。
+    if (state.nmiPending) {
+      return this.acceptNmi();
+    }
+    if (state.IFF1 && !state.eiDelay) {
+      const interrupts = this.interrupts;
+      if (interrupts !== undefined && interrupts.intRequested) {
+        return this.acceptInt(interrupts.busValue);
+      }
+    }
 
     // 2. 停止中: 実機は NOP を実行し続けるので、R と T ステートだけが進む。
     if (state.halted) {
       trace.begin(state);
+      state.eiDelay = false;
       this.incrementR();
       trace.status = 'halted';
       trace.tStates = HALT_CYCLE_T_STATES;
@@ -190,6 +256,9 @@ export class Z80Cpu {
     const opcode = this.memory.peek(state.PC) & 0xFF;
     const instruction = this.instructions.main.lookup(opcode);
     trace.begin(state);
+    // 「直前の命令が EI」の印は、次の 1 命令（これから実行する命令）で消える。
+    // その命令が EI なら、命令の処理が立て直す。未実装で止まるなら、`stopAtUnimplemented` が戻す。
+    state.eiDelay = false;
     if (instruction === undefined) {
       // プレフィックスなしの表に無いもの: プレフィックスつきの命令か、未実装。
       // プレフィックスなしの命令（大多数）は、ここを通らない。
@@ -279,6 +348,8 @@ export class Z80Cpu {
    * @param length 命令を決めるために見たバイト数（`PC` から）。
    */
   private stopAtUnimplemented(length: number): number {
+    // 何も変えない: `advance()` が消した「直前の命令が EI」の印も、実行前の値へ戻す。
+    this.state.eiDelay = (this.trace.before[PACKED_EI_DELAY] ?? 0) !== 0;
     const pc = this.state.PC;
     const bytes: number[] = [];
     for (let offset = 0; offset < length; offset++) {
@@ -289,6 +360,70 @@ export class Z80Cpu {
     this.trace.tStates = 0;
     this.traceIsCurrent = true;
     return 0;
+  }
+
+  /**
+   * NMI を受け付ける（`advance()` の 1）。命令は実行しない。
+   *
+   * `IFF1` を下ろし（`IFF2` はそのまま。`RETN` が `IFF1` へ戻す）、`PC` を積んで `0x0066` へ。11 T。
+   */
+  private acceptNmi(): number {
+    const state = this.beginAcceptance();
+    state.nmiPending = false;
+    state.IFF1 = false;
+    this.context.push16(state.PC);
+    state.PC = NMI_ADDRESS;
+    return this.finishAcceptance('NMI', NMI_T_STATES);
+  }
+
+  /**
+   * INT を受け付ける（`advance()` の 1）。命令は実行しない。`IFF1` と `IFF2` を下ろす。
+   *
+   * | モード | 動き | T |
+   * | :--- | :--- | :--- |
+   * | `IM 0` | データバスの命令を実行する。`RST p`（`11 ppp 111`）だけに対応し、それ以外の値は `RST 38H` として扱う | 13 |
+   * | `IM 1` | `PC` を積んで `0x0038` へ（`RST 38H` と同じ） | 13 |
+   * | `IM 2` | `PC` を積み、`I` × 256 + データバスの値、の番地から飛び先を読む（下位バイトが先） | 19 |
+   *
+   * @param busValue データバスに載っている値（下位 8bit だけを使う）。
+   */
+  private acceptInt(busValue: number): number {
+    const state = this.beginAcceptance();
+    const context = this.context;
+    const vector = busValue & 0xFF;
+    state.IFF1 = false;
+    state.IFF2 = false;
+    context.push16(state.PC);
+    if (state.IM === 2) {
+      state.PC = context.read16((state.I << 8) | vector);
+      return this.finishAcceptance('INT', INT_MODE_2_T_STATES);
+    }
+    // IM 0 で、データバスの命令が RST p なら、その番地（00 ppp 000）へ。それ以外は RST 38H。
+    const isRst = state.IM === 0 && (vector & 0xC7) === 0xC7;
+    state.PC = isRst ? vector & 0x38 : INT_MODE_1_ADDRESS;
+    return this.finishAcceptance('INT', INT_RST_T_STATES);
+  }
+
+  /**
+   * 割り込みの受け付けの始め: 記録を始め、停止（`HALT`）と「直前の命令が EI」の印を解き、
+   * `R` を 1 進める。積む戻り先は、今の `PC`（`HALT` で止まっていた場合は、`HALT` の次の命令）。
+   */
+  private beginAcceptance(): CpuState {
+    const state = this.state;
+    this.trace.begin(state);
+    state.halted = false;
+    state.eiDelay = false;
+    this.incrementR();
+    return state;
+  }
+
+  private finishAcceptance(kind: InterruptKind, tStates: number): number {
+    const trace = this.trace;
+    trace.status = 'interrupt';
+    trace.interrupt = kind;
+    trace.tStates = tStates;
+    this.traceIsCurrent = true;
+    return tStates;
   }
 
   /**
@@ -346,6 +481,7 @@ export class Z80Cpu {
     if (trace.status === 'unimplemented') {
       return {
         status: 'unimplemented',
+        interrupt: undefined,
         pc: trace.before[PACKED_PC] ?? 0,
         bytes: [...this.unimplementedBytes],
         tStates: 0,

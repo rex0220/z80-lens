@@ -12,6 +12,7 @@ import { createTestMachine } from '../../helpers/machine';
 //
 // - `tStates`: `DISTINCT_STATE` から 1 回実行したときの T ステート。くり返す形は、続ける回（21）。
 // - `advance`: 実行後に PC が進むバイト数。くり返す形は、続ける回は進まない（0）。
+//   `RETN` / `RETI` は、スタックから取り出した番地へ飛ぶ（`'return'`）。
 // - `changes`: PC と R のほかに、変わってよい状態。
 // - `accesses`: メモリの読み書きと I/O の回数（命令の取り出しを含む）。
 // ---------------------------------------------------------------------------
@@ -21,7 +22,7 @@ interface Expected {
   readonly mnemonic: string;
   readonly length: 2 | 4;
   readonly tStates: number;
-  readonly advance: 0 | 2 | 4;
+  readonly advance: 0 | 2 | 4 | 'return';
   readonly changes: readonly string[];
   readonly accesses: number;
   readonly io: 'none' | 'in' | 'out';
@@ -39,21 +40,31 @@ const EXPECTED: readonly Expected[] = [
   { opcode: 0x42, mnemonic: 'SBC HL,BC', length: 2, tStates: 15, advance: 2, changes: HL_F, accesses: 2, io: 'none' },
   { opcode: 0x43, mnemonic: 'LD (nn),BC', length: 4, tStates: 20, advance: 4, changes: [], accesses: 6, io: 'none' },
   { opcode: 0x44, mnemonic: 'NEG', length: 2, tStates: 8, advance: 2, changes: ['A', 'F'], accesses: 2, io: 'none' },
+  { opcode: 0x45, mnemonic: 'RETN', length: 2, tStates: 14, advance: 'return', changes: ['SP', 'IFF1'], accesses: 4, io: 'none' },
+  { opcode: 0x46, mnemonic: 'IM 0', length: 2, tStates: 8, advance: 2, changes: ['IM'], accesses: 2, io: 'none' },
+  { opcode: 0x47, mnemonic: 'LD I,A', length: 2, tStates: 9, advance: 2, changes: ['I'], accesses: 2, io: 'none' },
   // ED 48–4F
   { opcode: 0x48, mnemonic: 'IN C,(C)', length: 2, tStates: 12, advance: 2, changes: ['C', 'F'], accesses: 3, io: 'in' },
   { opcode: 0x49, mnemonic: 'OUT (C),C', length: 2, tStates: 12, advance: 2, changes: [], accesses: 3, io: 'out' },
   { opcode: 0x4A, mnemonic: 'ADC HL,BC', length: 2, tStates: 15, advance: 2, changes: HL_F, accesses: 2, io: 'none' },
   { opcode: 0x4B, mnemonic: 'LD BC,(nn)', length: 4, tStates: 20, advance: 4, changes: ['B', 'C'], accesses: 6, io: 'none' },
+  { opcode: 0x4D, mnemonic: 'RETI', length: 2, tStates: 14, advance: 'return', changes: ['SP'], accesses: 4, io: 'none' },
+  // LD R,A: R は、PC と並んで、どの命令でも変わる扱いにしている
+  { opcode: 0x4F, mnemonic: 'LD R,A', length: 2, tStates: 9, advance: 2, changes: [], accesses: 2, io: 'none' },
   // ED 50–57
   { opcode: 0x50, mnemonic: 'IN D,(C)', length: 2, tStates: 12, advance: 2, changes: ['D', 'F'], accesses: 3, io: 'in' },
   { opcode: 0x51, mnemonic: 'OUT (C),D', length: 2, tStates: 12, advance: 2, changes: [], accesses: 3, io: 'out' },
   { opcode: 0x52, mnemonic: 'SBC HL,DE', length: 2, tStates: 15, advance: 2, changes: HL_F, accesses: 2, io: 'none' },
   { opcode: 0x53, mnemonic: 'LD (nn),DE', length: 4, tStates: 20, advance: 4, changes: [], accesses: 6, io: 'none' },
+  { opcode: 0x56, mnemonic: 'IM 1', length: 2, tStates: 8, advance: 2, changes: ['IM'], accesses: 2, io: 'none' },
+  { opcode: 0x57, mnemonic: 'LD A,I', length: 2, tStates: 9, advance: 2, changes: ['A', 'F'], accesses: 2, io: 'none' },
   // ED 58–5F
   { opcode: 0x58, mnemonic: 'IN E,(C)', length: 2, tStates: 12, advance: 2, changes: ['E', 'F'], accesses: 3, io: 'in' },
   { opcode: 0x59, mnemonic: 'OUT (C),E', length: 2, tStates: 12, advance: 2, changes: [], accesses: 3, io: 'out' },
   { opcode: 0x5A, mnemonic: 'ADC HL,DE', length: 2, tStates: 15, advance: 2, changes: HL_F, accesses: 2, io: 'none' },
   { opcode: 0x5B, mnemonic: 'LD DE,(nn)', length: 4, tStates: 20, advance: 4, changes: ['D', 'E'], accesses: 6, io: 'none' },
+  { opcode: 0x5E, mnemonic: 'IM 2', length: 2, tStates: 8, advance: 2, changes: ['IM'], accesses: 2, io: 'none' },
+  { opcode: 0x5F, mnemonic: 'LD A,R', length: 2, tStates: 9, advance: 2, changes: ['A', 'F'], accesses: 2, io: 'none' },
   // ED 60–67
   { opcode: 0x60, mnemonic: 'IN H,(C)', length: 2, tStates: 12, advance: 2, changes: ['H', 'F'], accesses: 3, io: 'in' },
   { opcode: 0x61, mnemonic: 'OUT (C),H', length: 2, tStates: 12, advance: 2, changes: [], accesses: 3, io: 'out' },
@@ -96,14 +107,21 @@ const EXPECTED: readonly Expected[] = [
   { opcode: 0xBB, mnemonic: 'OTDR', length: 2, tStates: 21, advance: 0, changes: BLOCK_IO, accesses: 4, io: 'out' },
 ];
 
-/**
- * Phase 4 のステップ 5（割り込み）で入る命令の場所。いまは命令が無い。
- * `RETN` `IM 0` `LD I,A` `RETI` `LD R,A` `IM 1` `LD A,I` `IM 2` `LD A,R`
- */
-const STEP_5 = [0x45, 0x46, 0x47, 0x4D, 0x4F, 0x56, 0x57, 0x5E, 0x5F];
+/** 割り込みまわりの 9 個: `RETN` `IM 0` `LD I,A` `RETI` `LD R,A` `IM 1` `LD A,I` `IM 2` `LD A,R`。 */
+const INTERRUPT_RELATED = [0x45, 0x46, 0x47, 0x4D, 0x4F, 0x56, 0x57, 0x5E, 0x5F];
 
 /** マニュアルに無い命令（`IN F,(C)` と `OUT (C),0`）。入れない。 */
 const UNDOCUMENTED = [0x70, 0x71];
+
+/**
+ * マニュアルに無い写し（実機では、`NEG`・`RETN`・`IM n` と同じ動きをする場所）。入れない。
+ * `ED 4C`〜`7C`（`NEG`）、`ED 55`〜`7D`（`RETN`）、`ED 4E`・`66`・`6E`・`76`・`7E`（`IM n`）。
+ */
+const UNDOCUMENTED_COPIES = [
+  ...[0x4C, 0x54, 0x5C, 0x64, 0x6C, 0x74, 0x7C],
+  ...[0x55, 0x5D, 0x65, 0x6D, 0x75, 0x7D],
+  ...[0x4E, 0x66, 0x6E, 0x76, 0x7E],
+];
 
 const ED = 0xED;
 const BY_OPCODE = new Map(EXPECTED.map((entry) => [entry.opcode, entry]));
@@ -118,20 +136,35 @@ function machineFor(opcode: number, state: Parameters<typeof createTestMachine>[
 }
 
 describe('期待値の表そのものの確認', () => {
-  it('49 個あり、オペコードの順に並び、重複が無い', () => {
-    expect(EXPECTED).toHaveLength(49);
+  it('58 個あり、オペコードの順に並び、重複が無い', () => {
+    expect(EXPECTED).toHaveLength(58);
     const opcodes = EXPECTED.map(({ opcode }) => opcode);
     expect(opcodes).toEqual([...new Set(opcodes)].sort((a, b) => a - b));
   });
 
   it('同じニーモニックが 2 つのオペコードに割り当たっていない', () => {
-    expect(new Set(EXPECTED.map(({ mnemonic }) => mnemonic)).size).toBe(49);
+    expect(new Set(EXPECTED.map(({ mnemonic }) => mnemonic)).size).toBe(58);
   });
 
-  it('ステップ 5 の場所と、マニュアルに無い命令の場所は、表に入れていない', () => {
-    for (const opcode of [...STEP_5, ...UNDOCUMENTED]) {
+  it('マニュアルに無い命令と、写しの場所は、表に入れていない', () => {
+    for (const opcode of [...UNDOCUMENTED, ...UNDOCUMENTED_COPIES]) {
       expect(BY_OPCODE.has(opcode), hex(opcode)).toBe(false);
     }
+    expect(new Set(UNDOCUMENTED_COPIES).size).toBe(18);
+  });
+
+  it('割り込みまわりの 9 個は、表に入っている', () => {
+    expect(INTERRUPT_RELATED.map((opcode) => BY_OPCODE.get(opcode)?.mnemonic)).toEqual([
+      'RETN',
+      'IM 0',
+      'LD I,A',
+      'RETI',
+      'LD R,A',
+      'IM 1',
+      'LD A,I',
+      'IM 2',
+      'LD A,R',
+    ]);
   });
 
   it('長さが 4 なのは、nn を持つ命令だけ', () => {
@@ -156,11 +189,11 @@ describe('ED の表の網羅', () => {
     expect(mismatches).toEqual([]);
   });
 
-  it('登録済みの命令は、ちょうど 49 個', () => {
-    expect(table.defined()).toHaveLength(49);
+  it('登録済みの命令は、ちょうど 58 個', () => {
+    expect(table.defined()).toHaveLength(58);
   });
 
-  it('グループごとの数: 入出力 14 / 16bit 演算 8 / 16bit 転送 8 / NEG 1 / 桁のローテート 2 / ブロック 16', () => {
+  it('グループごとの数: 入出力 14 / 16bit 演算 8 / 16bit 転送 8 / NEG 1 / 桁のローテート 2 / ブロック 16 / 割り込みまわり 9', () => {
     const count = (pattern: RegExp): number =>
       table.defined().filter((definition) => pattern.test(definition.mnemonic)).length;
 
@@ -170,9 +203,10 @@ describe('ED の表の網羅', () => {
     expect(count(/^NEG$/)).toBe(1);
     expect(count(/^(RLD|RRD)$/)).toBe(2);
     expect(count(/^(LD[ID]R?|CP[ID]R?|IN[ID]R?|OUT[ID]|OT[ID]R)$/)).toBe(16);
+    expect(count(/^(IM [012]|RET[IN]|LD [IR],A|LD A,[IR])$/)).toBe(9);
   });
 
-  it('CPU が既定で使う表の組にも、同じ 49 個が入っている', () => {
+  it('CPU が既定で使う表の組にも、同じ 58 個が入っている', () => {
     expect(INSTRUCTION_SET.ed.defined().map(({ opcode, mnemonic }) => [opcode, mnemonic])).toEqual(
       EXPECTED.map(({ opcode, mnemonic }) => [opcode, mnemonic]),
     );
@@ -187,7 +221,7 @@ describe('ED の表の網羅', () => {
 });
 
 describe('ED の命令が無い場所', () => {
-  it('表に無い 207 個は、どれも「未実装」で止まり、何も変えない', () => {
+  it('表に無い 198 個は、どれも「未実装」で止まり、何も変えない', () => {
     const problems: string[] = [];
     let count = 0;
     for (let opcode = 0x00; opcode <= 0xFF; opcode++) {
@@ -206,25 +240,27 @@ describe('ED の命令が無い場所', () => {
         problems.push(`ED ${hex(opcode)}: state changed`);
       }
     }
-    expect(count).toBe(207);
+    expect(count).toBe(198);
     expect(problems).toEqual([]);
   });
 
   it.each([
-    ['ステップ 5 で入る 9 個', STEP_5],
     ['マニュアルに無い ED 70 / ED 71', UNDOCUMENTED],
-  ])('%s は、まだ未実装', (_, opcodes) => {
+    ['マニュアルに無い写し（NEG・RETN・IM n と同じ動きをする場所）の 18 個', UNDOCUMENTED_COPIES],
+  ])('%s は、未実装', (_, opcodes) => {
     for (const opcode of opcodes) {
       expect(machineFor(opcode).step().status, hex(opcode)).toBe('unimplemented');
     }
   });
 });
 
-describe('ED の 49 命令を 1 つずつ実行する', () => {
-  it('すべて executed になり、長さどおりのバイトを読む。PC は、くり返す形の続ける回だけ進まない', () => {
+describe('ED の 58 命令を 1 つずつ実行する', () => {
+  it('すべて executed になり、長さどおりのバイトを読む。PC は、くり返す形の続ける回だけ進まない（RETN / RETI は、積んであった番地へ）', () => {
     const problems: string[] = [];
     for (const { opcode, mnemonic, length, advance } of EXPECTED) {
       const machine = machineFor(opcode, { origin: 0x0100 });
+      // スタックの一番上（SP = 0xF000）に、戻り先 0x4321 を置く
+      machine.memory.load(0xF000, [0x21, 0x43]);
       const result = machine.step();
 
       if (result.status !== 'executed') {
@@ -233,7 +269,8 @@ describe('ED の 49 命令を 1 つずつ実行する', () => {
       if (result.bytes.join() !== [ED, opcode, 0x00, 0x90].slice(0, length).join()) {
         problems.push(`${mnemonic}: bytes=${result.bytes.join()}`);
       }
-      if (result.pc !== 0x0100 || machine.state().PC !== 0x0100 + advance) {
+      const expectedPc = advance === 'return' ? 0x4321 : 0x0100 + advance;
+      if (result.pc !== 0x0100 || machine.state().PC !== expectedPc) {
         problems.push(`${mnemonic}: pc=${result.pc} -> ${machine.state().PC}`);
       }
       const fetches = result.memoryReads.filter(({ kind }) => kind === 'fetch').length;
@@ -269,9 +306,15 @@ describe('ED の 49 命令を 1 つずつ実行する', () => {
     expect(problems).toEqual([]);
   });
 
-  it('R はちょうど 2 進む（オペコードの取り出しが 2 回）。bit7 は変えず、下位 7 ビットで回る', () => {
+  it('R はちょうど 2 進む（オペコードの取り出しが 2 回）。bit7 は変えず、下位 7 ビットで回る。LD R,A だけは、A の値になる', () => {
     const problems: string[] = [];
     for (const { opcode, mnemonic } of EXPECTED) {
+      if (mnemonic === 'LD R,A') {
+        const machine = machineFor(opcode, { state: { ...DISTINCT_STATE, R: 0x7F } });
+        machine.step();
+        expect(machine.state().R).toBe(DISTINCT_STATE.A);
+        continue;
+      }
       for (const [before, after] of [
         [0x20, 0x22],
         [0x7E, 0x00],
@@ -319,6 +362,8 @@ describe('ED の 49 命令を 1 つずつ実行する', () => {
         { ...DISTINCT_STATE, A: 0x01, F: 0xFF },
         { ...DISTINCT_STATE, H: 0x90, L: 0xFF, D: 0xA0, E: 0xFF, B: 0x01, C: 0x00, F: 0xFF },
         { ...DISTINCT_STATE, H: 0x90, L: 0x00, D: 0xA0, E: 0x00, B: 0x01, C: 0x00, F: 0x00 },
+        // 割り込みまわり: IM が 0 でない、IFF1 と IFF2 が食い違っている
+        { ...DISTINCT_STATE, IM: 2 as const, IFF1: false, IFF2: true },
       ]) {
         const machine = machineFor(opcode, { state });
         machine.memory.load(0x9000, [0x12, 0x34]);
@@ -376,7 +421,9 @@ describe('ED の 49 命令を 1 つずつ実行する', () => {
 
             // くり返す形は、一致や回数によって、進む回と進まない回がある
             const allowedPc = [(origin + length) & 0xFFFF, ...(advance === 0 ? [origin] : [])];
-            if (result.status !== 'executed' || !allowedPc.includes(machine.state().PC)) {
+            // RETN / RETI の飛び先は、スタックの中身で決まる（幅だけを、下で確かめる）
+            const pcIsAllowed = advance === 'return' || allowedPc.includes(machine.state().PC);
+            if (result.status !== 'executed' || !pcIsAllowed) {
               problems.push(`${mnemonic} (origin=${hex(origin)}): ${result.status} PC=${machine.state().PC}`);
             }
             for (const [key, value] of Object.entries(machine.state())) {

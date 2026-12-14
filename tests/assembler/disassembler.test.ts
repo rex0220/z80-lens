@@ -225,7 +225,24 @@ describe('disassemble: ED の命令（ED xx）', () => {
     expect(one(0x0000, [0x2A, 0x34, 0x12]).text).toBe('LD HL,(0x1234)');
   });
 
-  it('ED の先に命令が無ければ、2 バイトを 1 行の DB にする（ED 00、非公開の ED 70、ステップ 5 の ED 4D）', () => {
+  it('割り込みまわりの命令の書式（IM n、RETI / RETN、I・R との転送）', () => {
+    expect(one(0x0200, [0xED, 0x46, 0x99])).toEqual({
+      address: 0x0200,
+      bytes: [0xED, 0x46],
+      text: 'IM 0',
+      kind: 'instruction',
+    });
+    expect(one(0x0000, [0xED, 0x56]).text).toBe('IM 1');
+    expect(one(0x0000, [0xED, 0x5E]).text).toBe('IM 2');
+    expect(one(0x0000, [0xED, 0x4D, 0x99])).toMatchObject({ bytes: [0xED, 0x4D], text: 'RETI' });
+    expect(one(0x0000, [0xED, 0x45]).text).toBe('RETN');
+    expect(one(0x0000, [0xED, 0x47]).text).toBe('LD I,A');
+    expect(one(0x0000, [0xED, 0x4F]).text).toBe('LD R,A');
+    expect(one(0x0000, [0xED, 0x57]).text).toBe('LD A,I');
+    expect(one(0x0000, [0xED, 0x5F]).text).toBe('LD A,R');
+  });
+
+  it('ED の先に命令が無ければ、2 バイトを 1 行の DB にする（ED 00、非公開の ED 70、RETN の写しの ED 55）', () => {
     expect(one(0x0200, [0xED, 0x00, 0x99])).toEqual({
       address: 0x0200,
       bytes: [0xED, 0x00],
@@ -233,7 +250,7 @@ describe('disassemble: ED の命令（ED xx）', () => {
       kind: 'unimplemented',
     });
     expect(one(0x0000, [0xED, 0x70]).text).toBe('DB 0xED,0x70');
-    expect(one(0x0000, [0xED, 0x4D]).text).toBe('DB 0xED,0x4D');
+    expect(one(0x0000, [0xED, 0x55]).text).toBe('DB 0xED,0x55');
   });
 
   it('命令が 0xFFFF をまたげば、続きを 0x0000 から読む。範囲で読むときは、命令とみなさず DB にする', () => {

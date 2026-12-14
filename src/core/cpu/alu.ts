@@ -539,6 +539,21 @@ export function in8Flags(value: number, flags: number): number {
   return signZeroParityKeepCarry(value & 0xFF, flags);
 }
 
+/**
+ * `LD A,I` / `LD A,R` のフラグ。ほかの `LD` と違い、フラグが変わる。新しい F を返す。
+ *
+ * S・Z: 読んだ値から / P/V: `IFF2` の値 / H: 0 / N: 0 / C: 不変。
+ * 割り込みが許可されているか（NMI の処理の中では、NMI の前に許可されていたか）を、
+ * プログラムが P/V で調べるための命令。
+ *
+ * @param value `I` または `R` から読んだ値。
+ * @param iff2 `IFF2` の値。
+ * @param flags 現在の F レジスタ。
+ */
+export function loadIRFlags(value: number, iff2: boolean, flags: number): number {
+  return signZero53(value & 0xFF) | (iff2 ? FLAG_PV : 0) | (flags & FLAG_C);
+}
+
 /** `RLD` / `RRD` の結果: 新しい A、`(HL)` に書く値、新しい F。 */
 export interface DigitRotateResult {
   readonly a: number;

@@ -210,8 +210,8 @@ describe('往復: ED の全命令（ED xx）', () => {
     });
   }
 
-  it('検査の対象は 49 オペコード。即値を持つのは、nn の 8 個だけ', () => {
-    expect(OPCODES).toHaveLength(49);
+  it('検査の対象は 58 オペコード。即値を持つのは、nn の 8 個だけ', () => {
+    expect(OPCODES).toHaveLength(58);
     const withOperand = OPCODES.filter((opcode) => {
       const { info, length } = decodeInstruction((address) => [0xED, opcode][address] ?? 0, 0);
       expect(info?.prefix, `${opcode}`).toEqual([0xED]);
@@ -226,9 +226,10 @@ describe('往復: ED の全命令（ED xx）', () => {
     }
   });
 
-  it('逆アセンブル → アセンブルで元のバイト列に戻る（HL の長い形の 2 つを除く 47 オペコード、95 命令）', async () => {
+  it('逆アセンブル → アセンブルで元のバイト列に戻る（HL の長い形の 2 つを除く 56 オペコード、104 命令）', async () => {
     const instructions = instructionsOf(OPCODES.filter((opcode) => !HL_LONG_FORMS.includes(opcode)));
-    expect(instructions).toHaveLength(41 + 6 * 9);
+    // 即値なし 50（割り込みまわりの 9 個を含む）+ nn 6×9
+    expect(instructions).toHaveLength(50 + 6 * 9);
 
     const base = 0x4000;
     const { memory, lines, end } = layout(base, instructions);
@@ -285,7 +286,7 @@ describe('往復: ED の全命令（ED xx）', () => {
       OPCODES.map((opcode) => [0xED, opcode, 0x34, 0x12]),
     );
     const texts = lines.map(({ text }) => text);
-    expect(new Set(texts).size).toBe(49);
+    expect(new Set(texts).size).toBe(58);
     expect(lines.filter(({ text }) => others.has(text)).map(({ bytes }) => bytes[1])).toEqual(HL_LONG_FORMS);
   });
 });

@@ -25,6 +25,7 @@ interface Accesses {
 function stepOf(from: number, to: number, { reads = [], writes = [] }: Accesses = {}): StepResult {
   return {
     status: 'executed',
+    interrupt: undefined,
     pc: 0,
     bytes: [0x00],
     tStates: 4,

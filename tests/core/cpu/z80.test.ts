@@ -116,6 +116,7 @@ describe('Z80Cpu: NOP', () => {
 
     expect(result).toEqual({
       status: 'executed',
+      interrupt: undefined,
       pc: 0x0000,
       bytes: [NOP],
       tStates: 4,
@@ -204,6 +205,7 @@ describe('Z80Cpu: HALT', () => {
 
     expect(result).toEqual({
       status: 'executed',
+      interrupt: undefined,
       pc: 0x0000,
       bytes: [HALT],
       tStates: 4,
@@ -234,6 +236,7 @@ describe('Z80Cpu: HALT', () => {
 
     expect(result).toEqual({
       status: 'halted',
+      interrupt: undefined,
       pc: 0x0001,
       bytes: [],
       tStates: 4,
@@ -312,6 +315,7 @@ describe('Z80Cpu: 未実装オペコード', () => {
 
     expect(result).toEqual({
       status: 'unimplemented',
+      interrupt: undefined,
       pc: 0x0100,
       bytes: UNIMPLEMENTED,
       tStates: 0,
@@ -564,6 +568,7 @@ describe('Z80Cpu: lastResult', () => {
     machine.cpu.advance();
     expect(machine.cpu.lastResult()).toMatchObject({
       status: 'executed',
+      interrupt: undefined,
       pc: 0x0005,
       bytes: [0xF5],
       tStates: 11,
@@ -581,6 +586,7 @@ describe('Z80Cpu: lastResult', () => {
     machine.cpu.advance();
     expect(machine.cpu.lastResult()).toEqual({
       status: 'halted',
+      interrupt: undefined,
       pc: 0x0001,
       bytes: [],
       tStates: 4,
@@ -599,6 +605,7 @@ describe('Z80Cpu: lastResult', () => {
     machine.cpu.advance();
     expect(machine.cpu.lastResult()).toEqual({
       status: 'unimplemented',
+      interrupt: undefined,
       pc: 0x0003,
       bytes: UNIMPLEMENTED,
       tStates: 0,

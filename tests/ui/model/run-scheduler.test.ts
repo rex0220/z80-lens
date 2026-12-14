@@ -706,6 +706,82 @@ describe('止まる理由', () => {
     expect(scheduler.running).toBe(true);
   });
 
+  it.each([
+    ['命令 / 秒', perSecond(1000)],
+    ['T ステート / 秒', tStatesPerSecond(4_000_000)],
+    ['最高速', MAX],
+  ] as const)(
+    '割り込み待ち（waiting）は、止まった扱いにしない。フレームごとに 1 回だけ見に行く: %s',
+    (_name, speed) => {
+      const harness = createHarness(speed);
+      const { clock, scheduler, calls, reports } = harness;
+      scheduler.start();
+      clock.frame();
+      const callsBefore = calls.length;
+
+      for (let frame = 0; frame < 3; frame++) {
+        harness.respondWith({ steps: 0, tStates: 0, stopReason: 'waiting' });
+        clock.frame(16);
+      }
+
+      expect(scheduler.running).toBe(true);
+      expect(clock.pendingCount).toBe(1);
+      // 待っているフレームでは、実行役を 1 回ずつしか呼ばない（空回りしない）
+      expect(calls.length - callsBefore).toBe(3);
+      expect(reports.slice(1)).toEqual([
+        { steps: 0, tStates: 0, elapsedMs: 16, stopReason: undefined, last: undefined },
+        { steps: 0, tStates: 0, elapsedMs: 16, stopReason: undefined, last: undefined },
+        { steps: 0, tStates: 0, elapsedMs: 16, stopReason: undefined, last: undefined },
+      ]);
+
+      // 割り込みが来れば、同じ連続実行の続きとして動く
+      clock.frame(16);
+      expect(reports.at(-1)?.steps).toBeGreaterThan(0);
+      expect(scheduler.running).toBe(true);
+    },
+  );
+
+  it('割り込みで起きて少し実行し、また待ちに入ったフレームは、実行した分をそのまま知らせる', () => {
+    const harness = createHarness(MAX);
+    const { clock, scheduler, reports } = harness;
+    const last = { status: 'executed', pc: 0x000A } as RunSummary['last'];
+    scheduler.start();
+    harness.respondWith({ steps: 12, tStates: 115, stopReason: 'waiting', last });
+    clock.frame();
+    expect(reports).toEqual([{ steps: 12, tStates: 115, elapsedMs: 0, stopReason: undefined, last }]);
+    expect(scheduler.running).toBe(true);
+  });
+
+  it('待っていた時間のぶんを、起きた後でまとめて実行しない（T ステート / 秒）', () => {
+    const harness = createHarness(tStatesPerSecond(4_000_000));
+    const { clock, scheduler, calls } = harness;
+    scheduler.start();
+    clock.frame();
+    for (let frame = 0; frame < 10; frame++) {
+      harness.respondWith({ steps: 0, tStates: 0, stopReason: 'waiting' });
+      clock.frame(16);
+    }
+    calls.length = 0;
+    clock.frame(16);
+    // 1 フレーム（16 ミリ秒）ぶんの 64,000 T ステートだけ
+    const requested = calls.reduce((sum, { maxTStates }) => Math.max(sum, maxTStates ?? 0), 0);
+    expect(requested).toBe(64_000);
+  });
+
+  it('待っていた時間のぶんを、起きた後でまとめて実行しない（命令 / 秒）', () => {
+    const harness = createHarness(perSecond(1000));
+    const { clock, scheduler, calls } = harness;
+    scheduler.start();
+    clock.frame();
+    for (let frame = 0; frame < 10; frame++) {
+      harness.respondWith({ steps: 0, tStates: 0, stopReason: 'waiting' });
+      clock.frame(16);
+    }
+    calls.length = 0;
+    clock.frame(16);
+    expect(calls).toEqual([{ maxSteps: 16, ignoreBreakpointAtStart: false }]);
+  });
+
   it('最初のフレームで止まることもある（1 命令も実行しない停止を含む）', () => {
     const harness = createHarness(perSecond(100));
     const { clock, scheduler, reports } = harness;

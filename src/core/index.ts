@@ -4,7 +4,7 @@
 // 依存しない（tsconfig.json と tests/core/purity.test.ts が検査する）。
 
 export { IO_PORT_COUNT, MEMORY_SIZE, UNMAPPED_READ_VALUE } from './bus/types';
-export type { IOBus, MemoryBus, MemoryWriteStatus } from './bus/types';
+export type { InterruptSource, IOBus, MemoryBus, MemoryWriteStatus } from './bus/types';
 export { MappedMemory } from './bus/mapped-memory';
 export type { MemoryRegion, MemoryRegionKind } from './bus/mapped-memory';
 export { PortIOBus } from './bus/port-io-bus';
@@ -13,6 +13,7 @@ export type { IODevice } from './bus/port-io-bus';
 export { Z80Cpu } from './cpu/z80';
 export type { Z80CpuOptions } from './cpu/z80';
 export type {
+  InterruptKind,
   IOEvent,
   MemoryRead,
   MemoryWrite,
@@ -94,7 +95,7 @@ export type {
 export { DEFAULT_HISTORY_CAPACITY, History } from './history/history';
 export type { HistoryOptions } from './history/history';
 
-export { Board, STANDARD_MEMORY_MAP } from './board/board';
+export { Board, INTERRUPT_BUS_VALUE, STANDARD_MEMORY_MAP } from './board/board';
 export type { BoardOptions, ProgramImage, ProgramSegment } from './board/board';
 export { runBatch } from './board/run';
 export type { RunLimits, RunSummary, StopReason } from './board/run';

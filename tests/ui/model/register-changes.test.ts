@@ -51,6 +51,7 @@ function stepOf(
 ): StepResult {
   return {
     status,
+    interrupt: undefined,
     pc: 0x0000,
     bytes,
     tStates: 4,

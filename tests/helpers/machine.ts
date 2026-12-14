@@ -3,7 +3,13 @@
 // アセンブラは Phase 2 なので、プログラムは機械語のバイト列で渡す。
 
 import { MappedMemory, PortIOBus, Z80Cpu } from '../../src/core';
-import type { CpuState, IODevice, MemoryRegion, StepResult } from '../../src/core';
+import type {
+  CpuState,
+  InterruptSource,
+  IODevice,
+  MemoryRegion,
+  StepResult,
+} from '../../src/core';
 import type { InstructionSet } from '../../src/core/cpu/instructions/index';
 
 /**
@@ -51,6 +57,8 @@ export interface TestMachineOptions {
   state?: Partial<CpuState>;
   /** 命令の表の組。既定は、実装済みの命令すべて。取り出しの流れを仮の命令で確かめるときに渡す。 */
   instructionSet?: InstructionSet;
+  /** INT の線。既定は、つながない（INT は来ない）。 */
+  interrupts?: InterruptSource;
 }
 
 export interface RunSummary {
@@ -113,7 +121,10 @@ export function createTestMachine(options: TestMachineOptions = {}): TestMachine
   const ioDevice = new RecordingIODevice();
   io.attach(ALL_PORTS, ioDevice);
 
-  const cpu = new Z80Cpu(memory, io, { instructionSet: options.instructionSet });
+  const cpu = new Z80Cpu(memory, io, {
+    instructionSet: options.instructionSet,
+    interrupts: options.interrupts,
+  });
   cpu.setState({ PC: origin, ...options.state });
 
   const step = (): StepResult => cpu.step();

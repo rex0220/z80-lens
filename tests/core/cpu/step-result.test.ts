@@ -64,9 +64,10 @@ describe('diffPackedState', () => {
       ...{ A: 0x01, F: 0x02, B: 0x03, C: 0x04, D: 0x05, E: 0x06, H: 0x07, L: 0x08 },
       ...{ A_: 0x11, F_: 0x12, B_: 0x13, C_: 0x14, D_: 0x15, E_: 0x16, H_: 0x17, L_: 0x18 },
       ...{ IX: 0x1111, IY: 0x2222, SP: 0x3333, PC: 0x4444, I: 0x21, R: 0x22 },
-      ...{ IFF1: true, IFF2: true, IM: 1 as const, halted: true },
+      ...{ IFF1: true, IFF2: true, IM: 1 as const, halted: true, eiDelay: true, nmiPending: true },
     };
     expect(diffState(before, after)).toHaveLength(Object.keys(before).length);
+    expect(Object.keys(before)).toHaveLength(28);
   });
 });
 

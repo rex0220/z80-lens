@@ -97,7 +97,7 @@ export interface FrameReport {
   /** 前のフレームからの経過時間（ミリ秒。上限で切る前の値）。開始直後のフレームは 0。 */
   readonly elapsedMs: number;
   /** 実行が止まった理由。続いているなら undefined。 */
-  readonly stopReason: Exclude<StopReason, 'limit'> | undefined;
+  readonly stopReason: Exclude<StopReason, 'limit' | 'waiting'> | undefined;
   /** 最後に実行した命令の結果。このフレームで 1 命令も実行しなかったなら undefined。 */
   readonly last: RunSummary['last'];
 }
@@ -192,7 +192,11 @@ export class RunScheduler {
     this.previousTime = now;
 
     const summary = this.runFrame(Math.min(elapsedMs, MAX_FRAME_ELAPSED_MS), now);
-    const stopReason = summary.stopReason === 'limit' ? undefined : summary.stopReason;
+    // 割り込み待ち（'waiting'）は、止まった扱いにしない: 次のフレームで、また見に行く。
+    const stopReason =
+      summary.stopReason === 'limit' || summary.stopReason === 'waiting'
+        ? undefined
+        : summary.stopReason;
 
     // 止まった・続けるを先に確定させてから知らせる（onFrame の中から running を読めるように）。
     if (stopReason !== undefined) {

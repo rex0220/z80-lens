@@ -48,6 +48,8 @@ describe('createResetState', () => {
       IFF2: false,
       IM: 0,
       halted: false,
+      eiDelay: false,
+      nmiPending: false,
     } satisfies CpuState);
   });
 
@@ -154,11 +156,11 @@ describe('CPU_STATE_FIELD_TYPES', () => {
     expect(Object.keys(CPU_STATE_FIELD_TYPES).sort()).toEqual([...CPU_STATE_KEYS].sort());
   });
 
-  it('16bit は IX・IY・SP・PC、真偽値は IFF1・IFF2・halted、IM は専用、残りは 8bit', () => {
+  it('16bit は IX・IY・SP・PC、真偽値は IFF1・IFF2・halted・eiDelay・nmiPending、IM は専用、残りは 8bit', () => {
     const keysOf = (type: string): string[] =>
       CPU_STATE_KEYS.filter((key) => CPU_STATE_FIELD_TYPES[key] === type);
     expect(keysOf('u16')).toEqual(['IX', 'IY', 'SP', 'PC']);
-    expect(keysOf('boolean')).toEqual(['IFF1', 'IFF2', 'halted']);
+    expect(keysOf('boolean')).toEqual(['IFF1', 'IFF2', 'halted', 'eiDelay', 'nmiPending']);
     expect(keysOf('im')).toEqual(['IM']);
     expect(keysOf('u8')).toHaveLength(18);
   });
@@ -225,11 +227,11 @@ describe('packState', () => {
     ...{ A: 0x01, F: 0x02, B: 0x03, C: 0x04, D: 0x05, E: 0x06, H: 0x07, L: 0x08 },
     ...{ A_: 0x11, F_: 0x12, B_: 0x13, C_: 0x14, D_: 0x15, E_: 0x16, H_: 0x17, L_: 0x18 },
     ...{ IX: 0x1234, IY: 0x5678, SP: 0x9ABC, PC: 0xDEF0, I: 0x21, R: 0x22 },
-    ...{ IFF1: true, IFF2: true, IM: 2, halted: true },
+    ...{ IFF1: true, IFF2: true, IM: 2, halted: true, eiDelay: true, nmiPending: true },
   };
 
-  it('要素数は CPU_STATE_KEYS と同じ 26 個', () => {
-    expect(PACKED_STATE_LENGTH).toBe(26);
+  it('要素数は CPU_STATE_KEYS と同じ 28 個', () => {
+    expect(PACKED_STATE_LENGTH).toBe(28);
     expect(PACKED_STATE_LENGTH).toBe(CPU_STATE_KEYS.length);
   });
 
@@ -263,6 +265,8 @@ describe('packState', () => {
     expect(packed[CPU_STATE_KEYS.indexOf('IFF1')]).toBe(0);
     expect(packed[CPU_STATE_KEYS.indexOf('IFF2')]).toBe(0);
     expect(packed[CPU_STATE_KEYS.indexOf('halted')]).toBe(0);
+    expect(packed[CPU_STATE_KEYS.indexOf('eiDelay')]).toBe(0);
+    expect(packed[CPU_STATE_KEYS.indexOf('nmiPending')]).toBe(0);
   });
 
   it('16bit の値を欠かさずに入れる', () => {
@@ -297,7 +301,7 @@ describe('unpackState', () => {
     ...{ A: 0x01, F: 0x02, B: 0x03, C: 0x04, D: 0x05, E: 0x06, H: 0x07, L: 0x08 },
     ...{ A_: 0x11, F_: 0x12, B_: 0x13, C_: 0x14, D_: 0x15, E_: 0x16, H_: 0x17, L_: 0x18 },
     ...{ IX: 0x1234, IY: 0x5678, SP: 0x9ABC, PC: 0xDEF0, I: 0x21, R: 0x22 },
-    ...{ IFF1: true, IFF2: false, IM: 2, halted: true },
+    ...{ IFF1: true, IFF2: false, IM: 2, halted: true, eiDelay: false, nmiPending: true },
   };
 
   it('packState で詰めた状態を、そのまま書き戻す', () => {
@@ -315,9 +319,9 @@ describe('unpackState', () => {
         ...{ A: 0xFF, F: 0xFF, B: 0xFF, C: 0xFF, D: 0xFF, E: 0xFF, H: 0xFF, L: 0xFF },
         ...{ A_: 0xFF, F_: 0xFF, B_: 0xFF, C_: 0xFF, D_: 0xFF, E_: 0xFF, H_: 0xFF, L_: 0xFF },
         ...{ IX: 0xFFFF, IY: 0xFFFF, SP: 0xFFFF, PC: 0xFFFF, I: 0xFF, R: 0xFF },
-        ...{ IFF1: true, IFF2: true, IM: 1, halted: true },
+        ...{ IFF1: true, IFF2: true, IM: 1, halted: true, eiDelay: true, nmiPending: true },
       },
-      { ...DISTINCT, IFF1: false, IFF2: true, IM: 0, halted: false },
+      { ...DISTINCT, IFF1: false, IFF2: true, IM: 0, halted: false, eiDelay: true, nmiPending: false },
     ];
     for (const state of states) {
       const packed = new Uint16Array(PACKED_STATE_LENGTH);

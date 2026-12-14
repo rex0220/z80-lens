@@ -1,4 +1,4 @@
-// Z80 CPU の状態（レジスタと割り込み関連のフラグ）。
+// Z80 CPU の状態（レジスタと、割り込みまわりの状態）。
 //
 // 状態は素のオブジェクトで持つ。8bit のフィールドには 0x00–0xFF、16bit のフィールドには
 // 0x0000–0xFFFF の整数だけを入れること（書き込む側が `& 0xFF` / `& 0xFFFF` でマスクする）。
@@ -49,6 +49,16 @@ export interface CpuState {
 
   /** `HALT` による停止状態。 */
   halted: boolean;
+
+  /**
+   * 直前に実行した命令が `EI` だった。真のあいだ（次の 1 命令が終わるまで）、INT を受け付けない。
+   * 次の命令を実行したとき・割り込みを受け付けたときに偽へ戻る。
+   */
+  eiDelay: boolean;
+  /**
+   * NMI の控え（`Z80Cpu.requestNmi()` で立つ）。次のステップで受け付けて、偽へ戻る。
+   */
+  nmiPending: boolean;
 }
 
 export type CpuStateKey = keyof CpuState;
@@ -81,6 +91,8 @@ export const CPU_STATE_KEYS: readonly CpuStateKey[] = Object.freeze([
   'IFF2',
   'IM',
   'halted',
+  'eiDelay',
+  'nmiPending',
 ] as const);
 
 /** フィールド名から表示用の名前への対応（`A_` → `A'`）。 */
@@ -111,6 +123,8 @@ export const REGISTER_LABELS: Readonly<Record<CpuStateKey, string>> = Object.fre
   IFF2: 'IFF2',
   IM: 'IM',
   halted: 'HALT',
+  eiDelay: 'EI delay',
+  nmiPending: 'NMI pending',
 });
 
 /**
@@ -149,6 +163,8 @@ export const CPU_STATE_FIELD_TYPES: Readonly<Record<CpuStateKey, CpuStateFieldTy
     IFF2: 'boolean',
     IM: 'im',
     halted: 'boolean',
+    eiDelay: 'boolean',
+    nmiPending: 'boolean',
   });
 
 function isCpuStateKey(key: string): key is CpuStateKey {
@@ -214,6 +230,8 @@ export function createResetState(): CpuState {
     IFF2: false,
     IM: 0,
     halted: false,
+    eiDelay: false,
+    nmiPending: false,
   };
 }
 
@@ -260,6 +278,8 @@ export function packState(state: Readonly<CpuState>, target: Uint16Array, offset
   target[offset + 23] = state.IFF2 ? 1 : 0;
   target[offset + 24] = state.IM;
   target[offset + 25] = state.halted ? 1 : 0;
+  target[offset + 26] = state.eiDelay ? 1 : 0;
+  target[offset + 27] = state.nmiPending ? 1 : 0;
 }
 
 /**
@@ -296,6 +316,8 @@ export function unpackState(source: Uint16Array, offset: number, target: CpuStat
   const im = source[offset + 24];
   target.IM = im === 1 ? 1 : im === 2 ? 2 : 0;
   target.halted = (source[offset + 25] ?? 0) !== 0;
+  target.eiDelay = (source[offset + 26] ?? 0) !== 0;
+  target.nmiPending = (source[offset + 27] ?? 0) !== 0;
 }
 
 // ---------------------------------------------------------------------------

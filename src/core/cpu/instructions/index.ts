@@ -13,7 +13,7 @@ import { registerBit, registerBitIndexed } from './bit';
 import { registerBlock } from './block';
 import { registerControl } from './control';
 import { registerExchange, registerExchangeIndexed } from './exchange';
-import { registerInterruptControl } from './interrupt';
+import { registerInterruptControl, registerInterruptEd } from './interrupt';
 import { registerIO, registerIOEd } from './io';
 import { registerJump, registerJumpIndexed } from './jump';
 import { registerLoad16, registerLoad16Ed, registerLoad16Indexed } from './load16';
@@ -92,10 +92,11 @@ export function createCbOpcodeTable(): OpcodeTable {
  * | オペコード | 命令 |
  * | :--- | :--- |
  * | `40`–`7F` の一部 | `IN r,(C)` / `OUT (C),r`、`ADC HL,ss` / `SBC HL,ss`、`LD (nn),dd` / `LD dd,(nn)`、`NEG`、`RLD` / `RRD` |
+ * | `45`–`5F` の一部 | 割り込みまわり: `IM 0/1/2`、`RETI` / `RETN`、`LD A,I` / `LD A,R` / `LD I,A` / `LD R,A`（interrupt.ts） |
  * | `A0`–`BB` の一部 | ブロック命令（block.ts） |
  *
- * 割り込みまわり（`IM`、`RETI` / `RETN`、`LD A,I` など）は、Phase 4 のステップ 5 で足す。
- * それ以外の場所（マニュアルに無い並び）は、登録しない（未実装で止まる。P4-2 (b)）。
+ * 公開されている命令のすべて（58 個）。それ以外の場所（マニュアルに無い並び）は、登録しない
+ * （未実装で止まる。P4-2 (b)）。
  */
 export function createEdOpcodeTable(): OpcodeTable {
   const table = new OpcodeTable();
@@ -105,6 +106,7 @@ export function createEdOpcodeTable(): OpcodeTable {
   registerAccumulatorEd(table);
   registerDigitRotate(table);
   registerBlock(table);
+  registerInterruptEd(table);
   return table;
 }
 
@@ -171,10 +173,7 @@ export function assertValidInstructionSet(set: InstructionSet): void {
 }
 
 /**
- * 実装済みの命令をすべて登録した、表の組を作る。
- *
- * 残っているのは、`ed` の割り込みまわり（`IM`、`RETI` / `RETN`、`LD A,I` など）だけ
- * （Phase 4 のステップ 5 で足す）。
+ * 命令をすべて登録した、表の組を作る（公開されている命令の全部と、P4-2 (b) で決めた非公開の命令）。
  */
 export function createInstructionSet(): InstructionSet {
   const set: InstructionSet = Object.freeze({

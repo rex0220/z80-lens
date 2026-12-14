@@ -1,6 +1,6 @@
 // バス層のインターフェース。
 //
-// CPU コアはこの 2 つのインターフェースだけを通してメモリと I/O に触れ、
+// CPU コアはここのインターフェースだけを通してメモリ・I/O・割り込みの線に触れ、
 // 具体的な実装（MappedMemory、PortIOBus、個々のデバイス）を知らない。
 
 /** メモリ空間の大きさ（64KB）。アドレスは 0x0000–0xFFFF。 */
@@ -41,4 +41,20 @@ export interface IOBus {
   read(port: number): number;
 
   write(port: number, value: number): void;
+}
+
+/**
+ * マスクできる割り込み（INT）の線。CPU が、命令の前に読む。
+ *
+ * 線は**レベル**で、デバイスの状態から決まる（デバイスから CPU へ知らせる形にしない）。
+ * 読むのは `IFF1` が立っているときだけ。
+ */
+export interface InterruptSource {
+  /** INT の線が有効か。読んでも何も変わらないこと。 */
+  readonly intRequested: boolean;
+  /**
+   * INT を受け付けたときに、データバスに載っている値（0x00–0xFF）。
+   * `IM 0` では実行する命令、`IM 2` では飛び先の表の下位バイトになる。
+   */
+  readonly busValue: number;
 }

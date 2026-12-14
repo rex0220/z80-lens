@@ -19,7 +19,10 @@ export const UART_STATUS_BREAK = 0x04;
 export const UART_CONTROL_CLEAR_RX = 0x01;
 /** 制御 bit1: 1 を書くと Break フラグを消す（ワンショット）。 */
 export const UART_CONTROL_CLEAR_BREAK = 0x02;
-/** 制御 bit2: 受信割り込みの許可。書いた値を保持する（1 で有効・0 で解除）。 */
+/**
+ * 制御 bit2: 受信割り込みの許可。書いた値を保持する（1 で有効・0 で解除）。
+ * 有効のあいだ、受信 FIFO にデータがあれば、割り込みを要求する（`Uart.interruptRequested`）。
+ */
 export const UART_CONTROL_RX_INTERRUPT_ENABLE = 0x04;
 
 /** Break のときに受信 FIFO へ入れる文字（ASCII の ETX、Ctrl+C）。 */
@@ -60,7 +63,7 @@ export interface UartState {
   readonly rxDroppedCount: number;
   /** Break フラグ。 */
   readonly breakDetected: boolean;
-  /** 受信割り込みの許可（制御 bit2）。Phase 2 では保持するだけ。 */
+  /** 受信割り込みの許可（制御 bit2）。 */
   readonly rxInterruptEnabled: boolean;
   /** 送信バッファにたまっている（まだ引き取られていない）バイト数。 */
   readonly txCount: number;
@@ -133,6 +136,19 @@ export class Uart implements Device<UartState> {
   // -------------------------------------------------------------------------
   // CPU 側
   // -------------------------------------------------------------------------
+
+  /**
+   * 受信割り込みを要求しているか（割り込みの線。レベル）。
+   *
+   * 「受信割り込みの許可（制御 bit2）が 1」かつ「受信 FIFO が空でない」あいだ、真。
+   * CPU がデータを読んで FIFO が空になるか、許可を解除すると、偽に戻る。
+   * Break（Ctrl+C）は `0x03` を FIFO に入れるので、受信割り込みとして届く。
+   *
+   * 状態から決まる値で、読んでも何も変わらない（履歴に覚えるものは増えない）。
+   */
+  get interruptRequested(): boolean {
+    return this.rxInterruptEnabled && !this.rx.isEmpty;
+  }
 
   read(port: number): number {
     if (port === this.dataPort) {

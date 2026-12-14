@@ -16,6 +16,7 @@ import {
   dec8,
   in8Flags,
   inc8,
+  loadIRFlags,
   neg8,
   or8,
   res8,
@@ -1988,5 +1989,50 @@ describe('blockIoFlags（INI / IND / OUTI / OUTD と、くり返す形）', () =
   it('F も下位 8bit だけを使い、結果は 8bit に収まる', () => {
     expect(blockIoFlags(1, 0x1FF)).toBe(0xFF & ~FLAG_Z);
     expect(blockIoFlags(0, 0x100)).toBe(F('Z', 'N'));
+  });
+});
+
+describe('loadIRFlags（LD A,I / LD A,R）', () => {
+  it('手で計算した値', () => {
+    // 0x00: Z。IFF2 = 0 なので P/V = 0。C は元のまま
+    expect(loadIRFlags(0x00, false, 0xFF)).toBe(0x41);
+    // 0x80: S。IFF2 = 1 なので P/V = 1
+    expect(loadIRFlags(0x80, true, 0x00)).toBe(0x84);
+    // 0x28: ビット 5 / 3 は値から
+    expect(loadIRFlags(0x28, true, 0x01)).toBe(0x2D);
+    // H と N は、元が 1 でも 0 になる
+    expect(loadIRFlags(0x01, false, 0x12)).toBe(0x00);
+  });
+
+  it('全入力（値 256 通り × IFF2 × F 256 通り）で、フラグを 1 つずつ決めた参照実装と一致する', () => {
+    for (let value = 0; value <= 0xFF; value++) {
+      for (const iff2 of [false, true]) {
+        for (let flags = 0; flags <= 0xFF; flags++) {
+          const expected =
+            (value >= 0x80 ? 0x80 : 0) + // S
+            (value === 0 ? 0x40 : 0) + // Z
+            ((value & 0x20) !== 0 ? 0x20 : 0) + // ビット 5
+            ((value & 0x08) !== 0 ? 0x08 : 0) + // ビット 3
+            (iff2 ? 0x04 : 0) + // P/V
+            (flags % 2 === 1 ? 0x01 : 0); // C（H と N は 0）
+          const actual = loadIRFlags(value, iff2, flags);
+          if (actual !== expected) {
+            expect({ value, iff2, flags, actual }).toEqual({ value, iff2, flags, actual: expected });
+          }
+        }
+      }
+    }
+  });
+
+  it('P/V はパリティではなく IFF2（IN r,(C) との違い）', () => {
+    // 0x03 は 1 が 2 個（偶数パリティ）だが、IFF2 = 0 なら P/V = 0
+    expect(loadIRFlags(0x03, false, 0x00) & 0x04).toBe(0x00);
+    // 0x01 は 1 が 1 個（奇数パリティ）だが、IFF2 = 1 なら P/V = 1
+    expect(loadIRFlags(0x01, true, 0x00) & 0x04).toBe(0x04);
+  });
+
+  it('値は下位 8bit だけを使い、結果も 8bit に収まる', () => {
+    expect(loadIRFlags(0x180, false, 0x00)).toBe(loadIRFlags(0x80, false, 0x00));
+    expect(loadIRFlags(0x100, true, 0x1FF)).toBe(0x45);
   });
 });

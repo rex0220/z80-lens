@@ -11,13 +11,20 @@ import type { MemoryWriteStatus } from '../bus/types';
 import { CPU_STATE_KEYS, PACKED_STATE_LENGTH, packState } from './state';
 import type { CpuState } from './state';
 import { diffPackedState } from './step-result';
-import type { IOEvent, MemoryRead, MemoryWrite, StepResult, StepStatus } from './step-result';
+import type {
+  InterruptKind,
+  IOEvent,
+  MemoryRead,
+  MemoryWrite,
+  StepResult,
+  StepStatus,
+} from './step-result';
 
 /**
  * 1 命令が行うメモリ・I/O アクセスの上限。
  *
- * 実装済みの命令で最も多いのは 5 回（`CALL nn`、`EX (SP),HL` など）。Phase 4 で足す命令でも
- * 6 回（`LD (nn),IX`、`EX (SP),IX`、`RLC (IX+d)` など）に収まる。
+ * 命令で最も多いのは 6 回（`LD (nn),IX`、`EX (SP),IX`、`RLC (IX+d)` など）。
+ * 割り込みの受け付けは 4 回（戻り先を積む 2 回と、`IM 2` の表を読む 2 回）。
  */
 export const MAX_STEP_ACCESSES = 8;
 
@@ -60,7 +67,7 @@ const PACKED_PC = CPU_STATE_KEYS.indexOf('PC');
 const PACKED_HALTED = CPU_STATE_KEYS.indexOf('halted');
 
 /**
- * 記録と、実行後の状態から、`StepResult` を組み立てる（`status` が `'executed'` と `'halted'` の記録用）。
+ * 記録と、実行後の状態から、`StepResult` を組み立てる（`status` が `'unimplemented'` 以外の記録用）。
  *
  * CPU（直前の 1 命令）と履歴（過去の命令）が、同じ組み立てを使う。
  *
@@ -74,6 +81,7 @@ export function buildStepResult(
   const before = trace.before;
   return {
     status: trace.status,
+    interrupt: trace.status === 'interrupt' ? trace.interrupt : undefined,
     pc: before[PACKED_PC] ?? 0,
     bytes: trace.bytes,
     tStates: trace.tStates,
@@ -105,6 +113,11 @@ export class StepTrace {
   status: StepStatus = 'executed';
   /** 消費した T ステート数。`Z80Cpu` が実行の終わりに入れる。 */
   tStates = 0;
+  /**
+   * 受け付けた割り込みの種類。`status` が `'interrupt'` のときだけ意味を持つ
+   * （ほかの命令では書き換えないので、前の値が残っている）。
+   */
+  interrupt: InterruptKind = 'INT';
 
   /** 新しい命令の記録を始める: 実行前の状態を控え、アクセスを空にする。 */
   begin(state: Readonly<CpuState>): void {

@@ -11,6 +11,7 @@ import { FakeClock } from '../../helpers/fake-clock';
 function stepOf(memoryWrites: MemoryWrite[]): StepResult {
   return {
     status: 'executed',
+    interrupt: undefined,
     pc: 0,
     bytes: [0x00],
     tStates: 4,
