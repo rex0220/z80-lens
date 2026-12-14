@@ -12,12 +12,18 @@ import { DipSwitch } from '../devices/dip-switch';
 import { LedArray } from '../devices/led-array';
 import { SevenSegmentDisplay } from '../devices/seven-segment-display';
 import { Uart } from '../devices/uart';
+import { History } from '../history/history';
 
 /** ボードのメモリマップ（固定）: ROM 0x0000–0x3FFF / RAM 0x4000–0xFFFF。 */
 export const STANDARD_MEMORY_MAP: readonly MemoryRegion[] = Object.freeze([
   Object.freeze({ start: 0x0000, size: 0x4000, kind: 'rom', name: 'ROM' } as const),
   Object.freeze({ start: 0x4000, size: 0xC000, kind: 'ram', name: 'RAM' } as const),
 ]);
+
+export interface BoardOptions {
+  /** 履歴に持つ命令数の上限。既定は 10,000。 */
+  historyCapacity?: number;
+}
 
 /** メモリに置く、連続したバイト列 1 つ。 */
 export interface ProgramSegment {
@@ -120,6 +126,10 @@ function checkProgramImage(image: ProgramImage): CheckedProgramImage {
  * | `sevenSegment` | ポート 0x12（左端）〜 0x15（右端） |
  *
  * ポート 0x20 は予約で、デバイスを割り当てない。
+ *
+ * 命令を進める入口は `step()` / `advance()`（と、それを使う `runBatch`）だけ。CPU・メモリ・
+ * デバイスの巻き戻しは `history` で行う。履歴を持っているあいだに、`cpu.setState` や
+ * `memory.load` でボードを直接書き換えたときは、`history.clear()` を呼ぶこと。
  */
 export class Board {
   readonly memory = new MappedMemory(STANDARD_MEMORY_MAP);
@@ -129,15 +139,26 @@ export class Board {
   readonly dip = new DipSwitch();
   readonly sevenSegment = new SevenSegmentDisplay();
   readonly cpu: Z80Cpu;
+  /** タイムトラベル用の履歴。位置を動かす操作（`stepBack` / `seek` など）は、ここを直接呼ぶ。 */
+  readonly history: History;
 
   private entryAddress = 0x0000;
 
-  constructor() {
+  /**
+   * @throws `historyCapacity` が 1 以上の整数でない場合。
+   */
+  constructor(options: BoardOptions = {}) {
     this.io.attach(this.uart.ports, this.uart);
     this.io.attach(this.leds.ports, this.leds);
     this.io.attach(this.dip.ports, this.dip);
     this.io.attach(this.sevenSegment.ports, this.sevenSegment);
     this.cpu = new Z80Cpu(this.memory, this.io);
+    this.history = new History(
+      this.cpu,
+      this.memory,
+      [this.uart, this.leds, this.dip, this.sevenSegment],
+      options.historyCapacity === undefined ? {} : { capacity: options.historyCapacity },
+    );
   }
 
   /**
@@ -174,8 +195,12 @@ export class Board {
   /**
    * ボードの Reset ボタン。
    *
-   * 初期化するもの: CPU の全レジスタ（`PC` は開始アドレスになる）、UART、LED、7 セグ。
-   * 変えないもの: メモリ（RAM の内容も残る）、DIP スイッチ（人が動かすまで変わらない）。
+   * 初期化するもの: CPU の全レジスタ（`PC` は開始アドレスになる）、UART、LED、7 セグ、
+   * 履歴（記録を捨てる。Reset をまたいでは戻れない）、命令数と T ステート数の累計。
+   * 変えないもの: メモリ（RAM の内容も残る）、DIP スイッチ（人が動かすまで変わらない）、
+   * 履歴を記録するかどうかの設定。
+   *
+   * 過去の位置で呼んだ場合、メモリはその位置の内容のままになる。
    */
   reset(): void {
     this.cpu.reset();
@@ -183,15 +208,61 @@ export class Board {
     this.uart.reset();
     this.leds.reset();
     this.sevenSegment.reset();
+    this.history.reset();
   }
 
   /**
-   * 1 命令（停止中なら 1 サイクル）を実行する。
+   * 1 命令（停止中なら 1 サイクル）先へ進み、起きたことを返す。
    *
-   * UI の Step も連続実行（`runBatch`）も、CPU を直接ではなくここを通して進める
-   * （Phase 4 で、デバイスからの割り込み要求を 1 命令ごとに CPU へ渡す場所になる）。
+   * 最新の位置では実行して履歴に記録し、過去の位置では次の記録を当てる（実行し直さない）。
+   * 1 命令ごとに結果のオブジェクトを作るので、連続実行（`runBatch`）は `advance()` を使う。
    */
   step(): StepResult {
-    return this.cpu.step();
+    this.advance();
+    const result = this.lastStep;
+    if (result === undefined) {
+      // advance() の直後は、実行した命令・当てた記録・未実装のオペコードのどれかの結果が必ずある。
+      throw new Error('Board.step: no result after advance');
+    }
+    return result;
+  }
+
+  /**
+   * `step()` と同じだけ進む。結果のオブジェクトを作らない。
+   *
+   * UI の Step も連続実行も、CPU を直接ではなくここを通して進める
+   * （Phase 4 で、デバイスからの割り込み要求を 1 命令ごとに CPU へ渡す場所になる）。
+   *
+   * @returns 消費した T ステート数。未実装のオペコードなら 0（何も変えていない）。
+   */
+  advance(): number {
+    return this.history.advance();
+  }
+
+  /**
+   * 今の状態へ着いた命令の結果（UI の強調用）。
+   *
+   * - 実行した直後は、その命令の結果（未実装で止まった場合は、そのオペコードを示す結果）
+   * - 履歴の位置を動かした後と、記録を当てて進んだ後は、その位置へ着いた命令の結果
+   * - `reset()` / `loadProgram()` の直後と、履歴の位置 0 では undefined
+   *
+   * 呼ぶたびに新しいオブジェクトを作る。
+   */
+  get lastStep(): StepResult | undefined {
+    return this.cpu.lastResult() ?? this.history.resultAt(this.history.position);
+  }
+
+  /**
+   * `reset()` / `loadProgram()` の後に実行した命令数。履歴の位置を戻すと、その時点の値になる。
+   */
+  get totalSteps(): number {
+    return this.history.totalSteps;
+  }
+
+  /**
+   * `reset()` / `loadProgram()` の後に消費した T ステート数。履歴の位置を戻すと、その時点の値になる。
+   */
+  get totalTStates(): number {
+    return this.history.totalTStates;
   }
 }

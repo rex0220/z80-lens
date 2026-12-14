@@ -1052,3 +1052,257 @@ describe('History: でたらめなプログラム', () => {
     expectSameBoard(machine, at(capacity), 'latest');
   });
 });
+
+// ---------------------------------------------------------------------------
+// 命令数と T ステート数の累計
+// ---------------------------------------------------------------------------
+
+describe('History: 命令数と T ステート数の累計', () => {
+  /** `steps` 命令を実行し、位置ごとの累計（`totals[n]` は n 命令を実行した後）を返す。 */
+  function runCounting(machine: MachineWithHistory, steps: number): { steps: number; tStates: number }[] {
+    const totals = [{ steps: 0, tStates: 0 }];
+    let tStates = 0;
+    for (let step = 1; step <= steps; step++) {
+      tStates += machine.history.advance();
+      totals.push({ steps: step, tStates });
+    }
+    return totals;
+  }
+
+  function totalsOf(history: History): { steps: number; tStates: number } {
+    return { steps: history.totalSteps, tStates: history.totalTStates };
+  }
+
+  it('最初は 0', () => {
+    const { history } = createRecorded();
+    expect(totalsOf(history)).toEqual({ steps: 0, tStates: 0 });
+  });
+
+  it('実行するたびに、命令数は 1、T ステート数は advance の戻り値だけ増える', () => {
+    const machine = createRecorded();
+    machine.uart.receive([0x48]);
+    const { history } = machine;
+
+    expect(history.advance()).toBe(10); // LD SP,nn
+    expect(totalsOf(history)).toEqual({ steps: 1, tStates: 10 });
+    expect(history.advance()).toBe(10); // LD HL,nn
+    expect(history.advance()).toBe(7); // LD B,n
+    expect(history.advance()).toBe(11); // IN A,(n)
+    expect(totalsOf(history)).toEqual({ steps: 4, tStates: 38 });
+  });
+
+  it('停止中のサイクル（4 T ステート）も数える', () => {
+    const machine = createRecorded();
+    const totals = runCounting(machine, PROGRAM_STEPS);
+    expect(machine.cpu.halted).toBe(true);
+
+    machine.history.advance();
+    machine.history.advance();
+
+    const atHalt = totals[PROGRAM_STEPS];
+    expect(totalsOf(machine.history)).toEqual({
+      steps: PROGRAM_STEPS + 2,
+      tStates: (atHalt?.tStates ?? Number.NaN) + 8,
+    });
+  });
+
+  it('位置を動かすと、その位置の値になる（どの位置でも、実行したときの値と一致する）', () => {
+    const machine = createRecorded();
+    const totals = runCounting(machine, PROGRAM_STEPS);
+    const { history } = machine;
+    const random = createRandom(7);
+
+    for (let trial = 0; trial < 200; trial++) {
+      const position = random(PROGRAM_STEPS + 1);
+      history.seek(position);
+      expect(totalsOf(history), `position ${position}`).toEqual(totals[position]);
+    }
+    history.seek(0);
+    expect(totalsOf(history)).toEqual({ steps: 0, tStates: 0 });
+  });
+
+  it('stepBack / stepForward は、1 命令ぶんだけ増減する', () => {
+    const machine = createRecorded();
+    const totals = runCounting(machine, 20);
+    const { history } = machine;
+
+    history.stepBack();
+    expect(totalsOf(history)).toEqual(totals[19]);
+    history.stepBack();
+    expect(totalsOf(history)).toEqual(totals[18]);
+    history.stepForward();
+    expect(totalsOf(history)).toEqual(totals[19]);
+    // 端では動かない
+    history.seek(0);
+    history.stepBack();
+    expect(totalsOf(history)).toEqual(totals[0]);
+    history.seek(20);
+    history.stepForward();
+    expect(totalsOf(history)).toEqual(totals[20]);
+  });
+
+  it('過去の位置での advance は、なぞった命令の分だけ増やす（二重には数えない）', () => {
+    const machine = createRecorded();
+    const totals = runCounting(machine, 30);
+    const { history } = machine;
+
+    history.seek(10);
+    for (let position = 11; position <= 30; position++) {
+      history.advance();
+      expect(totalsOf(history), `position ${position}`).toEqual(totals[position]);
+    }
+    // 最新の位置に着いたら、そのまま実行して数え続ける
+    const consumed = history.advance();
+    expect(totalsOf(history)).toEqual({
+      steps: 31,
+      tStates: (totals[30]?.tStates ?? Number.NaN) + consumed,
+    });
+  });
+
+  it('容量からあふれて古い記録を捨てても、累計は減らない', () => {
+    const machine = createRecorded({ capacity: 8 });
+    const totals = runCounting(machine, 40);
+    const { history } = machine;
+    expect(history.length).toBe(8);
+    expect(totalsOf(history)).toEqual(totals[40]);
+
+    // 戻れるいちばん古い位置は、32 命令を実行した時点
+    history.seek(0);
+    expect(totalsOf(history)).toEqual(totals[32]);
+    history.seek(8);
+    expect(totalsOf(history)).toEqual(totals[40]);
+  });
+
+  it('過去の位置で人の入力があって未来を切り捨てたら、累計はその位置の値から続く', () => {
+    const machine = createRecorded();
+    const totals = runCounting(machine, 30);
+    const { history } = machine;
+
+    history.seek(12);
+    machine.dip.toggle(0);
+    expect(history.length).toBe(12);
+    expect(totalsOf(history)).toEqual(totals[12]);
+
+    const consumed = history.advance();
+    expect(totalsOf(history)).toEqual({
+      steps: 13,
+      tStates: (totals[12]?.tStates ?? Number.NaN) + consumed,
+    });
+  });
+
+  it('未実装のオペコードは数えない', () => {
+    const machine = createRecorded();
+    machine.memory.load(0x0003, [0xF3]); // DI（未実装）
+    const { history } = machine;
+    history.advance();
+    const before = totalsOf(history);
+
+    expect(history.advance()).toBe(0);
+    expect(history.advance()).toBe(0);
+
+    expect(totalsOf(history)).toEqual(before);
+    expect(before).toEqual({ steps: 1, tStates: 10 });
+  });
+
+  it('記録を止めていても数える', () => {
+    const recorded = createRecorded();
+    const totals = runCounting(recorded, 40);
+
+    const machine = createRecorded();
+    machine.history.setRecording(false);
+    for (let step = 0; step < 40; step++) {
+      machine.history.advance();
+    }
+
+    expect(machine.history.length).toBe(0);
+    expect(totalsOf(machine.history)).toEqual(totals[40]);
+  });
+
+  it('記録を止めていて未実装のオペコードに当たっても、数えない', () => {
+    const machine = createRecorded();
+    machine.memory.load(0x0003, [0xF3]);
+    machine.history.setRecording(false);
+    machine.history.advance();
+
+    expect(machine.history.advance()).toBe(0);
+
+    expect(totalsOf(machine.history)).toEqual({ steps: 1, tStates: 10 });
+  });
+
+  it('記録の切り替えと clear では、累計は変わらない', () => {
+    const machine = createRecorded();
+    const totals = runCounting(machine, 25);
+    const { history } = machine;
+
+    history.setRecording(false);
+    expect(totalsOf(history)).toEqual(totals[25]);
+    history.setRecording(true);
+    expect(totalsOf(history)).toEqual(totals[25]);
+    history.advance();
+    history.clear();
+    expect(history.length).toBe(0);
+    expect(history.totalSteps).toBe(26);
+    expect(history.totalTStates).toBeGreaterThan(totals[25]?.tStates ?? Number.NaN);
+  });
+
+  it('過去の位置で clear すると、累計はその位置の値のまま残る', () => {
+    const machine = createRecorded();
+    const totals = runCounting(machine, 25);
+    const { history } = machine;
+
+    history.seek(9);
+    history.clear();
+
+    expect(totalsOf(history)).toEqual(totals[9]);
+  });
+
+  it('reset は、記録を捨てて累計を 0 に戻す。記録するかどうかは変えない', () => {
+    const machine = createRecorded();
+    runCounting(machine, 25);
+    const { history } = machine;
+
+    history.reset();
+
+    expect(history.length).toBe(0);
+    expect(history.position).toBe(0);
+    expect(history.recording).toBe(true);
+    expect(totalsOf(history)).toEqual({ steps: 0, tStates: 0 });
+    expect(history.resultAt(0)).toBeUndefined();
+
+    // その後の実行は、0 から数え直す。記録も続く
+    const consumed = history.advance();
+    expect(totalsOf(history)).toEqual({ steps: 1, tStates: consumed });
+    expect(history.length).toBe(1);
+
+    history.setRecording(false);
+    history.advance();
+    history.reset();
+    expect(history.recording).toBe(false);
+    expect(totalsOf(history)).toEqual({ steps: 0, tStates: 0 });
+  });
+
+  it('reset の後は、前の記録へ戻れない（戻しても何も変わらない）', () => {
+    const machine = createRecorded();
+    run(machine, 25);
+    const before = snapshot(machine);
+
+    machine.history.reset();
+    machine.history.stepBack();
+    machine.history.seek(0);
+
+    expectSameBoard(machine, before, 'after reset');
+  });
+
+  it('reset の後は、人の入力を前の記録に結び付けない', () => {
+    const machine = createRecorded();
+    run(machine, 25, {});
+    machine.history.reset();
+
+    machine.dip.setValue(0x11);
+    machine.history.advance();
+    machine.history.stepBack();
+
+    // 記録が無いときの入力は、戻す対象にならない
+    expect(machine.dip.value).toBe(0x11);
+  });
+});

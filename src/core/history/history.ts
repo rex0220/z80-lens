@@ -69,6 +69,10 @@ export class History {
   /** `resultAt` が、記録を `StepResult` の組み立てに渡すために使い回す領域。 */
   private readonly scratch = new StepTrace();
 
+  /** 今の位置までに実行した命令数と T ステート数（`reset()` からの累計）。 */
+  private stepTotal = 0;
+  private tStateTotal = 0;
+
   private isRecording = true;
   /** 命令の実行中か。実行中に届いた変化は、その命令の記録に付ける。 */
   private inStep = false;
@@ -129,6 +133,19 @@ export class History {
     return this.cursor === this.count;
   }
 
+  /**
+   * 今の位置までに実行した命令数（`reset()` からの累計）。位置を戻すと、その時点の値になる。
+   * 記録を切っているあいだも数える。未実装で止まった命令は数えない。
+   */
+  get totalSteps(): number {
+    return this.stepTotal;
+  }
+
+  /** 今の位置までに消費した T ステート数（`reset()` からの累計）。位置を戻すと、その時点の値になる。 */
+  get totalTStates(): number {
+    return this.tStateTotal;
+  }
+
   // -------------------------------------------------------------------------
   // 記録の切り替えと消去
   // -------------------------------------------------------------------------
@@ -149,7 +166,19 @@ export class History {
     this.attachListeners(recording ? this.listener : undefined);
   }
 
-  /** 持っている記録をすべて捨てる。ボードの状態は変えない（今の状態が新しい出発点になる）。 */
+  /**
+   * 持っている記録をすべて捨て、累計を 0 に戻す（ボードの Reset・プログラムの配置のとき）。
+   * 記録するかどうかの設定は変えない。
+   */
+  reset(): void {
+    this.clear();
+    this.stepTotal = 0;
+    this.tStateTotal = 0;
+  }
+
+  /**
+   * 持っている記録をすべて捨てる。ボードの状態と累計は変えない（今の状態が新しい出発点になる）。
+   */
   clear(): void {
     this.deviceChanges.fill(undefined);
     this.start = 0;
@@ -185,7 +214,12 @@ export class History {
       return this.tStates[slot] ?? 0;
     }
     if (!this.isRecording) {
-      return this.cpu.advance();
+      const consumed = this.cpu.advance();
+      if (consumed > 0) {
+        this.stepTotal++;
+        this.tStateTotal += consumed;
+      }
+      return consumed;
     }
 
     this.inStep = true;
@@ -200,6 +234,8 @@ export class History {
     }
     if (consumed > 0) {
       this.append();
+      this.stepTotal++;
+      this.tStateTotal += consumed;
     }
     return consumed;
   }
@@ -405,8 +441,11 @@ export class History {
     this.cursor = this.count;
   }
 
-  /** `slot` の記録を戻す（メモリとデバイスだけ。CPU の状態は `restoreCpu` が入れる）。 */
+  /** `slot` の記録を戻す（メモリ・デバイス・累計。CPU の状態は `restoreCpu` が入れる）。 */
   private undoRecord(slot: number): void {
+    this.stepTotal--;
+    this.tStateTotal -= this.tStates[slot] ?? 0;
+
     const changes = this.deviceChanges[slot];
     if (changes !== undefined) {
       for (let index = changes.length - 1; index >= 0; index--) {
@@ -422,8 +461,11 @@ export class History {
     }
   }
 
-  /** `slot` の記録をやり直す（メモリとデバイスだけ）。 */
+  /** `slot` の記録をやり直す（メモリ・デバイス・累計）。 */
   private redoRecord(slot: number): void {
+    this.stepTotal++;
+    this.tStateTotal += this.tStates[slot] ?? 0;
+
     const base = slot * MAX_STEP_ACCESSES;
     const accessCount = this.accessCount[slot] ?? 0;
     for (let index = 0; index < accessCount; index++) {

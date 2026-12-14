@@ -954,6 +954,34 @@ describe('速度', () => {
   });
 });
 
+describe('命令数と T ステート数の累計', () => {
+  it('履歴の容量を超えて実行しても、数え続ける（履歴に残っている数ではない）', async () => {
+    const { workbench, clock, snapshot } = await loaded(COUNTER);
+    const { history } = workbench.board;
+    workbench.setSpeed('4mhz');
+    workbench.run();
+    clock.frames(5);
+    workbench.pause();
+
+    const { totalSteps, totalTStates } = snapshot();
+    expect(history.length).toBe(history.capacity);
+    expect(totalSteps).toBeGreaterThan(history.capacity * 2);
+    // 止めた位置によって端数は出るが、COUNTER は 3 命令で 27 T ステートの繰り返し
+    expect(totalTStates / totalSteps).toBeCloseTo(9, 2);
+  });
+
+  it('履歴の記録を止めていても、数える', async () => {
+    const { workbench, snapshot } = await loaded(COUNTER);
+    workbench.board.history.setRecording(false);
+    workbench.step();
+    workbench.step();
+
+    // XOR A (4) + INC A (4)
+    expect(snapshot()).toMatchObject({ totalSteps: 2, totalTStates: 8 });
+    expect(workbench.board.history.length).toBe(0);
+  });
+});
+
 describe('実測の速度', () => {
   it('実行を始めて 500 ミリ秒ぶんたまると出る', async () => {
     const { workbench, clock, snapshot } = await loaded(COUNTER);

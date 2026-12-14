@@ -93,6 +93,6 @@ export { DEFAULT_HISTORY_CAPACITY, History } from './history/history';
 export type { HistoryOptions } from './history/history';
 
 export { Board, STANDARD_MEMORY_MAP } from './board/board';
-export type { ProgramImage, ProgramSegment } from './board/board';
+export type { BoardOptions, ProgramImage, ProgramSegment } from './board/board';
 export { runBatch } from './board/run';
 export type { RunLimits, RunSummary, StopReason } from './board/run';

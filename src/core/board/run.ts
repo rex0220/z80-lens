@@ -42,8 +42,10 @@ export interface RunSummary {
   readonly tStates: number;
   readonly stopReason: StopReason;
   /**
-   * 最後の `step()` の結果（UI のハイライト用）。1 命令も実行しなかった場合は undefined。
+   * 最後に進めた命令の結果（UI のハイライト用）。1 命令も進めなかった場合は undefined。
    * `stopReason` が `'unimplemented'` なら、未実装のオペコードを示す結果が入る。
+   *
+   * 結果のオブジェクトは命令ごとには作らず、戻るときに 1 度だけ作る。
    */
   readonly last: StepResult | undefined;
 }
@@ -72,6 +74,9 @@ function validateLimits(limits: RunLimits): void {
  * ブレークポイントを上限より先に見るので、上限ちょうどでブレークポイントに着いた場合も
  * `'breakpoint'` を返す。
  *
+ * 履歴の過去の位置から呼んだ場合は、記録を当てながら同じ確認をして進み、最新の位置に着いたら
+ * そのまま実行を続ける（`Board.advance()`）。確認に使う `PC` と停止状態は、その位置のもの。
+ *
  * @throws 上限が 1 つも指定されていない、または上限の値が不正な場合
  *         （無限ループで戻ってこない呼び出しを作らないため、上限は必須）。
  */
@@ -88,11 +93,10 @@ export function runBatch(board: Board, limits: RunLimits): RunSummary {
 
   let steps = 0;
   let tStates = 0;
-  let last: StepResult | undefined;
 
   // 停止した CPU は、Phase 2 では reset() まで動かない。何も実行せずに返す。
   if (cpu.halted) {
-    return { steps, tStates, stopReason: 'halted', last };
+    return { steps, tStates, stopReason: 'halted', last: undefined };
   }
 
   // このループは必ず終わる: 1 周ごとに return するか、steps が 1、tStates が 4 以上増え、
@@ -103,21 +107,26 @@ export function runBatch(board: Board, limits: RunLimits): RunSummary {
       breakpoints.has(cpu.pc) &&
       !(steps === 0 && ignoreBreakpointAtStart)
     ) {
-      return { steps, tStates, stopReason: 'breakpoint', last };
+      return { steps, tStates, stopReason: 'breakpoint', last: lastOf(board, steps) };
     }
     if (steps >= maxSteps || tStates >= maxTStates) {
-      return { steps, tStates, stopReason: 'limit', last };
+      return { steps, tStates, stopReason: 'limit', last: lastOf(board, steps) };
     }
 
-    const result = board.step();
-    last = result;
-    if (result.status === 'unimplemented') {
-      return { steps, tStates, stopReason: 'unimplemented', last };
+    const consumed = board.advance();
+    if (consumed === 0) {
+      // 未実装のオペコード。何も進めていなくても、そのオペコードを示す結果を返す。
+      return { steps, tStates, stopReason: 'unimplemented', last: board.lastStep };
     }
     steps++;
-    tStates += result.tStates;
-    if (result.halted) {
-      return { steps, tStates, stopReason: 'halted', last };
+    tStates += consumed;
+    if (cpu.halted) {
+      return { steps, tStates, stopReason: 'halted', last: board.lastStep };
     }
   }
+}
+
+/** この呼び出しで 1 命令でも進めていれば、最後の命令の結果。 */
+function lastOf(board: Board, steps: number): StepResult | undefined {
+  return steps > 0 ? board.lastStep : undefined;
 }

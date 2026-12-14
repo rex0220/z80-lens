@@ -1,12 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import {
   Board,
+  DEFAULT_HISTORY_CAPACITY,
   STANDARD_MEMORY_MAP,
   UART_STATUS_RX_READY,
   UART_STATUS_TX_READY,
   createResetState,
 } from '../../../src/core';
-import type { ProgramImage } from '../../../src/core';
+import type { ProgramImage, StepResult } from '../../../src/core';
 
 const NOP = 0x00;
 const HALT = 0x76;
@@ -610,5 +611,499 @@ describe('Board: step', () => {
 
     expect(board.leds.value).toBe(0x6D);
     expect(board.sevenSegment.getState().digits).toEqual([0x00, 0x00, 0x00, 0x6D]);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// 履歴（タイムトラベル）
+// ---------------------------------------------------------------------------
+
+/**
+ * 届いた文字を RAM にためながら LED と 7 セグへ出し、送り返す。0x03 で終わる。
+ * 文字が無いあいだは、DIP スイッチを LED へ写して待つ。
+ */
+const ECHO_PROGRAM = [
+  0x31, 0x00, 0x90, // 0000: LD SP,0x9000
+  0x21, 0x00, 0x80, // 0003: LD HL,0x8000
+  0xDB, 0x01, //       0006: IN A,(0x01)      ← wait
+  0xE6, 0x01, //       0008: AND 0x01
+  0x20, 0x06, //       000A: JR NZ,0x0012
+  0xDB, 0x11, //       000C: IN A,(0x11)
+  0xD3, 0x10, //       000E: OUT (0x10),A
+  0x18, 0xF4, //       0010: JR 0x0006
+  0xDB, 0x00, //       0012: IN A,(0x00)
+  0xFE, 0x03, //       0014: CP 0x03
+  0x28, 0x0B, //       0016: JR Z,0x0023
+  0x77, //             0018: LD (HL),A
+  0x23, //             0019: INC HL
+  0xF5, //             001A: PUSH AF
+  0xD3, 0x12, //       001B: OUT (0x12),A
+  0xD3, 0x00, //       001D: OUT (0x00),A
+  0xF1, //             001F: POP AF
+  0x18, 0xE4, //       0020: JR 0x0006
+  NOP, //              0022
+  HALT, //             0023: HALT
+];
+
+function createEchoBoard(options?: ConstructorParameters<typeof Board>[0]): Board {
+  const board = new Board(options);
+  board.loadProgram(image(0x0000, { 0x0000: ECHO_PROGRAM }));
+  return board;
+}
+
+/** 巻き戻しの対象になる状態の写し（UART の送信側は対象ではないので、含めない）。 */
+function rewindable(board: Board) {
+  const { rxCount, rxDroppedCount, breakDetected, rxInterruptEnabled } = board.uart.getState();
+  const full = snapshot(board);
+  return {
+    cpu: full.cpu,
+    memory: full.memory,
+    uart: { received: board.uart.peekReceived(), rxCount, rxDroppedCount, breakDetected, rxInterruptEnabled },
+    leds: full.leds,
+    dip: full.dip,
+    sevenSegment: full.sevenSegment,
+    totalSteps: board.totalSteps,
+    totalTStates: board.totalTStates,
+  };
+}
+
+/**
+ * 途中で文字・DIP スイッチ・Break を入れながら、`steps` 命令を進める。
+ * `snapshots[n]` は、n 命令を進め、その位置での入力を入れた直後の写し。
+ */
+function runEcho(board: Board, steps: number) {
+  const snapshots = [];
+  for (let step = 0; step < steps; step++) {
+    if (step === 5) board.uart.receive([0x41, 0x42]);
+    if (step === 40) board.dip.setValue(0xA5);
+    if (step === 60) board.uart.receive([0x43]);
+    // Break は 0x03 として届くので、プログラムはここで終わる（その後は停止中のサイクル）
+    if (step === 90) board.uart.sendBreak();
+    snapshots.push(rewindable(board));
+    board.step();
+  }
+  snapshots.push(rewindable(board));
+  return snapshots;
+}
+
+describe('Board: 履歴の結線', () => {
+  it('履歴を 1 つ持つ。容量の既定は 10,000 で、記録は最初から有効', () => {
+    const board = new Board();
+
+    expect(board.history.capacity).toBe(DEFAULT_HISTORY_CAPACITY);
+    expect(board.history.capacity).toBe(10_000);
+    expect(board.history.recording).toBe(true);
+    expect(board.history.length).toBe(0);
+    expect(board.history.position).toBe(0);
+  });
+
+  it('historyCapacity で容量を変えられる', () => {
+    const board = createEchoBoard({ historyCapacity: 16 });
+    expect(board.history.capacity).toBe(16);
+
+    for (let step = 0; step < 50; step++) {
+      board.step();
+    }
+
+    expect(board.history.length).toBe(16);
+    expect(board.totalSteps).toBe(50);
+  });
+
+  it('historyCapacity が 1 以上の整数でなければ例外になる', () => {
+    expect(() => new Board({ historyCapacity: 0 })).toThrow(RangeError);
+    expect(() => new Board({ historyCapacity: 1.5 })).toThrow(RangeError);
+    expect(() => new Board({ historyCapacity: Number.NaN })).toThrow(RangeError);
+    expect(new Board({ historyCapacity: 1 }).history.capacity).toBe(1);
+    expect(new Board({}).history.capacity).toBe(DEFAULT_HISTORY_CAPACITY);
+  });
+
+  it('step と advance は、1 命令ごとに履歴へ 1 件を記録する', () => {
+    const board = createEchoBoard();
+
+    board.step();
+    expect(board.history.length).toBe(1);
+    board.advance();
+    expect(board.history.length).toBe(2);
+    expect(board.history.position).toBe(2);
+    expect(board.history.isAtLatest).toBe(true);
+  });
+
+  it('CPU・メモリ・4 つのデバイスのすべてが、どの位置へ移っても実行したときと一致する', () => {
+    const board = createEchoBoard();
+    const snapshots = runEcho(board, 120);
+
+    // 文字・DIP・Break・7 セグ・RAM への書き込みが、実際に起きている
+    expect(board.memory.peek(0x8000)).toBe(0x41);
+    expect(board.memory.peek(0x8002)).toBe(0x43);
+    expect(board.leds.value).toBe(0xA5);
+    expect(board.sevenSegment.getState().digits[0]).toBe(0x43);
+    expect(board.uart.getState().breakDetected).toBe(true);
+    expect(board.cpu.halted).toBe(true);
+
+    const positions = [119, 0, 120, 61, 60, 41, 40, 39, 6, 5, 4, 91, 90, 89, 1, 100, 0];
+    for (const position of positions) {
+      board.history.seek(position);
+      expect(rewindable(board), `position ${position}`).toEqual(snapshots[position]);
+    }
+    for (let position = 0; position <= 120; position++) {
+      board.history.seek(position);
+      expect(rewindable(board), `position ${position}`).toEqual(snapshots[position]);
+    }
+  });
+
+  it('DIP スイッチ・UART への入力も、位置を戻すと入力する前に戻る', () => {
+    const board = createEchoBoard();
+    runEcho(board, 50);
+    expect(board.dip.value).toBe(0xA5);
+
+    board.history.seek(39);
+
+    expect(board.dip.value).toBe(0x00);
+    board.history.seek(4);
+    expect(board.uart.peekReceived()).toEqual([]);
+    board.history.seek(5);
+    expect(board.uart.peekReceived()).toEqual([0x41, 0x42]);
+  });
+
+  it('UART の送信済みの出力は、位置を戻しても取り消さない', () => {
+    const board = createEchoBoard();
+    runEcho(board, 120);
+
+    board.history.seek(0);
+
+    expect(board.uart.takeOutput()).toEqual([0x41, 0x42, 0x43]);
+  });
+});
+
+describe('Board: 過去の位置での step / advance', () => {
+  it('記録を当てて進む。結果は、実行したときと同じ内容', () => {
+    const board = createEchoBoard();
+    const results: StepResult[] = [];
+    for (let step = 0; step < 5; step++) {
+      results.push(board.step());
+    }
+    board.uart.receive([0x41]);
+    for (let step = 5; step < 40; step++) {
+      results.push(board.step());
+    }
+
+    board.history.seek(3);
+    for (let step = 3; step < 40; step++) {
+      expect(board.step(), `step ${step}`).toEqual(results[step]);
+      expect(board.history.position).toBe(step + 1);
+    }
+    expect(board.history.length).toBe(40);
+  });
+
+  it('実行し直さない（UART へ二重に送らず、受信した文字を二重に読まない）', () => {
+    const board = createEchoBoard();
+    board.uart.receive([0x41, 0x42]);
+    for (let step = 0; step < 40; step++) {
+      board.step();
+    }
+    expect(board.uart.takeOutput()).toEqual([0x41, 0x42]);
+    const latest = rewindable(board);
+
+    board.history.seek(0);
+    for (let step = 0; step < 40; step++) {
+      board.advance();
+    }
+
+    expect(board.uart.takeOutput()).toEqual([]);
+    expect(rewindable(board)).toEqual(latest);
+    expect(board.history.isAtLatest).toBe(true);
+  });
+
+  it('advance の戻り値は、その命令の T ステート数', () => {
+    const board = createEchoBoard();
+    const consumed = [board.advance(), board.advance(), board.advance()];
+    expect(consumed).toEqual([10, 10, 11]);
+
+    board.history.seek(0);
+
+    expect([board.advance(), board.advance(), board.advance()]).toEqual(consumed);
+  });
+
+  it('最新の位置に着いたら、そのまま実行を続ける', () => {
+    const twin = createEchoBoard();
+    const board = createEchoBoard();
+    for (let step = 0; step < 30; step++) {
+      twin.step();
+      board.step();
+    }
+
+    board.history.seek(10);
+    for (let step = 10; step < 45; step++) {
+      board.step();
+    }
+    for (let step = 30; step < 45; step++) {
+      twin.step();
+    }
+
+    expect(rewindable(board)).toEqual(rewindable(twin));
+    expect(board.history.length).toBe(45);
+  });
+
+  it('過去の位置で入力すると、そこから先の記録を捨てて、新しい実行になる', () => {
+    const board = createEchoBoard();
+    for (let step = 0; step < 60; step++) {
+      board.step();
+    }
+
+    board.history.seek(20);
+    board.uart.receive([0x5A]);
+    expect(board.history.length).toBe(20);
+    expect(board.history.isAtLatest).toBe(true);
+    for (let step = 0; step < 40; step++) {
+      board.step();
+    }
+
+    expect(board.memory.peek(0x8000)).toBe(0x5A);
+    expect(board.uart.takeOutput()).toEqual([0x5A]);
+    expect(board.totalSteps).toBe(60);
+  });
+});
+
+describe('Board: 命令数と T ステート数の累計', () => {
+  it('最初と、プログラムを置いた直後は 0', () => {
+    const board = new Board();
+    expect([board.totalSteps, board.totalTStates]).toEqual([0, 0]);
+    board.loadProgram(image(0x0000, { 0x0000: ECHO_PROGRAM }));
+    expect([board.totalSteps, board.totalTStates]).toEqual([0, 0]);
+  });
+
+  it('step でも advance でも増える', () => {
+    const board = createEchoBoard();
+
+    const first = board.step();
+    expect([board.totalSteps, board.totalTStates]).toEqual([1, first.tStates]);
+    const second = board.advance();
+    expect([board.totalSteps, board.totalTStates]).toEqual([2, first.tStates + second]);
+  });
+
+  it('未実装のオペコードでは増えない', () => {
+    const board = new Board();
+    board.loadProgram(image(0x0000, { 0x0000: [NOP, 0xF3] })); // DI は Phase 4 で実装する
+    board.step();
+
+    expect(board.advance()).toBe(0);
+    expect(board.step().status).toBe('unimplemented');
+
+    expect([board.totalSteps, board.totalTStates]).toEqual([1, 4]);
+    expect(board.history.length).toBe(1);
+  });
+
+  it('位置を戻すと、その時点の値になる', () => {
+    const board = createEchoBoard();
+    const snapshots = runEcho(board, 30);
+
+    board.history.seek(12);
+
+    expect(board.totalSteps).toBe(12);
+    expect(board.totalTStates).toBe(snapshots[12]?.totalTStates);
+    expect(board.totalTStates).toBeLessThan(snapshots[30]?.totalTStates ?? 0);
+  });
+
+  it('記録を止めていても増える', () => {
+    const board = createEchoBoard();
+    board.history.setRecording(false);
+
+    board.step();
+    board.advance();
+
+    expect(board.history.length).toBe(0);
+    expect([board.totalSteps, board.totalTStates]).toEqual([2, 20]);
+  });
+});
+
+describe('Board: lastStep', () => {
+  it('最初と、プログラムを置いた直後は undefined', () => {
+    const board = new Board();
+    expect(board.lastStep).toBeUndefined();
+    board.loadProgram(image(0x0000, { 0x0000: ECHO_PROGRAM }));
+    expect(board.lastStep).toBeUndefined();
+  });
+
+  it('step の直後は、その結果と同じ内容', () => {
+    const board = createEchoBoard();
+    const result = board.step();
+
+    expect(board.lastStep).toEqual(result);
+    expect(board.lastStep).toMatchObject({ pc: 0x0000, bytes: [0x31, 0x00, 0x90], tStates: 10 });
+  });
+
+  it('advance の直後も、その命令の結果', () => {
+    const board = createEchoBoard();
+    board.advance();
+    board.advance();
+
+    expect(board.lastStep).toMatchObject({ pc: 0x0003, bytes: [0x21, 0x00, 0x80], status: 'executed' });
+  });
+
+  it('位置を動かした後は、その位置へ着いた命令の結果。位置 0 では undefined', () => {
+    const board = createEchoBoard();
+    const results: StepResult[] = [];
+    for (let step = 0; step < 30; step++) {
+      results.push(board.step());
+    }
+
+    board.history.seek(17);
+    expect(board.lastStep).toEqual(results[16]);
+    board.history.stepBack();
+    expect(board.lastStep).toEqual(results[15]);
+    board.history.stepForward();
+    expect(board.lastStep).toEqual(results[16]);
+    board.history.seek(30);
+    expect(board.lastStep).toEqual(results[29]);
+    board.history.seek(0);
+    expect(board.lastStep).toBeUndefined();
+  });
+
+  it('過去の位置で記録を当てて進んだ後は、当てた命令の結果', () => {
+    const board = createEchoBoard();
+    const results: StepResult[] = [];
+    for (let step = 0; step < 30; step++) {
+      results.push(board.step());
+    }
+
+    board.history.seek(8);
+    board.advance();
+
+    expect(board.lastStep).toEqual(results[8]);
+  });
+
+  it('未実装のオペコードで止まった後は、そのオペコードを示す結果', () => {
+    const board = new Board();
+    board.loadProgram(image(0x0000, { 0x0000: [NOP, 0xF3] }));
+    board.step();
+
+    expect(board.advance()).toBe(0);
+
+    expect(board.lastStep).toMatchObject({ status: 'unimplemented', pc: 0x0001, bytes: [0xF3], tStates: 0 });
+    // 位置を動かすと、その位置の命令の結果に戻る
+    board.history.seek(0);
+    expect(board.lastStep).toBeUndefined();
+    board.history.seek(1);
+    expect(board.lastStep).toMatchObject({ status: 'executed', pc: 0x0000, bytes: [NOP] });
+  });
+
+  it('記録を止めているあいだも、実行した直後は結果がある', () => {
+    const board = createEchoBoard();
+    board.history.setRecording(false);
+
+    const result = board.step();
+
+    expect(result).toMatchObject({ pc: 0x0000, tStates: 10 });
+    expect(board.lastStep).toEqual(result);
+  });
+
+  it('呼ぶたびに新しいオブジェクトを作る（受け取った側が書き換えても影響しない）', () => {
+    const board = createEchoBoard();
+    board.step();
+
+    expect(board.lastStep).not.toBe(board.lastStep);
+  });
+});
+
+describe('Board: reset / loadProgram と履歴', () => {
+  it('reset は、履歴を捨てて累計を 0 に戻す', () => {
+    const board = createEchoBoard();
+    runEcho(board, 50);
+
+    board.reset();
+
+    expect(board.history.length).toBe(0);
+    expect(board.history.position).toBe(0);
+    expect([board.totalSteps, board.totalTStates]).toEqual([0, 0]);
+    expect(board.lastStep).toBeUndefined();
+  });
+
+  it('reset の後は、前の実行へ戻れない', () => {
+    const board = createEchoBoard();
+    runEcho(board, 50);
+    board.reset();
+    const afterReset = rewindable(board);
+
+    board.history.stepBack();
+    board.history.seek(0);
+
+    expect(rewindable(board)).toEqual(afterReset);
+    expect(board.cpu.pc).toBe(0x0000);
+  });
+
+  it('reset の後の実行は、また 0 から記録する', () => {
+    const board = createEchoBoard();
+    runEcho(board, 50);
+    board.reset();
+
+    board.step();
+    board.step();
+
+    expect(board.history.length).toBe(2);
+    expect(board.totalSteps).toBe(2);
+    board.history.seek(0);
+    expect(board.cpu.pc).toBe(0x0000);
+    expect(board.cpu.getState().SP).toBe(0xFFFF);
+  });
+
+  it('過去の位置で reset すると、メモリはその位置の内容のままになる', () => {
+    const board = createEchoBoard();
+    runEcho(board, 120);
+    expect(board.memory.peek(0x8002)).toBe(0x43);
+
+    board.history.seek(60);
+    board.reset();
+
+    expect(board.memory.peek(0x8000)).toBe(0x41);
+    expect(board.memory.peek(0x8002)).toBe(0x00);
+    expect(board.history.length).toBe(0);
+  });
+
+  it('reset は、記録するかどうかの設定を変えない', () => {
+    const board = createEchoBoard();
+    board.history.setRecording(false);
+    board.reset();
+    expect(board.history.recording).toBe(false);
+
+    board.history.setRecording(true);
+    board.reset();
+    expect(board.history.recording).toBe(true);
+  });
+
+  it('loadProgram は、履歴を捨てて累計を 0 に戻す', () => {
+    const board = createEchoBoard();
+    runEcho(board, 50);
+
+    board.loadProgram(image(0x0000, { 0x0000: [NOP, HALT] }));
+
+    expect(board.history.length).toBe(0);
+    expect([board.totalSteps, board.totalTStates]).toEqual([0, 0]);
+    board.history.stepBack();
+    expect(board.memory.peek(0x0000)).toBe(NOP);
+    expect(board.memory.peek(0x0002)).toBe(0x00);
+  });
+
+  it('loadProgram が入力の誤りで失敗したときは、履歴も累計もそのまま', () => {
+    const board = createEchoBoard();
+    const snapshots = runEcho(board, 50);
+
+    expect(() => board.loadProgram(image(0x0000, { 0xFFFF: [NOP, NOP] }))).toThrow();
+
+    expect(board.history.length).toBe(50);
+    expect(board.totalSteps).toBe(50);
+    board.history.seek(20);
+    expect(rewindable(board)).toEqual(snapshots[20]);
+  });
+
+  it('reset の直後の入力は、その後の実行を戻しても残る', () => {
+    const board = createEchoBoard();
+    runEcho(board, 50);
+    board.reset();
+
+    board.dip.setValue(0x3C);
+    board.step();
+    board.history.seek(0);
+
+    expect(board.dip.value).toBe(0x3C);
   });
 });

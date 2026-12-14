@@ -145,8 +145,6 @@ export class Workbench {
   private version = 0;
   private lastStep: StepResult | undefined;
   private stop: StopNotice | undefined;
-  private totalSteps = 0;
-  private totalTStates = 0;
   private speedId = DEFAULT_SPEED_ID;
   private breakpoints: ReadonlySet<number> = new Set<number>();
   private program: LoadedProgram | undefined;
@@ -281,8 +279,6 @@ export class Workbench {
     if (result.status === 'unimplemented') {
       this.stop = { cause: 'unimplemented', address: result.pc, opcode: result.bytes[0] };
     } else {
-      this.totalSteps += 1;
-      this.totalTStates += result.tStates;
       this.stop = result.halted
         ? { cause: 'halted', address: cpu.pc, opcode: undefined }
         : undefined;
@@ -504,8 +500,6 @@ export class Workbench {
 
   /** スケジューラから 1 フレームに 1 回呼ばれる: 結果を記録して、画面に知らせる。 */
   private readonly handleFrame = (report: FrameReport): void => {
-    this.totalSteps += report.steps;
-    this.totalTStates += report.tStates;
     if (report.last !== undefined) {
       this.lastStep = report.last;
     }
@@ -525,12 +519,13 @@ export class Workbench {
     this.publish();
   };
 
-  /** 実行の記録（直前の命令、止まった理由、累計、実測の速度）を消す。 */
+  /**
+   * 実行の記録（直前の命令、止まった理由、実測の速度）を消す。
+   * 命令数と T ステート数の累計はボードが持ち、ボードの Reset と配置で 0 に戻る。
+   */
   private clearExecutionRecord(): void {
     this.lastStep = undefined;
     this.stop = undefined;
-    this.totalSteps = 0;
-    this.totalTStates = 0;
     this.meter.reset();
   }
 
@@ -546,8 +541,8 @@ export class Workbench {
       lastStep: this.lastStep,
       running: this.scheduler.running,
       stop: this.stop,
-      totalSteps: this.totalSteps,
-      totalTStates: this.totalTStates,
+      totalSteps: this.board.totalSteps,
+      totalTStates: this.board.totalTStates,
       speedId: this.speedId,
       measuredSpeed: this.meter.value,
       breakpoints: this.breakpoints,

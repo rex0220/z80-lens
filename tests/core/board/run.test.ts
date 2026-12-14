@@ -463,3 +463,286 @@ describe('runBatch: フレームに分けた実行', () => {
     expect(board.leds.value).toBe(14);
   });
 });
+
+// ---------------------------------------------------------------------------
+// 結果のオブジェクト（last）
+// ---------------------------------------------------------------------------
+
+describe('runBatch: last', () => {
+  it('最後に実行した命令の結果を返す（1 命令ずつ実行したときの結果と同じ内容）', () => {
+    const twin = createBoard(SUM_LOOP);
+    const results: StepResult[] = [];
+    for (let step = 0; step < 13; step++) {
+      results.push(twin.step());
+    }
+
+    for (let steps = 1; steps <= 13; steps++) {
+      const board = createBoard(SUM_LOOP);
+      const summary = runBatch(board, { maxSteps: steps });
+      expect(summary.last, `steps ${steps}`).toEqual(results[steps - 1]);
+    }
+  });
+
+  it('1 命令も進めなかった呼び出しでは undefined（前の呼び出しの結果を持ち越さない）', () => {
+    const board = createBoard(SUM_LOOP);
+    runBatch(board, { maxSteps: 3 });
+
+    expect(runBatch(board, { maxSteps: 0 }).last).toBeUndefined();
+    expect(runBatch(board, { maxTStates: 0 }).last).toBeUndefined();
+    expect(runBatch(board, { maxSteps: 5, breakpoints: new Set([board.cpu.pc]) }).last).toBeUndefined();
+    runBatch(board, { maxSteps: 100 });
+    expect(board.cpu.halted).toBe(true);
+    expect(runBatch(board, { maxSteps: 5 }).last).toBeUndefined();
+  });
+
+  it('ブレークポイントで止まったときは、その手前の命令の結果', () => {
+    const board = createBoard(SUM_LOOP);
+
+    const summary = runBatch(board, { maxSteps: 100, breakpoints: new Set([0x0004]) });
+
+    expect(summary).toMatchObject({ steps: 3, stopReason: 'breakpoint' });
+    expect(summary.last).toMatchObject({ pc: 0x0003, bytes: [0x80], status: 'executed' });
+  });
+
+  it('HALT で止まったときは、HALT 命令の結果', () => {
+    const board = createBoard(SUM_LOOP);
+
+    const summary = runBatch(board, { maxSteps: 100 });
+
+    expect(summary.last).toMatchObject({ pc: 0x0006, bytes: [HALT], halted: true });
+  });
+
+  it('未実装のオペコードで止まったときは、1 命令も進めていなくても、そのオペコードを示す結果', () => {
+    const board = createBoard([DI]);
+
+    const summary = runBatch(board, { maxSteps: 100 });
+
+    expect(summary).toMatchObject({ steps: 0, tStates: 0, stopReason: 'unimplemented' });
+    expect(summary.last).toMatchObject({ status: 'unimplemented', pc: 0x0000, bytes: [DI] });
+  });
+
+  it('履歴の記録を止めていても、同じ結果を返す', () => {
+    const recorded = createBoard(SUM_LOOP);
+    const board = createBoard(SUM_LOOP);
+    board.history.setRecording(false);
+
+    const expected = runBatch(recorded, { maxSteps: 7 });
+    const summary = runBatch(board, { maxSteps: 7 });
+
+    expect(summary).toEqual(expected);
+    expect(summary.last).toBeDefined();
+    expect(board.history.length).toBe(0);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// 履歴と累計
+// ---------------------------------------------------------------------------
+
+describe('runBatch: 履歴と累計', () => {
+  it('進めた命令を、1 命令ごとに履歴へ記録する', () => {
+    const board = createBoard(SUM_LOOP);
+
+    const summary = runBatch(board, { maxSteps: 100 });
+
+    expect(summary.steps).toBe(13);
+    expect(board.history.length).toBe(13);
+    expect(board.history.isAtLatest).toBe(true);
+    board.history.seek(3);
+    expect(board.cpu.pc).toBe(0x0004);
+    expect(board.cpu.getState().A).toBe(0x05);
+  });
+
+  it('ボードの累計は、戻り値の命令数・T ステート数だけ増える', () => {
+    const board = createBoard(ENDLESS_COUNTER);
+
+    const first = runBatch(board, { maxTStates: 1000 });
+    expect([board.totalSteps, board.totalTStates]).toEqual([first.steps, first.tStates]);
+    const second = runBatch(board, { maxSteps: 77 });
+    expect([board.totalSteps, board.totalTStates]).toEqual([
+      first.steps + second.steps,
+      first.tStates + second.tStates,
+    ]);
+  });
+
+  it('未実装のオペコードで止まった分は、累計に入らない', () => {
+    const board = createBoard([NOP, NOP, DI]);
+
+    runBatch(board, { maxSteps: 100 });
+    runBatch(board, { maxSteps: 100 });
+
+    expect([board.totalSteps, board.totalTStates]).toEqual([2, 8]);
+    expect(board.history.length).toBe(2);
+  });
+
+  it('履歴の容量を超えて実行しても、結果は変わらない（新しい分だけ戻れる）', () => {
+    const twin = new Board();
+    twin.loadProgram({ entry: 0, segments: [{ address: 0, bytes: ENDLESS_COUNTER }] });
+    const board = new Board({ historyCapacity: 50 });
+    board.loadProgram({ entry: 0, segments: [{ address: 0, bytes: ENDLESS_COUNTER }] });
+
+    const expected = runBatch(twin, { maxSteps: 3000 });
+    const summary = runBatch(board, { maxSteps: 3000 });
+
+    expect(summary).toEqual(expected);
+    expect(board.leds.value).toBe(twin.leds.value);
+    expect(board.history.length).toBe(50);
+    board.history.seek(0);
+    expect(board.totalSteps).toBe(2950);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// 過去の位置からの実行
+// ---------------------------------------------------------------------------
+
+describe('runBatch: 過去の位置からの実行', () => {
+  /** 実行してから `position` へ戻したボード。 */
+  function rewound(program: readonly number[], steps: number, position: number): Board {
+    const board = createBoard(program);
+    runBatch(board, { maxSteps: steps });
+    board.history.seek(position);
+    return board;
+  }
+
+  it('記録を当てながら進み、命令数・T ステート数は実行したときと同じ', () => {
+    const twin = createBoard(SUM_LOOP);
+    runBatch(twin, { maxSteps: 4 });
+    const expected = runBatch(twin, { maxSteps: 5 });
+
+    const board = rewound(SUM_LOOP, 13, 4);
+    const summary = runBatch(board, { maxSteps: 5 });
+
+    expect(summary).toEqual(expected);
+    expect(board.history.position).toBe(9);
+    expect(board.history.length).toBe(13);
+    expect(board.cpu.getState()).toEqual(twin.cpu.getState());
+  });
+
+  it('実行し直さない（UART へ二重に送らない）', () => {
+    const board = createBoard(UART_ECHO);
+    board.uart.receive(ascii('abc'));
+    runBatch(board, { maxSteps: 60 });
+    expect(board.uart.takeOutput()).toEqual(ascii('abc'));
+    const position = board.history.position;
+
+    board.history.seek(0);
+    const summary = runBatch(board, { maxSteps: 60 });
+
+    expect(summary.steps).toBe(60);
+    expect(board.history.position).toBe(position);
+    expect(board.uart.takeOutput()).toEqual([]);
+  });
+
+  it('最新の位置に着いたら、同じ呼び出しのなかで実行を続ける', () => {
+    const twin = createBoard(ENDLESS_COUNTER);
+    runBatch(twin, { maxSteps: 500 });
+
+    const board = rewound(ENDLESS_COUNTER, 200, 50);
+    const summary = runBatch(board, { maxSteps: 450 });
+
+    expect(summary).toMatchObject({ steps: 450, stopReason: 'limit' });
+    expect(board.history.length).toBe(500);
+    expect(board.history.isAtLatest).toBe(true);
+    expect(board.cpu.getState()).toEqual(twin.cpu.getState());
+    expect(board.leds.value).toBe(twin.leds.value);
+    expect([board.totalSteps, board.totalTStates]).toEqual([twin.totalSteps, twin.totalTStates]);
+  });
+
+  it('ブレークポイントは、過去の位置でも同じように効く', () => {
+    const board = rewound(SUM_LOOP, 13, 0);
+
+    const first = runBatch(board, { maxSteps: 100, breakpoints: new Set([0x0004]) });
+    expect(first).toMatchObject({ steps: 3, stopReason: 'breakpoint' });
+    expect(board.history.position).toBe(3);
+    expect(board.cpu.pc).toBe(0x0004);
+
+    // 再開すると、ループを 1 周してまた止まる
+    const second = runBatch(board, {
+      maxSteps: 100,
+      breakpoints: new Set([0x0004]),
+      ignoreBreakpointAtStart: true,
+    });
+    expect(second).toMatchObject({ steps: 2, stopReason: 'breakpoint' });
+    expect(board.history.position).toBe(5);
+    expect(board.history.length).toBe(13);
+  });
+
+  it('過去の位置の PC がブレークポイント上なら、何も進めずに止まる', () => {
+    const board = rewound(SUM_LOOP, 13, 3);
+
+    const summary = runBatch(board, { maxSteps: 100, breakpoints: new Set([0x0004]) });
+
+    expect(summary).toEqual({ steps: 0, tStates: 0, stopReason: 'breakpoint', last: undefined });
+    expect(board.history.position).toBe(3);
+  });
+
+  it('上限は、なぞった命令にも同じように効く', () => {
+    const board = rewound(SUM_LOOP, 13, 0);
+
+    // LD B,5 (7) + XOR A (4) + ADD A,B (4) = 15
+    expect(runBatch(board, { maxTStates: 12 })).toMatchObject({ steps: 3, tStates: 15, stopReason: 'limit' });
+    expect(board.history.position).toBe(3);
+    expect(runBatch(board, { maxSteps: 2 })).toMatchObject({ steps: 2, stopReason: 'limit' });
+    expect(board.history.position).toBe(5);
+  });
+
+  it('記録のなかの HALT に着いたら halted を返す', () => {
+    const board = rewound(SUM_LOOP, 13, 6);
+
+    const summary = runBatch(board, { maxSteps: 100 });
+
+    // 位置 6 まで: LD B,5 (7) + XOR A (4) + (ADD A,B (4) + DJNZ (13)) × 2 = 45
+    expect(summary).toMatchObject({ steps: 7, tStates: 95 - 45, stopReason: 'halted' });
+    expect(summary.last).toMatchObject({ pc: 0x0006, halted: true });
+    expect(board.history.position).toBe(13);
+  });
+
+  it('停止した後の位置から戻して呼ぶと、停止する前の位置からは進める', () => {
+    const board = createBoard(SUM_LOOP);
+    runBatch(board, { maxSteps: 100 });
+    expect(runBatch(board, { maxSteps: 100 })).toMatchObject({ steps: 0, stopReason: 'halted' });
+
+    board.history.stepBack();
+    expect(board.cpu.halted).toBe(false);
+
+    expect(runBatch(board, { maxSteps: 100 })).toMatchObject({ steps: 1, tStates: 4, stopReason: 'halted' });
+    expect(board.history.length).toBe(13);
+  });
+
+  it('last は、なぞった最後の命令の結果（実行したときの結果と同じ内容）', () => {
+    const twin = createBoard(SUM_LOOP);
+    const results: StepResult[] = [];
+    for (let step = 0; step < 13; step++) {
+      results.push(twin.step());
+    }
+
+    for (let target = 1; target <= 13; target++) {
+      const board = rewound(SUM_LOOP, 13, 0);
+      const summary = runBatch(board, { maxSteps: target });
+      expect(summary.last, `target ${target}`).toEqual(results[target - 1]);
+    }
+  });
+
+  it('過去の位置で 1 命令も進めなければ、last は undefined（その位置の命令の結果は返さない）', () => {
+    const board = rewound(SUM_LOOP, 13, 5);
+
+    expect(runBatch(board, { maxSteps: 0 }).last).toBeUndefined();
+    expect(board.lastStep).toBeDefined();
+  });
+
+  it('過去の位置から細かく分けて進めても、1 度に進めても、同じ状態に着く', () => {
+    const twin = rewound(ENDLESS_COUNTER, 300, 20);
+    runBatch(twin, { maxSteps: 400 });
+
+    const board = rewound(ENDLESS_COUNTER, 300, 20);
+    let steps = 0;
+    while (steps < 400) {
+      steps += runBatch(board, { maxSteps: Math.min(7, 400 - steps) }).steps;
+    }
+
+    expect(board.cpu.getState()).toEqual(twin.cpu.getState());
+    expect(board.history.length).toBe(twin.history.length);
+    expect(board.totalTStates).toBe(twin.totalTStates);
+  });
+});
