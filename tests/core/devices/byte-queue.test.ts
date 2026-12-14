@@ -192,3 +192,166 @@ describe('ByteQueue: drain / toArray / clear', () => {
     expect(queue.toArray()).toEqual([0x03, 0x04]);
   });
 });
+
+describe('ByteQueue: unshift（先頭へ戻す）', () => {
+  it('shift で取り出したバイトを戻すと、元の並びになる', () => {
+    const queue = new ByteQueue(4);
+    queue.push(0x01);
+    queue.push(0x02);
+    queue.push(0x03);
+
+    const value = queue.shift();
+    expect(queue.unshift(value ?? 0)).toBe(true);
+
+    expect(queue.toArray()).toEqual([0x01, 0x02, 0x03]);
+    expect(queue.length).toBe(3);
+  });
+
+  it('空の待ち行列に入れられる', () => {
+    const queue = new ByteQueue(2);
+    expect(queue.unshift(0x11)).toBe(true);
+    expect(queue.toArray()).toEqual([0x11]);
+    expect(queue.shift()).toBe(0x11);
+    expect(queue.isEmpty).toBe(true);
+  });
+
+  it('続けて戻すと、後から戻したものが先頭になる', () => {
+    const queue = new ByteQueue(4);
+    queue.push(0x03);
+    queue.unshift(0x02);
+    queue.unshift(0x01);
+    expect(queue.toArray()).toEqual([0x01, 0x02, 0x03]);
+  });
+
+  it('満杯なら入れずに false を返し、中身は変わらない', () => {
+    const queue = new ByteQueue(2);
+    queue.push(0x01);
+    queue.push(0x02);
+    expect(queue.unshift(0x99)).toBe(false);
+    expect(queue.toArray()).toEqual([0x01, 0x02]);
+    expect(queue.length).toBe(2);
+  });
+
+  it('ちょうど満杯になるまで入る', () => {
+    const queue = new ByteQueue(2);
+    expect(queue.unshift(0x02)).toBe(true);
+    expect(queue.unshift(0x01)).toBe(true);
+    expect(queue.isFull).toBe(true);
+    expect(queue.unshift(0x00)).toBe(false);
+  });
+
+  it('値は下位 8bit だけを使う', () => {
+    const queue = new ByteQueue(2);
+    queue.unshift(0x1FF);
+    expect(queue.toArray()).toEqual([0xFF]);
+  });
+
+  it('配列の先頭をまたいで戻せる（先頭が 0 番目にあるとき）', () => {
+    const queue = new ByteQueue(3);
+    queue.push(0x02);
+    queue.push(0x03);
+    // 先頭は配列の 0 番目。その手前は配列の末尾になる
+    expect(queue.unshift(0x01)).toBe(true);
+    expect(queue.toArray()).toEqual([0x01, 0x02, 0x03]);
+    expect(queue.shift()).toBe(0x01);
+    expect(queue.push(0x04)).toBe(true);
+    expect(queue.toArray()).toEqual([0x02, 0x03, 0x04]);
+  });
+
+  it('容量 1 でも動く', () => {
+    const queue = new ByteQueue(1);
+    expect(queue.unshift(0x11)).toBe(true);
+    expect(queue.unshift(0x22)).toBe(false);
+    expect(queue.shift()).toBe(0x11);
+    expect(queue.unshift(0x33)).toBe(true);
+    expect(queue.toArray()).toEqual([0x33]);
+  });
+});
+
+describe('ByteQueue: pop（末尾から除く）', () => {
+  it('push したバイトを、新しい順に取り除く', () => {
+    const queue = new ByteQueue(4);
+    queue.push(0x01);
+    queue.push(0x02);
+    queue.push(0x03);
+
+    expect(queue.pop()).toBe(0x03);
+    expect(queue.toArray()).toEqual([0x01, 0x02]);
+    expect(queue.pop()).toBe(0x02);
+    expect(queue.pop()).toBe(0x01);
+    expect(queue.isEmpty).toBe(true);
+  });
+
+  it('空なら undefined を返し、何も変わらない', () => {
+    const queue = new ByteQueue(2);
+    expect(queue.pop()).toBeUndefined();
+    expect(queue.length).toBe(0);
+    expect(queue.push(0x01)).toBe(true);
+    expect(queue.toArray()).toEqual([0x01]);
+  });
+
+  it('取り除いた後、同じ場所にまた入る', () => {
+    const queue = new ByteQueue(2);
+    queue.push(0x01);
+    queue.push(0x02);
+    queue.pop();
+    expect(queue.push(0x03)).toBe(true);
+    expect(queue.toArray()).toEqual([0x01, 0x03]);
+  });
+
+  it('配列の端をまたいだ中身でも、末尾を取り除く', () => {
+    const queue = new ByteQueue(3);
+    queue.push(0x01);
+    queue.push(0x02);
+    queue.push(0x03);
+    queue.shift();
+    queue.shift();
+    queue.push(0x04);
+    queue.push(0x05);
+    // 中身は [0x03, 0x04, 0x05] で、0x04 と 0x05 は配列の先頭側に回り込んでいる
+    expect(queue.pop()).toBe(0x05);
+    expect(queue.pop()).toBe(0x04);
+    expect(queue.toArray()).toEqual([0x03]);
+    expect(queue.pop()).toBe(0x03);
+    expect(queue.pop()).toBeUndefined();
+  });
+});
+
+describe('ByteQueue: 4 つの操作を混ぜても、普通の配列と同じ動きをする', () => {
+  it('固定の種の疑似乱数で 20,000 回の操作を突き合わせる', () => {
+    let seed = 0x12345678;
+    const random = (): number => {
+      seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+      return seed / 0x100000000;
+    };
+
+    for (const capacity of [1, 2, 3, 7]) {
+      const queue = new ByteQueue(capacity);
+      const model: number[] = [];
+      for (let step = 0; step < 5000; step++) {
+        const value = Math.floor(random() * 256);
+        switch (Math.floor(random() * 4)) {
+          case 0:
+            expect(queue.push(value)).toBe(model.length < capacity);
+            if (model.length < capacity) {
+              model.push(value);
+            }
+            break;
+          case 1:
+            expect(queue.unshift(value)).toBe(model.length < capacity);
+            if (model.length < capacity) {
+              model.unshift(value);
+            }
+            break;
+          case 2:
+            expect(queue.shift()).toBe(model.shift());
+            break;
+          default:
+            expect(queue.pop()).toBe(model.pop());
+        }
+        expect(queue.length).toBe(model.length);
+      }
+      expect(queue.toArray()).toEqual(model);
+    }
+  });
+});

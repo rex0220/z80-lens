@@ -1,7 +1,7 @@
 // 8bit LED アレイ（既定のポートは 0x10、書き込み専用）。
 
 import { assertValidPort } from './device';
-import type { Device } from './device';
+import type { Device, DeviceChangeListener } from './device';
 import { PORT_LED } from './ports';
 
 export interface LedArrayState {
@@ -21,6 +21,7 @@ export interface LedArrayOptions {
  */
 export class LedArray implements Device<LedArrayState> {
   readonly ports: readonly number[];
+  changeListener: DeviceChangeListener | undefined;
   private latch = 0x00;
 
   constructor(options: LedArrayOptions = {}) {
@@ -30,7 +31,21 @@ export class LedArray implements Device<LedArrayState> {
   }
 
   write(_port: number, value: number): void {
-    this.latch = value & 0xFF;
+    const oldValue = this.latch;
+    const newValue = value & 0xFF;
+    this.latch = newValue;
+
+    const listener = this.changeListener;
+    if (listener !== undefined && newValue !== oldValue) {
+      listener({
+        undo: () => {
+          this.latch = oldValue;
+        },
+        redo: () => {
+          this.latch = newValue;
+        },
+      });
+    }
   }
 
   /** 最後に書かれた値。 */

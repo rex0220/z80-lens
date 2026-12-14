@@ -1,7 +1,7 @@
 // 7 セグメント LED 4 桁（既定のポートは 0x12〜0x15、書き込み専用）。
 
 import { assertValidPort } from './device';
-import type { Device } from './device';
+import type { Device, DeviceChangeListener } from './device';
 import { PORT_SEVEN_SEGMENT_BASE, SEVEN_SEGMENT_DIGIT_COUNT } from './ports';
 
 /** セグメントのビット割り当て（1 で点灯）。 */
@@ -43,6 +43,7 @@ export interface SevenSegmentDisplayOptions {
  */
 export class SevenSegmentDisplay implements Device<SevenSegmentDisplayState> {
   readonly ports: readonly number[];
+  changeListener: DeviceChangeListener | undefined;
   private readonly basePort: number;
   private readonly segments = new Uint8Array(SEVEN_SEGMENT_DIGIT_COUNT);
 
@@ -59,8 +60,24 @@ export class SevenSegmentDisplay implements Device<SevenSegmentDisplayState> {
 
   write(port: number, value: number): void {
     const digit = port - this.basePort;
-    if (digit >= 0 && digit < SEVEN_SEGMENT_DIGIT_COUNT) {
-      this.segments[digit] = value & 0xFF;
+    if (digit < 0 || digit >= SEVEN_SEGMENT_DIGIT_COUNT) {
+      return;
+    }
+    const segments = this.segments;
+    const oldValue = segments[digit] ?? 0;
+    const newValue = value & 0xFF;
+    segments[digit] = newValue;
+
+    const listener = this.changeListener;
+    if (listener !== undefined && newValue !== oldValue) {
+      listener({
+        undo: () => {
+          segments[digit] = oldValue;
+        },
+        redo: () => {
+          segments[digit] = newValue;
+        },
+      });
     }
   }
 

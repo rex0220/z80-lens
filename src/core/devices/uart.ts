@@ -5,7 +5,7 @@
 
 import { ByteQueue } from './byte-queue';
 import { assertValidByte, assertValidPort } from './device';
-import type { Device } from './device';
+import type { Device, DeviceChangeListener } from './device';
 import { PORT_UART_DATA, PORT_UART_STATUS } from './ports';
 
 /** ステータス（0x01 の読み出し）bit0: 受信データあり（受信 FIFO が空でない）。 */
@@ -32,6 +32,22 @@ export const UART_DEFAULT_TX_CAPACITY = 0x10000;
 
 /** 受信 FIFO が空のときにデータポートを読むと返る値。 */
 const EMPTY_RX_VALUE = 0x00;
+
+const NO_BYTES: readonly number[] = Object.freeze([]);
+
+/**
+ * 変化の `undo` / `redo` の中で、受信 FIFO の操作が成り立ったことを確かめる。
+ *
+ * 成り立たないのは、変化を順序どおりに当てていない（戻す前に別の入力が入った、など）とき。
+ * 黙って続けると FIFO の中身がずれたままになるので、止める。
+ *
+ * @throws 操作が成り立たなかった場合。
+ */
+function assertApplied(succeeded: boolean): void {
+  if (!succeeded) {
+    throw new Error('UART change was applied out of order');
+  }
+}
 
 export interface UartState {
   /** 受信 FIFO に入っているバイト数。 */
@@ -74,9 +90,14 @@ export interface UartOptions {
  *
  * ホスト側（ターミナル）は、`receive` / `sendBreak` で CPU へ文字を送り、
  * `takeOutput` で CPU が送った文字を引き取る。
+ *
+ * 状態の変化（`changeListener`）として届けるのは、受信 FIFO・Break フラグ・割り込みの許可・
+ * `rxDroppedCount` の変化。送信バッファと `txDroppedCount` は届けない: 送った文字は
+ * ボードの外（ターミナル）へ出ていくものなので、巻き戻しの対象にしない。
  */
 export class Uart implements Device<UartState> {
   readonly ports: readonly number[];
+  changeListener: DeviceChangeListener | undefined;
   private readonly dataPort: number;
   private readonly statusPort: number;
   private readonly rx: ByteQueue;
@@ -112,7 +133,7 @@ export class Uart implements Device<UartState> {
 
   read(port: number): number {
     if (port === this.dataPort) {
-      return this.rx.shift() ?? EMPTY_RX_VALUE;
+      return this.readData();
     }
     if (port === this.statusPort) {
       return this.status();
@@ -139,10 +160,36 @@ export class Uart implements Device<UartState> {
     );
   }
 
+  /** 受信 FIFO の先頭を取り出す。空なら 0x00 を返し、何も変わらない。 */
+  private readData(): number {
+    const rx = this.rx;
+    const value = rx.shift();
+    if (value === undefined) {
+      return EMPTY_RX_VALUE;
+    }
+
+    this.changeListener?.({
+      undo: () => {
+        assertApplied(rx.unshift(value));
+      },
+      redo: () => {
+        assertApplied(rx.shift() !== undefined);
+      },
+    });
+    return value;
+  }
+
   private writeControl(value: number): void {
+    const rx = this.rx;
+    const oldBreak = this.breakDetected;
+    const oldInterruptEnabled = this.rxInterruptEnabled;
+    // 変化を届けるときだけ、消す前の中身を控える（戻すときに入れ直す）。
+    const clearsRx = (value & UART_CONTROL_CLEAR_RX) !== 0 && !rx.isEmpty;
+    const cleared = clearsRx && this.changeListener !== undefined ? rx.toArray() : NO_BYTES;
+
     // bit0 / bit1 は 1 を書いたときだけ作用する。0 は何もしない。
     if ((value & UART_CONTROL_CLEAR_RX) !== 0) {
-      this.rx.clear();
+      rx.clear();
     }
     if ((value & UART_CONTROL_CLEAR_BREAK) !== 0) {
       this.breakDetected = false;
@@ -150,6 +197,31 @@ export class Uart implements Device<UartState> {
     // bit2 は書いた値をそのまま保持する。FIFO を消すだけのつもりで 0x01 を書くと、
     // 割り込みの許可も解除される（許可を保つなら 0x05 を書く）。
     this.rxInterruptEnabled = (value & UART_CONTROL_RX_INTERRUPT_ENABLE) !== 0;
+
+    const newBreak = this.breakDetected;
+    const newInterruptEnabled = this.rxInterruptEnabled;
+    const listener = this.changeListener;
+    if (
+      listener !== undefined &&
+      (clearsRx || newBreak !== oldBreak || newInterruptEnabled !== oldInterruptEnabled)
+    ) {
+      listener({
+        undo: () => {
+          for (const byte of cleared) {
+            assertApplied(rx.push(byte));
+          }
+          this.breakDetected = oldBreak;
+          this.rxInterruptEnabled = oldInterruptEnabled;
+        },
+        redo: () => {
+          if (clearsRx) {
+            rx.clear();
+          }
+          this.breakDetected = newBreak;
+          this.rxInterruptEnabled = newInterruptEnabled;
+        },
+      });
+    }
   }
 
   // -------------------------------------------------------------------------
@@ -170,14 +242,34 @@ export class Uart implements Device<UartState> {
       assertValidByte(value, `UART receive data[${index}]`);
     }
 
+    const rx = this.rx;
     let accepted = 0;
     for (const value of bytes) {
-      if (!this.rx.push(value)) {
+      if (!rx.push(value)) {
         break;
       }
       accepted++;
     }
-    this.rxDroppedCount += bytes.length - accepted;
+    const dropped = bytes.length - accepted;
+    this.rxDroppedCount += dropped;
+
+    const listener = this.changeListener;
+    if (listener !== undefined && bytes.length > 0) {
+      listener({
+        undo: () => {
+          for (let index = 0; index < accepted; index++) {
+            assertApplied(rx.pop() !== undefined);
+          }
+          this.rxDroppedCount -= dropped;
+        },
+        redo: () => {
+          for (let index = 0; index < accepted; index++) {
+            assertApplied(rx.push(bytes[index] ?? 0));
+          }
+          this.rxDroppedCount += dropped;
+        },
+      });
+    }
     return accepted;
   }
 
@@ -188,8 +280,27 @@ export class Uart implements Device<UartState> {
    * （`rxDroppedCount` に数える）、フラグは必ず立つ。
    */
   sendBreak(): void {
+    const listener = this.changeListener;
+    if (listener !== undefined && !this.breakDetected) {
+      listener({
+        undo: () => {
+          this.breakDetected = false;
+        },
+        redo: () => {
+          this.breakDetected = true;
+        },
+      });
+    }
     this.breakDetected = true;
+    // 0x03 を入れたこと（または捨てたこと）は、receive が別の変化として届ける。
     this.receive(UART_BREAK_CHARACTER);
+  }
+
+  /**
+   * 受信 FIFO の中身の写し（古い順）。CPU がまだ読んでいない文字で、読んでも状態は変わらない。
+   */
+  peekReceived(): number[] {
+    return this.rx.toArray();
   }
 
   /**
@@ -201,7 +312,10 @@ export class Uart implements Device<UartState> {
     return this.tx.drain();
   }
 
-  /** 受信 FIFO・送信バッファ・Break フラグ・割り込みの許可・捨てた数の累計を、すべて初期化する。 */
+  /**
+   * 受信 FIFO・送信バッファ・Break フラグ・割り込みの許可・捨てた数の累計を、すべて初期化する。
+   * 変化は届けない。
+   */
   reset(): void {
     this.rx.clear();
     this.tx.clear();

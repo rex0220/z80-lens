@@ -75,6 +75,30 @@ export class ByteQueue {
     return value;
   }
 
+  /**
+   * 先頭に 1 バイト戻す（`shift` の逆）。値は下位 8bit だけを使う。
+   *
+   * @returns 入ったら true。満杯で入らなければ false（中身は変わらない）。
+   */
+  unshift(value: number): boolean {
+    if (this.count === this.capacity) {
+      return false;
+    }
+    this.head = (this.head + this.capacity - 1) % this.capacity;
+    this.buffer[this.head] = value & 0xFF;
+    this.count++;
+    return true;
+  }
+
+  /** 末尾の 1 バイトを取り除いて返す（`push` の逆）。空なら undefined。 */
+  pop(): number | undefined {
+    if (this.count === 0) {
+      return undefined;
+    }
+    this.count--;
+    return this.buffer[(this.head + this.count) % this.capacity];
+  }
+
   /** 中身をすべて取り出し、古い順の配列で返す。取り出した後は空になる。 */
   drain(): number[] {
     const values = this.toArray();

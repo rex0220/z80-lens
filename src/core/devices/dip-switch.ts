@@ -1,7 +1,7 @@
 // 8bit DIP スイッチ（既定のポートは 0x11、読み出し専用）。
 
 import { assertValidByte, assertValidPort } from './device';
-import type { Device } from './device';
+import type { Device, DeviceChangeListener } from './device';
 import { PORT_DIP_SWITCH } from './ports';
 
 export interface DipSwitchState {
@@ -23,6 +23,7 @@ export interface DipSwitchOptions {
  */
 export class DipSwitch implements Device<DipSwitchState> {
   readonly ports: readonly number[];
+  changeListener: DeviceChangeListener | undefined;
   private readonly initialValue: number;
   private current: number;
 
@@ -53,7 +54,7 @@ export class DipSwitch implements Device<DipSwitchState> {
    */
   setValue(value: number): void {
     assertValidByte(value, 'DIP switch value');
-    this.current = value;
+    this.change(value);
   }
 
   /**
@@ -63,7 +64,25 @@ export class DipSwitch implements Device<DipSwitchState> {
    */
   toggle(bit: number): void {
     assertValidSwitch(bit);
-    this.current ^= 1 << bit;
+    this.change(this.current ^ (1 << bit));
+  }
+
+  /** 値を変え、変わったなら変化を届ける。 */
+  private change(newValue: number): void {
+    const oldValue = this.current;
+    this.current = newValue;
+
+    const listener = this.changeListener;
+    if (listener !== undefined && newValue !== oldValue) {
+      listener({
+        undo: () => {
+          this.current = oldValue;
+        },
+        redo: () => {
+          this.current = newValue;
+        },
+      });
+    }
   }
 
   /**

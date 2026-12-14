@@ -46,7 +46,7 @@ export {
 } from './cpu/flags';
 export type { Condition } from './cpu/flags';
 
-export type { Device } from './devices/device';
+export type { Device, DeviceChange, DeviceChangeListener } from './devices/device';
 export {
   PORT_DIP_SWITCH,
   PORT_LED,
