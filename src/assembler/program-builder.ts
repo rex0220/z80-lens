@@ -29,9 +29,17 @@ export interface EmittedLine {
   readonly mnemonic: string;
 }
 
+/** 配置アドレスを指定した、ソースの 1 行（`ORG`）。バイトは出力しない。 */
+export interface OriginLine {
+  /** ソースの行番号（1 始まり）。分からなければ undefined。 */
+  readonly line: number | undefined;
+  /** 指定されたアドレス。範囲の検査は `buildProgram` が行う。 */
+  readonly origin: number;
+}
+
 export interface ProgramSource {
   /** ソースに現れた順（マクロは展開した順）。 */
-  readonly lines: readonly EmittedLine[];
+  readonly lines: readonly (EmittedLine | OriginLine)[];
   /** 開始アドレスの指定（`.ENT`）。無ければ undefined。 */
   readonly entry: number | undefined;
   /** 開始アドレスを指定した行。エラーの表示に使う。 */
@@ -60,7 +68,7 @@ function isAddress(value: number): boolean {
  *
  * 誤りは、ソースの順で最初に見つかった 1 件だけを返す:
  * - 値が -128〜255 の整数でない（16bit の即値が 0xFFFF を越えた場合など）
- * - アドレスが 0x0000–0xFFFF の外、または出力が 0xFFFF を越える
+ * - アドレス（出力先、`ORG` の指定）が 0x0000–0xFFFF の外、または出力が 0xFFFF を越える
  * - 出力が、先に出力した行と重なる
  * - 開始アドレスの指定が 0x0000–0xFFFF の外
  */
@@ -71,7 +79,15 @@ export function buildProgram(source: ProgramSource): AssembleResult {
   const entries: SourceMapEntry[] = [];
   let firstCodeAddress: number | undefined;
 
-  for (const { line, address, values, mnemonic } of source.lines) {
+  for (const item of source.lines) {
+    if ('origin' in item) {
+      // 後ろの `ORG` で範囲内へ戻していても、範囲外の指定はその行の誤りにする。
+      if (!isAddress(item.origin)) {
+        return failure(item.line, `Address out of range: ${formatAddress(item.origin)}`);
+      }
+      continue;
+    }
+    const { line, address, values, mnemonic } = item;
     if (!Number.isInteger(line) || line < 1) {
       return failure(undefined, `Unexpected assembler output: invalid line number ${line}`);
     }

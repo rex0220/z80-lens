@@ -238,8 +238,12 @@ function windowAroundPc(
   let start = region.start;
   if (pc - region.start > lead) {
     // 命令の途中から始めないよう、対応表の行の先頭にそろえる。
+    // ただし、長いデータの行（1 行で数百バイトの `DS` や `DB`）の先頭まで戻ると、`PC` が範囲の
+    // 後ろへ押し出される。`PC` が範囲の前半に入らなくなるなら、そろえずに行の途中から始める
+    // （行の途中から始めた分は、`DB` として表示される）。
     const target = pc - lead;
-    start = sourceMap?.entryAt(target)?.address ?? target;
+    const aligned = sourceMap?.entryAt(target)?.address ?? target;
+    start = pc - aligned < MAX_DISASSEMBLY_BYTES / 2 ? aligned : target;
   }
   return { start, end: Math.min(region.end, start + MAX_DISASSEMBLY_BYTES) };
 }

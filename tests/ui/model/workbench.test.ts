@@ -893,6 +893,19 @@ describe('速度', () => {
     expect(notifications()).toBe(count);
   });
 
+  it('Run の直後、最初のフレームの前に遅い速度へ変えても、最初のフレームで 1 命令を実行する', async () => {
+    const { workbench, clock, snapshot } = await loaded(COUNTER);
+    workbench.run();
+    workbench.setSpeed('1');
+    clock.frame(16);
+    expect(snapshot()).toMatchObject({ totalSteps: 1, running: true });
+    // その後は 1 inst/s: 次の命令は 1 秒後（62.5 ミリ秒 × 16 フレーム）。
+    clock.frames(15, 62.5);
+    expect(snapshot().totalSteps).toBe(1);
+    clock.frame(62.5);
+    expect(snapshot().totalSteps).toBe(2);
+  });
+
   it.each(['', '100 inst/s', 'MAX', '2'])('無い速度 "%s" は拒否し、状態を変えない', async (id) => {
     const { workbench, snapshot } = await loaded(COUNTER);
     const before = snapshot();

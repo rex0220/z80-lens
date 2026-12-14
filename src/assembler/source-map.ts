@@ -67,6 +67,10 @@ export function createSourceMap(entries: readonly SourceMapEntry[]): SourceMap {
     },
 
     entryAt(address: number): SourceMapEntry | undefined {
+      // バイトとバイトの間（小数）を指すアドレスに、行は無い。
+      if (!Number.isInteger(address)) {
+        return undefined;
+      }
       // address 以下で最も大きい先頭アドレスを持つ項目を、二分探索で探す。
       let low = 0;
       let high = sorted.length - 1;

@@ -268,6 +268,13 @@ describe('buildFlagBadges', () => {
     expect(new Set(badges.map(({ description }) => description)).size).toBe(6);
   });
 
+  it('H の説明は、8bit の演算と 16bit の加算の両方に合う（ADD HL,rr は bit 11 からの桁上がり）', () => {
+    const h = buildFlagBadges(createResetState(), undefined).find(({ name }) => name === 'H');
+    expect(h?.description).toBe(
+      'ハーフキャリー（Half carry）: 下位 4 ビットからの桁上がり・桁借り（16bit の加算では下位 12 ビットから）',
+    );
+  });
+
   it.each([
     [0x00, []],
     [0xFF, ['S', 'Z', 'H', 'P/V', 'N', 'C']],

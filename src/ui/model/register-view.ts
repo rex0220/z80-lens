@@ -69,7 +69,7 @@ const SPECIAL_KEYS = ['I', 'R'] as const;
 const FLAGS = [
   ['S', FLAG_S, '符号（Sign）: 結果の最上位ビットが 1'],
   ['Z', FLAG_Z, 'ゼロ（Zero）: 結果が 0'],
-  ['H', FLAG_H, 'ハーフキャリー（Half carry）: 下位 4 ビットからの桁上がり・桁借り'],
+  ['H', FLAG_H, 'ハーフキャリー（Half carry）: 下位 4 ビットからの桁上がり・桁借り（16bit の加算では下位 12 ビットから）'],
   ['P/V', FLAG_PV, 'パリティ / オーバーフロー（Parity / Overflow）'],
   ['N', FLAG_N, '減算（Add / Subtract）: 直前の演算が引き算'],
   ['C', FLAG_C, 'キャリー（Carry）: 最上位ビットからの桁上がり・桁借り'],

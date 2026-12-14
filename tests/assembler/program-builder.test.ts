@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { buildProgram } from '../../src/assembler/program-builder';
-import type { EmittedLine, ProgramSource } from '../../src/assembler/program-builder';
+import type { EmittedLine, OriginLine, ProgramSource } from '../../src/assembler/program-builder';
 import type { AssembledProgram, AssembleError } from '../../src/assembler';
 
 function emitted(
@@ -12,11 +12,18 @@ function emitted(
   return { line, address, values, mnemonic };
 }
 
-function source(lines: readonly EmittedLine[], extra: Partial<ProgramSource> = {}): ProgramSource {
+/** `ORG` の行。 */
+function origin(line: number | undefined, address: number): OriginLine {
+  return { line, origin: address };
+}
+
+type Line = EmittedLine | OriginLine;
+
+function source(lines: readonly Line[], extra: Partial<ProgramSource> = {}): ProgramSource {
   return { lines, entry: undefined, entryLine: undefined, symbols: new Map(), ...extra };
 }
 
-function build(lines: readonly EmittedLine[], extra: Partial<ProgramSource> = {}): AssembledProgram {
+function build(lines: readonly Line[], extra: Partial<ProgramSource> = {}): AssembledProgram {
   const result = buildProgram(source(lines, extra));
   if (!result.ok) {
     throw new Error(`unexpected error: ${JSON.stringify(result.errors)}`);
@@ -24,7 +31,7 @@ function build(lines: readonly EmittedLine[], extra: Partial<ProgramSource> = {}
   return result.program;
 }
 
-function buildError(lines: readonly EmittedLine[], extra: Partial<ProgramSource> = {}): AssembleError {
+function buildError(lines: readonly Line[], extra: Partial<ProgramSource> = {}): AssembleError {
   const result = buildProgram(source(lines, extra));
   if (result.ok) {
     throw new Error('unexpected success');
@@ -174,6 +181,64 @@ describe('buildProgram: アドレス', () => {
     for (const line of [0, -1, 1.5, Number.NaN]) {
       expect(buildError([emitted(line, 0, [0x00])]).line).toBeUndefined();
     }
+  });
+});
+
+describe('buildProgram: ORG の指定', () => {
+  it('範囲内の指定は、プログラムに何も足さない（バイトも対応表の行も無い）', () => {
+    const program = build([
+      origin(1, 0x0000),
+      origin(2, 0xFFFF),
+      emitted(3, 0x0010, [0x76], 'HALT'),
+      origin(4, 0x8000),
+    ]);
+    expect(plain(program)).toEqual([{ address: 0x0010, bytes: [0x76] }]);
+    expect(program.sourceMap.entries).toEqual([{ line: 3, address: 0x0010, length: 1, kind: 'code' }]);
+    expect(program.entry).toBe(0x0010);
+  });
+
+  it('指定だけのソースは、空のプログラム', () => {
+    const program = build([origin(1, 0x8000)]);
+    expect(program.segments).toEqual([]);
+    expect(program.entry).toBe(0x0000);
+  });
+
+  it.each([
+    [0x10000, 'Address out of range: 0x10000'],
+    [0x12345, 'Address out of range: 0x12345'],
+    [-1, 'Address out of range: -1'],
+    [1.5, 'Address out of range: 1.5'],
+    [Number.NaN, 'Address out of range: NaN'],
+  ])('範囲外の指定 %s は、その行のエラー', (address, message) => {
+    expect(buildError([origin(2, address)])).toEqual({ line: 2, message });
+  });
+
+  it('後ろの指定で範囲内へ戻していても、範囲外の指定はエラー', () => {
+    expect(
+      buildError([origin(1, 0x10000), origin(2, 0x0000), emitted(3, 0x0000, [0x00], 'NOP')]),
+    ).toEqual({ line: 1, message: 'Address out of range: 0x10000' });
+  });
+
+  it('行が分からない指定の誤りは、行不明のエラー', () => {
+    expect(buildError([origin(undefined, -1)])).toEqual({
+      line: undefined,
+      message: 'Address out of range: -1',
+    });
+  });
+
+  it('ほかの誤りとは、ソースの順で先のほうを返す', () => {
+    expect(buildError([emitted(1, 0x0000, [256]), origin(2, 0x10000)])).toEqual({
+      line: 1,
+      message: 'Value out of range (256)',
+    });
+    expect(buildError([origin(1, 0x10000), emitted(2, 0x0000, [256])])).toEqual({
+      line: 1,
+      message: 'Address out of range: 0x10000',
+    });
+  });
+
+  it('指定の誤りは、開始アドレスの誤りより先に返す', () => {
+    expect(buildError([origin(3, -1)], { entry: 0x10000, entryLine: 1 }).line).toBe(3);
   });
 });
 

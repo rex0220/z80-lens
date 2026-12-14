@@ -216,6 +216,12 @@ describe('Asm80Adapter: 書式', () => {
     expect(Object.fromEntries(program.symbols)).toEqual({ TEN: 10, PORT: 0x10, X: 5 });
   });
 
+  it('`_` や `__` で始まるラベルも、シンボルの表に入る', async () => {
+    const program = await assembleOk(' ORG 0x4567\n__USER: NOP\n_ONE: JP __USER\n__: EQU 9\n');
+    expect(segmentsOf(program)[0]!.bytes).toEqual([0x00, 0xC3, 0x67, 0x45]);
+    expect(Object.fromEntries(program.symbols)).toEqual({ __USER: 0x4567, _ONE: 0x4568, __: 9 });
+  });
+
   it('DB は数値・文字列・式を並べられ、DW はリトルエンディアン', async () => {
     expect(await bytesOf(` DB "A",13,10,'$'\n DB 'A'+1\n DW 0x1234,0xABCD\n`)).toEqual([
       0x41, 0x0D, 0x0A, 0x24, 0x42, 0x34, 0x12, 0xCD, 0xAB,
@@ -253,6 +259,36 @@ describe('Asm80Adapter: 書式', () => {
       0xFF, 0x80, // DB
       0xFF, 0xFF, 0x00, 0x80, 0xFE, 0xFF, // DW
     ]);
+  });
+
+  it.each(['DW', 'DEFW', '.DW', '.WORD', 'dw'])(
+    '%s の負の値は、下位バイトが 0x80 以上になる値も 2 の補数になる',
+    async (directive) => {
+      expect(
+        await bytesOf(` ${directive} -32768,-32767,-257,-256,-255,-129,-128,-127,-1\n`),
+      ).toEqual([
+        0x00, 0x80, // -32768
+        0x01, 0x80, // -32767
+        0xFF, 0xFE, // -257
+        0x00, 0xFF, // -256
+        0x01, 0xFF, // -255
+        0x7F, 0xFF, // -129
+        0x80, 0xFF, // -128
+        0x81, 0xFF, // -127
+        0xFF, 0xFF, // -1
+      ]);
+    },
+  );
+
+  it('DW の負の値は、同じ値の命令の即値と同じバイト列になる', async () => {
+    for (const value of [-32768, -32767, -4097, -1000, -256, -129, -128, -1]) {
+      const [, low, high] = await bytesOf(` LD HL,${value}\n`);
+      expect(await bytesOf(` DW ${value}\n`), String(value)).toEqual([low, high]);
+    }
+  });
+
+  it('式とラベルで決まる負の DW も通る', async () => {
+    expect(await bytesOf('BASE: EQU 100\n DW BASE-229, 0-BASE*3\n')).toEqual([0x7F, 0xFF, 0xD4, 0xFE]);
   });
 
   it('上限ちょうどの値は通る', async () => {
@@ -341,6 +377,19 @@ describe('Asm80Adapter: 配置', () => {
   it('別々の ORG でも、隣り合っていれば 1 つのセグメントになる', async () => {
     const program = await assembleOk(' ORG 0x0002\n DB 3,4\n ORG 0x0000\n DB 1,2\n');
     expect(segmentsOf(program)).toEqual([{ address: 0x0000, bytes: [1, 2, 3, 4] }]);
+  });
+
+  it('範囲の両端（0x0000 と 0xFFFF）への ORG は通る', async () => {
+    const program = await assembleOk(' ORG 0xFFFF\n HALT\n ORG 0x0000\n NOP\n');
+    expect(segmentsOf(program)).toEqual([
+      { address: 0x0000, bytes: [0x00] },
+      { address: 0xFFFF, bytes: [0x76] },
+    ]);
+  });
+
+  it('条件付きアセンブルで飛ばした側の ORG は、範囲外でも誤りにしない', async () => {
+    const program = await assembleOk(' .IF 0\n ORG 0x10000\n .ENDIF\n NOP\n');
+    expect(segmentsOf(program)).toEqual([{ address: 0x0000, bytes: [0x00] }]);
   });
 
   it('アドレス空間の最後のバイトまで置ける', async () => {
@@ -563,17 +612,28 @@ describe('Asm80Adapter: エラー', () => {
     // --- ファイルの取り込み（未対応）
     { name: '.INCLUDE', source: ' NOP\n .INCLUDE other.asm\n HALT\n', line: 2, message: 'File inclusion is not supported (INCLUDE / INCBIN): other.asm' },
     { name: '.INCBIN', source: ' NOP\n NOP\n .INCBIN data.bin\n', line: 3, message: 'File inclusion is not supported (INCLUDE / INCBIN): data.bin' },
+    { name: '.INCLUDE（前の行のコメントに同じ書き方がある）', source: '; .INCLUDE other.asm\n NOP ; .include other.asm\n .INCLUDE other.asm\n', line: 3, message: 'File inclusion is not supported (INCLUDE / INCBIN): other.asm' },
+    { name: '.INCBIN（前の行のコメントに同じ書き方がある）', source: '; .INCBIN data.bin\n .INCBIN data.bin\n', line: 2, message: 'File inclusion is not supported (INCLUDE / INCBIN): data.bin' },
     // --- ライブラリが検査しない誤り（アダプタが見つける）
-    { name: '0xFFFF を越える ORG', source: ' ORG 0x10000\n NOP\n', line: 2, message: 'Address out of range: 0x10000' },
+    { name: '0xFFFF を越える ORG', source: ' NOP\n ORG 0x10000\n NOP\n', line: 2, message: 'Address out of range: 0x10000' },
+    { name: '0xFFFF を越える ORG（後ろの ORG で戻す）', source: ' ORG 0x10000\n ORG 0\n NOP\n', line: 1, message: 'Address out of range: 0x10000' },
+    { name: '0xFFFF を越える ORG（後ろに何も無い）', source: ' NOP\n NOP\n ORG 0x10000\n', line: 3, message: 'Address out of range: 0x10000' },
+    { name: '0xFFFF を越える .ORG（小文字）', source: ' .org 0x12345\n', line: 1, message: 'Address out of range: 0x12345' },
     { name: '0xFFFF を越えて続く出力', source: ' ORG 0xFFFE\n NOP\n NOP\n NOP\n', line: 4, message: 'Address out of range: 0x10000' },
     { name: '0xFFFF をまたぐ命令', source: ' ORG 0xFFFF\n LD A,1\n', line: 2, message: 'Output extends past 0xFFFF (2 bytes at 0xFFFF)' },
-    { name: '負の ORG', source: ' ORG -1\n NOP\n', line: 2, message: 'Address out of range: -1' },
+    { name: '負の ORG', source: ' NOP\n NOP\n ORG -1\n NOP\n', line: 3, message: 'Address out of range: -1' },
+    { name: '負の ORG（後ろの ORG で戻す）', source: ' ORG -1\n ORG 0\n NOP\n', line: 1, message: 'Address out of range: -1' },
+    { name: '範囲外の ORG より前の行の誤り', source: ' LD HL,0x12345\n ORG 0x10000\n', line: 1, message: 'Value out of range (291)' },
+    { name: '範囲外の ORG より後ろの行の誤り', source: ' ORG 0x10000\n ORG 0\n LD HL,0x12345\n', line: 1, message: 'Address out of range: 0x10000' },
     { name: '重なる ORG', source: ' ORG 0\n DB 1,2,3\n ORG 2\n DB 9\n', line: 4, message: 'Output overlaps line 2 at 0x0002' },
     { name: '同じ ORG を 2 回', source: ' ORG 0x100\n NOP\n ORG 0x100\n HALT\n', line: 4, message: 'Output overlaps line 2 at 0x0100' },
     { name: '16bit に収まらない即値', source: ' LD HL,0x12345\n', line: 1, message: 'Value out of range (291)' },
     { name: '16bit に収まらない飛び先', source: ' NOP\n JP 0x10000\n', line: 2, message: 'Value out of range (256)' },
     { name: '16bit に収まらない DW', source: ' NOP\n DW 65536\n', line: 2, message: 'Value out of range (256)' },
     { name: '16bit に収まらない負の即値', source: ' LD HL,-32769\n', line: 1, message: 'Value out of range (-129)' },
+    { name: '16bit に収まらない負の DW', source: ' NOP\n DW -32769\n', line: 2, message: 'Value out of range (-129)' },
+    { name: '16bit に収まらない負の DW（2 つ目の値）', source: ' DW -129,-65536\n', line: 1, message: 'Value out of range (-256)' },
+    { name: '16bit に収まらない負の DW（下位が 0x80 以上）', source: ' DW -65535\n', line: 1, message: 'Value out of range (-256)' },
     { name: '8bit に収まらない負の DB', source: ' NOP\n DB -129\n', line: 2, message: 'Value out of range (-129)' },
     { name: 'ASCII でない文字の DB', source: ' NOP\n DB "あ"\n', line: 2, message: 'Value out of range (12354)' },
     { name: '範囲外の .ENT', source: ' NOP\n .ENT 0x12345\n', line: 2, message: 'Entry address out of range: 0x12345' },

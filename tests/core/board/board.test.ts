@@ -315,6 +315,11 @@ describe('Board: loadProgram の誤り', () => {
       name: '2 つ目のセグメントに誤りがある',
       image: { entry: 0, segments: [{ address: 0x0000, bytes: [0xEE] }, { address: 0x4000, bytes: [0x100] }] },
     },
+    // 配列でない入力（ArrayLike）の、長さの誤り。
+    ...[-1, 0.5, Number.NaN, Number.POSITIVE_INFINITY].map((length) => ({
+      name: `セグメントの長さが ${length}`,
+      image: { entry: 0x4000, segments: [{ address: 0x4000, bytes: { length, 0: 0x76 } }] },
+    })),
   ];
 
   it.each(invalid)('$name なら例外になり、ボードは一切変わらない', ({ image: badImage }) => {
@@ -329,6 +334,98 @@ describe('Board: loadProgram の誤り', () => {
     expect(() => board.loadProgram(badImage)).toThrow(RangeError);
 
     expect(snapshot(board)).toEqual(before);
+  });
+
+  it.each([-1, 0.5, Number.NaN])('長さ %s の誤りは、何番目のセグメントかを伝える', (length) => {
+    const board = new Board();
+    const bad: ProgramImage = {
+      entry: 0,
+      segments: [
+        { address: 0x0000, bytes: [NOP] },
+        { address: 0x4000, bytes: { length, 0: 0x76 } },
+      ],
+    };
+    expect(() => board.loadProgram(bad)).toThrow(
+      new RangeError(`Segment 1: length must be a non-negative integer: ${length}`),
+    );
+  });
+});
+
+describe('Board: loadProgram は、入力を 1 度だけ読む', () => {
+  /** 1 度目は `first`、2 度目からは `later` を返し、読んだ回数を数える getter の材料。 */
+  function changing<T>(first: T, later: T) {
+    const counter = { reads: 0 };
+    return { counter, read: (): T => (++counter.reads === 1 ? first : later) };
+  }
+
+  it('検査した値をそのまま置く（開始アドレス・アドレス・長さ・値を読み直さない）', () => {
+    const board = new Board();
+    const entry = changing(0x4001, 0x10000);
+    const address = changing(0x4000, 0x10000);
+    const length = changing(2, 3);
+    const value = changing(0x2A, 0x100);
+    const program: ProgramImage = {
+      get entry() {
+        return entry.read();
+      },
+      segments: [
+        {
+          get address() {
+            return address.read();
+          },
+          bytes: {
+            get length() {
+              return length.read();
+            },
+            get 0() {
+              return value.read();
+            },
+            1: 0x76,
+            2: 0xEE,
+          },
+        },
+      ],
+    };
+
+    board.loadProgram(program);
+
+    expect([entry, address, length, value].map(({ counter }) => counter.reads)).toEqual([1, 1, 1, 1]);
+    expect(board.entry).toBe(0x4001);
+    expect(board.cpu.pc).toBe(0x4001);
+    expect([0x4000, 0x4001, 0x4002].map((at) => board.memory.peek(at))).toEqual([0x2A, 0x76, 0x00]);
+  });
+
+  it('2 度目に読むと範囲外になる値でも、前のプログラムを消したまま失敗しない', () => {
+    const board = new Board();
+    board.loadProgram(image(0x0123, { 0x0123: [HALT] }));
+    const value = changing(0x2A, 0x100);
+
+    board.loadProgram({
+      entry: 0x0000,
+      segments: [
+        {
+          address: 0x0000,
+          bytes: {
+            length: 1,
+            get 0() {
+              return value.read();
+            },
+          },
+        },
+      ],
+    });
+
+    expect(board.memory.peek(0x0000)).toBe(0x2A);
+    expect(board.memory.peek(0x0123)).toBe(0x00);
+    expect(board.entry).toBe(0x0000);
+  });
+
+  it('置いた後で元のバイト列を書き換えても、メモリは変わらない', () => {
+    const board = new Board();
+    const bytes = Uint8Array.of(0x3E, 0x01);
+    board.loadProgram({ entry: 0x4000, segments: [{ address: 0x4000, bytes }] });
+    bytes[0] = 0xFF;
+    expect(board.memory.peek(0x4000)).toBe(0x3E);
   });
 });
 

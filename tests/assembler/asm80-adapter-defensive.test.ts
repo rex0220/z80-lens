@@ -156,6 +156,76 @@ describe('Asm80Adapter: 前提と違う出力', () => {
     ]);
   });
 
+  it.each([
+    { name: '下位が -129（DW -129）', lens: [-129, -1], bytes: [0x7F, 0xFF] },
+    { name: '下位が -255（DW -32767）', lens: [-255, -128], bytes: [0x01, 0x80] },
+    { name: '下位が -1', lens: [-1, -1], bytes: [0xFF, 0xFF] },
+    { name: '下位が -0', lens: [-0, -1], bytes: [0x00, 0xFF] },
+    { name: '2 つ目の値の下位', lens: [0x34, 0x12, -200, -2], bytes: [0x34, 0x12, 0x38, 0xFE] },
+  ])('DW の行は、$name を下位 8bit のバイトにする', async ({ lens, bytes }) => {
+    compile.mockResolvedValue(output([row(1, 0x10, lens, 'DW')]));
+    const result = await assembler.assemble('');
+    expect(result.ok && [...result.program.segments[0]!.bytes]).toEqual(bytes);
+  });
+
+  it.each([
+    { name: '上位が -129（DW -32769）', lens: [-1, -129], value: -129 },
+    { name: '上位が 256（DW 65536）', lens: [0, 256], value: 256 },
+    { name: '下位が -256', lens: [-256, 0], value: -256 },
+    { name: '下位が 256', lens: [256, 0], value: 256 },
+    { name: '下位が整数でない', lens: [-128.5, 0], value: -128.5 },
+    { name: '2 つ目の値の上位', lens: [-129, -1, 0, -200], value: -200 },
+  ])('DW の行でも、$name は誤りのまま', async ({ lens, value }) => {
+    compile.mockResolvedValue(output([row(3, 0, lens, 'DW')]));
+    expect(await errorOf()).toEqual({ line: 3, message: `Value out of range (${value})` });
+  });
+
+  it.each(['DB', 'LD', 'dw', 'DWX', undefined])(
+    'DW でない行（opcode が %s）の -129 は、誤りのまま',
+    async (opcode) => {
+      compile.mockResolvedValue(output([row(2, 0, [-129, -1], opcode)]));
+      expect(await errorOf()).toEqual({ line: 2, message: 'Value out of range (-129)' });
+    },
+  );
+
+  it('範囲外の .ORG の行は、その行のエラーにする（後ろの行が範囲内でも）', async () => {
+    compile.mockResolvedValue(
+      output([
+        row(1, 0, [0x00], 'NOP'),
+        { numline: 2, addr: 0x10000, opcode: '.ORG' },
+        { numline: 3, addr: 0, opcode: '.ORG' },
+        row(4, 1, [0x76], 'HALT'),
+      ]),
+    );
+    expect(await errorOf()).toEqual({ line: 2, message: 'Address out of range: 0x10000' });
+  });
+
+  it('行番号の無い .ORG の行が範囲外なら、行不明のエラーにする', async () => {
+    compile.mockResolvedValue(output([{ addr: -1, opcode: '.ORG' }]));
+    expect(await errorOf()).toEqual({ line: undefined, message: 'Address out of range: -1' });
+  });
+
+  it.each<{ name: string; dumpRow: Record<string, unknown> }>([
+    { name: '条件付きアセンブルで飛ばした行', dumpRow: { numline: 1, addr: 0x10000, opcode: '.ORG', ifskip: true } },
+    { name: 'アドレスが数値でない行', dumpRow: { numline: 1, addr: '0x10000', opcode: '.ORG' } },
+    { name: 'アドレスの無い行', dumpRow: { numline: 1, opcode: '.ORG' } },
+    { name: 'opcode が .ORG でない行', dumpRow: { numline: 1, addr: 0x10000, opcode: 'ORG' } },
+  ])('範囲外でも検査しない .ORG: $name', async ({ dumpRow }) => {
+    compile.mockResolvedValue(output([dumpRow, row(2, 0, [0x76], 'HALT')]));
+    const result = await assembler.assemble('');
+    expect(result.ok && result.program.sourceMap.entries).toEqual([
+      { line: 2, address: 0, length: 1, kind: 'code' },
+    ]);
+  });
+
+  it('.ORG の行は、バイト列が付いていても出力しない', async () => {
+    compile.mockResolvedValue(
+      output([{ numline: 1, addr: 0x20, opcode: '.ORG', lens: [0xEE] }, row(2, 0x20, [0x76], 'HALT')]),
+    );
+    const result = await assembler.assemble('');
+    expect(result.ok && [...result.program.segments[0]!.bytes]).toEqual([0x76]);
+  });
+
   it('opcode が文字列でない行は、データとして扱う', async () => {
     compile.mockResolvedValue(output([row(1, 0, [0x00], undefined), row(2, 1, [0x00], 42)]));
     const result = await assembler.assemble('');
@@ -184,12 +254,17 @@ describe('Asm80Adapter: 前提と違う出力', () => {
       output([], {
         vars: {
           __PRAGMAS: [],
-          __OTHER: 1,
+          __AX: 16,
+          __MX: 8,
           _PC: 5,
           GO: 0x100,
           GO$: 0x100,
           GO$$seg: 'CSEG',
+          $: 3,
           _USER: 7,
+          __USER: 8,
+          __PRAGMAS2: 9,
+          _PCX: 10,
           TEXT: 'abc',
           NAN: Number.NaN,
           INF: Number.POSITIVE_INFINITY,
@@ -201,8 +276,17 @@ describe('Asm80Adapter: 前提と違う出力', () => {
     expect(result.ok && [...result.program.symbols]).toEqual([
       ['GO', 0x100],
       ['_USER', 7],
+      ['__USER', 8],
+      ['__PRAGMAS2', 9],
+      ['_PCX', 10],
       ['NEG', -1],
     ]);
+  });
+
+  it('内部用の名前は、値が数値でも表に入れない', async () => {
+    compile.mockResolvedValue(output([], { vars: { __PRAGMAS: 1, __AX: 16, __MX: 8, _PC: 5 } }));
+    const result = await assembler.assemble('');
+    expect(result.ok && result.program.symbols.size).toBe(0);
   });
 });
 
@@ -322,11 +406,33 @@ describe('Asm80Adapter: ファイルの取り込みの行番号', () => {
 
   it('ライブラリが行番号を返さなければ、ソースから取り込みの行を探す', async () => {
     includeFails('lib.asm');
-    const error = await errorOf(' NOP\n; .include lib.asm はコメントでも拾う\n .INCLUDE lib.asm\n');
+    const error = await errorOf(' NOP\n NOP\n .INCLUDE lib.asm\n .INCLUDE lib.asm\n');
     expect(error).toEqual({
-      line: 2,
+      line: 3,
       message: 'File inclusion is not supported (INCLUDE / INCBIN): lib.asm',
     });
+  });
+
+  it('コメントの中の同じ書き方は選ばない（行全体がコメントでも、行の後ろのコメントでも）', async () => {
+    includeFails('lib.asm');
+    expect(
+      (await errorOf('; .include lib.asm\n NOP ; .INCLUDE lib.asm\n .INCLUDE lib.asm ; lib.asm\n')).line,
+    ).toBe(3);
+  });
+
+  it('ファイル名がコメントにしか無い行は選ばない', async () => {
+    includeFails('lib.asm');
+    expect((await errorOf(' .INCLUDE a.asm ; lib.asm\n .INCLUDE lib.asm\n')).line).toBe(2);
+  });
+
+  it('指令がコメントにしか無い行は、ファイル名が文の側にあっても選ばない', async () => {
+    includeFails('lib.asm');
+    expect((await errorOf(' DB "lib.asm" ; .INCLUDE here\n .INCLUDE lib.asm\n')).line).toBe(2);
+  });
+
+  it('コメントにしか書かれていなければ、行不明', async () => {
+    includeFails('lib.asm');
+    expect((await errorOf('; .INCLUDE lib.asm\n NOP\n')).line).toBeUndefined();
   });
 
   it('ファイル名が書いてあるだけの行（取り込みでない行）は選ばない', async () => {

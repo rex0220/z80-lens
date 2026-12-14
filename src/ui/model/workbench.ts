@@ -25,6 +25,7 @@ import {
   ENTER_KEY_MODES,
   NEWLINE_MODES,
   TerminalBuffer,
+  echoOfAccepted,
   encodeInput,
 } from './terminal';
 import type { TerminalScreen, TerminalSettings } from './terminal';
@@ -424,18 +425,20 @@ export class Workbench {
   /**
    * ターミナルで打った（貼り付けた）文字列を、UART へ送る。
    *
-   * 改行は Enter キーの設定に従って送り、ASCII でない文字は送らない。ローカルエコーが ON なら、
-   * 送った文字を画面にも書く。受信バッファに入りきらない分は捨てられる（UART が数える）。
+   * 改行は Enter キーの設定に従って送り、ASCII でない文字は送らない。受信バッファに入りきらない
+   * 分は捨てられる（UART が数える）。ローカルエコーが ON なら、受信バッファに入った文字を
+   * 画面にも書く（捨てられた文字は書かない）。
    */
   typeText(text: string): TerminalInputResult {
     const { enterKey, newline, localEcho } = this.terminalSettings;
-    const { bytes, echo, skipped } = encodeInput(text, enterKey);
+    const encoded = encodeInput(text, enterKey);
+    const { bytes, skipped } = encoded;
     if (bytes.length === 0) {
       return { sent: 0, dropped: 0, skipped };
     }
     const sent = this.board.uart.receive(bytes);
     if (localEcho) {
-      this.terminal.write(echo, newline);
+      this.terminal.write(echoOfAccepted(encoded, sent), newline);
     }
     this.publish();
     return { sent, dropped: bytes.length - sent, skipped };

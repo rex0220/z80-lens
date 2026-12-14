@@ -134,18 +134,25 @@ export class MappedMemory implements MemoryBus {
    * （CPU からは呼べない）。CPU 向けの `write` と違い、値を黙ってマスクせず、誤りは例外にする。
    * 例外を投げた場合、メモリは一切変更されていない。
    *
-   * @throws アドレスや値が範囲外、0xFFFF を越える、未割り当て領域にかかる場合。
+   * `data` の長さと各要素は 1 度だけ読む。読むたびに値の変わる入力（getter を持つオブジェクトなど）
+   * でも、検査した値がそのまま置かれる。
+   *
+   * @throws アドレス・長さ・値が範囲外、0xFFFF を越える、未割り当て領域にかかる場合。
    */
   load(address: number, data: ArrayLike<number>): void {
     if (!Number.isInteger(address) || address < 0 || address >= MEMORY_SIZE) {
       throw new RangeError(`Load address must be an integer in 0x0000-0xFFFF: ${address}`);
     }
-    if (address + data.length > MEMORY_SIZE) {
-      throw new RangeError(
-        `Load of ${data.length} bytes at ${hex(address, 4)} extends past 0xFFFF`,
-      );
+    const length = data.length;
+    if (!Number.isInteger(length) || length < 0) {
+      throw new RangeError(`Load data length must be a non-negative integer: ${length}`);
     }
-    for (let offset = 0; offset < data.length; offset++) {
+    if (address + length > MEMORY_SIZE) {
+      throw new RangeError(`Load of ${length} bytes at ${hex(address, 4)} extends past 0xFFFF`);
+    }
+    // 検査しながら写しを作り、すべて通ってからメモリへ置く。
+    const checked = new Uint8Array(length);
+    for (let offset = 0; offset < length; offset++) {
       const value = data[offset];
       if (value === undefined || !Number.isInteger(value) || value < 0x00 || value > 0xFF) {
         throw new RangeError(
@@ -155,11 +162,9 @@ export class MappedMemory implements MemoryBus {
       if (this.kinds[address + offset] === KIND_UNMAPPED) {
         throw new RangeError(`Load touches unmapped address ${hex(address + offset, 4)}`);
       }
+      checked[offset] = value;
     }
-    for (let offset = 0; offset < data.length; offset++) {
-      // 上の検査で、すべての要素が 0x00–0xFF の整数だと確認済み。
-      this.bytes[address + offset] = data[offset]!;
-    }
+    this.bytes.set(checked, address);
   }
 
   /**

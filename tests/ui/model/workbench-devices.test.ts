@@ -403,6 +403,58 @@ describe('typeText', () => {
       runFrames(harness);
       expect(harness.lines()).toEqual(['abab']);
     });
+
+    describe('受信バッファに入りきらなかった文字', () => {
+      /** 受信バッファの空きを `free` バイトにして、ローカルエコーを ON にする。 */
+      async function nearlyFull(free: number, settings: Partial<TerminalSettings> = {}): Promise<Harness> {
+        const harness = await loaded(IDLE);
+        const { rxCapacity } = harness.snapshot().devices.uart;
+        expect(harness.workbench.typeText('X'.repeat(rxCapacity - free)).sent).toBe(rxCapacity - free);
+        harness.workbench.setTerminalSettings({ localEcho: true, ...settings });
+        return harness;
+      }
+
+      it.each([
+        { free: 0, input: 'A', sent: 0, dropped: 1, lines: [''] },
+        { free: 1, input: 'AB', sent: 1, dropped: 1, lines: ['A'] },
+        { free: 3, input: 'ABCDE', sent: 3, dropped: 2, lines: ['ABC'] },
+        // 改行は、UART へは CR の 1 バイト、画面では 1 回の改行。
+        { free: 2, input: 'A\r\nB', sent: 2, dropped: 1, lines: ['A', ''] },
+        { free: 1, input: 'A\nB', sent: 1, dropped: 2, lines: ['A'] },
+        // ASCII でない文字は送らないので、空きを使わない。
+        { free: 2, input: 'あAいBC', sent: 2, dropped: 1, lines: ['AB'] },
+      ])(
+        '空きが $free バイトのときに $input を打つと、入った文字だけが画面に出る',
+        async ({ free, input, sent, dropped, lines }) => {
+          const harness = await nearlyFull(free);
+          const result = harness.workbench.typeText(input);
+          expect(result).toMatchObject({ sent, dropped });
+          expect(harness.lines()).toEqual(lines);
+          expect(harness.snapshot().devices.uart.rxDroppedCount).toBe(dropped);
+        },
+      );
+
+      it('CR+LF を送る設定で CR だけが入ったら、改行して、次の文字は出さない', async () => {
+        const harness = await nearlyFull(2, { enterKey: 'crlf' });
+        expect(harness.workbench.typeText('A\nB')).toEqual({ sent: 2, dropped: 2, skipped: 0 });
+        expect(harness.snapshot().terminal).toMatchObject({ lines: ['A', ''], cursorColumn: 0 });
+      });
+
+      it('1 文字も入らなくても、1 回だけ知らせる（捨てた数が変わるため）', async () => {
+        const harness = await nearlyFull(0);
+        const before = harness.notifications();
+        harness.workbench.typeText('AB');
+        expect(harness.notifications()).toBe(before + 1);
+        expect(harness.lines()).toEqual(['']);
+      });
+
+      it('Break の ^C は、受信バッファがいっぱいでも出す（Break フラグは立つため）', async () => {
+        const harness = await nearlyFull(0);
+        harness.workbench.sendBreak();
+        expect(harness.snapshot().devices.uart.breakDetected).toBe(true);
+        expect(harness.lines()).toEqual(['^C']);
+      });
+    });
   });
 });
 

@@ -519,6 +519,61 @@ describe('buildDisassemblyView', () => {
       expect(rows.filter(({ current }) => current).map(({ address }) => address)).toEqual([1001]);
     });
 
+    describe('1 行で数百バイトあるデータの行', () => {
+      /** `JP`（3 バイト）、`length` バイトのデータの行、`TARGET`、1000 バイトのデータの行。 */
+      const withDataRow = (length: number): string =>
+        ` JP TARGET\n DS ${length},0x55\nTARGET: HALT\n DS 1000,0xAA\n`;
+      const DATA_START = 0x0003;
+
+      it('その直後へ飛んでも、現在の命令がちょうど 1 行ある', async () => {
+        const { workbench, snapshot, peek } = await load(withDataRow(2048));
+        workbench.step();
+        const target = DATA_START + 2048;
+        expect(snapshot().cpu.PC).toBe(target);
+
+        const view = buildDisassemblyView(peek, snapshot());
+
+        expect(view.truncated).toBe(true);
+        const rows = view.blocks[0]?.rows ?? [];
+        expect(rows.filter(({ current }) => current).map(({ address, text }) => [address, text])).toEqual([
+          [target, 'HALT'],
+        ]);
+        // データの行の先頭（0x0003）まで戻らず、PC の 256 バイト手前の、行の途中から始める。
+        expect(rows[0]).toMatchObject({ address: target - MAX_DISASSEMBLY_BYTES / 4, kind: 'data' });
+        expect(rows.at(-1)!.address).toBeLessThan(target - MAX_DISASSEMBLY_BYTES / 4 + MAX_DISASSEMBLY_BYTES);
+      });
+
+      it('行の先頭にそろえるのは、PC が範囲の前半に入る場合だけ', async () => {
+        // データの行の長さが、PC から行の先頭までの距離になる。
+        const near = await load(withDataRow(MAX_DISASSEMBLY_BYTES / 2 - 1));
+        const nearPc = DATA_START + MAX_DISASSEMBLY_BYTES / 2 - 1;
+        const nearRows = buildDisassemblyView(near.peek, near.at(nearPc)).blocks[0]?.rows ?? [];
+        expect(nearRows[0]?.address).toBe(DATA_START);
+        expect(nearRows.filter(({ current }) => current).map(({ address }) => address)).toEqual([nearPc]);
+
+        const far = await load(withDataRow(MAX_DISASSEMBLY_BYTES / 2));
+        const farPc = DATA_START + MAX_DISASSEMBLY_BYTES / 2;
+        const farRows = buildDisassemblyView(far.peek, far.at(farPc)).blocks[0]?.rows ?? [];
+        expect(farRows[0]?.address).toBe(farPc - MAX_DISASSEMBLY_BYTES / 4);
+        expect(farRows.filter(({ current }) => current).map(({ address }) => address)).toEqual([farPc]);
+      });
+
+      it('どの長さでも、現在の命令は範囲に入り、行のバイト列はメモリと一致する', async () => {
+        for (const length of [255, 256, 257, 300, 511, 512, 513, 767, 768, 769, 1024, 5000]) {
+          const { at, peek } = await load(withDataRow(length));
+          const pc = DATA_START + length;
+          const rows = buildDisassemblyView(peek, at(pc)).blocks[0]?.rows ?? [];
+          expect(rows.filter(({ current }) => current).map(({ text }) => text), String(length)).toEqual(['HALT']);
+          let address = rows[0]!.address;
+          for (const row of rows) {
+            expect(row.address, String(length)).toBe(address);
+            expect(row.bytes, String(length)).toEqual(row.bytes.map((_, offset) => peek(address + offset)));
+            address += row.bytes.length;
+          }
+        }
+      });
+    });
+
     it('プログラムの途中までしか表示しないこともある', async () => {
       const source = `        ORG 0x0000\n${'        LD   A,0x12\n'.repeat(2000)}`;
       const { at, peek } = await load(source);

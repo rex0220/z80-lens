@@ -863,6 +863,52 @@ describe('速度の変更', () => {
     expect(calls[2]).toEqual({ maxSteps: 16, ignoreBreakpointAtStart: false });
   });
 
+  it.each([
+    { name: '命令 / 秒 → 命令 / 秒', from: perSecond(100), to: perSecond(1), first: { maxSteps: 1 } },
+    { name: 'T ステート / 秒 → 命令 / 秒', from: tStatesPerSecond(4_000_000), to: perSecond(1), first: { maxSteps: 1 } },
+    { name: '最高速 → 命令 / 秒', from: MAX, to: perSecond(1), first: { maxSteps: 1 } },
+    {
+      name: '命令 / 秒 → T ステート / 秒',
+      from: perSecond(100),
+      to: tStatesPerSecond(4_000_000),
+      first: { maxSteps: CHUNK_STEPS, maxTStates: 1 },
+    },
+  ])(
+    '開始してから最初のフレームまでの間に変えても、最初のフレームで 1 命令を実行する（$name）',
+    ({ from, to, first }) => {
+      const { clock, scheduler, calls, reports } = createHarness(from);
+      scheduler.start();
+      scheduler.setSpeed(to);
+      clock.frame(16);
+      expect(calls).toEqual([{ ...first, ignoreBreakpointAtStart: true }]);
+      expect(reports).toHaveLength(1);
+      expect(reports[0]).toMatchObject({ steps: 1, elapsedMs: 0 });
+    },
+  );
+
+  it('最初のフレームの前に何度変えても、最初の 1 命令は 1 回だけ', () => {
+    const { clock, scheduler, calls } = createHarness(perSecond(100));
+    scheduler.start();
+    scheduler.setSpeed(perSecond(10));
+    scheduler.setSpeed(perSecond(1000));
+    clock.frame();
+    clock.frame(16);
+    clock.frame(16);
+    expect(calls.map(({ maxSteps }) => maxSteps)).toEqual([1, 16, 16]);
+    expect(calls.map(({ ignoreBreakpointAtStart }) => ignoreBreakpointAtStart)).toEqual([true, false, false]);
+  });
+
+  it('最初の 1 命令は、繰り越しに残らない（次のフレームは経過時間ぶんだけ）', () => {
+    const { clock, scheduler, calls } = createHarness(perSecond(10));
+    scheduler.start();
+    clock.frame();
+    // 10 inst/s の 50 ミリ秒は 0.5 命令。最初の 1 命令ぶんが残っていれば、ここで実行してしまう。
+    clock.frame(50);
+    expect(calls).toHaveLength(1);
+    clock.frame(50);
+    expect(calls.map(({ maxSteps }) => maxSteps)).toEqual([1, 1]);
+  });
+
   it('止まっているあいだに変えても、実行は始まらない', () => {
     const { clock, scheduler } = createHarness(perSecond(1000));
     scheduler.setSpeed(MAX);

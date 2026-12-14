@@ -102,6 +102,16 @@ describe('createSourceMap: entryAt', () => {
     }
   });
 
+  it('項目の中でも、バイトとバイトの間（小数）のアドレスは undefined', () => {
+    const edges = createSourceMap([entry(9, 0x0000, 1), entry(9, 0x0010, 4), entry(9, 0xFFFF, 1)]);
+    for (const address of [0x0000, 0x0010, 0x0013, 0xFFFF]) {
+      expect(edges.entryAt(address)?.line, String(address)).toBe(9);
+    }
+    for (const address of [0.5, 0x0010 + 0.5, 0x0012 + 0.25, 0xFFFF + 0.5]) {
+      expect(edges.entryAt(address), String(address)).toBeUndefined();
+    }
+  });
+
   it('アドレス空間の両端の項目も引ける', () => {
     const edges = createSourceMap([entry(1, 0x0000, 1), entry(2, 0xFFFE, 2)]);
     expect(edges.entryAt(0x0000)).toEqual(entry(1, 0x0000, 1));

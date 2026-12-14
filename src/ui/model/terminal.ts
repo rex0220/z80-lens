@@ -232,12 +232,22 @@ export function visibleLineWindow(
   return { first, count: Math.max(end - first, 0) };
 }
 
+/** 入力の 1 文字ぶんの、送るバイト数とエコーのバイト数。 */
+export interface EncodedCharacter {
+  /** `bytes` のうち、この文字のバイト数（改行で `CR+LF` を送る設定なら 2、それ以外は 1）。 */
+  readonly byteCount: number;
+  /** `echo` のうち、この文字のバイト数（改行は 2、それ以外は 1）。 */
+  readonly echoCount: number;
+}
+
 /** キー入力・貼り付けを、送るバイト列にしたもの。 */
 export interface EncodedInput {
   /** UART へ送るバイト列。 */
   readonly bytes: readonly number[];
   /** ローカルエコーで画面に書くバイト列（改行は、設定によらず CR + LF にしてある）。 */
   readonly echo: readonly number[];
+  /** 送る文字ごとの、`bytes` と `echo` の区切り（送らなかった文字は含まない）。 */
+  readonly characters: readonly EncodedCharacter[];
   /** ASCII（0x00〜0x7F）でないので送らなかった文字の数。 */
   readonly skipped: number;
 }
@@ -251,6 +261,7 @@ export interface EncodedInput {
 export function encodeInput(text: string, enterKey: EnterKeyMode): EncodedInput {
   const bytes: number[] = [];
   const echo: number[] = [];
+  const characters: EncodedCharacter[] = [];
   let skipped = 0;
   // for...of は文字（コードポイント）単位で進むので、絵文字なども 1 文字として数える。
   let previous = '';
@@ -262,8 +273,10 @@ export function encodeInput(text: string, enterKey: EnterKeyMode): EncodedInput 
       continue;
     }
     if (character === '\r' || character === '\n') {
-      bytes.push(...ENTER_BYTES[enterKey]);
+      const enterBytes = ENTER_BYTES[enterKey];
+      bytes.push(...enterBytes);
       echo.push(CR, LF);
+      characters.push({ byteCount: enterBytes.length, echoCount: 2 });
       continue;
     }
     const code = character.codePointAt(0) ?? 0;
@@ -273,8 +286,29 @@ export function encodeInput(text: string, enterKey: EnterKeyMode): EncodedInput 
     }
     bytes.push(code);
     echo.push(code);
+    characters.push({ byteCount: 1, echoCount: 1 });
   }
-  return { bytes, echo, skipped };
+  return { bytes, echo, characters, skipped };
+}
+
+/**
+ * `input.bytes` の先頭 `accepted` バイトだけが受け取られたときに、画面に書くエコー。
+ *
+ * 受け取られなかった文字（受信バッファがいっぱいで捨てられた分）は、画面にも書かない。
+ * 改行で `CR+LF` を送る設定で `CR` だけが受け取られた場合は、改行として書く（CPU には `CR` が届く）。
+ */
+export function echoOfAccepted(input: EncodedInput, accepted: number): readonly number[] {
+  let byteCount = 0;
+  let echoCount = 0;
+  for (const character of input.characters) {
+    // この文字の最初のバイトが、受け取られた範囲に入っていない。
+    if (byteCount >= accepted) {
+      break;
+    }
+    byteCount += character.byteCount;
+    echoCount += character.echoCount;
+  }
+  return input.echo.slice(0, echoCount);
 }
 
 /** ローカルエコーで、Ctrl+C（Break）を押したことを示す文字列（`^C`）のバイト列。 */

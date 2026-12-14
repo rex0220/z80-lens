@@ -12,6 +12,7 @@ import {
   TERMINAL_PLACEHOLDER,
   TERMINAL_TAB_STOP,
   TerminalBuffer,
+  echoOfAccepted,
   encodeInput,
   visibleLineWindow,
 } from '../../../src/ui/model/terminal';
@@ -399,17 +400,21 @@ describe('visibleLineWindow', () => {
   });
 });
 
+/** 1 バイトを送り、1 バイトをエコーする文字。 */
+const ONE = { byteCount: 1, echoCount: 1 };
+
 describe('encodeInput', () => {
   it('ASCII の文字を、そのままバイトにする', () => {
     expect(encodeInput('Az 09~', 'cr')).toEqual({
       bytes: bytesOf('Az 09~'),
       echo: bytesOf('Az 09~'),
+      characters: Array.from({ length: 6 }, () => ONE),
       skipped: 0,
     });
   });
 
   it('空の文字列', () => {
-    expect(encodeInput('', 'cr')).toEqual({ bytes: [], echo: [], skipped: 0 });
+    expect(encodeInput('', 'cr')).toEqual({ bytes: [], echo: [], characters: [], skipped: 0 });
   });
 
   it.each([
@@ -447,26 +452,58 @@ describe('encodeInput', () => {
     expect(encodeInput('\b\t\u001B\u007F\u0000', 'cr')).toEqual({
       bytes: [0x08, 0x09, 0x1B, 0x7F, 0x00],
       echo: [0x08, 0x09, 0x1B, 0x7F, 0x00],
+      characters: [ONE, ONE, ONE, ONE, ONE],
       skipped: 0,
     });
   });
 
   it('ASCII でない文字は送らず、数を数える', () => {
-    expect(encodeInput('aあbい', 'cr')).toEqual({ bytes: [0x61, 0x62], echo: [0x61, 0x62], skipped: 2 });
-    expect(encodeInput('\u0080', 'cr')).toEqual({ bytes: [], echo: [], skipped: 1 });
+    expect(encodeInput('aあbい', 'cr')).toEqual({
+      bytes: [0x61, 0x62],
+      echo: [0x61, 0x62],
+      characters: [ONE, ONE],
+      skipped: 2,
+    });
+    expect(encodeInput('\u0080', 'cr')).toEqual({ bytes: [], echo: [], characters: [], skipped: 1 });
     expect(encodeInput('é', 'cr').skipped).toBe(1);
   });
 
   it('絵文字（サロゲートペア）は 1 文字として数える', () => {
-    expect(encodeInput('a😀b', 'cr')).toEqual({ bytes: [0x61, 0x62], echo: [0x61, 0x62], skipped: 1 });
+    expect(encodeInput('a😀b', 'cr')).toEqual({
+      bytes: [0x61, 0x62],
+      echo: [0x61, 0x62],
+      characters: [ONE, ONE],
+      skipped: 1,
+    });
   });
 
   it('ASCII でない文字を挟んだ CR と LF は、別々の改行', () => {
     expect(encodeInput('\rあ\n', 'cr')).toEqual({
       bytes: [0x0D, 0x0D],
       echo: [0x0D, 0x0A, 0x0D, 0x0A],
+      characters: [
+        { byteCount: 1, echoCount: 2 },
+        { byteCount: 1, echoCount: 2 },
+      ],
       skipped: 1,
     });
+  });
+
+  it.each([
+    ['cr', 1],
+    ['lf', 1],
+    ['crlf', 2],
+  ] as const)('文字ごとの区切り: Enter の設定 %s では、改行は %i バイトを送り、2 バイトをエコーする', (enterKey, byteCount) => {
+    const enter = { byteCount, echoCount: 2 };
+    expect(encodeInput('a\r\nb\n', enterKey).characters).toEqual([ONE, enter, ONE, enter]);
+  });
+
+  it('文字ごとの区切りを足すと、送るバイト数とエコーのバイト数になる', () => {
+    for (const enterKey of ENTER_KEY_MODES) {
+      const { bytes, echo, characters } = encodeInput('10 PRINT\r\nあ20 END\n\n', enterKey);
+      expect(characters.reduce((sum, { byteCount }) => sum + byteCount, 0)).toBe(bytes.length);
+      expect(characters.reduce((sum, { echoCount }) => sum + echoCount, 0)).toBe(echo.length);
+    }
   });
 
   it('エコーを画面に書くと、どちらの受信の設定でも、打ったとおりの行になる', () => {
@@ -475,5 +512,56 @@ describe('encodeInput', () => {
       buffer.write(encodeInput('ab\ncd', 'lf').echo, newline);
       expect(buffer.screen.lines, newline).toEqual(['ab', 'cd']);
     }
+  });
+});
+
+describe('echoOfAccepted', () => {
+  it('すべて受け取られたら、エコーの全体', () => {
+    const input = encodeInput('ab\ncd', 'cr');
+    expect(echoOfAccepted(input, input.bytes.length)).toEqual(input.echo);
+  });
+
+  it('1 バイトも受け取られなければ、何も書かない', () => {
+    expect(echoOfAccepted(encodeInput('ab\n', 'cr'), 0)).toEqual([]);
+    expect(echoOfAccepted(encodeInput('\n', 'crlf'), 0)).toEqual([]);
+    expect(echoOfAccepted(encodeInput('', 'cr'), 0)).toEqual([]);
+  });
+
+  it('受け取られた文字までを書く', () => {
+    const input = encodeInput('abc', 'cr');
+    expect(echoOfAccepted(input, 1)).toEqual(bytesOf('a'));
+    expect(echoOfAccepted(input, 2)).toEqual(bytesOf('ab'));
+    expect(echoOfAccepted(input, 3)).toEqual(bytesOf('abc'));
+  });
+
+  it('改行は、送るのが 1 バイトでも、エコーは CR + LF の 2 バイト', () => {
+    const input = encodeInput('a\nb', 'cr'); // 送るのは a CR b
+    expect(echoOfAccepted(input, 1)).toEqual([0x61]);
+    expect(echoOfAccepted(input, 2)).toEqual([0x61, 0x0D, 0x0A]);
+    expect(echoOfAccepted(input, 3)).toEqual([0x61, 0x0D, 0x0A, 0x62]);
+  });
+
+  it('CR+LF を送る設定で CR だけが受け取られたら、改行として書く（次の文字は書かない）', () => {
+    const input = encodeInput('a\nb', 'crlf'); // 送るのは a CR LF b
+    expect(echoOfAccepted(input, 1)).toEqual([0x61]);
+    expect(echoOfAccepted(input, 2)).toEqual([0x61, 0x0D, 0x0A]);
+    expect(echoOfAccepted(input, 3)).toEqual([0x61, 0x0D, 0x0A]);
+    expect(echoOfAccepted(input, 4)).toEqual([0x61, 0x0D, 0x0A, 0x62]);
+  });
+
+  it('送らなかった文字（ASCII でない文字）は、数に入れない', () => {
+    const input = encodeInput('aあbいc', 'cr'); // 送るのは a b c
+    expect(echoOfAccepted(input, 2)).toEqual(bytesOf('ab'));
+  });
+
+  it('受け取られた数が送った数より多くても、エコーの全体まで', () => {
+    const input = encodeInput('ab', 'cr');
+    expect(echoOfAccepted(input, 99)).toEqual(bytesOf('ab'));
+  });
+
+  it('元のエコーは変えない', () => {
+    const input = encodeInput('abc', 'cr');
+    echoOfAccepted(input, 1);
+    expect(input.echo).toEqual(bytesOf('abc'));
   });
 });

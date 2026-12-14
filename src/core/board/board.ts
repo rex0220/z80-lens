@@ -39,17 +39,28 @@ function hex(value: number): string {
   return `0x${value.toString(16).toUpperCase().padStart(4, '0')}`;
 }
 
+/** 検査を通ったプログラム。値は、検査のときに読んだものの写し。 */
+interface CheckedProgramImage {
+  readonly segments: readonly { readonly address: number; readonly bytes: Uint8Array }[];
+  readonly entry: number;
+}
+
 /**
- * プログラムを検査する（メモリに触れる前に、すべての誤りを見つけるため）。
+ * プログラムを検査し、写しを返す（メモリに触れる前に、すべての誤りを見つけるため）。
  *
- * @throws 開始アドレスやセグメントのアドレス・値が範囲外、0xFFFF を越える、
+ * 開始アドレス、各セグメントのアドレス・長さ・値は 1 度だけ読む。読むたびに値の変わる入力
+ * （getter を持つオブジェクトなど）でも、検査した値がそのまま置かれる。
+ *
+ * @throws 開始アドレスやセグメントのアドレス・長さ・値が範囲外、0xFFFF を越える、
  *         セグメントどうしが重なる場合。
  */
-function validateProgramImage(image: ProgramImage): void {
-  if (!Number.isInteger(image.entry) || image.entry < 0 || image.entry >= MEMORY_SIZE) {
-    throw new RangeError(`Program entry must be an integer in 0x0000-0xFFFF: ${image.entry}`);
+function checkProgramImage(image: ProgramImage): CheckedProgramImage {
+  const entry = image.entry;
+  if (!Number.isInteger(entry) || entry < 0 || entry >= MEMORY_SIZE) {
+    throw new RangeError(`Program entry must be an integer in 0x0000-0xFFFF: ${entry}`);
   }
 
+  const segments: { readonly address: number; readonly bytes: Uint8Array }[] = [];
   for (const [index, segment] of image.segments.entries()) {
     const { address, bytes } = segment;
     if (!Number.isInteger(address) || address < 0 || address >= MEMORY_SIZE) {
@@ -57,22 +68,29 @@ function validateProgramImage(image: ProgramImage): void {
         `Segment ${index}: address must be an integer in 0x0000-0xFFFF: ${address}`,
       );
     }
-    if (address + bytes.length > MEMORY_SIZE) {
+    const length = bytes.length;
+    if (!Number.isInteger(length) || length < 0) {
+      throw new RangeError(`Segment ${index}: length must be a non-negative integer: ${length}`);
+    }
+    if (address + length > MEMORY_SIZE) {
       throw new RangeError(
-        `Segment ${index}: ${bytes.length} bytes at ${hex(address)} extend past 0xFFFF`,
+        `Segment ${index}: ${length} bytes at ${hex(address)} extend past 0xFFFF`,
       );
     }
-    for (let offset = 0; offset < bytes.length; offset++) {
+    const checked = new Uint8Array(length);
+    for (let offset = 0; offset < length; offset++) {
       const value = bytes[offset];
       if (value === undefined || !Number.isInteger(value) || value < 0x00 || value > 0xFF) {
         throw new RangeError(
           `Segment ${index}: data must be integers in 0x00-0xFF: ${String(value)} at offset ${offset}`,
         );
       }
+      checked[offset] = value;
     }
+    segments.push({ address, bytes: checked });
   }
 
-  const occupied = image.segments
+  const occupied = segments
     .filter((segment) => segment.bytes.length > 0)
     .map((segment) => ({ start: segment.address, end: segment.address + segment.bytes.length }))
     .sort((a, b) => a.start - b.start);
@@ -87,6 +105,7 @@ function validateProgramImage(image: ProgramImage): void {
       );
     }
   }
+  return { segments, entry };
 }
 
 /**
@@ -137,17 +156,18 @@ export class Board {
    *
    * 例外を投げた場合、メモリ・CPU・デバイスは一切変わっていない。
    *
-   * @throws 開始アドレスやセグメントのアドレス・値が範囲外、0xFFFF を越える、
+   * @throws 開始アドレスやセグメントのアドレス・長さ・値が範囲外、0xFFFF を越える、
    *         セグメントどうしが重なる場合。
    */
   loadProgram(image: ProgramImage): void {
-    validateProgramImage(image);
+    // ここから先は、検査を通った写しだけを使う（`image` を読み直さない）。
+    const { segments, entry } = checkProgramImage(image);
 
     this.memory.clear();
-    for (const segment of image.segments) {
+    for (const segment of segments) {
       this.memory.load(segment.address, segment.bytes);
     }
-    this.entryAddress = image.entry;
+    this.entryAddress = entry;
     this.reset();
   }
 

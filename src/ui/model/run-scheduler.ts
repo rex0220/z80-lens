@@ -162,8 +162,6 @@ export class RunScheduler {
     this.isRunning = true;
     this.previousTime = undefined;
     this.isFirstBatch = true;
-    // 最初のフレームで 1 命令を実行するための分。
-    this.credit = 1;
     this.requestNextFrame();
   }
 
@@ -219,6 +217,11 @@ export class RunScheduler {
     }
 
     this.credit += (elapsedMs * speed.perSecond) / 1000;
+    if (this.isFirstBatch) {
+      // 開始してから最初の実行では、待たずに 1 命令を実行する。止める前の繰り越しは、ここで捨てる。
+      // `start` ではなくここで決めるので、最初のフレームの前に速度を変えても消えない。
+      this.credit = 1;
+    }
     const budget = Math.floor(this.credit);
     if (budget < 1) {
       return NOTHING_EXECUTED;

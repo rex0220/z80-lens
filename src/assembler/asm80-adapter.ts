@@ -10,7 +10,7 @@
 import { compile } from '@asm80/core';
 import type { Asm80FileSystem } from '@asm80/core';
 import { buildProgram } from './program-builder';
-import type { EmittedLine } from './program-builder';
+import type { EmittedLine, OriginLine } from './program-builder';
 import type { AssembleError, AssembleResult, AssemblerAdapter } from './types';
 
 const CPU_NAME = 'z80';
@@ -18,6 +18,18 @@ const SOURCE_NAME = 'source.z80';
 
 /** ライブラリが、本当の理由を失ったときに返す汎用のメッセージの先頭。 */
 const GENERIC_MESSAGE_PREFIX = 'Cannot evaluate line';
+
+/**
+ * ライブラリが自分のために表へ入れる名前: 現在位置、プラグマ、65816 用のレジスタ幅。
+ * このほかに、`$` を含む名前（`NAME$` は定義位置、`NAME$$seg` は区画名）も内部用。
+ */
+const INTERNAL_SYMBOLS: ReadonlySet<string> = new Set(['_PC', '__PRAGMAS', '__AX', '__MX']);
+
+/** 16bit の値を並べる疑似命令。`DEFW` / `.DW` / `.WORD` も、ライブラリがこの名前にそろえる。 */
+const WORD_DIRECTIVE = 'DW';
+
+/** 配置アドレスを変える疑似命令。`ORG` も、ライブラリがこの名前にそろえる。 */
+const ORIGIN_DIRECTIVE = '.ORG';
 
 type UnknownRecord = Record<string, unknown>;
 
@@ -66,12 +78,17 @@ function createFileSystem(requestedFiles: string[]): Asm80FileSystem {
   };
 }
 
-/** ソースの中で、そのファイルを取り込もうとしている最初の行（1 始まり）。 */
+/**
+ * ソースの中で、そのファイルを取り込もうとしている最初の行（1 始まり）。
+ *
+ * コメント（`;` より後ろ）は見ない。コメントに同じ書き方があっても、その行を指さないようにする。
+ * 見つからなければ undefined（「行不明」として表示される）。
+ */
 function findInclusionLine(source: string, fileName: string): number | undefined {
-  const lines = source.split('\n');
-  const index = lines.findIndex(
-    (line) => /\.inc(lude|bin)\b/i.test(line) && line.includes(fileName),
-  );
+  const index = source.split('\n').findIndex((line) => {
+    const statement = line.split(';', 1)[0] ?? '';
+    return /\.inc(lude|bin)\b/i.test(statement) && statement.includes(fileName);
+  });
   return index === -1 ? undefined : index + 1;
 }
 
@@ -148,8 +165,8 @@ function readSymbols(vars: unknown): Map<string, number> {
     return symbols;
   }
   for (const [name, value] of Object.entries(vars)) {
-    // `_PC`（現在位置）、`__PRAGMAS`、`NAME$`（定義位置）、`NAME$$seg`（区画名）は内部用。
-    if (name === '_PC' || name.startsWith('__') || name.includes('$')) {
+    // `__` で始まる名前でも、内部用と決まっているもの以外は、ソースで定義したラベルとして残す。
+    if (INTERNAL_SYMBOLS.has(name) || name.includes('$')) {
       continue;
     }
     if (typeof value === 'number' && Number.isFinite(value)) {
@@ -159,13 +176,29 @@ function readSymbols(vars: unknown): Map<string, number> {
   return symbols;
 }
 
+/**
+ * `DW` の行の値を、1 バイトずつの値に直す。
+ *
+ * ライブラリは `DW` の 16bit の値を「下位 = 値 % 256、上位 = floor(値 / 256)」の順に返すので、
+ * 負の値では下位が -255〜-1 になる（`DW -129` → `-129, -1`）。下位は 256 で割った余りなので、
+ * 下位 8bit を取り出せば正しいバイトになる。16bit に収まるかどうかは上位（-128〜255）で決まり、
+ * そちらは `buildProgram` が検査する（`DW -32769` → `-1, -129` はエラーのまま）。
+ */
+function normalizeWordValues(values: readonly number[]): number[] {
+  return values.map((value, index) =>
+    index % 2 === 0 && Number.isInteger(value) && value < 0 && value >= -0xFF
+      ? value & 0xFF
+      : value,
+  );
+}
+
 /** ライブラリの結果を確かめ、プログラムを組み立てる。 */
 function readCompileResult(result: unknown): AssembleResult {
   if (!isRecord(result) || !Array.isArray(result['dump'])) {
     return unexpectedOutput('no dump');
   }
 
-  const lines: EmittedLine[] = [];
+  const lines: (EmittedLine | OriginLine)[] = [];
   let entryLine: number | undefined;
   for (const row of result['dump'] as unknown[]) {
     if (!isRecord(row)) {
@@ -180,6 +213,13 @@ function readCompileResult(result: unknown): AssembleResult {
     if (mnemonic === '.ENT') {
       entryLine = line;
     }
+    const address = row['addr'];
+    // `ORG` の行はバイトを出力しないが、指定したアドレスを持っている。後ろの `ORG` で
+    // 範囲内へ戻した場合も、範囲外の指定を見逃さないよう、指定そのものを検査に回す。
+    if (mnemonic === ORIGIN_DIRECTIVE && typeof address === 'number') {
+      lines.push({ line, origin: address });
+      continue;
+    }
 
     // `lens` が出力するバイト列。DS（領域の確保）などバイトを出力しない行には無い。
     const values = row['lens'];
@@ -189,14 +229,18 @@ function readCompileResult(result: unknown): AssembleResult {
     if (line === undefined) {
       return unexpectedOutput('a line that emits bytes has no line number');
     }
-    const address = row['addr'];
     if (typeof address !== 'number') {
       return unexpectedOutput('a line that emits bytes has no address', line);
     }
     if (!values.every((value): value is number => typeof value === 'number')) {
       return unexpectedOutput('unresolved value', line);
     }
-    lines.push({ line, address, values, mnemonic });
+    lines.push({
+      line,
+      address,
+      values: mnemonic === WORD_DIRECTIVE ? normalizeWordValues(values) : values,
+      mnemonic,
+    });
   }
 
   // `.ENT` の値。指定が無ければ null。
@@ -221,7 +265,7 @@ function readCompileResult(result: unknown): AssembleResult {
  * - エラーは 1 回に 1 件（ライブラリが最初の誤りで止まるため）。
  * - `.INCLUDE` / `.INCBIN` は使えない（エラーになる）。
  * - ライブラリが検査しない誤り（範囲外のアドレス、重なる出力、収まらない値）は
- *   `buildProgram` が見つける。
+ *   `buildProgram` が見つける。`DW` の負の値は、その前に 1 バイトずつの値に直す。
  */
 export function createAsm80Adapter(): AssemblerAdapter {
   return {

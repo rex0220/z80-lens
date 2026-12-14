@@ -104,6 +104,24 @@ describe('@asm80/core: 成功したときの形', () => {
     ]);
   });
 
+  it('16bit の値を並べる疑似命令は、どの書き方でも opcode が DW になる', async () => {
+    const result = await compileOk(' DW 1\n DEFW 1\n .DW 1\n .WORD 1\n dw 1\n');
+    expect(result.dump.map((row) => row.opcode)).toEqual(['DW', 'DW', 'DW', 'DW', 'DW']);
+  });
+
+  it('ORG の行は、opcode が .ORG になり、指定したアドレスを addr に持つ', async () => {
+    const result = await compileOk(' ORG 0x8000\n NOP\n .ORG 0x10\n org 0x20\n');
+    expect(
+      result.dump
+        .filter((row) => row.opcode === '.ORG')
+        .map((row) => [row.numline, row.addr, row.lens]),
+    ).toEqual([
+      [1, 0x8000, undefined],
+      [3, 0x0010, undefined],
+      [4, 0x0020, undefined],
+    ]);
+  });
+
   it('.ENT の値は opts.ENT に入り、行の opcode は .ENT。無ければ null', async () => {
     const withEntry = await compileOk(' ORG 0x8000\n NOP\n .ENT $\n');
     expect(withEntry.opts.ENT).toBe(0x8001);
@@ -117,6 +135,11 @@ describe('@asm80/core: 成功したときの形', () => {
     expect(Object.keys(vars).sort()).toEqual(
       ['__PRAGMAS', '_PC', 'START', 'START$', 'START$$seg', 'TEN', 'TEN$'].sort(),
     );
+  });
+
+  it('`__` で始まるラベルも定義でき、vars にそのままの名前で入る', async () => {
+    const { vars } = await compileOk(' ORG 0x4567\n__USER: NOP\n JP __USER\n');
+    expect(vars).toMatchObject({ __USER: 0x4567 });
   });
 
   it('条件付きアセンブルで飛ばした行にも lens が付き、ifskip が真になる', async () => {
@@ -174,6 +197,26 @@ describe('@asm80/core: ライブラリが検査しないこと（アダプタが
     ]);
   });
 
+  it('DW の負の値は「下位 = 値 % 256、上位 = floor(値 / 256)」で返り、下位は -255 まで下がる', async () => {
+    expect(emitted(await compileOk(' DW -129\n DW -32767\n DW -256,-32768\n DW -32769\n'))).toEqual([
+      [1, 0, [-129, -1]],
+      [2, 2, [-255, -128]],
+      [3, 4, [-0, -1, -0, -128]],
+      [4, 8, [-1, -129]],
+    ]);
+    // 命令の 16bit の即値は、下位が 0〜255 になっている（直すのは DW だけでよい）。
+    expect(emitted(await compileOk(' LD HL,-129\n LD (-32767),HL\n'))).toEqual([
+      [1, 0, [0x21, 0x7F, -1]],
+      [2, 3, [0x22, 0x01, -128]],
+    ]);
+  });
+
+  it('後ろの ORG で範囲内へ戻すと、範囲外の ORG は出力のアドレスに現れない', async () => {
+    const result = await compileOk(' ORG 0x10000\n ORG 0\n NOP\n');
+    expect(emitted(result)).toEqual([[3, 0, [0x00]]]);
+    expect(result.dump[0]).toMatchObject({ opcode: '.ORG', numline: 1, addr: 0x10000 });
+  });
+
   it('範囲外の .ENT を、そのまま返す', async () => {
     expect((await compileOk(' .ENT 0x12345\n NOP\n')).opts.ENT).toBe(0x12345);
   });
@@ -217,6 +260,15 @@ describe('@asm80/core: 失敗したときの形', () => {
     expect(thrown.errors[0]!.msg).toBe('Target is out of relative jump reach');
     expect(thrown.errors[0]!.wline?.numline).toBe(1);
     expect(console.error).not.toHaveBeenCalled();
+  });
+
+  it('0xFFFF をまたいで回り込む相対ジャンプは、届かない扱いになる（16bit で回り込まない）', async () => {
+    // 逆アセンブラは `0xFFFE` の `18 00` を `JR 0x0000` と表示するが、それを元の番地で
+    // アセンブルし直すことはできない。
+    for (const source of [' ORG 0xFFFE\n JR 0x0000\n', ' ORG 0\n DJNZ 0xFFFF\n']) {
+      const thrown = (await compileThrown(source, true)) as { errors: LibraryError[] };
+      expect(thrown.errors[0]!.msg, source).toBe('Target is out of relative jump reach');
+    }
   });
 
   it('relaxed はラベルの二重定義を見逃す（だから成功・失敗の判定には使わない）', async () => {

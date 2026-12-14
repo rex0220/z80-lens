@@ -239,6 +239,72 @@ describe('MappedMemory: load', () => {
     memory.load(0x8000, [0x01, 0x02, 0x03, 0x04]); // ちょうど収まる
     expect(memory.read(0x8003)).toBe(0x04);
   });
+
+  it.each([-1, 0.5, 1.5, Number.NaN, Number.POSITIVE_INFINITY])(
+    '長さが %s のデータは例外になり、何も書かれない',
+    (length) => {
+      const memory = createRomRamMemory();
+      memory.load(0x3FFF, [0xA5, 0x5A]);
+      const before = snapshot(memory);
+      const data: ArrayLike<number> = { length, 0: 0x11, 1: 0x22 };
+
+      expect(() => memory.load(0x3FFF, data)).toThrow(
+        new RangeError(`Load data length must be a non-negative integer: ${length}`),
+      );
+
+      expect(snapshot(memory)).toEqual(before);
+    },
+  );
+
+  it('長さと各要素を 1 度だけ読み、検査した値をそのまま置く', () => {
+    const memory = createRomRamMemory();
+    const reads = { length: 0, first: 0, second: 0 };
+    // 2 度目に読むと、長さは伸び、値は範囲外になる（検査の後で読み直すと、壊れた値が置かれる）。
+    const data: ArrayLike<number> = {
+      get length() {
+        return ++reads.length === 1 ? 2 : 3;
+      },
+      get 0() {
+        return ++reads.first === 1 ? 0x12 : 0x100;
+      },
+      get 1() {
+        return ++reads.second === 1 ? 0x34 : -1;
+      },
+      2: 0x56,
+    };
+
+    memory.load(0x3FFF, data);
+
+    expect(reads).toEqual({ length: 1, first: 1, second: 1 });
+    expect([memory.peek(0x3FFF), memory.peek(0x4000), memory.peek(0x4001)]).toEqual([
+      0x12, 0x34, 0x00,
+    ]);
+  });
+
+  it('要素を読む途中で例外が出たら、それより前の要素も書かれない', () => {
+    const memory = createRomRamMemory();
+    memory.load(0x3FFF, [0xA5, 0x5A]);
+    const before = snapshot(memory);
+    const data: ArrayLike<number> = {
+      length: 2,
+      0: 0x12,
+      get 1(): number {
+        throw new Error('input unavailable');
+      },
+    };
+
+    expect(() => memory.load(0x3FFF, data)).toThrow('input unavailable');
+
+    expect(snapshot(memory)).toEqual(before);
+  });
+
+  it('配置した後で元のデータを書き換えても、メモリは変わらない', () => {
+    const memory = createRomRamMemory();
+    const data = Uint8Array.of(0x01, 0x02);
+    memory.load(0x4000, data);
+    data[0] = 0xFF;
+    expect(memory.peek(0x4000)).toBe(0x01);
+  });
 });
 
 describe('MappedMemory: メモリマップの構成', () => {
