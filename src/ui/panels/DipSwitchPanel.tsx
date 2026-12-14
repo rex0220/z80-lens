@@ -1,6 +1,7 @@
 import { memo } from 'react';
 import { bitsOf } from '../model/device-view';
 import { formatBinary, hex8 } from '../model/format';
+import { PAST_INPUT_NOTICE } from '../model/history-view';
 import type { Workbench } from '../model/workbench';
 import { Panel } from './Panel';
 
@@ -8,13 +9,19 @@ interface DipSwitchPanelProps {
   readonly workbench: Workbench;
   /** スイッチの値（bit0 がスイッチ 0）。 */
   readonly value: number;
+  /** 履歴の過去の位置を表示中か（そのあいだは切り替えられない）。 */
+  readonly inPast: boolean;
 }
 
 /**
  * DIP スイッチ 8 個（ポート 0x11）。左が bit7、右が bit0。押すと切り替わる。
  * つまみが上なら ON（1）、下なら OFF（0）。つまみの中にも値を出す（色と位置だけに頼らない）。
  */
-export const DipSwitchPanel = memo(function DipSwitchPanel({ workbench, value }: DipSwitchPanelProps) {
+export const DipSwitchPanel = memo(function DipSwitchPanel({
+  workbench,
+  value,
+  inPast,
+}: DipSwitchPanelProps) {
   return (
     <Panel
       title="DIP スイッチ"
@@ -33,8 +40,9 @@ export const DipSwitchPanel = memo(function DipSwitchPanel({ workbench, value }:
               aria-checked={on}
               aria-label={`スイッチ ${bit}`}
               data-dip={bit}
+              disabled={inPast}
               onClick={() => workbench.toggleDipSwitch(bit)}
-              className={`flex h-12 w-7 flex-col rounded border bg-raised p-0.5 ${
+              className={`flex h-12 w-7 flex-col rounded border bg-raised p-0.5 disabled:cursor-not-allowed disabled:opacity-60 ${
                 on ? 'justify-start border-ok' : 'justify-end border-line'
               }`}
             >
@@ -52,6 +60,11 @@ export const DipSwitchPanel = memo(function DipSwitchPanel({ workbench, value }:
           </li>
         ))}
       </ul>
+      {inPast ? (
+        <p data-dip-notice="past" className="m-0 mt-2 text-xs text-changed">
+          {PAST_INPUT_NOTICE}
+        </p>
+      ) : null}
     </Panel>
   );
 });

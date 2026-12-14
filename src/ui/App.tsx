@@ -1,4 +1,5 @@
 import { useWorkbench } from './hooks/use-workbench';
+import { isInPast } from './model/history-view';
 import type { Workbench } from './model/workbench';
 import { ControlPanel } from './panels/ControlPanel';
 import { DipSwitchPanel } from './panels/DipSwitchPanel';
@@ -20,6 +21,7 @@ interface AppProps {
 /** 画面全体のレイアウト。 */
 export function App({ workbench }: AppProps) {
   const snapshot = useWorkbench(workbench);
+  const inPast = isInPast(snapshot.history);
 
   return (
     <div className="mx-auto flex min-h-screen max-w-[112rem] flex-col gap-3 p-3">
@@ -67,11 +69,12 @@ export function App({ workbench }: AppProps) {
               screen={snapshot.terminal}
               settings={snapshot.terminalSettings}
               uart={snapshot.devices.uart}
+              inPast={inPast}
             />
           </div>
           <div className="grid min-w-0 content-start gap-3 sm:grid-cols-2 lg:grid-cols-1">
             <LedPanel value={snapshot.devices.leds} />
-            <DipSwitchPanel workbench={workbench} value={snapshot.devices.dip} />
+            <DipSwitchPanel workbench={workbench} value={snapshot.devices.dip} inPast={inPast} />
             <SevenSegmentPanel digits={snapshot.devices.sevenSegment} />
           </div>
         </div>

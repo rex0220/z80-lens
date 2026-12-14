@@ -110,6 +110,8 @@ describe('最初の状態', () => {
       version: 0,
       cpu: createResetState(),
       lastStep: undefined,
+      effect: undefined,
+      history: { recording: true, capacity: 10_000, length: 0, position: 0 },
       running: false,
       stop: undefined,
       totalSteps: 0,

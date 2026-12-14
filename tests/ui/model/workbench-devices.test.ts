@@ -309,7 +309,7 @@ describe('UART の出力とターミナル', () => {
 describe('typeText', () => {
   it('打った文字が UART の受信バッファに入り、プログラムが読める', async () => {
     const harness = await loaded(ECHO);
-    expect(harness.workbench.typeText('Hi')).toEqual({ sent: 2, dropped: 0, skipped: 0 });
+    expect(harness.workbench.typeText('Hi')).toEqual({ sent: 2, dropped: 0, skipped: 0, refused: false });
     expect(harness.snapshot().devices.uart.rxCount).toBe(2);
     expect(harness.lines()).toEqual(['']);
     runFrames(harness);
@@ -337,25 +337,25 @@ describe('typeText', () => {
 
   it('ASCII でない文字は送らず、数を返す', async () => {
     const harness = await loaded(IDLE);
-    expect(harness.workbench.typeText('aあいb')).toEqual({ sent: 2, dropped: 0, skipped: 2 });
+    expect(harness.workbench.typeText('aあいb')).toEqual({ sent: 2, dropped: 0, skipped: 2, refused: false });
     expect(harness.snapshot().devices.uart.rxCount).toBe(2);
   });
 
   it('送るものが無ければ、何も変えず、知らせない', async () => {
     const harness = await loaded(IDLE);
     const before = harness.snapshot();
-    expect(harness.workbench.typeText('')).toEqual({ sent: 0, dropped: 0, skipped: 0 });
-    expect(harness.workbench.typeText('あ')).toEqual({ sent: 0, dropped: 0, skipped: 1 });
+    expect(harness.workbench.typeText('')).toEqual({ sent: 0, dropped: 0, skipped: 0, refused: false });
+    expect(harness.workbench.typeText('あ')).toEqual({ sent: 0, dropped: 0, skipped: 1, refused: false });
     expect(harness.snapshot()).toBe(before);
     expect(harness.notifications()).toBe(0);
   });
 
   it('受信バッファに入りきらない分は捨てられ、数が UART の状態に出る', async () => {
     const harness = await loaded(IDLE);
-    expect(harness.workbench.typeText('x'.repeat(4000))).toEqual({ sent: 4000, dropped: 0, skipped: 0 });
-    expect(harness.workbench.typeText('y'.repeat(200))).toEqual({ sent: 96, dropped: 104, skipped: 0 });
+    expect(harness.workbench.typeText('x'.repeat(4000))).toEqual({ sent: 4000, dropped: 0, skipped: 0, refused: false });
+    expect(harness.workbench.typeText('y'.repeat(200))).toEqual({ sent: 96, dropped: 104, skipped: 0, refused: false });
     expect(harness.snapshot().devices.uart).toMatchObject({ rxCount: 4096, rxDroppedCount: 104 });
-    expect(harness.workbench.typeText('z')).toEqual({ sent: 0, dropped: 1, skipped: 0 });
+    expect(harness.workbench.typeText('z')).toEqual({ sent: 0, dropped: 1, skipped: 0, refused: false });
     expect(harness.snapshot().devices.uart.rxDroppedCount).toBe(105);
   });
 
@@ -436,7 +436,7 @@ describe('typeText', () => {
 
       it('CR+LF を送る設定で CR だけが入ったら、改行して、次の文字は出さない', async () => {
         const harness = await nearlyFull(2, { enterKey: 'crlf' });
-        expect(harness.workbench.typeText('A\nB')).toEqual({ sent: 2, dropped: 2, skipped: 0 });
+        expect(harness.workbench.typeText('A\nB')).toEqual({ sent: 2, dropped: 2, skipped: 0, refused: false });
         expect(harness.snapshot().terminal).toMatchObject({ lines: ['A', ''], cursorColumn: 0 });
       });
 

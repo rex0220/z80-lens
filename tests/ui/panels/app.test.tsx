@@ -84,7 +84,7 @@ describe('起動直後の画面', () => {
     expect(screen.getByRole('heading', { level: 1, name: 'Z80 Lens' })).toBeDefined();
     expect(button(/Run/).disabled).toBe(false);
     expect(button(/Pause/).disabled).toBe(true);
-    expect(button(/Step/).disabled).toBe(false);
+    expect(button(/^Step$/).disabled).toBe(false);
     expect(button(/Reset/).disabled).toBe(false);
     expect(screen.getByRole('region', { name: 'レジスタ' })).toBeDefined();
     expect(screen.getByRole('region', { name: 'フラグ' })).toBeDefined();
@@ -135,7 +135,7 @@ describe('起動直後の画面', () => {
 describe('Step', () => {
   it('1 回押すと、レジスタの表示が変わり、変化したものが強調される', async () => {
     await renderApp(PROGRAM);
-    click(/Step/);
+    click(/^Step$/);
     expect(registerCells('A')).toEqual(['7F', '127', '0111 1111']);
     expect(registerCells('PC')).toEqual(['0002', '2', '0000 0000 0000 0010']);
     expect(changedRegisters()).toEqual(['A', 'PC', 'R']);
@@ -144,12 +144,12 @@ describe('Step', () => {
 
   it('フラグが変わると、バッジの値と強調が変わる', async () => {
     await renderApp(PROGRAM);
-    click(/Step/);
+    click(/^Step$/);
     // LD はフラグを変えない。
     expect(flag('Z')).toEqual({ on: true, changed: false });
 
     // 0x7F + 0x01 = 0x80: S=1 H=1 P/V=1 だけが立つ。リセット直後は全部 1 だったので、Z・N・C が変化。
-    click(/Step/);
+    click(/^Step$/);
     expect(registerCells('A')).toEqual(['80', '128', '1000 0000']);
     expect(flag('S')).toEqual({ on: true, changed: false });
     expect(flag('Z')).toEqual({ on: false, changed: true });
@@ -162,9 +162,9 @@ describe('Step', () => {
 
   it('8bit のレジスタが変わると、組にした 16bit の行も強調される', async () => {
     await renderApp(PROGRAM);
-    click(/Step/);
-    click(/Step/);
-    click(/Step/);
+    click(/^Step$/);
+    click(/^Step$/);
+    click(/^Step$/);
     expect(registerCells('B')).toEqual(['80', '128', '1000 0000']);
     expect(registerCells('BC')).toEqual(['8000', '32768', '1000 0000 0000 0000']);
     expect(changedRegisters()).toEqual(['B', 'BC', 'PC', 'R']);
@@ -173,7 +173,7 @@ describe('Step', () => {
   it('HALT まで進むと、止まった理由と HALT の表示が出る', async () => {
     await renderApp(PROGRAM);
     for (let count = 0; count < 4; count++) {
-      click(/Step/);
+      click(/^Step$/);
     }
     expect(statusText()).toContain('HALT');
     const halt = document.querySelector('[data-status="HALT"]');
@@ -189,7 +189,7 @@ describe('Run / Pause / Reset', () => {
     expect(statusText()).toBe('実行中');
     expect(button(/Run/).disabled).toBe(true);
     expect(button(/Pause/).disabled).toBe(false);
-    expect(button(/Step/).disabled).toBe(true);
+    expect(button(/^Step$/).disabled).toBe(true);
     expect(button(/Reset/).disabled).toBe(false);
   });
 
@@ -220,7 +220,7 @@ describe('Run / Pause / Reset', () => {
     expect(statusText()).toBe('Pause で停止（PC = 0x0001）');
     expect(button(/Run/).disabled).toBe(false);
     expect(button(/Pause/).disabled).toBe(true);
-    expect(button(/Step/).disabled).toBe(false);
+    expect(button(/^Step$/).disabled).toBe(false);
   });
 
   it('Reset で最初の状態に戻る', async () => {

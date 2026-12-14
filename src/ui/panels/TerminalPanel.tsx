@@ -3,6 +3,7 @@ import type { KeyboardEvent } from 'react';
 import type { UartState } from '../../core';
 import { describeUartDrops, describeUartQueue } from '../model/device-view';
 import { formatCount } from '../model/format';
+import { PAST_INPUT_NOTICE } from '../model/history-view';
 import { ENTER_KEY_MODES, NEWLINE_MODES, TERMINAL_LINE_HEIGHT, visibleLineWindow } from '../model/terminal';
 import type { EnterKeyMode, NewlineMode, TerminalScreen, TerminalSettings } from '../model/terminal';
 import type { Workbench } from '../model/workbench';
@@ -13,6 +14,8 @@ interface TerminalPanelProps {
   readonly screen: TerminalScreen;
   readonly settings: TerminalSettings;
   readonly uart: UartState;
+  /** 履歴の過去の位置を表示中か（そのあいだは入力できない）。 */
+  readonly inPast: boolean;
 }
 
 const ENTER_KEY_LABELS: Readonly<Record<EnterKeyMode, string>> = {
@@ -78,6 +81,7 @@ export const TerminalPanel = memo(function TerminalPanel({
   screen,
   settings,
   uart,
+  inPast,
 }: TerminalPanelProps) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
@@ -118,7 +122,12 @@ export const TerminalPanel = memo(function TerminalPanel({
       if (text === '') {
         return;
       }
-      setSkipped(workbench.typeText(text).skipped);
+      const result = workbench.typeText(text);
+      if (result.refused) {
+        // 過去の位置を表示中。何も送っていないので、知らせも変えない。
+        return;
+      }
+      setSkipped(result.skipped);
       // 打ったら、いちばん下（カーソルのある行）へ戻る。
       setStick(true);
     },
@@ -155,6 +164,7 @@ export const TerminalPanel = memo(function TerminalPanel({
   };
 
   const focusInput = (): void => {
+    // 過去の位置を表示中は、入力欄が無効なので、フォーカスは移らない。
     // 画面の文字を選んでいる（コピーしようとしている）ときは、選択を消さない。
     const selection = typeof window === 'undefined' ? null : window.getSelection();
     if (selection !== null && !selection.isCollapsed) {
@@ -218,8 +228,9 @@ export const TerminalPanel = memo(function TerminalPanel({
             <button
               type="button"
               onClick={() => workbench.sendBreak()}
+              disabled={inPast}
               title="UART へ Break を送る（ターミナルの中では Ctrl+C）"
-              className="rounded border border-line px-3 py-1 text-sm font-semibold text-ink hover:bg-raised"
+              className="rounded border border-line px-3 py-1 text-sm font-semibold text-ink enabled:hover:bg-raised disabled:cursor-not-allowed disabled:text-faint"
             >
               Break（Ctrl+C）
             </button>
@@ -248,7 +259,9 @@ export const TerminalPanel = memo(function TerminalPanel({
                 target.scrollHeight - target.scrollTop - target.clientHeight <= STICK_TO_BOTTOM_MARGIN,
               );
             }}
-            className="h-72 cursor-text overflow-auto px-2 py-1 font-mono text-sm leading-5 text-ink"
+            className={`h-72 overflow-auto px-2 py-1 font-mono text-sm leading-5 text-ink ${
+              inPast ? 'cursor-not-allowed' : 'cursor-text'
+            }`}
           >
             {/* 描いていない行のぶんの高さ。スクロールバーの長さと位置を、全部の行のぶんに保つ。 */}
             {lineWindow.first > 0 ? (
@@ -278,6 +291,7 @@ export const TerminalPanel = memo(function TerminalPanel({
             autoComplete="off"
             autoCorrect="off"
             spellCheck={false}
+            disabled={inPast}
             onKeyDown={onKeyDown}
             onChange={flushInput}
             onCompositionStart={() => {
@@ -301,7 +315,13 @@ export const TerminalPanel = memo(function TerminalPanel({
               {uart.breakDetected ? '1（立っている）' : '0'}
             </span>
           </span>
-          <span className="ml-auto">画面をクリックして入力。貼り付けもできます。</span>
+          {inPast ? (
+            <span data-terminal="past-notice" className="ml-auto text-changed">
+              {PAST_INPUT_NOTICE}
+            </span>
+          ) : (
+            <span className="ml-auto">画面をクリックして入力。貼り付けもできます。</span>
+          )}
         </div>
 
         {skipped > 0 ? (

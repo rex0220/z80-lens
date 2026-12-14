@@ -12,6 +12,7 @@ import type { CpuState, StepResult } from '../../core';
 import { breakpointAddressOfLine, breakpointsOnLine, clampErrorLines } from './code-view';
 import { readDevices } from './device-view';
 import type { DeviceSnapshot } from './device-view';
+import type { HistorySnapshot } from './history-view';
 import {
   DEFAULT_SPEED_ID,
   RunScheduler,
@@ -61,17 +62,26 @@ export interface WorkbenchSnapshot {
   readonly version: number;
   readonly cpu: Readonly<CpuState>;
   /**
-   * 直前に実行した命令の結果（変化したレジスタやメモリの強調に使う）。
-   * Reset・プログラムの配置の直後は undefined。
+   * 今の状態へ着いた命令の結果（変化したレジスタやメモリの強調に使う）。
+   * 履歴の過去の位置では、その位置へ着いた命令の結果。
+   * Reset・プログラムの配置の直後と、履歴のいちばん古い位置では undefined。
    */
   readonly lastStep: StepResult | undefined;
+  /**
+   * 演出（光る・入れ替わるなどの動き）を出す合図。1 命令ぶんの動き（Step、Step Back、
+   * 履歴の位置の移動）で `lastStep` の命令に着くたびに、新しい番号になる。
+   * 連続実行中とその後、Reset・配置の後、演出する命令が無いときは undefined。
+   */
+  readonly effect: number | undefined;
+  /** 履歴の状態。変わっていなければ、前のスナップショットと同じオブジェクトになる。 */
+  readonly history: HistorySnapshot;
   /** 連続実行中か。 */
   readonly running: boolean;
   /** 止まっている理由。知らせることが無ければ undefined（起動直後、Step の後、Reset の後）。 */
   readonly stop: StopNotice | undefined;
-  /** Reset・配置の後に実行した命令数。 */
+  /** Reset・配置の後に実行した命令数。履歴の過去の位置では、その時点の値。 */
   readonly totalSteps: number;
-  /** Reset・配置の後に消費した T ステート数。 */
+  /** Reset・配置の後に消費した T ステート数。履歴の過去の位置では、その時点の値。 */
   readonly totalTStates: number;
   /** 選ばれている速度（`SPEED_OPTIONS` の `id`）。 */
   readonly speedId: string;
@@ -111,6 +121,8 @@ export interface TerminalInputResult {
   readonly dropped: number;
   /** ASCII でないので、送らなかった文字の数。 */
   readonly skipped: number;
+  /** 履歴の過去の位置を表示中なので、何も送らなかった（ほかの数はすべて 0）。 */
+  readonly refused: boolean;
 }
 
 /**
@@ -144,6 +156,10 @@ export class Workbench {
 
   private version = 0;
   private lastStep: StepResult | undefined;
+  private effect: number | undefined;
+  /** 演出の合図に使った、最後の番号。 */
+  private effectSerial = 0;
+  private history: HistorySnapshot;
   private stop: StopNotice | undefined;
   private speedId = DEFAULT_SPEED_ID;
   private breakpoints: ReadonlySet<number> = new Set<number>();
@@ -166,6 +182,7 @@ export class Workbench {
       speedSettingOf(DEFAULT_SPEED_ID),
     );
     this.devices = readDevices(this.board);
+    this.history = this.readHistory(undefined);
     this.snapshot = this.createSnapshot();
   }
 
@@ -209,8 +226,9 @@ export class Workbench {
    * `source` をエディタに入れ、アセンブルして、ボードに載せる（サンプルの読み込みに使う）。
    *
    * 成功したら、連続実行を止め、メモリを置き換え、CPU とデバイスを Reset し、
-   * 命令数などの累計を 0 に戻す。ブレークポイントはすべて外す（アドレスの意味が変わるため）。
-   * ターミナルの画面も消す（前のプログラムの出力を残さない）。
+   * 命令数などの累計を 0 に戻す。履歴も消える。ブレークポイントはすべて外す（アドレスの意味が
+   * 変わるため）。ターミナルの画面も消す（前のプログラムの出力を残さない）。
+   * 履歴の過去の位置を表示中なら、最新へ戻してから載せる（`reset` と同じ理由）。
    * エラーがあれば、ボードも実行状態も変えず、エラーを `assembleErrors` に残す。
    * どちらの場合も、エディタのソースは `source` になる。
    */
@@ -231,11 +249,18 @@ export class Workbench {
     }
 
     const assembled = result.program;
+    const { history } = this.board;
+    const position = history.position;
     try {
       // フレームの合間に呼ばれるので、連続実行中でもそのまま置き換えられる。
+      history.seek(history.length);
       this.board.loadProgram({ segments: assembled.segments, entry: assembled.entry });
     } catch (error) {
-      // アダプタが検査済みなので、通常はここに来ない。来た場合も、ボードは変わっていない。
+      // アダプタが検査済みなので、通常はここに来ない。来た場合も、ボードは変わっていない
+      // （履歴の位置も、元へ戻す）。
+      if (position <= history.length) {
+        history.seek(position);
+      }
       const message = error instanceof Error ? error.message : String(error);
       return this.failLoad([{ line: undefined, message }]);
     }
@@ -261,7 +286,10 @@ export class Workbench {
   // 実行
   // -------------------------------------------------------------------------
 
-  /** 1 命令だけ実行する。連続実行中は何もしない。 */
+  /**
+   * 1 命令だけ進める。連続実行中は何もしない。
+   * 履歴の過去の位置では、記録を 1 つ先へ進める（実行し直さない）。
+   */
   step(): void {
     if (this.scheduler.running) {
       return;
@@ -278,11 +306,72 @@ export class Workbench {
     this.lastStep = result;
     if (result.status === 'unimplemented') {
       this.stop = { cause: 'unimplemented', address: result.pc, opcode: result.bytes[0] };
+      // 何も変わっていないので、演出するものが無い。
+      this.effect = undefined;
     } else {
       this.stop = result.halted
         ? { cause: 'halted', address: cpu.pc, opcode: undefined }
         : undefined;
+      this.effect = ++this.effectSerial;
     }
+    this.publish();
+  }
+
+  /**
+   * 履歴の位置を 1 つ戻す（直前の 1 命令を取り消した状態を表示する）。
+   * 連続実行中と、戻れる記録が無いとき（いちばん古い位置、記録を切っているとき）は何もしない。
+   */
+  stepBack(): void {
+    if (this.scheduler.running || !this.board.history.stepBack()) {
+      return;
+    }
+    this.afterMove();
+  }
+
+  /**
+   * 履歴の任意の位置へ移る（スライダー）。連続実行中と、今の位置を指した場合は何もしない。
+   *
+   * @throws `position` が 0〜（持っている記録の数）の整数でない場合。
+   */
+  seekHistory(position: number): void {
+    const { history } = this.board;
+    if (this.scheduler.running) {
+      return;
+    }
+    if (position === history.position) {
+      return;
+    }
+    history.seek(position);
+    this.afterMove();
+  }
+
+  /** 履歴の最新の位置へ移る。連続実行中と、すでに最新にいるときは何もしない。 */
+  goToLatest(): void {
+    const { history } = this.board;
+    if (this.scheduler.running || history.isAtLatest) {
+      return;
+    }
+    history.seek(history.length);
+    this.afterMove();
+  }
+
+  /**
+   * 履歴を記録するかどうかを切り替える。変えられるのは、止まっているあいだだけ
+   * （連続実行中は何もしない）。
+   *
+   * 切ると、持っている履歴を消す（その後は戻れない）。過去の位置を表示中なら、最新へ戻してから
+   * 消す（過去は見ているだけで、ボードの今の状態は最新の位置のもの、という扱いにそろえる）。
+   */
+  setHistoryRecording(recording: boolean): void {
+    const { history } = this.board;
+    if (this.scheduler.running || recording === history.recording) {
+      return;
+    }
+    if (!history.isAtLatest) {
+      history.seek(history.length);
+      this.afterMove(false);
+    }
+    history.setRecording(recording);
     this.publish();
   }
 
@@ -298,6 +387,7 @@ export class Workbench {
       return;
     }
     this.stop = undefined;
+    this.effect = undefined;
     this.meter.reset();
     this.scheduler.start();
     this.publish();
@@ -317,9 +407,14 @@ export class Workbench {
    * ボードの Reset ボタン。連続実行を止め、CPU・UART・LED・7 セグを初期化する。
    * メモリ、DIP スイッチ、ブレークポイント、速度の選択は変えない。
    * ターミナルの画面も残す（ボードの外にある端末なので、ボードの Reset では消えない）。
+   *
+   * 履歴は消える（Reset をまたいでは戻れない）。過去の位置を表示中なら、最新へ戻してから
+   * Reset する: 過去は見ているだけなので、残るメモリと DIP スイッチは、最新の位置のものにする。
    */
   reset(): void {
     this.scheduler.stop();
+    const { history } = this.board;
+    history.seek(history.length);
     this.board.reset();
     this.clearExecutionRecord();
     this.publish();
@@ -410,10 +505,14 @@ export class Workbench {
 
   /**
    * DIP スイッチ `bit`（0〜7）を切り替える。連続実行中でも切り替えられる。
+   * 履歴の過去の位置を表示中は、何もしない（過去は見るだけ。入力は最新へ戻ってから）。
    *
-   * @throws `bit` が 0〜7 の整数でない場合（値は変わらない）。
+   * @throws `bit` が 0〜7 の整数でない場合（値は変わらない）。過去の位置では検査しない。
    */
   toggleDipSwitch(bit: number): void {
+    if (!this.board.history.isAtLatest) {
+      return;
+    }
     this.board.dip.toggle(bit);
     this.publish();
   }
@@ -424,29 +523,43 @@ export class Workbench {
    * 改行は Enter キーの設定に従って送り、ASCII でない文字は送らない。受信バッファに入りきらない
    * 分は捨てられる（UART が数える）。ローカルエコーが ON なら、受信バッファに入った文字を
    * 画面にも書く（捨てられた文字は書かない）。
+   *
+   * 履歴の過去の位置を表示中は、何も送らず、`refused` で知らせる。
    */
   typeText(text: string): TerminalInputResult {
+    if (!this.board.history.isAtLatest) {
+      return { sent: 0, dropped: 0, skipped: 0, refused: true };
+    }
     const { enterKey, newline, localEcho } = this.terminalSettings;
     const encoded = encodeInput(text, enterKey);
     const { bytes, skipped } = encoded;
     if (bytes.length === 0) {
-      return { sent: 0, dropped: 0, skipped };
+      return { sent: 0, dropped: 0, skipped, refused: false };
     }
     const sent = this.board.uart.receive(bytes);
     if (localEcho) {
       this.terminal.write(echoOfAccepted(encoded, sent), newline);
     }
     this.publish();
-    return { sent, dropped: bytes.length - sent, skipped };
+    return { sent, dropped: bytes.length - sent, skipped, refused: false };
   }
 
-  /** ターミナルの Ctrl+C: UART へ Break を送る。ローカルエコーが ON なら、画面に `^C` を書く。 */
-  sendBreak(): void {
+  /**
+   * ターミナルの Ctrl+C: UART へ Break を送る。ローカルエコーが ON なら、画面に `^C` を書く。
+   * 履歴の過去の位置を表示中は、何もしない。
+   *
+   * @returns 送ったなら true。
+   */
+  sendBreak(): boolean {
+    if (!this.board.history.isAtLatest) {
+      return false;
+    }
     this.board.uart.sendBreak();
     if (this.terminalSettings.localEcho) {
       this.terminal.write(BREAK_ECHO, this.terminalSettings.newline);
     }
     this.publish();
+    return true;
   }
 
   /**
@@ -525,8 +638,39 @@ export class Workbench {
    */
   private clearExecutionRecord(): void {
     this.lastStep = undefined;
+    this.effect = undefined;
     this.stop = undefined;
     this.meter.reset();
+  }
+
+  /**
+   * 履歴の位置を動かした後の始末: 着いた位置の命令を「直前の命令」にし、止まった理由を
+   * その位置のものにして、画面に知らせる（`publish` が false なら、知らせるのは呼んだ側）。
+   */
+  private afterMove(publish = true): void {
+    const cpu = this.board.cpu;
+    this.lastStep = this.board.lastStep;
+    this.effect = this.lastStep === undefined ? undefined : ++this.effectSerial;
+    // Pause やブレークポイントで止まった、という知らせは、動かす前の位置のものなので消す。
+    this.stop = cpu.halted ? { cause: 'halted', address: cpu.pc, opcode: undefined } : undefined;
+    if (publish) {
+      this.publish();
+    }
+  }
+
+  /** 履歴の状態の写し。`previous` と同じ内容なら、`previous` をそのまま返す。 */
+  private readHistory(previous: HistorySnapshot | undefined): HistorySnapshot {
+    const { recording, capacity, length, position } = this.board.history;
+    if (
+      previous !== undefined &&
+      previous.recording === recording &&
+      previous.capacity === capacity &&
+      previous.length === length &&
+      previous.position === position
+    ) {
+      return previous;
+    }
+    return Object.freeze({ recording, capacity, length, position });
   }
 
   /** エディタのソースが、ボードに載っているプログラムのソースと違うか。 */
@@ -539,6 +683,8 @@ export class Workbench {
       version: this.version,
       cpu: Object.freeze(this.board.cpu.getState()),
       lastStep: this.lastStep,
+      effect: this.effect,
+      history: this.history,
       running: this.scheduler.running,
       stop: this.stop,
       totalSteps: this.board.totalSteps,
@@ -572,6 +718,7 @@ export class Workbench {
     this.version += 1;
     this.collectUartOutput();
     this.devices = readDevices(this.board, this.devices);
+    this.history = this.readHistory(this.history);
     this.snapshot = this.createSnapshot();
     // 呼び出しの途中で購読が増減しても影響しないよう、写しをまわす。
     for (const listener of Array.from(this.listeners)) {

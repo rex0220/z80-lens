@@ -1,4 +1,5 @@
 import type { ReactNode } from 'react';
+import { buildHistoryControls } from '../model/history-view';
 import { describeMeasuredSpeed, describeRunState, describeTotals } from '../model/messages';
 import { SPEED_OPTIONS } from '../model/run-scheduler';
 import type { Workbench, WorkbenchSnapshot } from '../model/workbench';
@@ -46,10 +47,13 @@ function Status({ label, children }: StatusProps) {
   );
 }
 
-/** 実行コントロール: Run / Pause / Step / Reset、速度の選択、実行の状態の表示。 */
+/**
+ * 実行コントロール: Run / Pause / Step Back / Step / Reset、速度の選択、履歴の位置、実行の状態の表示。
+ */
 export function ControlPanel({ workbench, snapshot }: ControlPanelProps) {
-  const { running, stop } = snapshot;
+  const { running, stop, history } = snapshot;
   const stopped = !running && stop !== undefined;
+  const controls = buildHistoryControls(history, running);
 
   return (
     <div className="flex flex-col gap-3">
@@ -59,6 +63,9 @@ export function ControlPanel({ workbench, snapshot }: ControlPanelProps) {
         </ControlButton>
         <ControlButton onClick={() => workbench.pause()} disabled={!running}>
           ⏸ Pause
+        </ControlButton>
+        <ControlButton onClick={() => workbench.stepBack()} disabled={!controls.canStepBack}>
+          Step Back
         </ControlButton>
         <ControlButton onClick={() => workbench.step()} disabled={running}>
           Step
@@ -78,6 +85,56 @@ export function ControlPanel({ workbench, snapshot }: ControlPanelProps) {
               </option>
             ))}
           </select>
+        </label>
+
+        {controls.pastLabel === undefined ? null : (
+          <span
+            data-history="past"
+            className="rounded border border-changed px-2 py-1 text-sm font-semibold text-changed"
+          >
+            {controls.pastLabel}
+          </span>
+        )}
+      </div>
+
+      {/* 履歴: スライダーの左端がいちばん古い位置、右端が最新。 */}
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-2" data-history="controls">
+        <input
+          type="range"
+          aria-label="履歴の位置"
+          aria-valuetext={controls.text}
+          min={0}
+          max={controls.sliderMax}
+          step={1}
+          value={controls.sliderValue}
+          disabled={!controls.canSeek}
+          onChange={(event) => workbench.seekHistory(Number(event.target.value))}
+          className="min-w-40 flex-1 accent-accent disabled:cursor-not-allowed disabled:opacity-50"
+        />
+        {/* 幅を決めておく: 文の長さでスライダーの幅が変わると、ドラッグ中につまみがずれる。 */}
+        <span data-history="position" className="min-w-[23rem] font-mono text-sm text-ink">
+          {controls.text}
+        </span>
+        <button
+          type="button"
+          onClick={() => workbench.goToLatest()}
+          disabled={!controls.canGoToLatest}
+          className="rounded border border-line px-3 py-1 text-sm font-semibold text-ink enabled:hover:bg-raised disabled:cursor-not-allowed disabled:text-faint"
+        >
+          最新へ
+        </button>
+        <label
+          className="flex items-center gap-2 text-sm text-muted"
+          title="切ると、持っている履歴を消します（戻れなくなりますが、最高速が速くなります）。止まっているあいだだけ変えられます"
+        >
+          <input
+            type="checkbox"
+            checked={history.recording}
+            disabled={!controls.canToggleRecording}
+            onChange={(event) => workbench.setHistoryRecording(event.target.checked)}
+            className="accent-accent disabled:cursor-not-allowed"
+          />
+          履歴を記録
         </label>
       </div>
 
