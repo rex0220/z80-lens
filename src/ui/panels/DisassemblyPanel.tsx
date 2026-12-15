@@ -1,6 +1,11 @@
-import { Fragment, memo, useCallback, useEffect, useRef } from 'react';
+import { memo, useCallback, useEffect, useRef, useState } from 'react';
 import type { DisassembledLineKind } from '../../assembler';
-import { buildDisassemblyView } from '../model/code-view';
+import {
+  DISASSEMBLY_ROW_HEIGHT,
+  buildDisassemblyView,
+  disassemblyTableLines,
+  visibleDisassemblyWindow,
+} from '../model/code-view';
 import { formatByteList, hex16 } from '../model/format';
 import { scrollDeltaToReveal } from '../model/scroll';
 import type { Workbench, WorkbenchSnapshot } from '../model/workbench';
@@ -30,6 +35,9 @@ const COLUMN_COUNT = 6;
 /** バイトの列に並べる数。命令は最長 4 バイトなので、省かれるのはデータの行だけ。 */
 const MAX_SHOWN_BYTES = 4;
 
+/** 行の高さ。描く行の範囲の計算と合わせるため、どの行にも同じ高さを付ける。 */
+const ROW_STYLE = { height: DISASSEMBLY_ROW_HEIGHT } as const;
+
 /** 逆アセンブルの 1 行。値が変わった行だけを描き直す（連続実行中は、毎フレーム全体が届くため）。 */
 const DisassemblyTableRow = memo(function DisassemblyTableRow({
   address,
@@ -51,6 +59,7 @@ const DisassemblyTableRow = memo(function DisassemblyTableRow({
       data-kind={kind}
       data-current={current ? 'true' : undefined}
       aria-current={current ? 'true' : undefined}
+      style={ROW_STYLE}
       className={current ? 'bg-current/15 shadow-[inset_3px_0_0_var(--color-current)]' : ''}
     >
       <td className="w-6 p-0 text-center">
@@ -85,12 +94,24 @@ const DisassemblyTableRow = memo(function DisassemblyTableRow({
   );
 });
 
+/** 描いていない行のぶんの高さだけを持つ行（スクロールバーの長さと位置を、全部の行のぶんに保つ）。 */
+function SpacerRow({ lines }: { readonly lines: number }) {
+  return (
+    <tr aria-hidden="true" style={{ height: lines * DISASSEMBLY_ROW_HEIGHT }}>
+      <td colSpan={COLUMN_COUNT} className="p-0" />
+    </tr>
+  );
+}
+
 /**
  * 逆アセンブル: メモリの内容を命令として表示し、次に実行する行を強調する。
  * 行の左端をクリックすると、アドレス単位のブレークポイントを置ける。
+ * 見えている行（と、その前後の少し）だけを描く。
  */
 export function DisassemblyPanel({ workbench, snapshot }: DisassemblyPanelProps) {
   const scrollRef = useRef<HTMLDivElement>(null);
+  const [scrollTop, setScrollTop] = useState(0);
+  const [viewportHeight, setViewportHeight] = useState(0);
   const { program, cpu, breakpoints } = snapshot;
 
   // メモリは実行で書き換わることがあるので、スナップショットごとに読み直す。
@@ -99,27 +120,54 @@ export function DisassemblyPanel({ workbench, snapshot }: DisassemblyPanelProps)
     cpu,
     breakpoints,
   });
+  const lines = disassemblyTableLines(view);
+  const rowCount = lines.filter((line) => line.kind === 'row').length;
+  const currentIndex = lines.findIndex((line) => line.kind === 'row' && line.row.current);
+  const lineWindow = visibleDisassemblyWindow(lines.length, scrollTop, viewportHeight);
+  const shown = lines.slice(lineWindow.first, lineWindow.first + lineWindow.count);
+  const linesAfter = lines.length - lineWindow.first - shown.length;
   const toggle = useCallback((address: number) => workbench.toggleBreakpoint(address), [workbench]);
 
+  // 行が見えている部分の高さ（見出しの行を除く）を測る。枠の大きさが変わったら測り直す。
+  useEffect(() => {
+    const container = scrollRef.current;
+    if (container === null) {
+      return;
+    }
+    const measure = (): void => {
+      const header = container.querySelector('thead')?.getBoundingClientRect().height ?? 0;
+      setViewportHeight(Math.max(container.clientHeight - header, 0));
+    };
+    measure();
+    if (typeof ResizeObserver === 'undefined') {
+      return;
+    }
+    const observer = new ResizeObserver(measure);
+    observer.observe(container);
+    return () => observer.disconnect();
+  }, []);
+
   // 次に実行する行が枠の外に出たら、枠の中だけをスクロールして見えるようにする。
+  // その行を描いているとは限らないので、DOM ではなく行の位置から計算する。
   const pc = cpu.PC;
   useEffect(() => {
     const container = scrollRef.current;
-    const row = container?.querySelector<HTMLElement>('tr[data-current="true"]');
-    if (container === null || row === null || row === undefined) {
+    if (container === null || currentIndex < 0) {
       return;
     }
-    const frame = container.getBoundingClientRect();
-    const rowBox = row.getBoundingClientRect();
-    const headerHeight = container.querySelector('thead')?.getBoundingClientRect().height ?? 0;
-    container.scrollTop += scrollDeltaToReveal(
-      rowBox.top,
-      rowBox.bottom,
-      frame.top + headerHeight,
-      frame.top + container.clientHeight,
-      rowBox.height,
+    const top = currentIndex * DISASSEMBLY_ROW_HEIGHT;
+    const delta = scrollDeltaToReveal(
+      top,
+      top + DISASSEMBLY_ROW_HEIGHT,
+      container.scrollTop,
+      container.scrollTop + viewportHeight,
+      DISASSEMBLY_ROW_HEIGHT,
     );
-  }, [pc, program]);
+    if (delta !== 0) {
+      container.scrollTop += delta;
+      setScrollTop(container.scrollTop);
+    }
+  }, [pc, program, currentIndex, viewportHeight]);
 
   return (
     <Panel
@@ -132,8 +180,15 @@ export function DisassemblyPanel({ workbench, snapshot }: DisassemblyPanelProps)
       }
     >
       <div className="relative min-h-80 flex-1 lg:min-h-0 xl:min-h-80 2xl:min-h-0">
-        <div ref={scrollRef} className="absolute inset-0 overflow-auto rounded border border-line">
-          <table className="w-full border-collapse font-mono text-sm whitespace-nowrap">
+        <div
+          ref={scrollRef}
+          onScroll={(event) => setScrollTop(event.currentTarget.scrollTop)}
+          className="absolute inset-0 overflow-auto rounded border border-line"
+        >
+          <table
+            aria-rowcount={rowCount + 1}
+            className="w-full border-collapse font-mono text-sm whitespace-nowrap"
+          >
             <thead className="sticky top-0 bg-raised text-xs text-muted">
               <tr>
                 <th scope="col" className="w-6 p-0">
@@ -156,35 +211,38 @@ export function DisassemblyPanel({ workbench, snapshot }: DisassemblyPanelProps)
                 </th>
               </tr>
             </thead>
-            {view.blocks.map((block, index) => (
-              <Fragment key={block.rows[0]?.address ?? `empty-${index}`}>
-                {index === 0 ? null : (
-                  <tbody aria-hidden="true">
-                    <tr data-gap="true">
-                      <td colSpan={COLUMN_COUNT} className="py-0.5 text-center text-faint">
-                        ⋮
-                      </td>
-                    </tr>
-                  </tbody>
-                )}
-                <tbody>
-                  {block.rows.map((row) => (
-                    <DisassemblyTableRow
-                      key={row.address}
-                      address={row.address}
-                      bytes={formatByteList(row.bytes, MAX_SHOWN_BYTES)}
-                      allBytes={formatByteList(row.bytes)}
-                      text={row.text}
-                      kind={row.kind}
-                      current={row.current}
-                      breakpoint={row.breakpoint}
-                      sourceLine={row.sourceLine}
-                      onToggle={toggle}
-                    />
-                  ))}
-                </tbody>
-              </Fragment>
-            ))}
+            <tbody>
+              {lineWindow.first > 0 ? <SpacerRow lines={lineWindow.first} /> : null}
+              {shown.map((line, offset) =>
+                line.kind === 'gap' ? (
+                  // まとまりの間の区切り（表示していないアドレスがある）。
+                  <tr
+                    key={`gap-${lineWindow.first + offset}`}
+                    aria-hidden="true"
+                    data-gap="true"
+                    style={ROW_STYLE}
+                  >
+                    <td colSpan={COLUMN_COUNT} className="py-0.5 text-center text-faint">
+                      ⋮
+                    </td>
+                  </tr>
+                ) : (
+                  <DisassemblyTableRow
+                    key={line.row.address}
+                    address={line.row.address}
+                    bytes={formatByteList(line.row.bytes, MAX_SHOWN_BYTES)}
+                    allBytes={formatByteList(line.row.bytes)}
+                    text={line.row.text}
+                    kind={line.row.kind}
+                    current={line.row.current}
+                    breakpoint={line.row.breakpoint}
+                    sourceLine={line.row.sourceLine}
+                    onToggle={toggle}
+                  />
+                ),
+              )}
+              {linesAfter > 0 ? <SpacerRow lines={linesAfter} /> : null}
+            </tbody>
           </table>
         </div>
       </div>

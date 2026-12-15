@@ -247,3 +247,68 @@ function windowAroundPc(
   }
   return { start, end: Math.min(region.end, start + MAX_DISASSEMBLY_BYTES) };
 }
+
+/** 逆アセンブルの表の 1 行の高さ（ピクセル）。表の行にこの高さを付け、描く行の範囲を決めるのに使う。 */
+export const DISASSEMBLY_ROW_HEIGHT = 24;
+
+/** 枠の高さが測れないとき（表示前、テスト環境）に、見えているとみなす行数。 */
+export const DISASSEMBLY_DEFAULT_VISIBLE_ROWS = 40;
+
+/** 見えている範囲の前後に、余分に描いておく行数（スクロールしたときに空白が見えないように）。 */
+export const DISASSEMBLY_OVERSCAN_ROWS = 8;
+
+/** 逆アセンブルの表の 1 行: 命令やデータの行か、まとまりの間の区切り（表示していないアドレスがある印）。 */
+export type DisassemblyTableLine =
+  | { readonly kind: 'row'; readonly row: DisassemblyRow }
+  | { readonly kind: 'gap' };
+
+/** まとまりを、間に区切りの行をはさんで、表の行の並びにする。 */
+export function disassemblyTableLines(view: DisassemblyView): DisassemblyTableLine[] {
+  const lines: DisassemblyTableLine[] = [];
+  view.blocks.forEach((block, index) => {
+    if (index > 0) {
+      lines.push({ kind: 'gap' });
+    }
+    for (const row of block.rows) {
+      lines.push({ kind: 'row', row });
+    }
+  });
+  return lines;
+}
+
+/** 描く行の範囲。 */
+export interface DisassemblyLineWindow {
+  /** 最初の行（表の行の並びの添字）。 */
+  readonly first: number;
+  /** 行数。 */
+  readonly count: number;
+}
+
+/**
+ * スクロール位置から、描く行の範囲を決める（見えている行と、その前後の余分）。
+ *
+ * 大きなプログラムでは表が数百行になる（BASIC で 150〜640 行）。連続実行中は毎フレーム実行中の行が動くので、全部の行を
+ * 描いていると、そのたびに表全体のレイアウトがやり直しになり、CPU が遅い状態では 4MHz に届かない。
+ *
+ * @param lineCount 表の行の総数（区切りの行を含む）。
+ * @param scrollTop 枠のスクロール位置（ピクセル）。
+ * @param viewportHeight 行が見えている部分の高さ（ピクセル。見出しの行は除く）。測れなければ 0。
+ */
+export function visibleDisassemblyWindow(
+  lineCount: number,
+  scrollTop: number,
+  viewportHeight: number,
+): DisassemblyLineWindow {
+  const top = Number.isFinite(scrollTop) ? Math.max(scrollTop, 0) : 0;
+  const firstVisible = Math.min(
+    Math.floor(top / DISASSEMBLY_ROW_HEIGHT),
+    Math.max(lineCount - 1, 0),
+  );
+  const visibleRows =
+    Number.isFinite(viewportHeight) && viewportHeight > 0
+      ? Math.ceil(viewportHeight / DISASSEMBLY_ROW_HEIGHT) + 1
+      : DISASSEMBLY_DEFAULT_VISIBLE_ROWS;
+  const first = Math.max(firstVisible - DISASSEMBLY_OVERSCAN_ROWS, 0);
+  const end = Math.min(firstVisible + visibleRows + DISASSEMBLY_OVERSCAN_ROWS, lineCount);
+  return { first, count: end - first };
+}

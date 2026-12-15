@@ -2,6 +2,9 @@ import { describe, expect, it } from 'vitest';
 import { createAsm80Adapter, createSourceMap } from '../../../src/assembler';
 import type { AssembleError } from '../../../src/assembler';
 import {
+  DISASSEMBLY_DEFAULT_VISIBLE_ROWS,
+  DISASSEMBLY_OVERSCAN_ROWS,
+  DISASSEMBLY_ROW_HEIGHT,
   MAX_DISASSEMBLY_BYTES,
   UNMAPPED_WINDOW_BYTES,
   breakpointAddressOfLine,
@@ -10,6 +13,8 @@ import {
   buildSourceMarks,
   clampErrorLines,
   countLines,
+  disassemblyTableLines,
+  visibleDisassemblyWindow,
 } from '../../../src/ui/model/code-view';
 import type { DisassemblyView } from '../../../src/ui/model/code-view';
 import { Workbench } from '../../../src/ui/model/workbench';
@@ -592,5 +597,89 @@ describe('buildDisassemblyView', () => {
       expect(view.blocks[0]?.rows).toHaveLength(UNMAPPED_WINDOW_BYTES);
       expect(view.blocks[0]?.rows[0]).toMatchObject({ address: 0x8000, current: true });
     });
+  });
+});
+
+describe('disassemblyTableLines', () => {
+  it('まとまりが 1 つなら、行をそのまま並べる', async () => {
+    const { peek, snapshot } = await load(PROGRAM);
+    const view = buildDisassemblyView(peek, snapshot());
+    const lines = disassemblyTableLines(view);
+    expect(view.blocks).toHaveLength(1);
+    expect(lines.every((line) => line.kind === 'row')).toBe(true);
+    expect(lines.map((line) => (line.kind === 'row' ? line.row : undefined))).toEqual(view.blocks[0]?.rows);
+  });
+
+  it('まとまりの間に、区切りの行を 1 行ずつはさむ', async () => {
+    const { at, peek } = await load(PROGRAM);
+    const view = buildDisassemblyView(peek, at(0x4000));
+    const lines = disassemblyTableLines(view);
+    const programRows = view.blocks[0]?.rows.length ?? 0;
+    expect(programRows).toBeGreaterThan(0);
+    expect(lines).toHaveLength(programRows + 1 + UNMAPPED_WINDOW_BYTES);
+    expect(lines.findIndex((line) => line.kind === 'gap')).toBe(programRows);
+    expect(lines.filter((line) => line.kind === 'gap')).toHaveLength(1);
+    expect(lines[programRows + 1]).toMatchObject({ kind: 'row', row: { address: 0x4000, current: true } });
+  });
+
+  it('まとまりが無ければ、行も無い', () => {
+    expect(disassemblyTableLines({ blocks: [], truncated: false })).toEqual([]);
+  });
+});
+
+describe('visibleDisassemblyWindow', () => {
+  const height = DISASSEMBLY_ROW_HEIGHT;
+
+  it('先頭: 見えている行と、後ろの余分', () => {
+    // 10 行ぶんの高さなら、端数の行を含めて 11 行が見える。
+    expect(visibleDisassemblyWindow(500, 0, 10 * height)).toEqual({
+      first: 0,
+      count: 11 + DISASSEMBLY_OVERSCAN_ROWS,
+    });
+  });
+
+  it('途中: 前後に余分を付ける', () => {
+    expect(visibleDisassemblyWindow(500, 100 * height + 5, 10 * height)).toEqual({
+      first: 100 - DISASSEMBLY_OVERSCAN_ROWS,
+      count: DISASSEMBLY_OVERSCAN_ROWS + 11 + DISASSEMBLY_OVERSCAN_ROWS,
+    });
+  });
+
+  it('末尾: 行の総数で切る', () => {
+    expect(visibleDisassemblyWindow(500, 495 * height, 10 * height)).toEqual({
+      first: 495 - DISASSEMBLY_OVERSCAN_ROWS,
+      count: 5 + DISASSEMBLY_OVERSCAN_ROWS,
+    });
+  });
+
+  it('行の総数より先までスクロールしていても、最後の行は描く（行が減った直後）', () => {
+    expect(visibleDisassemblyWindow(5, 400 * height, 10 * height)).toEqual({ first: 0, count: 5 });
+    expect(visibleDisassemblyWindow(100, 400 * height, 10 * height)).toEqual({
+      first: 99 - DISASSEMBLY_OVERSCAN_ROWS,
+      count: 1 + DISASSEMBLY_OVERSCAN_ROWS,
+    });
+  });
+
+  it('高さが測れなければ、決まった行数が見えているとみなす', () => {
+    for (const viewportHeight of [0, -1, Number.NaN, Number.POSITIVE_INFINITY]) {
+      expect(visibleDisassemblyWindow(500, 0, viewportHeight)).toEqual({
+        first: 0,
+        count: DISASSEMBLY_DEFAULT_VISIBLE_ROWS + DISASSEMBLY_OVERSCAN_ROWS,
+      });
+    }
+  });
+
+  it('スクロール位置が読めない値なら、先頭とみなす', () => {
+    for (const scrollTop of [-50, Number.NaN, Number.NEGATIVE_INFINITY]) {
+      expect(visibleDisassemblyWindow(500, scrollTop, 10 * height)).toEqual({
+        first: 0,
+        count: 11 + DISASSEMBLY_OVERSCAN_ROWS,
+      });
+    }
+  });
+
+  it('行が無ければ、何も描かない', () => {
+    expect(visibleDisassemblyWindow(0, 0, 10 * height)).toEqual({ first: 0, count: 0 });
+    expect(visibleDisassemblyWindow(0, 0, 0)).toEqual({ first: 0, count: 0 });
   });
 });

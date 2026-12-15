@@ -29,7 +29,31 @@ TABLE:  DB   1,2,3,4,5,6
 /** 3 行目の命令が書きかけで、アセンブルできない。 */
 const BROKEN = '        ORG  0x0000\n        NOP\n        LD   A,\n';
 
-afterEach(cleanup);
+/** 2 バイトの命令が 600 個（1200 バイト）。逆アセンブルは PC の周辺の 1024 バイト（512 行）に絞られる。 */
+const LARGE_PROGRAM = `        ORG  0x0000\n${'        LD   A,0x12\n'.repeat(600)}`;
+
+afterEach(() => {
+  cleanup();
+  // テストで決めた枠の高さを、元（テスト環境ではいつも 0）に戻す。
+  if (originalClientHeight !== undefined) {
+    Object.defineProperty(HTMLElement.prototype, 'clientHeight', originalClientHeight);
+    originalClientHeight = undefined;
+  }
+});
+
+let originalClientHeight: PropertyDescriptor | undefined;
+
+/** 枠の高さ（`clientHeight`）が、この値に測れることにする。 */
+function fakeClientHeight(height: number): void {
+  originalClientHeight ??= Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'clientHeight');
+  if (originalClientHeight === undefined) {
+    throw new Error('clientHeight is not defined on HTMLElement.prototype');
+  }
+  Object.defineProperty(HTMLElement.prototype, 'clientHeight', {
+    configurable: true,
+    get: () => height,
+  });
+}
 
 interface Screen {
   readonly workbench: Workbench;
@@ -105,6 +129,23 @@ function disassemblyRows(): string[] {
     // cells: [ブレークポイント, 実行位置, バイト, 命令, 行]
     return [address, cells[2], cells[3], cells[4]].join('|');
   });
+}
+
+/** 逆アセンブルの表をスクロールする枠。 */
+function disassemblyFrame(): HTMLElement {
+  const frame = screen.getByRole('region', { name: '逆アセンブル' }).querySelector('table')?.parentElement;
+  if (frame === null || frame === undefined) {
+    throw new Error('The disassembly table is not mounted');
+  }
+  return frame;
+}
+
+/** 逆アセンブルの表で、描いていない行のぶんの高さを持つ行の高さ。 */
+function disassemblySpacers(): string[] {
+  return Array.from(
+    disassemblyFrame().querySelectorAll<HTMLElement>('tbody tr[aria-hidden="true"]:not([data-gap])'),
+    (row) => row.style.height,
+  );
 }
 
 function currentAddresses(): string[] {
@@ -480,6 +521,10 @@ describe('逆アセンブルのパネル', () => {
     click('Step');
     expect(currentAddresses()).toEqual(['4000']);
     expect(document.querySelectorAll('tr[data-gap]')).toHaveLength(1);
+    // 区切りの行も、ほかの行と同じ高さで、読み上げない。
+    const gap = document.querySelector<HTMLElement>('tr[data-gap]');
+    expect(gap?.style.height).toBe('24px');
+    expect(gap?.getAttribute('aria-hidden')).toBe('true');
     expect(disassemblyRows()[0]).toBe('0000|C3 00 40|JP 0x4000|2');
     expect(disassemblyRows()[1]).toBe('4000|00|NOP|');
   });
@@ -504,10 +549,58 @@ describe('逆アセンブルのパネル', () => {
   });
 
   it('大きなプログラムでは、PC の周辺だけを表示していることを示す', async () => {
-    await renderApp(`        ORG  0x0000\n${'        LD   A,0x12\n'.repeat(600)}`);
+    await renderApp(LARGE_PROGRAM);
     const panel = screen.getByRole('region', { name: '逆アセンブル' });
     expect(within(panel).getByText('PC の周辺だけを表示')).toBeDefined();
-    expect(document.querySelectorAll('tr[data-address]')).toHaveLength(512);
+    // 1024 バイトぶん（2 バイトの命令が 512 行）。表には全体の行数を伝える。
+    expect(within(panel).getByRole('table').getAttribute('aria-rowcount')).toBe('513');
+  });
+
+  describe('見えている行だけを描く', () => {
+    it('描いていない行のぶんは、高さだけを持つ行で埋める', async () => {
+      await renderApp(LARGE_PROGRAM);
+      // 枠の高さが測れないので 40 行が見えているとみなし、後ろの余分 8 行と合わせて 48 行を描く。
+      expect(disassemblyRows()).toHaveLength(48);
+      expect(disassemblyRows()[0]).toBe('0000|3E 12|LD A,0x12|2');
+      expect(disassemblySpacers()).toEqual([`${(512 - 48) * 24}px`]);
+      // 範囲の計算と合うよう、描いた行はどれも同じ高さ。
+      const heights = Array.from(document.querySelectorAll<HTMLElement>('tr[data-address]'), (row) => row.style.height);
+      expect(new Set(heights)).toEqual(new Set(['24px']));
+    });
+
+    it('枠をスクロールすると、その位置の行を描く', async () => {
+      await renderApp(LARGE_PROGRAM);
+      const frame = disassemblyFrame();
+      frame.scrollTop = 200 * 24;
+      fireEvent.scroll(frame);
+      // 200 行目（0x0190）がいちばん上。前の余分の 8 行を含む。
+      expect(disassemblyRows()[0]).toBe('0180|3E 12|LD A,0x12|194');
+      expect(disassemblyRows()).toHaveLength(8 + 40 + 8);
+      expect(disassemblySpacers()).toEqual([`${192 * 24}px`, `${(512 - 248) * 24}px`]);
+    });
+
+    it('次に実行する行が枠の外に出たら、その行までスクロールして描く', async () => {
+      fakeClientHeight(10 * 24);
+      // 0x0000 の JP で、ずっと後ろの 0x0301 へ飛ぶ。
+      await renderApp(`        ORG  0x0000\n        JP   0x0301\n${'        LD   A,0x12\n'.repeat(600)}`);
+      expect(disassemblyFrame().scrollTop).toBe(0);
+      click('Step');
+      expect(currentAddresses()).toEqual(['0301']);
+      // 範囲は 0x0201 から（PC の 256 バイト手前）。PC の行は 128 行目で、その下に 1 行の余白を取る。
+      expect(disassemblyFrame().scrollTop).toBe((128 + 2) * 24 - 10 * 24);
+      // 見えている 11 行と、その前後の余分 8 行ずつ（120 − 8 = 112 行目から）。
+      expect(disassemblyRows()).toHaveLength(8 + 11 + 8);
+      expect(disassemblyRows()[0]?.startsWith('02E1|')).toBe(true);
+      // 次の命令でも PC の行は見えているので、動かさない。
+      click('Step');
+      expect(currentAddresses()).toEqual(['0303']);
+      expect(disassemblyFrame().scrollTop).toBe((128 + 2) * 24 - 10 * 24);
+      // 戻って PC の行が枠より上になったら、上へスクロールする（範囲は 0x0000 からに戻る）。
+      click('Step Back');
+      click('Step Back');
+      expect(currentAddresses()).toEqual(['0000']);
+      expect(Math.max(disassemblyFrame().scrollTop, 0)).toBe(0);
+    });
   });
 
   it('小さなプログラムでは、その表示を出さない', async () => {
