@@ -3557,17 +3557,19 @@ export const ja: Messages = {
 
 **(b) `.github/workflows/deploy.yml`**
 
-* きっかけ: `main` への push と、手動（`workflow_dispatch`）。
-* ビルドのジョブ:
-  1. `actions/checkout`
+* きっかけ: `main` への push と、手動（`workflow_dispatch`）。pull request では走らせない。
+* ビルドのジョブ（`timeout-minutes: 20`。権限は上の既定の `contents: read` だけ）:
+  1. `actions/checkout`（`persist-credentials: false`。後の手順で git に書かないので、認証の情報を残さない）
   2. `actions/setup-node`（Node.js 24、npm のキャッシュ）
   3. `npm ci`
   4. `npm run typecheck` → `npm run lint` → `npm run test`
   5. `VITE_BASE_PATH=/z80-lens/ npm run build`
   6. (c) の確かめ（`node scripts/check-dist.mjs dist --base /z80-lens/`）
-  7. `actions/upload-pages-artifact`
-* 公開のジョブ: `actions/deploy-pages`。権限は `pages: write`・`id-token: write`・`contents: read`。同時には走らせない（`concurrency`）。
-* アクションの版は、実装のときに公式の最新の版を確かめて、メジャーの版で固定する。
+  7. `actions/upload-pages-artifact`（`path: dist`。確かめた `dist/` を、作り直さずにそのまま出す）
+* 公開のジョブ（`timeout-minutes: 15`）: ビルドの後（`needs: build`）に `actions/deploy-pages`。環境は `github-pages`。権限は `pages: write`・`id-token: write`・`contents: read`。
+* 同時には走らせない（`concurrency` の `group: pages`）。走っている公開は止めない（`cancel-in-progress: false`。公式の手本と同じ）。
+* アクションの版は、実装のときに公式の最新の版を確かめて、メジャーの版で固定する。2026-12-15 に確かめた最新: `actions/checkout` v7.0.1、`actions/setup-node` v7.2.0、`actions/upload-pages-artifact` v5.0.0、`actions/deploy-pages` v5.0.1 → `@v7`・`@v7`・`@v5`・`@v5`。`actions/configure-pages` は使わない（`base` は `VITE_BASE_PATH` で決めていて、Pages の設定から読むものが無い）。
+* テストの制限時間: node のテストは 1 件 30 秒（`vitest.config.ts` の `testTimeout`。既定は 5 秒）。重いテスト（`indexed-equivalence`・履歴のでたらめな移動）は、単独では 1〜2.5 秒でも、ほかと並んで走ると手元で 3.5 秒かかり、GitHub Actions の実行環境は手元より遅いため。dom のテストは長くて 0.4 秒なので、既定のまま。
 * リポジトリの設定（Settings → Pages の Source を「GitHub Actions」にする）は、利用者が行う。
 
 **(c) `dist/` に GPL のものが入らないことの確かめ**
@@ -3581,7 +3583,7 @@ export const ja: Messages = {
 
 **(d) `.github/workflows/zexdoc.yml`**
 
-* 手動（`workflow_dispatch`）だけ。`npm ci` → `npm run test:zexdoc`。手元では 242 秒なので、`timeout-minutes` は 30 にする。
+* 手動（`workflow_dispatch`）だけ。`npm ci` → `npm run test:zexdoc`。手元では 242 秒なので、`timeout-minutes` は 30 にする。取り出しと Node.js の準備は `deploy.yml` と同じ。
 
 **(e) v1.0.0**
 
@@ -3601,6 +3603,7 @@ export const ja: Messages = {
   * 共有のボタン: 作る URL（サンプルなら `sample`、編集したら `code`）、コピーの成功と失敗、上限を越えるソース。
   * サンプル: 英語のコメントで、今の検査（1 行目、フラグのコメント、未実装の命令に当たらない）が通る。どのプリセットも、組み立てた結果（機械語と開始の番地）がコメントを変える前と同じ。
   * ビルド: `check-dist.mjs` が、`ZEXDOC` の文字を入れた偽の `dist` で失敗する（確かめのスクリプトが空振りしないことの確認）。
+  * ワークフロー: YAML を読む部品は入れず、決まった書き方を前提に行を読んで、S1-6 (b)(d) の手順の順、公開する場所の一致、権限、アクションと版、時間の上限を確かめる（`tests/scripts/workflows.test.ts`）。GitHub の上で動くかは、push した後に確かめる。
 * 各ステップで、変異チェック（直した箇所をわざと壊し、テストが気づくか）を行う。
 
 ### S1-8. 実装計画
@@ -3973,7 +3976,7 @@ export const ja: Messages = {
 
 確かめたこと: 型検査・lint・ビルド: 問題なし（500 kB の警告は出ない）。`npm run check:dist`: 問題なし。テスト: 125 ファイル・5,381 件が通る。core は変えていないので、`ZEXDOC` は走らせ直していない。
 
-気づいたこと: ビルドの直後に全体のテストを走らせたとき、1 度だけ `tests/core/cpu/indexed-equivalence.test.ts` の「IX のビット操作 … T ステートは +8」が失敗した（失敗の文は残せていない）。続けて 3 回走らせても再現しない。このテストは単独で 1.1〜1.2 秒かかるので、ほかのテストと並んで遅くなり、既定の制限時間（5 秒）を越えた可能性がある。GitHub Actions の実行環境は手元より遅いことが多いので、ステップ 8 で時間を見て、制限時間を決める。
+気づいたこと: ビルドの直後に全体のテストを走らせたとき、1 度だけ `tests/core/cpu/indexed-equivalence.test.ts` の「IX のビット操作 … T ステートは +8」が失敗した（失敗の文は残せていない）。続けて 3 回走らせても再現しない。このテストは単独で 1.1〜1.2 秒かかるので、ほかのテストと並んで遅くなり、既定の制限時間（5 秒）を越えた可能性がある。GitHub Actions の実行環境は手元より遅いことが多いので、ステップ 8 で時間を見て、制限時間を決める。→ ステップ 8 で、node のテストの制限時間を 30 秒にした（S1-6 (b)）。
 
 **追加: `#` の後ろの変化で開く**（2026-12-15。S1-4 (g)。ステップ 5 で見つけたことへの対応で、ステップ 6 の後に入れた）
 
@@ -4021,3 +4024,34 @@ export const ja: Messages = {
 変異チェック: 18 通りすべてに気づく。日本語だけで、相互のリンクを外す、見出しを 1 つ減らす、表の行を 1 つ減らす、コードを変える、ポートを変える、キーを外す、リンク先を変える。両方で、無い `npm run`、無いサンプル、ライセンスのファイルを書かない、デモの URL をリンクにしない。英語だけでサンプルの数を変える。`LICENSE` の年、`package.json` の `homepage`・`license`・`description`（日本語）・`repository`、`package-lock.json` の `license`。
 
 確かめたこと: 型検査・lint・ビルド: 問題なし。`npm run check:dist`: 問題なし。テスト: 127 ファイル・5,423 件が通る。core とアプリのコードは変えていないので、ブラウザでの確かめと `ZEXDOC` はしていない（README の見え方は、GitHub に置いた後に確かめる）。
+
+**ステップ 8: GitHub Actions**（2026-12-15）
+
+| ファイル | 中身 |
+| :--- | :--- |
+| `.github/workflows/deploy.yml`（新規） | S1-6 (b)。`main` への push と手動。ビルドのジョブ（入れる → 型検査 → lint → テスト → `/z80-lens/` の下へのビルド → `dist` の確かめ → 出す）と、公開のジョブ |
+| `.github/workflows/zexdoc.yml`（新規） | S1-6 (d)。手動だけ。`npm run test:zexdoc`、上限 30 分 |
+| `vitest.config.ts` | node のテストの制限時間を 30 秒に（S1-6 (b)） |
+| `tests/scripts/workflows.test.ts`（新規） | 2 つのワークフローと制限時間 |
+
+* アクションの版は、公式のリポジトリの最新のリリースを確かめて決めた（S1-6 (b)）。使い方（入力の名前、公開のジョブの権限と環境）は、それぞれの `action.yml` と README、公式の手本（`starter-workflows` の `pages/static.yml`）に合わせた。
+* 制限時間を決めるため、全体のテストを走らせて、1 件ごとの時間を測った。長いものは `indexed-equivalence` の 2 件（3.5 秒・2.3 秒）、履歴のでたらめな移動（2.5 秒）、ボードの全位置の一致（1.0 秒）。ほかは 0.4 秒以下。
+
+テスト（128 ファイル・5,443 件。1 ファイル・20 件増えた）:
+
+* `tests/scripts/workflows.test.ts`（新規、node、20 件）: `deploy.yml` 7 件（きっかけ、手順の順、公開する場所が `--base`・デモの URL と同じ、確かめた `dist` をそのまま出す、公開のジョブの `needs` と権限と環境、ビルドのジョブは書く権限を持たない、`concurrency`）。`zexdoc.yml` 2 件（手動だけ、手順と上限）。両方に 5 件ずつ（決めたアクションと版だけ、`persist-credentials: false`、Node.js 24 と npm のキャッシュ、`npm run` が実在する、どのジョブにも時間の上限）。制限時間 1 件。
+
+変異チェック: 27 通りすべてに気づく。
+
+* `deploy.yml`: pull request でも走る、lint とテストの順を入れ替える、テストを外す、`dist` の確かめを外す、`--base` を外す、`VITE_BASE_PATH` を外す・値を変える、確かめの後にビルドし直す、出すものを `.` にする、`needs` を外す、`pages: write`・`id-token: write` を外す、上の既定に `pages: write` を足す、走っている公開を止める、環境の名前を変える、`checkout` を `@main` にする、知らないアクションを足す、Node.js 22 にする、公開のジョブの時間の上限を外す。
+* `zexdoc.yml`: `setup-node` を古い版に、`persist-credentials` を外す、キャッシュを外す、push でも走る、上限を 10 分に、ZEXDOC を走らせない、無い `npm run`。
+* `vitest.config.ts`: 制限時間を外す。
+
+手元での通し（GitHub の上では、まだ動かしていない）:
+
+* Ruby の YAML の読み取り（`YAML.load_file`）で、2 つのワークフローが読めて、思ったとおりの形になることを確かめた（`on` が `true` になるのは YAML 1.1 の読み方で、GitHub は `on` として読む）。
+* git に入るファイルだけを別のフォルダーに写し、`CI=true` で `deploy.yml` のビルドのジョブと同じ順に走らせた（`npm ci` は手元の npm のキャッシュから）。型検査・lint: 問題なし。テスト: 128 ファイル・5,443 件が通る（8.4 秒）。`VITE_BASE_PATH=/z80-lens/` のビルドと `check-dist.mjs dist --base /z80-lens/`: 問題なし（8 ファイル）。git に入っていないファイルに頼っていないことの確かめにもなる。
+
+確かめたこと: 型検査・lint: 問題なし。テスト: 128 ファイル・5,443 件が通る。core とアプリのコードは変えていないので、ブラウザでの確かめと `ZEXDOC` はしていない。
+
+GitHub の上で確かめること（push の後。利用者が決めてから）: Settings → Pages の Source を「GitHub Actions」にする、`deploy.yml` が通って `https://rex0220.github.io/z80-lens/` が開く、`zexdoc.yml` を手で走らせて 67 件が通る（かかる時間も見る）、テストの時間（制限時間の 30 秒に余裕があるか）。

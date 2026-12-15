@@ -14,6 +14,10 @@ export default defineConfig({
           name: 'node',
           environment: 'node',
           include: ['tests/**/*.test.ts'],
+          // 1 件の制限時間（既定は 5 秒）。重いテスト（命令の総当たり・履歴のでたらめな移動）は、
+          // 単独では 1〜2.5 秒でも、ほかのテストと並んで走ると手元で 3.5 秒かかる。
+          // GitHub Actions の実行環境は手元より遅いので、余裕を持たせる（docs/architecture.md S1-6 (b)）。
+          testTimeout: 30_000,
         },
       },
       {

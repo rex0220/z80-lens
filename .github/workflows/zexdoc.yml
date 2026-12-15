@@ -1,0 +1,33 @@
+# ZEXDOC（Z80 の命令セットの検査。docs/architecture.md P4-7・S1-6 (d)）。
+#
+# 数十億命令を実行し、時間がかかるので、公開のワークフロー（deploy.yml）とは分けて、手動だけで走らせる。
+# 手元では 4 分ほど（242 秒）。いちばん遅い検査でも収まるよう、上限は 30 分にする。
+name: ZEXDOC
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  zexdoc:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Install
+        run: npm ci
+
+      - name: ZEXDOC
+        run: npm run test:zexdoc

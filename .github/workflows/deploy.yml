@@ -1,0 +1,77 @@
+# GitHub Pages への公開（docs/architecture.md S1-6 (b)）。
+#
+# main への push と、手動で走る。型検査・lint・テスト、/z80-lens/ の下へのビルド、
+# dist の確かめ（GPL の ZEXDOC が入っていない・読むファイルがそろっている。S1-6 (c)）が
+# すべて通ったときだけ公開する。
+# 前もって、リポジトリの Settings → Pages で、Source を「GitHub Actions」にしておく。
+name: Deploy to GitHub Pages
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# 公開は 1 つずつ。走っている公開は止めない（待っているものは、新しい 1 つだけが残る）。
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Install
+        run: npm ci
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      - name: Lint
+        run: npm run lint
+
+      - name: Test
+        run: npm run test
+
+      - name: Build
+        run: npm run build
+        env:
+          VITE_BASE_PATH: /z80-lens/
+
+      - name: Check dist
+        run: node scripts/check-dist.mjs dist --base /z80-lens/
+
+      - name: Upload the site
+        uses: actions/upload-pages-artifact@v5
+        with:
+          path: dist
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v5
