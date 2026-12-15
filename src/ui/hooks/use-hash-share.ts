@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { PRESET_PROGRAMS } from '../../roms/presets';
 import type { Workbench } from '../model/workbench';
 import { planHashChange, SOURCE_IN_EDITOR_NOTICE } from '../url-share';
@@ -40,10 +40,11 @@ export interface HashShare {
   readonly closePending: () => void;
 }
 
-/** 確かめているソースと、それを決めた変化の番号。 */
+/** 確かめているソースと、それを決めた変化の番号・ボード。 */
 interface Pending {
   readonly source: string;
   readonly generation: number;
+  readonly workbench: Workbench;
 }
 
 /**
@@ -64,7 +65,11 @@ interface Pending {
  * 受け取り直したとき（渡した関数などが変わって effect が再び走ったとき）は、扱った `#` の後ろを覚えている
  * （やめた確かめを出し直さない・出している確かめを作り直さない）。ほどいている途中だったものは、いまの URL を
  * もう一度ほどく。`workbench` が替わったら、出している確かめを閉じる（前のボードの内容をもとに決めたもの。
- * App は替えない）。
+ * 替えた後に描いたものから出さず、替える前の関数も効かない。App は替えない）。受け取り直す前の「開く」も、
+ * 帯は最後に渡された `setNotice` に出す。
+ *
+ * ほどく処理が失敗した（ふつうの読めない URL は警告として返るので、内部の誤りだけ）ときは、コンソールに
+ * 出して、エディタは変えない。
  */
 export function useHashShare(
   workbench: Workbench,
@@ -89,9 +94,18 @@ export function useHashShare(
   const handledHash = useRef<string | null | undefined>(undefined);
   // ほどいている途中の変化の番号（無ければ undefined）。
   const decoding = useRef<number | undefined>(undefined);
+  // 最後に描いたときの `setNotice`。受け取り直す前の「開く」も、いまの帯に出す。
+  const latestNotice = useRef(setNotice);
+  // いま出している確かめ（前のボードについて決めたものは、替えた後に描いたものから出さない）。
+  const current = pending?.workbench === workbench ? pending : undefined;
+
+  useLayoutEffect(() => {
+    latestNotice.current = setNotice;
+  }, [setNotice]);
 
   // ボードが替わったら（外したときも）、出している確かめを閉じる。古い「開く」が前のボードを変えないように。
-  useEffect(
+  // 替えた描画を画面に出すときに閉じる（呼び出し側の layout effect より先。effect を待つ間に「開く」を呼ばれない）。
+  useLayoutEffect(
     () => () => {
       shownConfirm.current = undefined;
       setPending(undefined);
@@ -136,9 +150,17 @@ export function useHashShare(
               closeOtherConfirm?.();
               setNotice(undefined);
               shownConfirm.current = id;
-              setPending({ source: plan.source, generation: id });
+              setPending({ source: plan.source, generation: id, workbench });
               return;
           }
+        },
+        (error: unknown) => {
+          // ふつうの読めない URL は、警告（`warning`）として返る。ここに来るのは、内部の誤りだけ。エディタは変えない。
+          if (id !== generation.current) {
+            return;
+          }
+          decoding.current = undefined;
+          console.error(error);
         },
       );
     };
@@ -158,21 +180,21 @@ export function useHashShare(
   }, [workbench, setNotice, startupHref, closeOtherConfirm, browser]);
 
   return {
-    pendingSource: pending?.source,
+    pendingSource: current?.source,
     openPending: () => {
       // 閉じた確かめ・前の変化の確かめの「開く」なら、何もしない（いま出している確かめも残す）。
-      if (!listening.current || pending === undefined || pending.generation !== shownConfirm.current) {
+      if (!listening.current || current === undefined || current.generation !== shownConfirm.current) {
         return;
       }
       shownConfirm.current = undefined;
       setPending(undefined);
       // サンプルの選択の確かめは、この確かめを出したときに閉じている（出せば、こちらが閉じる）。
-      workbench.setSource(pending.source);
-      setNotice(SOURCE_IN_EDITOR_NOTICE);
+      current.workbench.setSource(current.source);
+      latestNotice.current(SOURCE_IN_EDITOR_NOTICE);
     },
     cancelPending: () => {
       // 前の変化の確かめの「やめる」は、いま出している確かめを消さない。
-      if (pending === undefined || pending.generation !== shownConfirm.current) {
+      if (current === undefined || current.generation !== shownConfirm.current) {
         return;
       }
       shownConfirm.current = undefined;

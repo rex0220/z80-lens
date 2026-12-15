@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -144,11 +144,19 @@ describe('tests/ の下をビルドに入れない', () => {
   }
 
   type Output =
-    | { readonly type: 'asset'; readonly fileName: string; readonly originalFileNames: readonly string[] }
-    | { readonly type: 'chunk'; readonly fileName: string; readonly moduleIds: readonly string[] };
+    | {
+        readonly type: 'asset';
+        readonly fileName: string;
+        readonly originalFileNames: readonly string[];
+        readonly source?: string | Uint8Array;
+      }
+    | { readonly type: 'chunk'; readonly fileName: string; readonly moduleIds: readonly string[]; readonly code?: string };
 
+  /** できあがったものを渡す（チャンクの中身は、書かなければ空）。 */
   function generateBundle(plugin: Plugin, ...outputs: Output[]): void {
-    const bundle = Object.fromEntries(outputs.map((output) => [output.fileName, output]));
+    const bundle = Object.fromEntries(
+      outputs.map((output) => [output.fileName, output.type === 'chunk' ? { code: '', ...output } : output]),
+    );
     (plugin.generateBundle as (this: typeof context, options: unknown, bundle: unknown) => void).call(context, {}, bundle);
   }
 
@@ -216,6 +224,53 @@ describe('tests/ の下をビルドに入れない', () => {
         { type: 'chunk', fileName: 'assets/index-abc.js', moduleIds: [join(ROOT, 'src', 'ui', 'main.tsx'), '\0rolldown/runtime.js'] },
       ),
     ).not.toThrow();
+  });
+
+  describe('できあがったものの Base64 の data: URL は、中身が tests/ の下のファイルと同じなら止める', () => {
+    const FAKE_CLOCK = readFileSync(join(ROOT, 'tests', 'helpers', 'fake-clock.ts'));
+    const base64 = (bytes: Uint8Array): string => Buffer.from(bytes).toString('base64');
+    const BLOCKED = 'tests/ の下のファイルは、ビルドに入れない: tests/helpers/fake-clock.ts の中身（data: URL）';
+
+    it.each([
+      ['JS のチャンク', 'chunk', `const u = "data:video/mp2t;base64,${base64(FAKE_CLOCK)}";`],
+      ['CSS の url()', 'asset', `body{background:url(data:video/mp2t;base64,${base64(FAKE_CLOCK)})}`],
+      ['CSS の url("…")', 'asset', `body{background:url("data:application/octet-stream;base64,${base64(FAKE_CLOCK)}")}`],
+      ['mime の無いもの', 'chunk', `x='data:;base64,${base64(FAKE_CLOCK)}'`],
+    ] as const)('%s', async (_label, type, text) => {
+      const { files: plugin } = await forbid();
+      const output: Output =
+        type === 'chunk'
+          ? { type, fileName: 'assets/index-abc.js', moduleIds: [join(ROOT, 'src', 'ui', 'main.tsx')], code: text }
+          : { type, fileName: 'assets/index-abc.css', originalFileNames: ['index.html'], source: text };
+      expect(() => generateBundle(plugin, output)).toThrow(`${BLOCKED}（${output.fileName}）`);
+    });
+
+    it.each([
+      ['ほかの中身', base64(new TextEncoder().encode('ordinary asset'))],
+      ['大きさは同じで、中身が 1 バイト違う', base64(FAKE_CLOCK.map((byte, index) => (index === 0 ? byte ^ 1 : byte)))],
+      ['途中まで同じ', base64(FAKE_CLOCK.subarray(0, FAKE_CLOCK.length - 3))],
+    ])('%s なら、そのまま', async (_label, text) => {
+      const { files: plugin } = await forbid();
+      expect(() =>
+        generateBundle(
+          plugin,
+          { type: 'chunk', fileName: 'assets/index-abc.js', moduleIds: [], code: `"data:video/mp2t;base64,${text}"` },
+          { type: 'asset', fileName: 'assets/index-abc.css', originalFileNames: [], source: `url(data:video/mp2t;base64,${text})` },
+        ),
+      ).not.toThrow();
+    });
+
+    it('tests/ が無い根では、何とも比べない', async () => {
+      const root = mkdtempSync(join(tmpdir(), 'z80-lens-no-tests-'));
+      try {
+        const { files: plugin } = await forbid(root);
+        expect(() =>
+          generateBundle(plugin, { type: 'chunk', fileName: 'a.js', moduleIds: [], code: `"data:;base64,${base64(FAKE_CLOCK)}"` }),
+        ).not.toThrow();
+      } finally {
+        rmSync(root, { recursive: true, force: true });
+      }
+    });
   });
 
   it('根がシンボリックリンクを通る場所でも、本当のパスの id を止める', async () => {
@@ -342,8 +397,9 @@ describe('tests/ の下をビルドに入れない', () => {
   it.each([
     ['/ で始まる（根から）', '/tests/fixtures/zexdoc/zexdoc.z80?inline'],
     ['/ で始まる（tests/ の外）', '/src/ui/main.tsx'],
-    ['/@fs/', `/@fs/${ROOT}tests/fixtures/zexdoc/zexdoc.z80?inline`],
-    ['ファイルシステムの絶対パス', `${ROOT}tests/fixtures/zexdoc/zexdoc.z80?inline`],
+    // Windows の ROOT の \ は、/ に替えて書く（JSON.stringify が \\ にするので。Vite は、どちらも / として読む）。
+    ['/@fs/', `/@fs/${ROOT.replaceAll('\\', '/')}tests/fixtures/zexdoc/zexdoc.z80?inline`],
+    ['ファイルシステムの絶対パス', `${ROOT.replaceAll('\\', '/')}tests/fixtures/zexdoc/zexdoc.z80?inline`],
     ['./ の無い相対', 'tests/fixtures/zexdoc/zexdoc.z80?inline'],
     ['パッケージの名前', 'some-package/file.bin'],
     ['https:', 'https://example.test/x.png'],
@@ -527,6 +583,12 @@ describe('実際の Vite のビルドで、tests/ の下を止める', () => {
     ).rejects.toThrow('tests/ の下のファイルは、ビルドに入れない');
   });
 
+  it('CSS の url() に ?inline を付けて埋め込むもの（大きさの上限を見ない）も、中身で止める', async () => {
+    await expect(
+      buildProbe(`import ${JSON.stringify(STYLE)};`, 'body { background: url(../tests/fixtures/zexdoc/zexdoc.z80?inline); }'),
+    ).rejects.toThrow('tests/ の下のファイルは、ビルドに入れない: tests/fixtures/zexdoc/zexdoc.z80 の中身（data: URL）');
+  });
+
   it('import.meta.glob で読み込むものも止める', async () => {
     await expect(
       buildProbe('console.log(import.meta.glob("../tests/fixtures/zexdoc/*.md", { eager: true, query: "?raw" }));'),
@@ -635,7 +697,13 @@ describe('Worker のビルドでも、tests/ の下を止める', () => {
     await expect(buildWorkerProject(true, worker)).rejects.toThrow('tests/ の下のファイルは、ビルドに入れない');
   });
 
-  it.each(Object.entries(WORKERS))('plugins だけでは、Worker のビルドに効かない（worker.plugins が要る理由。%s）', async (_label, worker) => {
-    await expect(buildWorkerProject(false, worker)).resolves.toBeDefined();
+  it('plugins だけでは、Worker のビルドに効かない（worker.plugins が要る理由）', async () => {
+    await expect(buildWorkerProject(false, WORKERS.import)).resolves.toBeDefined();
+  });
+
+  it('plugins だけでも、Worker に埋め込んだものは、本体のできあがったもの（Worker のファイル）の中身で止まる', async () => {
+    await expect(buildWorkerProject(false, WORKERS.url)).rejects.toThrow(
+      'tests/ の下のファイルは、ビルドに入れない: tests/data.txt の中身（data: URL）（assets/worker-',
+    );
   });
 });
