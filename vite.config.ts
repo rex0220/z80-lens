@@ -51,16 +51,11 @@ function realPathOrParent(path: string): string | undefined {
 }
 
 /**
- * `dir` の下の普通のファイル（フォルダーの中も）。シンボリックリンクはたどらない。読めなければ空。
+ * `dir` の下の普通のファイル（フォルダーの中も）。シンボリックリンクはたどらない。読めないフォルダーがあれば
+ * 投げる（黙って飛ばすと、その中身を比べない）。
  */
 function regularFiles(dir: string): string[] {
-  let entries;
-  try {
-    entries = readdirSync(dir, { withFileTypes: true });
-  } catch {
-    return [];
-  }
-  return entries.flatMap((entry) => {
+  return readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
     const path = join(dir, entry.name);
     return entry.isDirectory() ? regularFiles(path) : entry.isFile() ? [path] : [];
   });
@@ -71,8 +66,13 @@ function sha256(bytes: Uint8Array): string {
   return createHash('sha256').update(bytes).digest('hex');
 }
 
-/** できあがったもの（JS・CSS など）の中の、Base64 の `data:` URL の中身（CSS の `url(data:…)` も）。 */
-const BASE64_DATA_URL = /data:[^,"'`\s()]*;base64,([A-Za-z0-9+/]+={0,2})/g;
+/**
+ * できあがったもの（JS・CSS・HTML など）の中の、Base64 の `data:` URL の中身（CSS の `url(data:…)` も）。
+ * Vite が埋め込むときの形（小文字の `data:` と `;base64,`、Base64 の文字だけ）を見る。手で書いた別の形（大文字、
+ * `%`、空白、エスケープ）は探さない（docs/architecture.md S1-16 (a)）。MIME と引数には `:` が無いので、`:` の
+ * 前までで探す（`data:` が続く文字でも、長さに比例する手間で済む）。
+ */
+const BASE64_DATA_URL = /data:[^,"'`\s():]*;base64,([A-Za-z0-9+/]+={0,2})/g;
 
 /**
  * 構文を読めなかったときに使う、`new URL('…', import.meta.url)` の形（Vite の vite:asset-import-meta-url と
@@ -225,14 +225,15 @@ const DATA_URL = /^\s*data:/i;
  * tests/fixtures/zexdoc/ には、GPL v2 の ZEXDOC がある。dist/ の確かめ（scripts/check-dist.mjs）の前に、
  * 入る道を塞ぐ。見つけたら、ビルドを止める。プラグインは 2 つ:
  *
- * 1. z80-lens:forbid-test-files（ほかより先に走る）
+ * 1. z80-lens:forbid-test-files（load は、ほかより先に走る。generateBundle は、ほかの後）
  *    - load: モジュールとして読み込む（`?raw`・`?url`・`?inline` などを付けたものも）
  *    - config の build.assetsInlineLimit: 埋め込むかを決めるときに、tests/ の下のファイルなら止める
  *      （CSS の `url()` など。`new URL` で埋め込むものは、Vite がこの例外を握りつぶすので、2. で止める）
  *    - generateBundle: できあがったものの元のファイル（チャンクのモジュールと、アセットの元のファイル）と、
- *      できあがったもの（JS・CSS など）の中の Base64 の `data:` URL の中身が、tests/ の下のファイルと同じもの。
+ *      できあがったもの（JS・CSS・HTML など）の中の Base64 の `data:` URL の中身が、tests/ の下のファイルと同じもの。
  *      埋め込んだもの（`?inline` など）は元のファイルの名前が残らないので、中身で見る（Vite がどの手順で
- *      読むファイルを決めても。拡張子・index を足した先のシンボリックリンク、package.json、CSS の `url()`）
+ *      読むファイルを決めても。拡張子・index を足した先のシンボリックリンク、package.json、CSS の `url()`）。
+ *      ほかの generateBundle の後で見る（Vite は、index.html と、CSS を 1 つにまとめるときの CSS を、そこで足す）
  * 2. z80-lens:forbid-test-urls（普通の順。Vite が TypeScript などを JavaScript にした後で、`new URL` の
  *    アセットを扱う前）
  *    - transform: `new URL('…', import.meta.url)` で tests/ の下を指す（Worker も）。Vite はこのファイルを
@@ -273,11 +274,16 @@ export function forbidTestFiles(root: string = ROOT_DIR): Plugin[] {
     return (prefix === undefined ? path : path.slice(prefix.length)).startsWith('tests/');
   };
   const message = (found: string): string => `tests/ の下のファイルは、ビルドに入れない: ${found}`;
+  interface TestContents {
+    readonly sizes: Set<number>;
+    readonly names: Map<string, string>;
+  }
   /**
    * tests/ の下の普通のファイル（空でないもの）の、中身の SHA-256 と名前、大きさの一覧（大きさの違う中身は、
-   * 比べずに済む）。できあがったものに Base64 の `data:` URL があるときだけ、ビルドごとに読む。
+   * 比べずに済む）。できあがったものに Base64 の `data:` URL があるときだけ、ビルドごとに読む。読めないフォルダー・
+   * ファイルがあれば投げる。
    */
-  const testContents = (): { readonly sizes: Set<number>; readonly names: Map<string, string> } => {
+  const testContents = (): TestContents => {
     const sizes = new Set<number>();
     const names = new Map<string, string>();
     for (const file of testsDir === undefined ? [] : regularFiles(testsDir)) {
@@ -352,26 +358,38 @@ export function forbidTestFiles(root: string = ROOT_DIR): Plugin[] {
       }
       return null;
     },
-    generateBundle(_options, bundle) {
-      for (const output of Object.values(bundle)) {
-        const sources = output.type === 'asset' ? output.originalFileNames : output.moduleIds;
-        const found = sources.find(isTestFile);
-        if (found !== undefined) {
-          this.error(`${message(found)}（${output.fileName}）`);
-        }
-      }
-      let contents: ReturnType<typeof testContents> | undefined;
-      for (const output of Object.values(bundle)) {
-        const text = output.type === 'chunk' ? output.code : typeof output.source === 'string' ? output.source : '';
-        for (const match of text.matchAll(BASE64_DATA_URL)) {
-          const bytes = Buffer.from(match[1] ?? '', 'base64');
-          contents ??= testContents();
-          const name = contents.sizes.has(bytes.length) ? contents.names.get(sha256(bytes)) : undefined;
-          if (name !== undefined) {
-            this.error(`${message(`${name} の中身（data: URL）`)}（${output.fileName}）`);
+    generateBundle: {
+      // できあがったものが揃ってから見る（Vite は、index.html と、CSS を 1 つにまとめるときの CSS を、普通の順の
+      // generateBundle で足す。enforce: 'pre' のままだと、その前に走る）。
+      order: 'post',
+      handler(_options, bundle) {
+        for (const output of Object.values(bundle)) {
+          const sources = output.type === 'asset' ? output.originalFileNames : output.moduleIds;
+          const found = sources.find(isTestFile);
+          if (found !== undefined) {
+            this.error(`${message(found)}（${output.fileName}）`);
           }
         }
-      }
+        let contents: TestContents | undefined;
+        for (const output of Object.values(bundle)) {
+          const text = output.type === 'chunk' ? output.code : typeof output.source === 'string' ? output.source : '';
+          for (const match of text.matchAll(BASE64_DATA_URL)) {
+            const bytes = Buffer.from(match[1] ?? '', 'base64');
+            if (contents === undefined) {
+              try {
+                contents = testContents();
+              } catch (error) {
+                // 比べられないまま通さない。
+                this.error(`tests/ の下を読めないので、中身を比べられない: ${error instanceof Error ? error.message : String(error)}`);
+              }
+            }
+            const name = contents.sizes.has(bytes.length) ? contents.names.get(sha256(bytes)) : undefined;
+            if (name !== undefined) {
+              this.error(`${message(`${name} の中身（data: URL）`)}（${output.fileName}）`);
+            }
+          }
+        }
+      },
     },
   };
   const urls: Plugin = {

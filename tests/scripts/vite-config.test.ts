@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -152,12 +152,17 @@ describe('tests/ の下をビルドに入れない', () => {
       }
     | { readonly type: 'chunk'; readonly fileName: string; readonly moduleIds: readonly string[]; readonly code?: string };
 
-  /** できあがったものを渡す（チャンクの中身は、書かなければ空）。 */
+  /** できあがったものを渡す（チャンクの中身は、書かなければ空）。フックは、関数でも `{ order, handler }` でも。 */
   function generateBundle(plugin: Plugin, ...outputs: Output[]): void {
     const bundle = Object.fromEntries(
       outputs.map((output) => [output.fileName, output.type === 'chunk' ? { code: '', ...output } : output]),
     );
-    (plugin.generateBundle as (this: typeof context, options: unknown, bundle: unknown) => void).call(context, {}, bundle);
+    const hook = plugin.generateBundle;
+    const handler = typeof hook === 'function' ? hook : hook?.handler;
+    if (handler === undefined) {
+      throw new Error('generateBundle が無い');
+    }
+    (handler as (this: typeof context, options: unknown, bundle: unknown) => void).call(context, {}, bundle);
   }
 
   function transform(plugin: Plugin, code: string, id: string): unknown {
@@ -171,6 +176,9 @@ describe('tests/ の下をビルドに入れない', () => {
     // Vite が TypeScript を JavaScript にした後で、new URL のアセットを扱う前に走る（enforce が無い）。
     expect(plugins[1]?.name).toBe('z80-lens:forbid-test-urls');
     expect(plugins[1]?.enforce).toBeUndefined();
+    // できあがったものは、Vite が index.html などを足した後で見る（S1-16）。
+    const bundleHook = plugins[0]?.generateBundle;
+    expect(typeof bundleHook === 'object' ? bundleHook.order : undefined).toBe('post');
   });
 
   it.each([
@@ -259,6 +267,38 @@ describe('tests/ の下をビルドに入れない', () => {
         ),
       ).not.toThrow();
     });
+
+    it('data: が続く文字も、長さに比例する手間で探す（2 乗の手間なら、10 万回で 20 秒ほどかかる）', async () => {
+      const { files: plugin } = await forbid();
+      const started = performance.now();
+      expect(() =>
+        generateBundle(plugin, { type: 'chunk', fileName: 'a.js', moduleIds: [], code: `"${'data:'.repeat(100_000)}"` }),
+      ).not.toThrow();
+      expect(performance.now() - started).toBeLessThan(5_000);
+    }, 60_000);
+
+    it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)(
+      'tests/ の下に読めないフォルダーがあれば、比べずに通さない（data: URL が無ければ、読まない）',
+      async () => {
+        const root = mkdtempSync(join(tmpdir(), 'z80-lens-locked-'));
+        const locked = join(root, 'tests', 'locked');
+        try {
+          mkdirSync(locked, { recursive: true });
+          writeFileSync(join(locked, 'x.bin'), 'x');
+          chmodSync(locked, 0o000);
+          const { files: plugin } = await forbid(root);
+          expect(() =>
+            generateBundle(plugin, { type: 'chunk', fileName: 'a.js', moduleIds: [], code: `"data:;base64,${base64(FAKE_CLOCK)}"` }),
+          ).toThrow('tests/ の下を読めないので、中身を比べられない: ');
+          expect(() => generateBundle(plugin, { type: 'chunk', fileName: 'a.js', moduleIds: [], code: 'console.log(1);' })).not.toThrow();
+        } finally {
+          if (existsSync(locked)) {
+            chmodSync(locked, 0o755);
+          }
+          rmSync(root, { recursive: true, force: true });
+        }
+      },
+    );
 
     it('tests/ が無い根では、何とも比べない', async () => {
       const root = mkdtempSync(join(tmpdir(), 'z80-lens-no-tests-'));
