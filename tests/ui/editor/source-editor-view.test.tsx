@@ -1,6 +1,7 @@
 import { redo, undo } from '@codemirror/commands';
+import { EditorSelection, SelectionRange, StateEffect } from '@codemirror/state';
 import { EditorView, runScopeHandlers } from '@codemirror/view';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
 import {
   NO_EXECUTION_MARKS,
   decoratedLines,
@@ -251,9 +252,10 @@ describe('setExecutionMarks', () => {
 describe('実行中の行を見せるスクロール', () => {
   // happy-dom には配置が無いので、枠の高さと、文書の先頭の位置（スクロールした分だけ上へずれる）を
   // 決めておく。行の位置は、CodeMirror の見積もり（lineBlockAt）をそのまま使う。
-  // CodeMirror の測り直しは動かさず、頼まれた測り（read / write）を、テストが順に呼ぶ。
+  // 連続実行中は印がフレームの処理の中で届くので、スクロールは測り直しを待たず、その場で行う。
+  // そのため、ここでは測り直しを動かさずに確かめる。
   const FRAME_HEIGHT = 120;
-  type MeasureRequest = NonNullable<Parameters<EditorView['requestMeasure']>[0]>;
+  const SCROLL_OPTIONS = { x: 'nearest', y: 'nearest', xMargin: 5, yMargin: 5 } as const;
 
   function stubLayout(view: EditorView): void {
     const scroller = view.scrollDOM;
@@ -262,76 +264,130 @@ describe('実行中の行を見せるスクロール', () => {
     Object.defineProperty(view, 'documentTop', { configurable: true, get: () => -scroller.scrollTop });
   }
 
-  function longDocument(): string {
-    return Array.from({ length: 100 }, (_, index) => `line${index + 1}`).join('\n');
-  }
-
-  /** `setExecutionMarks` が最後に頼んだ測り（CodeMirror が自分で頼む分は、その前に来る）。 */
-  function lastRequest(spy: { mock: { calls: Parameters<EditorView['requestMeasure']>[] } }): MeasureRequest {
-    const request = spy.mock.calls.at(-1)?.[0];
-    if (request === undefined) {
-      throw new Error('測りが頼まれていない');
-    }
-    return request;
+  function numberedLines(count: number): string {
+    return Array.from({ length: count }, (_, index) => `line${index + 1}`).join('\n');
   }
 
   function blockOf(view: EditorView, line: number): { top: number; bottom: number; height: number } {
     return view.lineBlockAt(view.state.doc.line(line).from);
   }
 
-  it('枠の外なら、行と余白（1 行分）を見せる量だけ動かし、同じ測り直しの中でもう一度測らせる', () => {
-    const { editor } = create(longDocument());
+  function renderedLines(host: HTMLElement): (string | null)[] {
+    return Array.from(host.querySelectorAll('.cm-line'), (line) => line.textContent);
+  }
+
+  /** CodeMirror に渡されたスクロールの目標（の範囲）を集める。 */
+  function collectScrollTargets(view: EditorView): SelectionRange[] {
+    const ranges: SelectionRange[] = [];
+    view.dispatch({
+      effects: StateEffect.appendConfig.of(
+        EditorView.updateListener.of((update) => {
+          for (const transaction of update.transactions) {
+            for (const effect of transaction.effects) {
+              const value: unknown = effect.value;
+              if (typeof value === 'object' && value !== null && 'range' in value && value.range instanceof SelectionRange) {
+                ranges.push(value.range);
+              }
+            }
+          }
+        }),
+      ),
+    });
+    return ranges;
+  }
+
+  function handleScroll(view: EditorView, range: SelectionRange): boolean {
+    return view.state.facet(EditorView.scrollHandler).some((handler) => handler(view, range, SCROLL_OPTIONS));
+  }
+
+  it('枠の下へ外れたら、印を付け替えたその場で、行と余白（1 行分）を見せる量だけ動かす', () => {
+    const { editor } = create(numberedLines(100));
     const { view } = editor;
     stubLayout(view);
-    const spy = vi.spyOn(view, 'requestMeasure');
-
     editor.setExecutionMarks(marks({ currentLine: 50 }));
-    const follow = lastRequest(spy);
     const block = blockOf(view, 50);
-    const delta = follow.read(view);
-    expect(delta).toBe(block.bottom + block.height - FRAME_HEIGHT);
-
-    spy.mockClear();
-    follow.write?.(delta, view);
     expect(view.scrollDOM.scrollTop).toBe(block.bottom + block.height - FRAME_HEIGHT);
-    // 動かした後の位置で、描く行の範囲を決め直させる（決め直さないと、枠の中が空のまま描かれる）。
-    expect(spy).toHaveBeenCalledTimes(1);
-    const again = lastRequest(spy);
-    expect(again).not.toBe(follow);
-    expect(again.write).toBeUndefined();
   });
 
-  it('上へ外れたときも、行と余白を見せる量だけ戻す', () => {
-    const { editor } = create(longDocument());
+  it('上へ外れたときも、その場で、行と余白を見せる量だけ戻す', () => {
+    const { editor } = create(numberedLines(100));
     const { view } = editor;
     stubLayout(view);
     view.scrollDOM.scrollTop = blockOf(view, 60).top;
-    const spy = vi.spyOn(view, 'requestMeasure');
-
     editor.setExecutionMarks(marks({ currentLine: 10 }));
-    const follow = lastRequest(spy);
     const block = blockOf(view, 10);
-    const delta = follow.read(view);
-    expect(delta).toBe(block.top - block.height - blockOf(view, 60).top);
-    follow.write?.(delta, view);
     expect(view.scrollDOM.scrollTop).toBe(block.top - block.height);
   });
 
-  it('枠の中に見えていれば、動かさず、測り直しも頼まない', () => {
-    const { editor } = create(longDocument());
+  it('枠の中に見えていれば動かさない。実行中の行が変わらなければ、枠の外にあっても動かさない', () => {
+    const { editor } = create(numberedLines(100));
     const { view } = editor;
     stubLayout(view);
-    const spy = vi.spyOn(view, 'requestMeasure');
-
+    const targets = collectScrollTargets(view);
     editor.setExecutionMarks(marks({ currentLine: 2 }));
-    const follow = lastRequest(spy);
-    const delta = follow.read(view);
-    expect(delta).toBe(0);
-
-    spy.mockClear();
-    follow.write?.(delta, view);
     expect(view.scrollDOM.scrollTop).toBe(0);
-    expect(spy).not.toHaveBeenCalled();
+    expect(targets).toEqual([]);
+
+    editor.setExecutionMarks(marks({ currentLine: 50 }));
+    view.scrollDOM.scrollTop = 0; // 利用者が上へ戻した
+    editor.setExecutionMarks(marks({ currentLine: 50, breakpointLines: [3] }));
+    expect(view.scrollDOM.scrollTop).toBe(0);
+  });
+
+  it('動かした先の行と余白の行を、その場で描く（描く範囲を CodeMirror に決め直させる）', () => {
+    const { editor, host } = create(numberedLines(400));
+    const { view } = editor;
+    stubLayout(view);
+    expect(renderedLines(host)).not.toContain('line300');
+
+    editor.setExecutionMarks(marks({ currentLine: 300 }));
+    expect(renderedLines(host)).toEqual(expect.arrayContaining(['line300', 'line301']));
+    expect(host.querySelector(`.${CURRENT}`)?.textContent).toBe('line300');
+
+    editor.setExecutionMarks(marks({ currentLine: 20 }));
+    expect(renderedLines(host)).toEqual(expect.arrayContaining(['line19', 'line20']));
+    expect(view.scrollDOM.scrollTop).toBe(blockOf(view, 19).top);
+  });
+
+  it('渡した目標は、後で CodeMirror から届いたときに引き受け、枠の中だけを確かめる（ページは動かさない）', () => {
+    const { editor } = create(numberedLines(100));
+    const { view } = editor;
+    stubLayout(view);
+    const targets = collectScrollTargets(view);
+    editor.setExecutionMarks(marks({ currentLine: 50 }));
+    const revealed = view.scrollDOM.scrollTop;
+    expect(targets).toHaveLength(1);
+    // 余白の行（下へ動かしたので、次の行）を目標にする。
+    expect(targets[0]?.head).toBe(view.state.doc.line(51).from);
+
+    // 届くまでのあいだに枠が動いていたら、もう一度見せる。
+    view.scrollDOM.scrollTop = 0;
+    const target = targets[0];
+    if (target === undefined) {
+      throw new Error('目標が無い');
+    }
+    expect(handleScroll(view, target)).toBe(true);
+    expect(view.scrollDOM.scrollTop).toBe(revealed);
+    // 引き受けるのは 1 度だけ。
+    expect(handleScroll(view, target)).toBe(false);
+  });
+
+  it('ほかの目標（カーソルの移動など）は、実行中の行の目標を渡した後でも、CodeMirror に任せる', () => {
+    const { editor } = create(numberedLines(100));
+    const { view } = editor;
+    stubLayout(view);
+    const targets = collectScrollTargets(view);
+    editor.setExecutionMarks(marks({ currentLine: 50 }));
+    expect(targets).toHaveLength(1);
+    const revealed = view.scrollDOM.scrollTop;
+    expect(handleScroll(view, EditorSelection.cursor(0))).toBe(false);
+    expect(view.scrollDOM.scrollTop).toBe(revealed);
+    // CodeMirror が持つ目標は 1 つだけなので、ほかの目標が届いたら、渡した目標はもう届かない。
+    const target = targets[0];
+    if (target === undefined) {
+      throw new Error('目標が無い');
+    }
+    expect(handleScroll(view, target)).toBe(false);
   });
 });
 

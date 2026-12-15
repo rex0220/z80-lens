@@ -3,8 +3,8 @@
 // CodeMirror に触るのは src/ui/editor/ の中だけにする（docs/architecture.md P2-9）。
 
 import { defaultKeymap, history, historyKeymap } from '@codemirror/commands';
-import { EditorState } from '@codemirror/state';
-import type { Extension } from '@codemirror/state';
+import { EditorSelection, EditorState } from '@codemirror/state';
+import type { Extension, SelectionRange } from '@codemirror/state';
 import { EditorView, drawSelection, keymap } from '@codemirror/view';
 import { scrollDeltaToReveal } from '../model/scroll';
 import { asmHighlight } from './highlight';
@@ -35,6 +35,48 @@ export interface SourceEditorOptions {
   readonly label: string;
 }
 
+/**
+ * 実行中の行を見せるために CodeMirror へ渡したスクロールの目標（エディタごとに 1 つ）。
+ * `followScrollHandler` が、ほかのスクロール（カーソルの移動など）と見分けるのに使う。
+ */
+const followTargets = new WeakMap<EditorView, SelectionRange>();
+
+/**
+ * `line` 行目（1 始まり）を枠の中に見せるのに要るスクロール量。行の外側に 1 行分の余白を取る。
+ * 見えているとき、文書に無い行、枠の高さが測れないときは 0。配置を読む。
+ */
+function deltaToRevealLine(view: EditorView, line: number): number {
+  if (line < 1 || line > view.state.doc.lines) {
+    return 0;
+  }
+  const block = view.lineBlockAt(view.state.doc.line(line).from);
+  const scroller = view.scrollDOM;
+  // 文書の先頭を 0 とした、見えている範囲。
+  const visibleTop = scroller.getBoundingClientRect().top - view.documentTop;
+  const visibleBottom = visibleTop + scroller.clientHeight;
+  return scrollDeltaToReveal(block.top, block.bottom, visibleTop, visibleBottom, block.height);
+}
+
+/**
+ * 実行中の行を見せるスクロールの目標を、CodeMirror の代わりに処理する。
+ * CodeMirror の既定の処理は、ページ全体もスクロールする（エディタが画面の外にあれば、画面が飛ぶ）。
+ * ここでは枠の中だけを、実行中の行がまだ見えていなければ動かす（目標を渡したときに、もう動かしてある）。
+ * ほかの目標（カーソルの移動、エラーの行へ移るときなど）は、CodeMirror に任せる。
+ */
+const followScrollHandler = EditorView.scrollHandler.of((view, range) => {
+  const target = followTargets.get(view);
+  followTargets.delete(view);
+  if (target !== range) {
+    return false;
+  }
+  const { currentLine } = executionMarksOf(view.state);
+  const delta = currentLine === undefined ? 0 : deltaToRevealLine(view, currentLine);
+  if (delta !== 0) {
+    view.scrollDOM.scrollTop += delta;
+  }
+  return true;
+});
+
 function extensions(
   callbacks: SourceEditorCallbacks,
   options: SourceEditorOptions,
@@ -45,6 +87,7 @@ function extensions(
     history(),
     drawSelection(),
     sourceMarks((line) => callbacks.onToggleBreakpoint(line), marks),
+    followScrollHandler,
     asmHighlight(),
     keymap.of([
       {
@@ -110,12 +153,6 @@ export function createSourceEditorView(
   return new SourceEditorController(view, callbacks, options);
 }
 
-/**
- * 何もしない測り。測り直しの書き込みの段でこれを頼むと、CodeMirror は同じ測り直しを
- * もう一度回し、そのときのスクロール位置で描く行の範囲を決め直す。
- */
-const REMEASURE = { read: (): void => undefined };
-
 /** React から見たエディタ。値と印を渡すと、変わったところだけを反映する。 */
 export class SourceEditorController {
   constructor(
@@ -143,46 +180,37 @@ export class SourceEditorController {
     this.view.setState(createSourceEditorState(source, this.callbacks, this.options, marks));
   }
 
-  /** 実行に関わる印を入れ替える。実行中の行が変わったら、その行が見えるように動かす。 */
+  /**
+   * 実行に関わる印を入れ替える。実行中の行が変わって枠の外にあれば、枠の中だけを
+   * スクロールして見えるようにする。ページ全体は動かさない（ほかのパネルを見ているあいだに、
+   * 画面が飛ばないように）。
+   *
+   * スクロールは、印を付け替えるのと同じときに行う。連続実行中は、印がフレームの処理
+   * （requestAnimationFrame）の中で届くので、CodeMirror の測り直しに任せると次のフレームになり、
+   * 印だけが先に画面に出る（1 フレーム遅れる）。動かした先の行は、まだ描かれていないことがあるので、
+   * 余白の行（動かした後に枠の端に来る行）をスクロールの目標として渡す。CodeMirror は、目標を渡されると、
+   * その行が入るように描く範囲をその場で決め直して描く。目標は後で `followScrollHandler` が受け取る。
+   */
   setExecutionMarks(marks: ExecutionMarks): void {
-    const { state } = this.view;
-    const previous = executionMarksOf(state);
+    const { view } = this;
+    const previous = executionMarksOf(view.state);
     if (sameExecutionMarks(previous, marks)) {
       return;
     }
-    this.view.dispatch({ effects: setExecutionMarks.of(marks) });
-    if (marks.currentLine !== undefined && marks.currentLine !== previous.currentLine) {
-      this.keepCurrentLineVisible();
+    const line = marks.currentLine;
+    // 配置は、DOM を書き換える前（印を付け替える前）に読む。
+    const delta = line !== undefined && line !== previous.currentLine ? deltaToRevealLine(view, line) : 0;
+    if (line === undefined || delta === 0) {
+      view.dispatch({ effects: setExecutionMarks.of(marks) });
+      return;
     }
-  }
-
-  /**
-   * 実行中の行がエディタの枠の外にあれば、枠の中だけをスクロールして見えるようにする。
-   * ページ全体は動かさない（ほかのパネルを見ているあいだに、画面が飛ばないように）。
-   */
-  private keepCurrentLineVisible(): void {
-    this.view.requestMeasure({
-      read: (view) => {
-        const { currentLine } = executionMarksOf(view.state);
-        if (currentLine === undefined || currentLine < 1 || currentLine > view.state.doc.lines) {
-          return undefined;
-        }
-        const block = view.lineBlockAt(view.state.doc.line(currentLine).from);
-        const scroller = view.scrollDOM;
-        // 文書の先頭を 0 とした、見えている範囲。
-        const visibleTop = scroller.getBoundingClientRect().top - view.documentTop;
-        const visibleBottom = visibleTop + scroller.clientHeight;
-        return scrollDeltaToReveal(block.top, block.bottom, visibleTop, visibleBottom, block.height);
-      },
-      write: (delta, view) => {
-        if (delta !== undefined && delta !== 0) {
-          view.scrollDOM.scrollTop += delta;
-          // CodeMirror は、この測り直しの始めのスクロール位置で、描く行の範囲を決め終えている。
-          // 動かした位置で決め直させる（同じ測り直しの中で、もう一度測らせる）。
-          view.requestMeasure(REMEASURE);
-        }
-      },
-    });
+    const { doc } = view.state;
+    // 下へ動かすなら次の行、上へ動かすなら前の行が、動かした後の枠の端に来る。
+    const marginLine = Math.min(Math.max(line + Math.sign(delta), 1), doc.lines);
+    const target = EditorSelection.cursor(doc.line(marginLine).from);
+    followTargets.set(view, target);
+    view.dispatch({ effects: [setExecutionMarks.of(marks), EditorView.scrollIntoView(target)] });
+    view.scrollDOM.scrollTop += delta;
   }
 
   /** エラーの行（1 始まり）を入れ替える。 */
