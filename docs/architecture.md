@@ -3516,11 +3516,16 @@ export const ja: Messages = {
 **(a) README**
 
 * `README.md`（英語）と `README.ja.md`（日本語）。冒頭に `[English](./README.md) | [日本語](./README.ja.md)` を置く。
-* 見出しは、日英で同じ並びにする: 概要とデモの URL、特徴、キーボードの操作（F9、Ctrl / ⌘ + Enter、ターミナルの Ctrl+C など）、ローカルでの開発（`npm ci`・`dev`・`typecheck`・`lint`・`test`・`test:zexdoc`・`build`）、ライセンス。
+* 見出しは、日英で同じ並びにする: 概要とデモの URL、特徴、キーボードの操作（F9、Ctrl / ⌘ + Enter、ターミナルの Ctrl+C など）、URL のパラメーター（`lang`・`sample`・`code`。S1-4）、ローカルでの開発（`npm ci`・`dev`・`typecheck`・`lint`・`test`・`test:zexdoc`・`build`・`check:dist` と、`/z80-lens/` の下に置くときのビルド）、ライセンス。
+* デモの URL は `https://rex0220.github.io/z80-lens/`（S1-9 の 4）。
+* 日英が離れないように、テスト（`tests/scripts/repository-files.test.ts`）で、次を確かめる。文の中身は比べない。
+  * 1 行目が相互のリンク。見出しの数と、節ごとの表の行の数が同じ。
+  * コードのブロック（行の終わりの `# ...` の説明を除く）、`...` で囲んだもの（ポート・番地・名前）、キー（`<kbd>`）、リンク先が同じ。
+  * 書いた `npm run ...` が `package.json` にある。`?sample=` の id がプリセットにある。サンプルの数が今の一覧の数。デモの URL が `homepage` と同じ。ライセンスの節に 3 つの区分と `dist/third-party-licenses.md`。
 
 **(b) LICENSE と、ライセンスの書き分け**
 
-* ルートに `LICENSE`（MIT）を置く。著作権者の名前と年は、ステップ 7 までに Gemini から受け取る（S1-9 の 4）。それまでは仮の表記で進める。
+* ルートに `LICENSE`（MIT）を置く。著作権の表記は `Copyright (c) 2026 rex0220`（S1-9 の 4）。
 * README のライセンスの節で、次の 3 つを書き分ける。
   * アプリ本体: MIT（`LICENSE`）。
   * 同梱の Palo Alto Tiny BASIC 2.0（`src/roms/basic/`）: 元のソースの表記は「@COPYLEFT ALL WRONGS RESERVED」。もとにした tiny2.a80 を含むリポジトリ（maly/arduino8080basic）は MIT（Copyright (c) 2017 Martin Malý）。この表記はソースの冒頭に残してあり、ビルドしたものにも入る。
@@ -3530,6 +3535,8 @@ export const ja: Messages = {
 **(c) `package.json`**
 
 * `version` を `1.0.0`（ステップ 9）、`license` を `MIT` にし、`description` を英語にする。`private: true` は残す（npm には出さない）。
+* `homepage` はデモの URL、`repository` は `{ "type": "git", "url": "git+https://github.com/rex0220/z80-lens.git" }`（S1-9 の 4）。
+* `package-lock.json` のルートにも `license` が入る（`npm install --package-lock-only` で揃える）。
 
 **(d) チャンクの分け方**
 
@@ -3636,6 +3643,7 @@ export const ja: Messages = {
    * デモの URL（`https://<アカウント>.github.io/z80-lens/`）のアカウント名。
    * GitHub のリポジトリを public にするか（private のリポジトリから Pages を出すには、有料のプランが要る。公開したページは、誰でも見られる）。
    * **答え**: ステップ 7 までに Gemini が決めて伝える。それまでは仮の表記で進める。
+   * **決まったこと**（2026-12-15、ステップ 7 の前）: 利用者が、同じアカウントの公開しているリポジトリ（rex0220/kintone-sql-tools）に倣うよう指示した。そのリポジトリは public で、`LICENSE` は MIT・`Copyright (c) 2026 rex0220`、`package.json` に `license`・`repository`・`homepage` がある。これに合わせて、著作権の表記は `Copyright (c) 2026 rex0220`、デモの URL は `https://rex0220.github.io/z80-lens/`、リポジトリは `https://github.com/rex0220/z80-lens`（public）とした。
 5. **同梱したライブラリのライセンスのファイル**:
    * 案: `build.license` で `dist/third-party-licenses.md` を出す。MIT は、コピーに著作権とライセンスの表記を含めることを求めるため。ロードマップに無いので確かめる。
    * **答え**: 案のとおり、`dist/` に同梱ライブラリのライセンスの表記を出す。
@@ -3965,6 +3973,8 @@ export const ja: Messages = {
 
 確かめたこと: 型検査・lint・ビルド: 問題なし（500 kB の警告は出ない）。`npm run check:dist`: 問題なし。テスト: 125 ファイル・5,381 件が通る。core は変えていないので、`ZEXDOC` は走らせ直していない。
 
+気づいたこと: ビルドの直後に全体のテストを走らせたとき、1 度だけ `tests/core/cpu/indexed-equivalence.test.ts` の「IX のビット操作 … T ステートは +8」が失敗した（失敗の文は残せていない）。続けて 3 回走らせても再現しない。このテストは単独で 1.1〜1.2 秒かかるので、ほかのテストと並んで遅くなり、既定の制限時間（5 秒）を越えた可能性がある。GitHub Actions の実行環境は手元より遅いことが多いので、ステップ 8 で時間を見て、制限時間を決める。
+
 **追加: `#` の後ろの変化で開く**（2026-12-15。S1-4 (g)。ステップ 5 で見つけたことへの対応で、ステップ 6 の後に入れた）
 
 | ファイル | 中身 |
@@ -3991,4 +4001,23 @@ export const ja: Messages = {
 
 確かめたこと: 型検査・lint・ビルド: 問題なし。テスト: 126 ファイル・5,403 件が通る。
 
-気づいたこと: ビルドの直後に全体のテストを走らせたとき、1 度だけ `tests/core/cpu/indexed-equivalence.test.ts` の「IX のビット操作 … T ステートは +8」が失敗した（失敗の文は残せていない）。続けて 3 回走らせても再現しない。このテストは単独で 1.1〜1.2 秒かかるので、ほかのテストと並んで遅くなり、既定の制限時間（5 秒）を越えた可能性がある。GitHub Actions の実行環境は手元より遅いことが多いので、ステップ 8 で時間を見て、制限時間を決める。
+**ステップ 7: README・LICENSE・`package.json`**（2026-12-15）
+
+| ファイル | 中身 |
+| :--- | :--- |
+| `README.md`（新規） | 英語。概要とデモの URL、特徴（CPU コア・中を見る・タイムトラベル・ボードの番地とポート・速度・アセンブラ・サンプル・共有・日英）、キーボードの操作、URL のパラメーター、ローカルでの開発、ライセンス（S1-5 (a)(b)） |
+| `README.ja.md`（新規） | 日本語。見出しと表、コード、キー、リンクは英語と同じ並び |
+| `LICENSE`（新規） | MIT、`Copyright (c) 2026 rex0220`。手本のリポジトリの `LICENSE` と一字一句同じ |
+| `package.json`・`package-lock.json` | `description` を英語に。`license`・`homepage`・`repository` を足した。`private: true` はそのまま |
+| `tests/scripts/repository-files.test.ts`（新規） | S1-5 (a) の日英の揃い、書いた名前の実在、`LICENSE` と `package.json` |
+
+* README に書いた数と名前は、コードから拾った: サンプル 9 本（`SAMPLE_PROGRAMS`）、ROM `0x0000`–`0x3FFF`・RAM `0x4000`–`0xFFFF`（`STANDARD_MEMORY_MAP`）、ポート（P2-3）、速度（`SPEED_OPTIONS`）、履歴 10,000 命令（`Board` の既定）、`ZEXDOC` 67 件（P4-7）、キー（エディタの `keymap`、ターミナルの `onKeyDown`）、画面の言葉（「URL をコピー」「Enter キー」は辞書のとおり）。
+* テストを書いたとき、日本語の README だけが `id` を `...` で囲んでいたのを見つけ、揃えた。
+
+テスト（127 ファイル・5,423 件。1 ファイル・20 件増えた）:
+
+* `tests/scripts/repository-files.test.ts`（新規、node、20 件）: 相互のリンク（2）、見出しと表の行、コードのブロック、`...` で囲んだもの、キー、リンク先、デモの URL（2）、`npm run`（2）、`?sample=`（2）、サンプルの数、ライセンスの節（2）、`LICENSE`、`package.json`、`package-lock.json`、デモの URL のパスと `VITE_BASE_PATH`。
+
+変異チェック: 18 通りすべてに気づく。日本語だけで、相互のリンクを外す、見出しを 1 つ減らす、表の行を 1 つ減らす、コードを変える、ポートを変える、キーを外す、リンク先を変える。両方で、無い `npm run`、無いサンプル、ライセンスのファイルを書かない、デモの URL をリンクにしない。英語だけでサンプルの数を変える。`LICENSE` の年、`package.json` の `homepage`・`license`・`description`（日本語）・`repository`、`package-lock.json` の `license`。
+
+確かめたこと: 型検査・lint・ビルド: 問題なし。`npm run check:dist`: 問題なし。テスト: 127 ファイル・5,423 件が通る。core とアプリのコードは変えていないので、ブラウザでの確かめと `ZEXDOC` はしていない（README の見え方は、GitHub に置いた後に確かめる）。

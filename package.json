@@ -1,8 +1,14 @@
 {
   "name": "z80-lens",
   "version": "0.0.0",
-  "description": "See inside every instruction. ブラウザで動く TypeScript 製 Z80 CPU シミュレーター兼「仮想ワンボードマイコン」",
+  "description": "See inside every instruction. A Z80 CPU simulator and virtual single-board computer that runs in the browser, written in TypeScript.",
   "private": true,
+  "license": "MIT",
+  "homepage": "https://rex0220.github.io/z80-lens/",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/rex0220/z80-lens.git"
+  },
   "type": "module",
   "engines": {
     "node": "^22.12.0 || >=24.0.0"

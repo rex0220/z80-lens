@@ -1,0 +1,95 @@
+[English](./README.md) | [日本語](./README.ja.md)
+
+# Z80 Lens
+
+> See inside every instruction.
+
+Z80 Lens is a Z80 CPU simulator and virtual single-board computer that runs in the browser. It is written in TypeScript. You write Z80 assembly, assemble it, and run it one instruction at a time or at 4 MHz, while you watch the registers, flags, memory and stack change. You can also step back through what has run.
+
+Everything runs in the browser. There is no server.
+
+**Demo:** <https://rex0220.github.io/z80-lens/>
+
+## Features
+
+- **Z80 CPU core**
+  - All documented instructions, including the `CB`, `DD`, `ED`, `FD`, `DDCB` and `FDCB` prefixes, the shadow registers, and interrupts (`IM 0/1/2`, NMI).
+  - Passes all 67 tests of ZEXDOC (the instruction set exerciser that checks the documented flags).
+  - The core is plain TypeScript with no DOM, and runs headless under Node.js.
+- **See inside**
+  - Registers in hex, decimal and binary, with the ones that changed highlighted. Flags `S Z H P/V N C`.
+  - Memory dump that follows memory accesses. Stack view. Disassembly linked to the lines of your source.
+  - Breakpoints.
+- **Time travel**
+  - Step Back, and a slider to jump to any point in the history (up to 10,000 instructions).
+- **Virtual board**
+
+  | Part | Address / port |
+  | :--- | :--- |
+  | ROM / RAM | ROM `0x0000`–`0x3FFF` (write-protected), RAM `0x4000`–`0xFFFF` |
+  | UART | ports `0x00` (data) and `0x01` (status / control). Receive FIFO, Break, receive interrupt |
+  | 8 LEDs | port `0x10` |
+  | DIP switches | port `0x11` |
+  | 7-segment LED (4 digits) | ports `0x12`–`0x15` (`0x12` is the leftmost digit) |
+
+- **Speed**: 1 to 10,000 instructions per second, 4 MHz (4,000,000 T-states per second), or Max.
+- **Assembler**: [ASM80](https://github.com/asm80/asm80-core) (`@asm80/core`). Errors are listed with their line numbers.
+- **Samples**: 9 small programs (LEDs, flags, stack, shadow registers, UART, 7-segment, interrupts) and **Palo Alto Tiny BASIC 2.0**. BASIC runs as Z80 machine code on the simulated CPU; type `PRINT 1+2` in the terminal.
+- **Share a link**: **Copy URL** copies a link that opens your current source. An unchanged sample is shared by its name.
+- **English and Japanese** (the `EN` / `JA` toggle in the header).
+
+## Keyboard shortcuts
+
+| Where | Key | Action |
+| :--- | :--- | :--- |
+| Source editor | <kbd>F9</kbd> | Toggle a breakpoint on the current line (clicking a line number does the same) |
+| Source editor | <kbd>Ctrl</kbd>+<kbd>Enter</kbd> (<kbd>⌘</kbd>+<kbd>Enter</kbd> on macOS) | Assemble |
+| Source editor | <kbd>Tab</kbd> | Insert spaces up to the next tab stop |
+| UART terminal | <kbd>Ctrl</kbd>+<kbd>C</kbd> | Send a Break |
+| UART terminal | <kbd>Enter</kbd> | Send CR, LF or CR+LF (the **Enter key** setting) |
+| UART terminal | <kbd>Backspace</kbd> | Send BS (`0x08`) |
+| Copy URL result | <kbd>Escape</kbd> | Close |
+
+## URL parameters
+
+| Parameter | Example | Meaning |
+| :--- | :--- | :--- |
+| `lang` | `?lang=en` | Language (`en` or `ja`) |
+| `sample` | `?sample=tiny-basic` | Open a sample by its id |
+| `code` | `#code=1.…` | Open a shared source (made by **Copy URL**). It goes after `#`, so it is not sent to the server |
+
+- `code` wins over `sample`. `?code=` is also read.
+- Nothing runs until you press **Run**. If a link cannot be read, a notice says why and a sample opens instead.
+- A shared source can be up to 256 KiB (UTF-8).
+- If you paste a `#code=` link into the tab that already has Z80 Lens open, it opens without a reload. If that would discard your edits, it asks first.
+
+## Local development
+
+Requires Node.js 22.12 or later, or 24 or later.
+
+```sh
+npm ci
+npm run dev          # development server
+npm run typecheck    # TypeScript (app, UI and tests)
+npm run lint         # oxlint
+npm run test         # Vitest
+npm run test:zexdoc  # ZEXDOC (takes several minutes)
+npm run build        # build into dist/
+npm run check:dist   # check dist/ (no GPL test files, required files present)
+```
+
+To build for a sub-path, such as GitHub Pages:
+
+```sh
+VITE_BASE_PATH=/z80-lens/ npm run build
+node scripts/check-dist.mjs dist --base /z80-lens/
+```
+
+## License
+
+| What | License |
+| :--- | :--- |
+| Z80 Lens itself | MIT ([`LICENSE`](./LICENSE)) |
+| Palo Alto Tiny BASIC 2.0 (`src/roms/basic/`) | The original notice is "@COPYLEFT ALL WRONGS RESERVED". It is based on `tiny2.a80` in [maly/arduino8080basic](https://github.com/maly/arduino8080basic), which is under the MIT License (Copyright (c) 2017 Martin Malý). Where it comes from, what was changed and the license text are kept in the comment at the top of the source, which is included in the build |
+| ZEXDOC (`tests/fixtures/zexdoc/`) | GPL v2 or later (Frank D. Cringle). Used only by the tests. It is **not** included in `dist/`; `npm run check:dist` checks this |
+| Bundled libraries (React, CodeMirror, `@asm80/core` and others) | Their licenses are written to `dist/third-party-licenses.md` by `npm run build` |
