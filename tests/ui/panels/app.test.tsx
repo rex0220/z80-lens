@@ -342,6 +342,12 @@ WAIT:   HALT
     return summary?.firstElementChild?.textContent ?? '';
   }
 
+  /** スタックの表の、最後の列の見出し（読み上げだけ）。 */
+  function stackHeading(): string {
+    const stack = screen.getByRole('region', { name: 'スタック' });
+    return within(stack).getAllByRole('columnheader').at(-1)?.textContent ?? '';
+  }
+
   it('割り込みの状態を 7 つ並べ、どれにも説明を付ける', async () => {
     await renderApp(INTERRUPT_ECHO);
     expect(statusValues()).toEqual([
@@ -392,6 +398,7 @@ WAIT:   HALT
     expect(statusText()).toBe('割り込みを受け付けた（INT、IM 1）');
     expect(changesHeading()).toBe('直前の割り込みの受け付けでの変化:');
     expect(memoryHeading()).toBe('直前の割り込みの受け付け:');
+    expect(stackHeading()).toBe('直前の割り込みの受け付け');
     expect(statusValues()).toEqual([
       'IFF1=0',
       'IFF2=0',
@@ -409,6 +416,7 @@ WAIT:   HALT
     click(/^Step$/);
     expect(changesHeading()).toBe('直前の命令での変化:');
     expect(memoryHeading()).toBe('直前の命令:');
+    expect(stackHeading()).toBe('直前の命令');
   });
 
   it('連続実行中に HALT で待つと「実行中・割り込み待ち（HALT）」と出す', async () => {

@@ -3,6 +3,7 @@ import { useMessages } from '../hooks/use-lang';
 import { EFFECT_FLASH_CLASS, effectClass, effectKey } from '../model/effects';
 import { hex16 } from '../model/format';
 import { buildAccessMap } from '../model/memory-access';
+import { describeLastStep } from '../model/messages';
 import {
   buildStackMotion,
   buildStackRows,
@@ -79,7 +80,7 @@ export function StackPanel({ workbench, snapshot }: StackPanelProps) {
               {t.stackPanel.columns.value}
             </th>
             <th scope="col" className="w-24 py-1 pr-2 text-left font-normal">
-              <span className="sr-only">{t.stackPanel.columns.lastStep}</span>
+              <span className="sr-only">{describeLastStep(lastStep, t.lastStep)}</span>
             </th>
           </tr>
         </thead>

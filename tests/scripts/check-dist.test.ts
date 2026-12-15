@@ -1,11 +1,12 @@
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, describe, expect, it } from 'vitest';
 
 // scripts/check-dist.mjs（docs/architecture.md S1-6 (c)）。偽の dist を作って、確かめが空振りしないことを見る。
+// Codex のレビュー（S1-11）で見つかった、すり抜けと誤検知の例も入れる。
 
 const ROOT = fileURLToPath(new URL('../..', import.meta.url));
 const SCRIPT = join(ROOT, 'scripts', 'check-dist.mjs');
@@ -23,6 +24,26 @@ const INDEX_HTML = (base: string) => `<!doctype html>
 </html>
 `;
 
+/** ライセンスの表記（主なライブラリの見出しがあるもの）。 */
+const LICENSES = `# Licenses
+
+## @asm80/core - 1.3.0 (MIT)
+
+MIT License
+
+## @codemirror/view - 6.44.3 (MIT)
+
+MIT License
+
+## react-dom - 19.3.1 (MIT)
+
+MIT License
+
+## react - 19.3.1 (MIT)
+
+MIT License
+`;
+
 let made: string[] = [];
 
 afterEach(() => {
@@ -32,13 +53,17 @@ afterEach(() => {
   made = [];
 });
 
-/** 偽の dist を作る。`files` は、足すか上書きするファイル（null なら作らない）。 */
+/**
+ * 偽の dist を作る。`files` は、足すか上書きするファイル（null なら作らない）。
+ * dist は、テストだけの一時フォルダーの中の `dist`（`../` で始まる名前は、その一時フォルダーに置く）。
+ */
 function fakeDist(files: Record<string, string | Buffer | null> = {}, base = '/'): string {
-  const dir = mkdtempSync(join(tmpdir(), 'z80-lens-dist-'));
-  made.push(dir);
+  const root = mkdtempSync(join(tmpdir(), 'z80-lens-dist-'));
+  made.push(root);
+  const dir = join(root, 'dist');
   const all: Record<string, string | Buffer | null> = {
     'index.html': INDEX_HTML(base),
-    'third-party-licenses.md': '# Licenses\n',
+    'third-party-licenses.md': LICENSES,
     'assets/index-abc.js': 'console.log("Z80 Lens");',
     'assets/react-abc.js': 'export const react = 1;',
     'assets/index-abc.css': 'body{color:#f8f8f2}',
@@ -55,9 +80,31 @@ function fakeDist(files: Record<string, string | Buffer | null> = {}, base = '/'
 }
 
 function run(...args: string[]) {
-  const result = spawnSync(process.execPath, [SCRIPT, ...args], { cwd: ROOT, encoding: 'utf8' });
+  const result = spawnSync(process.execPath, [SCRIPT, ...args], { cwd: ROOT, encoding: 'utf8', timeout: 10_000 });
+  // 時間切れや起動の失敗を、終わりの値 1 と取り違えない。
+  expect(result.error).toBeUndefined();
+  expect(result.signal).toBeNull();
   return { status: result.status, stdout: result.stdout, stderr: result.stderr };
 }
+
+/** `/z80-lens/` に置く偽の dist。`head` は、index.html の head の中身。 */
+function distWithHead(head: string, files: Record<string, string | Buffer | null> = {}): string {
+  return fakeDist(
+    {
+      'index.html': `<!doctype html><html><head>${head}</head><body><div id="root"></div></body></html>`,
+      ...files,
+    },
+    '/z80-lens/',
+  );
+}
+
+/** `head` の index.html の dist を、`/z80-lens/` で確かめる。 */
+function checkHead(head: string, files: Record<string, string | Buffer | null> = {}) {
+  return run(distWithHead(head, files), '--base', '/z80-lens/');
+}
+
+const MODULE = '<script type="module" crossorigin src="/z80-lens/assets/index-abc.js"></script>';
+const STYLE = '<link rel="stylesheet" href="/z80-lens/assets/index-abc.css">';
 
 describe('check-dist', () => {
   it('問題が無ければ 0 で終わる', () => {
@@ -82,7 +129,7 @@ describe('check-dist', () => {
   ])('文字「%s」があれば 1（%j）', (marker, content) => {
     const result = run(fakeDist({ 'assets/index-abc.js': `console.log(1);${content}` }));
     expect(result.status).toBe(1);
-    expect(result.stderr).toContain(`index-abc.js: 「${marker}」がある`);
+    expect(result.stderr).toContain(`index-abc.js: 「${marker}」がある（ZEXDOC に関連する目印。`);
   });
 
   it('ファイルの名前に目印があっても 1（フォルダーの中も見る）', () => {
@@ -129,7 +176,7 @@ describe('check-dist', () => {
   it('index.html が何も読んでいなければ 1（確かめの空振りを防ぐ）', () => {
     const result = run(fakeDist({ 'index.html': '<!doctype html><a href="https://example.test/">x</a>' }));
     expect(result.status).toBe(1);
-    expect(result.stderr).toContain('読むファイル（src・href）が 1 つも無い');
+    expect(result.stderr).toContain('読むファイル（script の src・link の href）が 1 つも無い');
   });
 
   it('フォルダーが無ければ 1', () => {
@@ -138,15 +185,230 @@ describe('check-dist', () => {
     expect(result.stderr).toContain('というフォルダーが無い');
   });
 
-  it.each(['z80-lens/', '/z80-lens', ''])('--base が / で囲まれていなければ 1（%j）', (base) => {
-    const result = run(fakeDist(), '--base', base);
+  it.each(['z80-lens/', '/z80-lens', '', '//cdn.test/', '/z80-lens/../', '/z80-lens/./', '/z80-lens/?x=/', '/z80-lens/#f/', '/a b/', '/%2e%2e/'])(
+    '--base が正しいパスでなければ 1（%j）',
+    (base) => {
+      const result = run(fakeDist({}, base.startsWith('/') ? base : '/'), '--base', base);
+      expect(result.status).toBe(1);
+      expect(result.stderr).toContain('--base は / で始まり / で終わる');
+      expect(result.stdout).toBe('');
+    },
+  );
+
+  it('確かめるフォルダーを 2 つ渡したら 1（黙って 1 つ目だけを見ない）', () => {
+    const result = run(fakeDist(), fakeDist());
     expect(result.status).toBe(1);
-    expect(result.stderr).toContain('--base は / で始まり / で終わる');
+    expect(result.stderr).toContain('確かめるフォルダーは 1 つだけ');
+  });
+
+  it('知らない引数は 1（理由を出す）', () => {
+    const result = run(fakeDist(), '--bsae', '/z80-lens/');
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain('引数を読めない');
   });
 
   it('見つけたものを、すべて出す', () => {
     const result = run(fakeDist({ 'assets/index-abc.js': 'zexdoc cringle', 'third-party-licenses.md': null }));
     expect(result.status).toBe(1);
     expect(result.stderr).toContain('問題が 3 件');
+  });
+});
+
+describe('index.html が読むファイルの場所', () => {
+  it.each([
+    ['/z80-lens/../package.json', '親のフォルダー（dist の外）'],
+    ['/z80-lens/assets/../../outside.js', '途中を戻って dist の外'],
+    ['/z80-lens/../outside.js?v=1#main', '? と # を付けて dist の外'],
+    ['/z80-lens/%2e%2e/outside.js', '%2e%2e で dist の外'],
+  ])('%s（%s）は 1', (url) => {
+    const result = checkHead(`${MODULE}${STYLE}<script src="${url}"></script>`, { '../outside.js': 'x' });
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain(`index.html: ${url} が、公開する場所 /z80-lens/ の下にない`);
+  });
+
+  it.each([
+    ['/z80-lens/assets/', 'フォルダー'],
+    ['/z80-lens/', '公開する場所そのもの'],
+    ['/z80-lens/assets//index-abc.js', '空の区切り'],
+    ['/z80-lens/assets%2Findex-abc.js', '%2F で区切りを隠す'],
+  ])('%s（%s）は、ファイルを指していないので 1', (url) => {
+    const result = checkHead(`${MODULE}${STYLE}<script src="${url}"></script>`);
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain(`index.html: ${url} が、ファイルを指していない`);
+  });
+
+  it('普通のファイルに付いた ? と # はよい。相対の URL も、公開する場所から読む', () => {
+    const result = run(
+      distWithHead(`
+        <script type="module" src="/z80-lens/assets/index-abc.js?v=1#app"></script>
+        <link rel="stylesheet" href="assets/index-abc.css#theme">
+        <link rel="modulepreload" href="./assets/react-abc.js?cache=2">
+      `),
+      '--base',
+      '/z80-lens/',
+    );
+    expect(result).toMatchObject({ status: 0, stderr: '' });
+  });
+
+  it('dist の中のシンボリックリンクは 1（中は読まない）', () => {
+    const dir = distWithHead(`${MODULE}${STYLE}`);
+    symlinkSync(join(ROOT, 'package.json'), join(dir, 'assets', 'linked.js'));
+    const result = run(dir, '--base', '/z80-lens/');
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain(`${join('assets', 'linked.js')}: 普通のファイルでない`);
+  });
+
+  it('読むファイルがシンボリックリンクなら 1', () => {
+    const dir = distWithHead(`${MODULE}${STYLE}<link rel="modulepreload" href="/z80-lens/assets/linked.js">`);
+    symlinkSync(join(dir, 'assets', 'react-abc.js'), join(dir, 'assets', 'linked.js'));
+    const result = run(dir, '--base', '/z80-lens/');
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain('index.html: /z80-lens/assets/linked.js が dist の中に無い（普通のファイルとして）');
+  });
+});
+
+describe('index.html の読み方', () => {
+  it.each([
+    "<script src='/z80-lens/missing.js'></script>",
+    '<script SRC="/z80-lens/missing.js"></script>',
+    '<script src = "/z80-lens/missing.js"></script>',
+    '<script src=/z80-lens/missing.js></script>',
+    "<link rel='modulepreload' href='/z80-lens/missing.js'>",
+    '<link rel="modulepreload" HREF="/z80-lens/missing.js">',
+    '<LINK REL="Stylesheet" href = "/z80-lens/missing.css">',
+    '<link rel="preload icon" href="/z80-lens/missing.png">',
+  ])('引用符・大文字・空白の書き方によらず、読むファイルを確かめる: %s', (tag) => {
+    const result = checkHead(`${MODULE}${STYLE}${tag}`);
+    expect(result.status).toBe(1);
+    expect(result.stderr).toMatch(/index\.html: \/z80-lens\/missing\.(?:js|css|png) が dist の中に無い/);
+  });
+
+  it('一重の引用符だけで書いた HTML もよい', () => {
+    const result = run(
+      distWithHead(
+        "<script type='module' src='/z80-lens/assets/index-abc.js'></script><link rel='stylesheet' href='/z80-lens/assets/index-abc.css'>",
+      ),
+      '--base',
+      '/z80-lens/',
+    );
+    expect(result).toMatchObject({ status: 0, stderr: '' });
+  });
+
+  it.each([
+    '<!-- <script src="/z80-lens/deleted.js"></script> -->',
+    '<div data-src="/z80-lens/not-a-resource.js"></div>',
+    '<div data-href="/z80-lens/not-a-resource.css"></div>',
+    '<a href="/z80-lens/missing.html">x</a>',
+    '<link rel="canonical" href="https://example.test/">',
+    '<script>document.write(\'<script src="/z80-lens/inline.js"></scr\' + \'ipt>\');</script>',
+  ])('読み込みを伴わない書き方は見ない: %s', (text) => {
+    const result = checkHead(`${MODULE}${STYLE}${text}`);
+    expect(result).toMatchObject({ status: 0, stderr: '' });
+  });
+
+  it.each([
+    '<script src="https://example.test/app.js"></script>',
+    '<script src="http://example.test/app.js"></script>',
+    '<script src="//example.test/app.js"></script>',
+    '<script src="/\\example.test/app.js"></script>',
+    '<link rel="modulepreload" href="https://example.test/a.js">',
+    '<link rel="stylesheet" href="https://example.test/a.css">',
+    '<link rel="icon" href="data:image/png;base64,AAAA">',
+  ])('ほかのサイトなどのものを読めば 1: %s', (tag) => {
+    const result = checkHead(`${MODULE}${STYLE}${tag}`);
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain('は、ほかのサイトなどにある');
+  });
+
+  it('URL として読めないもの、% の後ろが壊れたものは 1', () => {
+    const result = checkHead(
+      `${MODULE}${STYLE}<script src="http://[broken/app.js"></script><script src="/z80-lens/assets/%E0%A4%A.js"></script>`,
+    );
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain('index.html: http://[broken/app.js を、URL として読めない');
+    expect(result.stderr).toContain('index.html: /z80-lens/assets/%E0%A4%A.js のパスを読めない');
+  });
+
+  it('モジュールのスクリプトが無ければ 1（CSS と modulepreload だけでは、アプリが始まらない）', () => {
+    const result = run(
+      distWithHead(`${STYLE}<link rel="modulepreload" href="/z80-lens/assets/index-abc.js">`),
+      '--base',
+      '/z80-lens/',
+    );
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain('最初に読むモジュールのスクリプト（<script type="module" src>）が無い');
+  });
+
+  it('壊れた HTML でも、すぐに終わる（正規表現が戻りすぎない）', () => {
+    const broken = `${MODULE}${STYLE}<a ${'x '.repeat(20_000)}${'y="'.repeat(2_000)}<link rel=stylesheet ${'z=/'.repeat(5_000)}`;
+    const started = Date.now();
+    checkHead(broken);
+    expect(Date.now() - started).toBeLessThan(5_000);
+  });
+});
+
+describe('ZEXDOC の、ほかの形', () => {
+  it.each(['lower', 'upper'] as const)('名前の違うファイルに入った 16 進の文字（%s）', (letterCase) => {
+    const hex = ZEXDOC_COM.toString('hex');
+    const result = run(fakeDist({ 'assets/rom.js': `export const data = "${letterCase === 'upper' ? hex.toUpperCase() : hex}";` }));
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain('rom.js: zexdoc.com の 16 進の文字がある（ZEXDOC に関連する目印。');
+  });
+
+  it.each([
+    [64, '\r\n'],
+    [76, '\n'],
+  ])('%i 文字で折り返した Base64', (width, newline) => {
+    const encoded = ZEXDOC_COM.toString('base64');
+    const lines = encoded.match(new RegExp(`.{1,${width}}`, 'g')) ?? [];
+    expect(lines.length).toBeGreaterThan(1);
+    const result = run(fakeDist({ 'assets/data.txt': lines.join(newline) }));
+    expect(result.status).toBe(1);
+    expect(result.stderr).toMatch(/data\.txt: zexdoc\.com の Base64（ずれ [012]）がある/);
+  });
+
+  it('折り返した Base64URL と、空白で区切った 16 進の文字', () => {
+    const url = (ZEXDOC_COM.toString('base64url').match(/.{1,64}/g) ?? []).join('\n');
+    const hex = (ZEXDOC_COM.toString('hex').match(/.{1,32}/g) ?? []).join(' \n  ');
+    const result = run(fakeDist({ 'assets/a.txt': url, 'assets/b.txt': hex }));
+    expect(result.status).toBe(1);
+    expect(result.stderr).toMatch(/a\.txt: zexdoc\.com の Base64URL（ずれ [012]）がある/);
+    expect(result.stderr).toContain('b.txt: zexdoc.com の 16 進の文字がある');
+  });
+
+  it('名前を変えたソースマップの中身（sourcesContent）も見る', () => {
+    const map = JSON.stringify({ version: 3, sources: ['original.ts'], sourcesContent: [`export const d = "${ZEXDOC_COM.toString('hex')}";`] });
+    const result = run(fakeDist({ 'assets/main.js.map': map }));
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain('main.js.map: zexdoc.com の 16 進の文字がある');
+  });
+
+  it('関係の無い長い Base64 と 16 進の文字は、目印にしない', () => {
+    const unrelated = Buffer.alloc(ZEXDOC_COM.length, 0xff);
+    const result = run(fakeDist({ 'assets/a.txt': unrelated.toString('base64'), 'assets/b.txt': unrelated.toString('hex') }));
+    expect(result).toMatchObject({ status: 0, stderr: '' });
+  });
+});
+
+describe('ライセンスの表記', () => {
+  it.each(['', '   ', '\n\t\r\n'])('空なら 1（%j）', (content) => {
+    const result = run(fakeDist({ 'third-party-licenses.md': content }));
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain('third-party-licenses.md が空');
+  });
+
+  it('主なライブラリの見出しが無ければ 1（どれが無いかを出す）', () => {
+    const result = run(fakeDist({ 'third-party-licenses.md': LICENSES.replace('## react - 19.3.1 (MIT)', '## preact - 10 (MIT)') }));
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain('third-party-licenses.md に react の見出し（## react - 版）が無い');
+    expect(result.stderr).toContain('問題が 1 件');
+  });
+
+  it('同じ名前のフォルダーは 1', () => {
+    const dir = fakeDist({ 'third-party-licenses.md': null });
+    mkdirSync(join(dir, 'third-party-licenses.md'));
+    const result = run(dir);
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain('third-party-licenses.md が無い（普通のファイルとして）');
   });
 });

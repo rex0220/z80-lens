@@ -271,6 +271,28 @@ describe('共有のボタン', () => {
     expect(result()?.dataset.shareState).toBe('copied');
   });
 
+  it('押した時点で、前の結果を消す（次の結果が出るまで、前の欄は出さない）', async () => {
+    const pending: { reject: (error: Error) => void }[] = [];
+    let calls = 0;
+    const { browser } = fakeBrowser(() => {
+      calls += 1;
+      return calls === 1
+        ? Promise.reject(new Error('no'))
+        : new Promise<void>((_resolve, reject) => {
+            pending.push({ reject });
+          });
+    });
+    renderButton(LED.source, browser);
+    await press();
+    expect(result()?.dataset.shareState).toBe('manual');
+    await press();
+    expect(result()).toBeNull();
+    await act(async () => {
+      pending[0]!.reject(new Error('again'));
+    });
+    expect(result()?.dataset.shareState).toBe('manual');
+  });
+
   it('英語の画面では、理由も英語', async () => {
     const { browser } = fakeBrowser(() => Promise.reject(new Error('no')));
     renderButton(LED.source, browser, 'en');

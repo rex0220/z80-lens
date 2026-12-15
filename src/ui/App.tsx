@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { rememberLang } from './browser-lang';
 import { useHashShare } from './hooks/use-hash-share';
 import { LangContext } from './hooks/use-lang';
@@ -29,18 +29,39 @@ interface AppProps {
   readonly workbench: Workbench;
   /** 最初の言語。main.tsx が、URL・覚えた言語・ブラウザの言語から決める（docs/architecture.md S1-3 (c)）。 */
   readonly initialLang: Lang;
-  /** URL から受け取ったものを開けなかったときの警告（docs/architecture.md S1-4 (b)）。無ければ帯を出さない。 */
+  /**
+   * 起動のときの帯（docs/architecture.md S1-4 (b)）。URL から受け取ったものを開けなかったときの警告か、
+   * URL のソースをエディタに入れた（アセンブルはしていない）ことの知らせ。無ければ帯を出さない。
+   */
   readonly startupNotice?: ShareNotice | undefined;
+  /**
+   * 起動のときに読んだ URL（docs/architecture.md S1-4 (g)）。画面を描くまでに `#` の後ろが変わっていたら、
+   * 変わったときと同じように扱う。無ければ、この確かめはしない。
+   */
+  readonly startupHref?: string | undefined;
 }
 
 /** 画面全体のレイアウト。画面の言語を持ち、切り替えるとボードの状態はそのままで文だけが変わる。 */
-export function App({ workbench, initialLang, startupNotice }: AppProps) {
+export function App({ workbench, initialLang, startupNotice, startupHref }: AppProps) {
   const snapshot = useWorkbench(workbench);
   const inPast = isInPast(snapshot.history);
   const [lang, setLang] = useState(initialLang);
   const [notice, setNotice] = useState(startupNotice);
-  // 開いた後に URL の `#` の後ろが変わったら、`#code=` のソースを開く（docs/architecture.md S1-4 (g)）。
-  const hashShare = useHashShare(workbench, setNotice);
+  // サンプルの選択の確かめ。URL のソースの確かめと、一度に 1 つだけ出す（docs/architecture.md S1-4 (g)）。
+  const [pendingSampleId, setPendingSampleId] = useState<string>();
+  const closeSampleConfirm = useCallback(() => setPendingSampleId(undefined), []);
+  // 開いた後に URL の `#` の後ろが変わったら、`#code=` のソースをエディタに入れる（docs/architecture.md S1-4 (g)）。
+  const hashShare = useHashShare(workbench, setNotice, { startupHref, closeOtherConfirm: closeSampleConfirm });
+
+  // プログラムが載ったら（Assemble・サンプルの読み込み）、「Assemble を押すと載る」帯は役目を終える。
+  const shownProgram = useRef(snapshot.program);
+  useEffect(() => {
+    if (shownProgram.current === snapshot.program) {
+      return;
+    }
+    shownProgram.current = snapshot.program;
+    setNotice((current) => (current?.kind === 'sourceInEditor' ? undefined : current));
+  }, [snapshot.program]);
   const langState = useMemo<LangState>(
     () => ({
       lang,
@@ -68,7 +89,13 @@ export function App({ workbench, initialLang, startupNotice }: AppProps) {
               <p className="m-0 text-sm text-muted">See inside every instruction.</p>
             </div>
             <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-              <SampleSelect workbench={workbench} snapshot={snapshot} />
+              <SampleSelect
+                workbench={workbench}
+                snapshot={snapshot}
+                pendingId={pendingSampleId}
+                onPendingIdChange={setPendingSampleId}
+                closeOtherConfirm={hashShare.cancelPending}
+              />
               <LangToggle />
             </div>
           </div>

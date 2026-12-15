@@ -1,4 +1,3 @@
-import { useState } from 'react';
 import { PRESET_PROGRAMS } from '../../roms/presets';
 import { useLang } from '../hooks/use-lang';
 import { loadSample, matchingSampleId, wouldLoseEdits } from '../model/sample-choice';
@@ -7,6 +6,15 @@ import type { Workbench, WorkbenchSnapshot } from '../model/workbench';
 interface SampleSelectProps {
   readonly workbench: Workbench;
   readonly snapshot: WorkbenchSnapshot;
+  /**
+   * 読み込む前に確かめているサンプルの `id`。無ければ undefined。App が持つ
+   * （URL のソースの確かめと、一度に 1 つだけ出すため。docs/architecture.md S1-4 (g)）。
+   */
+  readonly pendingId: string | undefined;
+  /** 確かめるサンプルを変える（undefined で閉じる）。 */
+  readonly onPendingIdChange: (id: string | undefined) => void;
+  /** 確かめを出すときと、サンプルを読み込むときに呼ぶ（URL のソースの確かめを閉じる）。 */
+  readonly closeOtherConfirm: () => void;
 }
 
 /**
@@ -15,8 +23,7 @@ interface SampleSelectProps {
  * 勧める速度があれば、読み込む前にその速度にする。
  * 利用者が書いた内容が失われるときだけ、読み込む前に確かめる。
  */
-export function SampleSelect({ workbench, snapshot }: SampleSelectProps) {
-  const [pendingId, setPendingId] = useState<string>();
+export function SampleSelect({ workbench, snapshot, pendingId, onPendingIdChange, closeOtherConfirm }: SampleSelectProps) {
   const { lang, messages: t } = useLang();
   const currentId = matchingSampleId(PRESET_PROGRAMS, snapshot.source) ?? '';
   const pending = PRESET_PROGRAMS.find((sample) => sample.id === pendingId);
@@ -24,17 +31,19 @@ export function SampleSelect({ workbench, snapshot }: SampleSelectProps) {
 
   const load = (id: string): void => {
     const sample = PRESET_PROGRAMS.find((candidate) => candidate.id === id);
-    setPendingId(undefined);
+    onPendingIdChange(undefined);
     if (sample !== undefined) {
+      closeOtherConfirm();
       void loadSample(workbench, sample);
     }
   };
 
   const choose = (id: string): void => {
     if (id === '') {
-      setPendingId(undefined);
+      onPendingIdChange(undefined);
     } else if (wouldLoseEdits(PRESET_PROGRAMS, snapshot.source)) {
-      setPendingId(id);
+      closeOtherConfirm();
+      onPendingIdChange(id);
     } else {
       load(id);
     }
@@ -71,7 +80,7 @@ export function SampleSelect({ workbench, snapshot }: SampleSelectProps) {
           </button>
           <button
             type="button"
-            onClick={() => setPendingId(undefined)}
+            onClick={() => onPendingIdChange(undefined)}
             className="rounded border border-line px-2 py-1 text-ink hover:bg-raised"
           >
             {t.sampleSelect.cancel}

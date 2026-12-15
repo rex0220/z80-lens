@@ -59,13 +59,14 @@ Everything runs in the browser. There is no server.
 | `code` | `#code=1.…` | Open a shared source (made by **Copy URL**). It goes after `#`, so it is not sent to the server |
 
 - `code` wins over `sample`. `?code=` is also read.
-- Nothing runs until you press **Run**. If a link cannot be read, a notice says why and a sample opens instead.
+- A shared source opens in the editor but is not assembled: press **Assemble** to load it onto the board. A sample (`sample`) opens loaded on the board. Nothing runs until you press **Run**.
+- If a link cannot be read when the page opens, a notice says why and a sample opens instead.
 - A shared source can be up to 256 KiB (UTF-8).
-- If you paste a `#code=` link into the tab that already has Z80 Lens open, it opens without a reload. If that would discard your edits, it asks first.
+- In a tab that already has Z80 Lens open, pasting a link that differs only after `#` (`#code=`) puts the source in the editor without a reload. If that would discard your edits, it asks first; if the link cannot be read, the editor is left unchanged. A link that also differs before `#` reloads the page and your edits are lost, so open it in a new tab.
 
 ## Local development
 
-Requires Node.js 22.12 or later, or 24 or later.
+Requires Node.js 22.x from 22.12.0, or 24.0.0 or later.
 
 ```sh
 npm ci

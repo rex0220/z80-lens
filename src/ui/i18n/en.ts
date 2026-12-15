@@ -110,7 +110,7 @@ export const en = {
   flags: {
     S: 'Sign: the top bit of the result is 1',
     Z: 'Zero: the result is 0',
-    H: 'Half carry: carry or borrow out of the low 4 bits (the low 12 bits for 16-bit additions)',
+    H: 'Half carry: carry or borrow out of the low 4 bits (the low 12 bits for 16-bit additions and subtractions)',
     PV: 'Parity / Overflow',
     N: 'Add / Subtract: the last operation was a subtraction',
     C: 'Carry: carry or borrow out of the top bit',
@@ -118,7 +118,7 @@ export const en = {
 
   /** 割り込みと停止の状態の説明（ツールチップ）。 */
   statusItems: {
-    IFF1: 'Interrupt enable. INT is accepted while it is 1 (EI sets it; DI and accepting an interrupt clear it)',
+    IFF1: 'Interrupt enable. INT is accepted while it is 1, except during the one instruction right after EI (EI sets it; DI and accepting an interrupt clear it)',
     IFF2: 'Copy of IFF1. RETN copies it back to IFF1 when returning from an NMI handler',
     IM: 'Interrupt mode. IM 1 jumps to 0x0038; IM 2 takes the target from I and a table',
     halted: 'Stopped by HALT. Accepting an interrupt releases it',
@@ -258,7 +258,6 @@ export const en = {
       position: 'Position',
       address: 'Address',
       value: 'Value (16-bit)',
-      lastStep: 'Last instruction',
     },
     /** SP の行に添える（読み上げ）。 */
     top: '(top of stack)',
@@ -322,8 +321,9 @@ export const en = {
   },
 
   /**
-   * URL から受け取ったものを開けなかったときの、警告の帯（docs/architecture.md S1-4 (b)）。
-   * キーは src/ui/url-share.ts の `ShareWarning` と同じ。URL の中の文字は、文に入れない。
+   * URL から受け取ったものについての帯（docs/architecture.md S1-4 (b)(g)）。開けなかったときの警告と、
+   * URL のソースをエディタに入れたことの知らせ。
+   * 警告のキーは src/ui/url-share.ts の `ShareWarning` と同じ。URL の中の文字は、文に入れない。
    */
   urlNotice: {
     label: 'Problems with this URL',
@@ -335,6 +335,9 @@ export const en = {
     opened: (title: string) => `Opened "${title}" instead.`,
     /** 開かずに、エディタの内容をそのままにした（開いた後に URL の `#` の後ろが変わったとき）。 */
     keptCurrent: 'The editor was left unchanged.',
+    /** URL のソースをエディタに入れた（アセンブルはしていない）ことの知らせ。 */
+    sourceLabel: 'Source from the URL',
+    sourceInEditor: 'The source from the URL is in the editor. Press Assemble to load it onto the board.',
     dismiss: 'Dismiss',
     /** 開いた後に URL のソースが届き、読み込むと手を加えた内容が失われるとき。 */
     confirmLabel: 'Confirm opening the source in the URL',
@@ -357,5 +360,9 @@ export const en = {
   },
 };
 
-/** 辞書の型。ja.ts はこの型に合わせる（キーの抜けや余り、関数の引数の違いは、型の誤りになる）。 */
+/**
+ * 辞書の型。ja.ts はこの型に合わせる（キーの抜けや余り、関数の引数の型の違いは、型の誤りになる）。
+ * 関数の引数の数は、型では揃わないことがある（少ない引数の関数も代入できる）ので、
+ * tests/ui/i18n/messages.test.ts が実行時にも比べる。
+ */
 export type Messages = typeof en;

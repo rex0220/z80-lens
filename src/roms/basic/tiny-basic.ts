@@ -30,7 +30,7 @@ export const tinyBasic: SampleProgram = {
 ;   PRINT: separate items with commas. #4 sets the width of numbers. A trailing comma keeps the line
 ;   Separate several statements on one line with ; (e.g. IF A>5 PRINT A; GOTO 100)
 ;   Ctrl+C: stops the running program or the line being typed (characters typed ahead are dropped).
-;           Ctrl+O: stops / resumes output
+;           (0FH, Ctrl+O, stops / resumes output, but the terminal has no key that sends it)
 ;   Keys typed while RUN or LIST runs are read and dropped by the Ctrl+C check. Type again after >
 ;   Backspace: deletes one character (and prints \\, the teletype way). With nothing to delete,
 ;              it starts a new line; type the line again after the ^

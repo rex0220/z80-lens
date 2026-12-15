@@ -18,6 +18,7 @@ interface PackageJson {
   readonly homepage?: unknown;
   readonly repository?: { readonly type?: unknown; readonly url?: unknown };
   readonly scripts: Readonly<Record<string, string>>;
+  readonly engines?: { readonly node?: unknown };
 }
 
 const README_EN = read('README.md');
@@ -102,6 +103,11 @@ describe('README に書いた名前', () => {
   it.each(READMES)('%s のデモの URL は package.json の homepage', (_name, text) => {
     expect(PACKAGE.homepage).toBe(DEMO_URL);
     expect(text).toContain(`<${DEMO_URL}>`);
+  });
+
+  it.each(READMES)('%s の Node.js の版は、package.json の engines と同じ（22 系の 22.12.0 以降、または 24.0.0 以降）', (_name, text) => {
+    expect(PACKAGE.engines?.node).toBe('^22.12.0 || >=24.0.0');
+    expect(text).toMatch(/Node\.js 22\.x from 22\.12\.0, or 24\.0\.0 or later|Node\.js 22 系の 22\.12\.0 以降、または 24\.0\.0 以降/);
   });
 
   it.each(READMES)('%s の npm run は、どれも package.json にある', (_name, text) => {

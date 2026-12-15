@@ -14,6 +14,7 @@ import {
   planStartup,
   readLimited,
   readShareParams,
+  SOURCE_IN_EDITOR_NOTICE,
   startupNoticeOf,
 } from '../../src/ui/url-share';
 import type { DecodeResult, ShareParams, StartupPreset } from '../../src/ui/url-share';
@@ -303,6 +304,8 @@ describe('readLimited', () => {
       expect([result.bytes[0], result.bytes[1_000], result.bytes[2_999]]).toEqual([1, 2, 3]);
     }
     expect(record.cancelled).toBe(false);
+    // 読み終えたら、ストリームの鍵を外す。
+    expect(stream.locked).toBe(false);
   });
 
   it('上限を越えたら、そこで読むのをやめて取り消す（終わりの無いストリームでも返る）', async () => {
@@ -310,6 +313,7 @@ describe('readLimited', () => {
     expect(await readLimited(stream, 2_500)).toEqual({ ok: false });
     expect(record.pulls).toBe(3);
     expect(record.cancelled).toBe(true);
+    expect(stream.locked).toBe(false);
   });
 
   it('1 バイト越えでも断る', async () => {
@@ -324,6 +328,7 @@ describe('readLimited', () => {
       },
     });
     await expect(readLimited(stream, 10)).rejects.toThrow('broken');
+    expect(stream.locked).toBe(false);
   });
 });
 
@@ -445,13 +450,22 @@ describe('planStartup', () => {
 });
 
 describe('startupNoticeOf', () => {
-  it('警告が無ければ、帯を出さない', () => {
+  it('サンプルを開いて警告が無ければ、帯を出さない', () => {
     expect(startupNoticeOf({ open: { kind: 'preset', preset: PRESETS[1]! }, warnings: [] })).toBeUndefined();
-    expect(startupNoticeOf({ open: { kind: 'code', source: '' }, warnings: [] })).toBeUndefined();
+    expect(startupNoticeOf({ open: undefined, warnings: [] })).toBeUndefined();
+  });
+
+  it('code のソースを入れたら、「Assemble を押すと載る」帯（空のソースも）', () => {
+    expect(startupNoticeOf({ open: { kind: 'code', source: '' }, warnings: [] })).toBe(SOURCE_IN_EDITOR_NOTICE);
+    expect(startupNoticeOf({ open: { kind: 'code', source: 'NOP\n' }, warnings: [] })).toEqual({
+      kind: 'sourceInEditor',
+    });
+    expect(Object.isFrozen(SOURCE_IN_EDITOR_NOTICE)).toBe(true);
   });
 
   it('警告と、代わりに開いたプログラムの表示名', () => {
     expect(startupNoticeOf({ open: { kind: 'preset', preset: PRESETS[1]! }, warnings: ['codeTooLarge'] })).toEqual({
+      kind: 'warning',
       warnings: ['codeTooLarge'],
       fallbackTitle: { en: 'Second', ja: '2 番目' },
     });
@@ -459,6 +473,7 @@ describe('startupNoticeOf', () => {
 
   it('何も開かなかったときは、表示名なし', () => {
     expect(startupNoticeOf({ open: undefined, warnings: ['unknownSample'] })).toEqual({
+      kind: 'warning',
       warnings: ['unknownSample'],
       fallbackTitle: undefined,
     });

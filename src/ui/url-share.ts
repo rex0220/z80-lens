@@ -137,27 +137,33 @@ export type LimitedRead =
 /**
  * `stream` を、合わせて `limit` バイトまで読む。越えたら、そこで読むのをやめ（`cancel`）、
  * `ok: false` を返す。ちょうど `limit` バイトなら読める。ストリームのエラーは、そのまま投げる。
+ * どの場合も、戻る前にストリームの鍵（`getReader`）を外す。
  */
 export async function readLimited(
   stream: ReadableStream<Uint8Array>,
   limit: number,
 ): Promise<LimitedRead> {
   const reader = stream.getReader();
-  const chunks: Uint8Array[] = [];
-  let total = 0;
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) {
-      break;
+  try {
+    const chunks: Uint8Array[] = [];
+    let total = 0;
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) {
+        break;
+      }
+      total += value.length;
+      if (total > limit) {
+        await reader.cancel().catch(() => undefined);
+        return { ok: false };
+      }
+      chunks.push(value);
     }
-    total += value.length;
-    if (total > limit) {
-      await reader.cancel().catch(() => undefined);
-      return { ok: false };
-    }
-    chunks.push(value);
+    return { ok: true, bytes: concat(chunks, total) };
+  } finally {
+    // 読み終えた・やめた・エラーのどれでも、ストリームの鍵を外す。
+    reader.releaseLock();
   }
-  return { ok: true, bytes: concat(chunks, total) };
 }
 
 function concat(chunks: readonly Uint8Array[], total: number): Uint8Array<ArrayBuffer> {
@@ -277,8 +283,9 @@ export async function planStartup<T extends StartupPreset>(
   return { open: first === undefined ? undefined : { kind: 'preset', preset: first }, warnings };
 }
 
-/** 画面の警告の帯に出すもの（起動のときと、`#` の後ろが変わったとき）。 */
-export interface ShareNotice {
+/** 画面の帯に出す、開けなかったものの警告（起動のときと、`#` の後ろが変わったとき）。 */
+export interface ShareWarningNotice {
+  readonly kind: 'warning';
   readonly warnings: readonly ShareWarning[];
   /** 代わりに開いたプログラムの表示名。何も開かなかったときは undefined。 */
   readonly fallbackTitle: SampleProgram['title'] | undefined;
@@ -286,39 +293,61 @@ export interface ShareNotice {
   readonly keptCurrent?: boolean | undefined;
 }
 
-/** 警告があれば、帯に出すものを作る。無ければ undefined（帯を出さない）。 */
+/**
+ * 画面の帯に出す、URL のソースをエディタに入れたことの知らせ（アセンブルはしていない）。
+ * 他人が作った URL のソースを、利用者が Assemble を押す前にアセンブルしないため（S1-4 (b)）。
+ */
+export interface ShareSourceNotice {
+  readonly kind: 'sourceInEditor';
+}
+
+/** 画面の帯に出すもの。 */
+export type ShareNotice = ShareWarningNotice | ShareSourceNotice;
+
+/** URL のソースをエディタに入れたことの知らせ。 */
+export const SOURCE_IN_EDITOR_NOTICE: ShareSourceNotice = Object.freeze({ kind: 'sourceInEditor' });
+
+/**
+ * 起動のときに、帯に出すものを作る。警告があれば警告、`code` のソースをエディタに入れたならその知らせ。
+ * どちらも無ければ undefined（帯を出さない）。`code` を開けたときは警告が無い（`code` が先なので）。
+ */
 export function startupNoticeOf<T extends StartupPreset>(plan: StartupPlan<T>): ShareNotice | undefined {
-  if (plan.warnings.length === 0) {
-    return undefined;
+  if (plan.warnings.length > 0) {
+    return {
+      kind: 'warning',
+      warnings: plan.warnings,
+      fallbackTitle: plan.open?.kind === 'preset' ? plan.open.preset.title : undefined,
+    };
   }
-  return {
-    warnings: plan.warnings,
-    fallbackTitle: plan.open?.kind === 'preset' ? plan.open.preset.title : undefined,
-  };
+  return plan.open?.kind === 'code' ? SOURCE_IN_EDITOR_NOTICE : undefined;
 }
 
 /** `openStartup` の結果。 */
 export interface StartupResult {
-  /** 画面の警告の帯に出すもの。無ければ undefined。 */
+  /** 画面の帯に出すもの。無ければ undefined。 */
   readonly notice: ShareNotice | undefined;
-  /** 載せ始めたプログラムのアセンブルと読み込み。何も開かなかったときは undefined。 */
+  /** 載せ始めたサンプルのアセンブルと読み込み。サンプルを開かなかったときは undefined。 */
   readonly loading: Promise<LoadOutcome> | undefined;
 }
 
 /**
- * 起動のときに、URL（`href`）の `code`・`sample` で開くものを決めて、`workbench` に載せ始める。
- * サンプルなら、一覧から選んだときと同じく、勧める速度にしてから載せる。`code` のときは速度を変えない。
+ * 起動のときに、URL（`href`）の `code`・`sample` で開くものを決めて、`workbench` に入れる。
+ *
+ * - `code` のソースは、エディタに入れるだけ（アセンブルしない。ボードは空のまま、速度も変えない）。
+ *   他人が作ったソースのアセンブルは、利用者が Assemble を押してから
+ * - サンプル（`sample` と、一覧の最初）は、一覧から選んだときと同じく、勧める速度にしてから載せ始める
+ *
  * ソースはすぐにエディタに入る（アセンブルを待たない）ので、戻ったらすぐに画面を描いてよい。
  */
 export async function openStartup<T extends StartupPreset>(
-  workbench: Pick<Workbench, 'setSpeed' | 'loadSource'>,
+  workbench: Pick<Workbench, 'setSpeed' | 'loadSource' | 'setSource'>,
   href: string,
   presets: readonly T[],
 ): Promise<StartupResult> {
   const plan = await planStartup(readShareParams(new URL(href)), presets);
   let loading: Promise<LoadOutcome> | undefined;
   if (plan.open?.kind === 'code') {
-    loading = workbench.loadSource(plan.open.source);
+    workbench.setSource(plan.open.source);
   } else if (plan.open?.kind === 'preset') {
     loading = loadSample(workbench, plan.open.preset);
   }
@@ -334,8 +363,8 @@ export async function openStartup<T extends StartupPreset>(
  *
  * - `none`: `#code=` が無い、または今のソースと同じ（何もしない）
  * - `warning`: `#code=` を読めない（今のソースはそのまま）
- * - `open`: 読み込む（今のソースは、失われても困らない）
- * - `confirm`: 読み込むと、手を加えた内容が失われる（読み込む前に確かめる）
+ * - `open`: エディタに入れる（今のソースは、失われても困らない）。アセンブルはしない
+ * - `confirm`: エディタに入れると、手を加えた内容が失われる（入れる前に確かめる）
  */
 export type HashChangePlan =
   | { readonly kind: 'none' }

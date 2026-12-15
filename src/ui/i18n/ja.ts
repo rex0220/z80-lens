@@ -78,14 +78,14 @@ export const ja: Messages = {
   flags: {
     S: '符号（Sign）: 結果の最上位ビットが 1',
     Z: 'ゼロ（Zero）: 結果が 0',
-    H: 'ハーフキャリー（Half carry）: 下位 4 ビットからの桁上がり・桁借り（16bit の加算では下位 12 ビットから）',
+    H: 'ハーフキャリー（Half carry）: 下位 4 ビットからの桁上がり・桁借り（16bit の加減算では下位 12 ビットから）',
     PV: 'パリティ / オーバーフロー（Parity / Overflow）',
     N: '減算（Add / Subtract）: 直前の演算が引き算',
     C: 'キャリー（Carry）: 最上位ビットからの桁上がり・桁借り',
   },
 
   statusItems: {
-    IFF1: '割り込みの許可。1 のとき INT を受け付ける（EI で 1、DI と受け付けで 0）',
+    IFF1: '割り込みの許可。1 のとき INT を受け付ける。ただし EI の直後の 1 命令のあいだは受け付けない（EI で 1、DI と受け付けで 0）',
     IFF2: 'IFF1 の控え。NMI の処理から RETN で戻るときに IFF1 へ戻す',
     IM: '割り込みモード。IM 1 は 0x0038 へ、IM 2 は I と表から飛び先を決める',
     halted: 'HALT で停止している。割り込みを受け付けると解除される',
@@ -200,7 +200,6 @@ export const ja: Messages = {
       position: '位置',
       address: '番地',
       value: '値（16bit）',
-      lastStep: '直前の命令',
     },
     top: '（スタックの一番上）',
     wrapEdge: '番地の端（上が 0000 側、下が FFFF 側）',
@@ -261,6 +260,8 @@ export const ja: Messages = {
     unknownSample: 'この URL が指定したサンプルはありません。',
     opened: (title) => `代わりに「${title}」を開きました。`,
     keptCurrent: 'エディタの内容は、そのままです。',
+    sourceLabel: 'URL のソース',
+    sourceInEditor: 'URL のソースをエディタに入れました。Assemble を押すと、ボードに載ります。',
     dismiss: '閉じる',
     confirmLabel: 'URL のソースを開く前の確認',
     willLose: 'URL のソースを開くと、エディタの内容は失われます。',

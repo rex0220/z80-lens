@@ -1,9 +1,10 @@
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { afterEach, describe, expect, it } from 'vitest';
+import { act, cleanup, fireEvent, render, renderHook, screen, waitFor, within } from '@testing-library/react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createAsm80Adapter } from '../../../src/assembler';
 import { TINY_BASIC } from '../../../src/roms/basic';
 import { PRESET_PROGRAMS } from '../../../src/roms/presets';
 import { App } from '../../../src/ui/App';
+import { useHashShare } from '../../../src/ui/hooks/use-hash-share';
 import type { Lang } from '../../../src/ui/i18n';
 import { Workbench } from '../../../src/ui/model/workbench';
 import { encodeSharedSource } from '../../../src/ui/url-share';
@@ -12,6 +13,7 @@ import { FakeClock } from '../../helpers/fake-clock';
 
 // 開いた後に URL の `#` の後ろが変わったとき（docs/architecture.md S1-4 (g)）。
 // 同じタブのアドレス欄に共有の URL を貼ると、ブラウザはページを読み直さず、hashchange だけが届く。
+// URL のソースはエディタに入れるだけで、アセンブルしない（起動のときと同じ。S1-4 (b)）。
 
 const LED = PRESET_PROGRAMS[0]!;
 
@@ -40,11 +42,44 @@ async function codeOf(source: string): Promise<string> {
   return result.code;
 }
 
-async function renderApp(source: string, lang: Lang = 'ja', startupNotice?: ShareNotice): Promise<Workbench> {
+async function renderApp(
+  source: string,
+  lang: Lang = 'ja',
+  startupNotice?: ShareNotice,
+  startupHref?: string,
+): Promise<Workbench> {
   const workbench = new Workbench({ clock: new FakeClock(), assembler: createAsm80Adapter() });
   expect((await workbench.loadSource(source)).status).toBe('loaded');
-  render(<App workbench={workbench} initialLang={lang} startupNotice={startupNotice} />);
+  render(<App workbench={workbench} initialLang={lang} startupNotice={startupNotice} startupHref={startupHref} />);
   return workbench;
+}
+
+/** 「Assemble を押すと載る」帯。 */
+function sourceNote(): HTMLElement | null {
+  return screen.queryByRole('note', { name: /URL のソース|Source from the URL/ });
+}
+
+function sampleConfirm(): HTMLElement | null {
+  return screen.queryByRole('alertdialog', { name: /サンプルの読み込みの確認|Confirm loading a sample/ });
+}
+
+function sampleSelect(): HTMLSelectElement {
+  return screen.getByRole('combobox', { name: 'サンプル' }) as HTMLSelectElement;
+}
+
+/** アセンブルが走っていれば終わるくらい待つ（アセンブルしないことを確かめるため）。 */
+async function settle(): Promise<void> {
+  await new Promise((resolve) => setTimeout(resolve, 100));
+}
+
+/**
+ * 画面を描く前に、URL の `#` の後ろを変えておく（起動の処理の間に変わったとき）。
+ * happy-dom は replaceState でも、少し後に hashchange を送る。それが過ぎるのを待ってから描く
+ * （ブラウザでは、受け取り始める前の変化は届かない。その場合を作る）。
+ */
+async function changeHashBeforeRender(path: string): Promise<void> {
+  window.history.replaceState(null, '', path);
+  await new Promise((resolve) => setTimeout(resolve, 50));
 }
 
 /** アドレス欄で `#` の後ろだけを変えたときと同じ: URL を変えて、hashchange を送る。 */
@@ -60,19 +95,34 @@ function confirmDialog(): HTMLElement | null {
 }
 
 describe('# の後ろが変わったとき', () => {
-  it('手を加えていないサンプルなら、確かめずに開いてボードに載せる（速度は変えない）', async () => {
+  it('手を加えていないサンプルなら、確かめずにエディタに入れる（アセンブルしない。速度は変えない）', async () => {
     const workbench = await renderApp(LED.source);
+    const program = workbench.getSnapshot().program;
     workbench.setSpeed('4mhz');
     changeHash(`#code=${await codeOf(SHARED)}`);
-    await waitFor(() => expect(workbench.getSnapshot().program?.source).toBe(SHARED));
-    expect(workbench.getSnapshot().source).toBe(SHARED);
+    await waitFor(() => expect(workbench.getSnapshot().source).toBe(SHARED));
+    await settle();
+    expect(workbench.getSnapshot().program).toBe(program);
+    expect(workbench.getSnapshot().dirty).toBe(true);
     expect(workbench.getSnapshot().speedId).toBe('4mhz');
     expect(confirmDialog()).toBeNull();
     expect(screen.queryByRole('alert')).toBeNull();
+    expect(within(sourceNote()!).getByText('URL のソースをエディタに入れました。Assemble を押すと、ボードに載ります。')).toBeDefined();
+    expect(sourceNote()!.getAttribute('aria-live')).toBe('polite');
   });
 
-  it('開いたら、起動のときの警告の帯は消す', async () => {
+  it('Assemble を押すとボードに載り、「Assemble を押すと載る」帯は消える', async () => {
+    const workbench = await renderApp(LED.source);
+    changeHash(`#code=${await codeOf(SHARED)}`);
+    await waitFor(() => expect(sourceNote()).not.toBeNull());
+    fireEvent.click(screen.getByRole('button', { name: 'Assemble' }));
+    await waitFor(() => expect(workbench.getSnapshot().program?.source).toBe(SHARED));
+    await waitFor(() => expect(sourceNote()).toBeNull());
+  });
+
+  it('開いたら、起動のときの警告の帯は消す（「Assemble を押すと載る」帯に替わる）', async () => {
     const workbench = await renderApp(LED.source, 'ja', {
+      kind: 'warning',
       warnings: ['unknownSample'],
       fallbackTitle: LED.title,
     });
@@ -80,6 +130,7 @@ describe('# の後ろが変わったとき', () => {
     changeHash(`#code=${await codeOf(SHARED)}`);
     await waitFor(() => expect(workbench.getSnapshot().source).toBe(SHARED));
     expect(screen.queryByRole('alert')).toBeNull();
+    expect(sourceNote()).not.toBeNull();
   });
 
   it('手を加えたソースなら確かめる。「やめる」でエディタはそのまま', async () => {
@@ -95,7 +146,7 @@ describe('# の後ろが変わったとき', () => {
   });
 
   it('確かめを出すときも、前の警告の帯は消す（「やめる」でも戻らない）', async () => {
-    await renderApp(OTHER, 'ja', { warnings: ['unknownSample'], fallbackTitle: LED.title });
+    await renderApp(OTHER, 'ja', { kind: 'warning', warnings: ['unknownSample'], fallbackTitle: LED.title });
     expect(screen.getByRole('alert')).toBeDefined();
     changeHash(`#code=${await codeOf(SHARED)}`);
     await waitFor(() => expect(confirmDialog()).not.toBeNull());
@@ -115,13 +166,31 @@ describe('# の後ろが変わったとき', () => {
     expect(workbench.getSnapshot().source).toBe(OTHER);
   });
 
-  it('「開く」で読み込む', async () => {
+  it('「開く」でエディタに入れる（アセンブルはしない）', async () => {
     const workbench = await renderApp(OTHER);
+    const program = workbench.getSnapshot().program;
     changeHash(`#code=${await codeOf(SHARED)}`);
     await waitFor(() => expect(confirmDialog()).not.toBeNull());
     fireEvent.click(within(confirmDialog()!).getByRole('button', { name: '開く' }));
     expect(confirmDialog()).toBeNull();
-    await waitFor(() => expect(workbench.getSnapshot().program?.source).toBe(SHARED));
+    expect(workbench.getSnapshot().source).toBe(SHARED);
+    await settle();
+    expect(workbench.getSnapshot().program).toBe(program);
+    expect(workbench.getSnapshot().source).toBe(SHARED);
+    expect(sourceNote()).not.toBeNull();
+  });
+
+  it('次の変化が届いたら、前の確かめはすぐに消す（ほどき終わるのを待たない）', async () => {
+    const workbench = await renderApp(OTHER);
+    changeHash(`#code=${await codeOf(SHARED)}`);
+    await waitFor(() => expect(confirmDialog()).not.toBeNull());
+    // 先の分は大きなソース（ほどくのに時間がかかる）。
+    const slow = await codeOf(TINY_BASIC.source.replace('; Palo Alto Tiny BASIC 2.0', '; edited'));
+    changeHash(`#code=${slow}`);
+    expect(confirmDialog()).toBeNull();
+    expect(workbench.getSnapshot().source).toBe(OTHER);
+    // 後の分の確かめが出る。
+    await waitFor(() => expect(confirmDialog()).not.toBeNull());
   });
 
   it('確かめている間に # の後ろが code の無いものに変わったら、確かめを消す', async () => {
@@ -187,5 +256,121 @@ describe('# の後ろが変わったとき', () => {
     changeHash(`#code=${await codeOf(SHARED)}`);
     await new Promise((resolve) => setTimeout(resolve, 50));
     expect(workbench.getSnapshot().source).toBe(LED.source);
+  });
+});
+
+describe('古い確かめの「開く」', () => {
+  it('押す前に # の後ろが変わっていれば、描き直す前の「開く」でも何もしない', async () => {
+    const workbench = new Workbench({ clock: new FakeClock(), assembler: createAsm80Adapter() });
+    expect((await workbench.loadSource(OTHER)).status).toBe('loaded');
+    const setNotice = vi.fn();
+    const { result } = renderHook(() => useHashShare(workbench, setNotice));
+    changeHash(`#code=${await codeOf(SHARED)}`);
+    await waitFor(() => expect(result.current.pendingSource).toBe(SHARED));
+    // 描き直す前に押された「開く」（古い確かめの関数）を、次の変化の後に呼ぶ。
+    const staleOpen = result.current.openPending;
+    changeHash('#code=2.AwA');
+    act(() => staleOpen());
+    expect(workbench.getSnapshot().source).toBe(OTHER);
+    await waitFor(() =>
+      expect(setNotice).toHaveBeenLastCalledWith(expect.objectContaining({ kind: 'warning', keptCurrent: true })),
+    );
+    expect(workbench.getSnapshot().source).toBe(OTHER);
+  });
+});
+
+describe('起動の処理の間に # の後ろが変わったとき', () => {
+  it('受け取り始めたときに、起動のときの URL と # の後ろが違えば、変わったときと同じように扱う', async () => {
+    const startupHref = window.location.href;
+    await changeHashBeforeRender(`/#code=${await codeOf(SHARED)}`);
+    const workbench = await renderApp(LED.source, 'ja', undefined, startupHref);
+    await waitFor(() => expect(workbench.getSnapshot().source).toBe(SHARED));
+    expect(sourceNote()).not.toBeNull();
+  });
+
+  it('手を加えたソースなら、確かめる', async () => {
+    const startupHref = window.location.href;
+    await changeHashBeforeRender(`/#code=${await codeOf(SHARED)}`);
+    const workbench = await renderApp(OTHER, 'ja', undefined, startupHref);
+    await waitFor(() => expect(confirmDialog()).not.toBeNull());
+    expect(workbench.getSnapshot().source).toBe(OTHER);
+  });
+
+  it('# の後ろが同じなら、何もしない（? の部分の違いは見ない）', async () => {
+    const hash = `#code=${await codeOf(SHARED)}`;
+    await changeHashBeforeRender(`/?lang=en${hash}`);
+    const startupHref = new URL(`/?lang=ja${hash}`, window.location.href).href;
+    const workbench = await renderApp(LED.source, 'ja', undefined, startupHref);
+    const before = workbench.getSnapshot();
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(workbench.getSnapshot()).toBe(before);
+    expect(sourceNote()).toBeNull();
+  });
+});
+
+describe('読み込む前の確かめは、一度に 1 つだけ', () => {
+  it('サンプルの確かめの間に URL の確かめが出たら、サンプルの確かめを閉じ、一覧の表示も戻す', async () => {
+    const workbench = await renderApp(OTHER);
+    fireEvent.change(sampleSelect(), { target: { value: TINY_BASIC.id } });
+    expect(sampleConfirm()).not.toBeNull();
+    expect(sampleSelect().value).toBe(TINY_BASIC.id);
+
+    changeHash(`#code=${await codeOf(SHARED)}`);
+    await waitFor(() => expect(confirmDialog()).not.toBeNull());
+    expect(sampleConfirm()).toBeNull();
+    expect(sampleSelect().value).toBe('');
+
+    fireEvent.click(within(confirmDialog()!).getByRole('button', { name: '開く' }));
+    expect(workbench.getSnapshot().source).toBe(SHARED);
+    expect(sampleConfirm()).toBeNull();
+    expect(sampleSelect().value).toBe('');
+  });
+
+  it('URL の確かめの間にサンプルを選んだら、URL の確かめを閉じる', async () => {
+    const workbench = await renderApp(OTHER);
+    changeHash(`#code=${await codeOf(SHARED)}`);
+    await waitFor(() => expect(confirmDialog()).not.toBeNull());
+
+    fireEvent.change(sampleSelect(), { target: { value: TINY_BASIC.id } });
+    expect(sampleConfirm()).not.toBeNull();
+    expect(confirmDialog()).toBeNull();
+
+    fireEvent.click(within(sampleConfirm()!).getByRole('button', { name: '読み込む' }));
+    await waitFor(() => expect(workbench.getSnapshot().program?.source).toBe(TINY_BASIC.source));
+    expect(confirmDialog()).toBeNull();
+  });
+
+  it('サンプルの確かめの後に、エディタをサンプルに戻してから URL のソースが届いても、サンプルの確かめを閉じる', async () => {
+    const workbench = await renderApp(OTHER);
+    fireEvent.change(sampleSelect(), { target: { value: TINY_BASIC.id } });
+    expect(sampleConfirm()).not.toBeNull();
+    // 手で書き戻して、失われても困らないソースにする（URL のソースは、確かめずに入る）。
+    act(() => workbench.setSource(LED.source));
+    changeHash(`#code=${await codeOf(SHARED)}`);
+    await waitFor(() => expect(workbench.getSnapshot().source).toBe(SHARED));
+    expect(sampleConfirm()).toBeNull();
+    expect(confirmDialog()).toBeNull();
+  });
+
+  it('URL の確かめの後に、エディタをサンプルに戻してからサンプルを読み込んでも、URL の確かめを閉じる', async () => {
+    const workbench = await renderApp(OTHER);
+    changeHash(`#code=${await codeOf(SHARED)}`);
+    await waitFor(() => expect(confirmDialog()).not.toBeNull());
+    // 手で書き戻すと、サンプルは確かめずに読み込む。
+    act(() => workbench.setSource(LED.source));
+    fireEvent.change(sampleSelect(), { target: { value: TINY_BASIC.id } });
+    expect(sampleConfirm()).toBeNull();
+    expect(confirmDialog()).toBeNull();
+    await waitFor(() => expect(workbench.getSnapshot().program?.source).toBe(TINY_BASIC.source));
+  });
+
+  it('サンプルを読み込むと、「Assemble を押すと載る」帯は消える', async () => {
+    const workbench = await renderApp(LED.source);
+    changeHash(`#code=${await codeOf(SHARED)}`);
+    await waitFor(() => expect(sourceNote()).not.toBeNull());
+    fireEvent.change(sampleSelect(), { target: { value: TINY_BASIC.id } });
+    fireEvent.click(within(sampleConfirm()!).getByRole('button', { name: '読み込む' }));
+    await waitFor(() => expect(workbench.getSnapshot().program?.source).toBe(TINY_BASIC.source));
+    await waitFor(() => expect(sourceNote()).toBeNull());
   });
 });

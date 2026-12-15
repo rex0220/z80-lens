@@ -60,6 +60,8 @@ export function ShareButton({ source, browser = window }: ShareButtonProps) {
 
   const share = async (): Promise<void> => {
     const id = ++request.current;
+    // 前の結果は、押した時点で消す（最後に押した分の結果だけを出す）。
+    setState(IDLE);
     const shared = source;
     const base = `${browser.location.origin}${browser.location.pathname}`;
     const result = await buildShareUrl(base, shared, PRESET_PROGRAMS);
