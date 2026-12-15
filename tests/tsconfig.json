@@ -3,7 +3,16 @@
   "compilerOptions": {
     "lib": ["ES2022", "DOM", "DOM.Iterable"],
     "jsx": "react-jsx",
-    "types": ["node"]
+    "types": ["node"],
+    "allowJs": true,
+    "checkJs": true
   },
-  "include": ["./**/*.ts", "./**/*.tsx", "../vitest.config.ts", "../vitest.zexdoc.config.ts", "../vite.config.ts"]
+  "include": [
+    "./**/*.ts",
+    "./**/*.tsx",
+    "../vitest.config.ts",
+    "../vitest.zexdoc.config.ts",
+    "../vite.config.ts",
+    "../scripts/**/*.mjs"
+  ]
 }

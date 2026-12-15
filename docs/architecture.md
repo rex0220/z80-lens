@@ -3522,7 +3522,7 @@ export const ja: Messages = {
 
 * `build.rolldownOptions.output.codeSplitting.groups` で、次の 4 つに分ける（Vite 8 では `manualChunks` が非推奨のため）。
   * `react`（react・react-dom・scheduler）
-  * `codemirror`（`@codemirror/*`・`@lezer/*` と、その依存）
+  * `codemirror`（`@codemirror/*`・`@lezer/*` と、その依存の `@marijn/*`・`style-mod`・`w3c-keyname`・`crelt`）
   * `asm80`
   * `tiny-basic`（`src/roms/basic/`）
 * どれも最初に読み込むので、最初に読む量は変わらない。変わるのは、500 kB の警告が消えることと、ライブラリを変えないかぎりブラウザのキャッシュが効くこと。
@@ -3532,7 +3532,7 @@ export const ja: Messages = {
 
 **(a) `base`**
 
-* `vite.config.ts` の `base` を `process.env.VITE_BASE_PATH ?? '/'` にする。手元の `dev`・`preview` は `/`、GitHub Actions のビルドだけ `/z80-lens/`。
+* `vite.config.ts` の `base` を `process.env.VITE_BASE_PATH || '/'` にする（空のときも `/`）。手元の `dev`・`preview` は `/`、GitHub Actions のビルドだけ `/z80-lens/`。`/z80-lens/` でビルドしたものを手元で見るときは、`preview` にも同じ値を渡す。
 * アプリは、絶対パスで資源を読んでいない（エントリは Vite が書き換える）。共有の URL は、S1-4 (e) のとおり、ページの場所から作る。
 
 **(b) `.github/workflows/deploy.yml`**
@@ -3544,7 +3544,7 @@ export const ja: Messages = {
   3. `npm ci`
   4. `npm run typecheck` → `npm run lint` → `npm run test`
   5. `VITE_BASE_PATH=/z80-lens/ npm run build`
-  6. (c) の確かめ
+  6. (c) の確かめ（`node scripts/check-dist.mjs dist --base /z80-lens/`）
   7. `actions/upload-pages-artifact`
 * 公開のジョブ: `actions/deploy-pages`。権限は `pages: write`・`id-token: write`・`contents: read`。同時には走らせない（`concurrency`）。
 * アクションの版は、実装のときに公式の最新の版を確かめて、メジャーの版で固定する。
@@ -3552,7 +3552,11 @@ export const ja: Messages = {
 
 **(c) `dist/` に GPL のものが入らないことの確かめ**
 
-* ビルドの後に、`dist/` に `ZEXDOC` のもの（`zexdoc` の文字と、`zexdoc.com` の先頭のバイト列）が無いことを、小さなスクリプト（`scripts/check-dist.mjs`）で確かめる。あれば、ワークフローを失敗させる。
+* ビルドの後に、`dist/` に `ZEXDOC` のものが無いことを、小さなスクリプト（`scripts/check-dist.mjs`）で確かめる。あれば、ワークフローを失敗させる（終わりの値が 1）。
+  * 文字（大文字と小文字を区別しない。ファイルの名前と中身）: `zexdoc`・`zexall`・`instruction set exerciser`（元のソースの題名）・`instruction exerciser`（実行ファイルの中の題名）・`cringle`（著作権者）。
+  * バイト列: `zexdoc.com` の 16 バイト目からの 45 バイト（先頭は `JP` と 0 が多いので避ける）と、その Base64・Base64URL。Base64 は 3 バイトずつ区切るので、区切りの位置が違う 3 通りを探す。
+* 同じスクリプトで、`index.html` と `third-party-licenses.md` があること、`index.html` が読むファイル（`src`・`href`）がすべて公開する場所（`--base`）の下にあり、`dist/` の中にあることも確かめる（`base` の付け忘れで、公開したページが空になるのを防ぐ）。
+* 手元では `npm run check:dist`（公開する場所は `/`）。
 * `src/` から `tests/` を import しないことは、今の境界のテストが確かめている。
 
 **(d) `.github/workflows/zexdoc.yml`**
@@ -3904,3 +3908,48 @@ export const ja: Messages = {
 見つけたこと（決めてもらう）: 開いているページの URL と `#` の後ろだけが違う共有の URL を、同じタブのアドレス欄に貼って開くと、ブラウザはページを読み直さない（`#` の後ろだけの移動として扱う）。今は `hashchange` を受け取らないので、共有のソースは開かない。新しいタブで開けば開く。
 
 確かめたこと: 型検査・lint・ビルド: 問題なし（JS は 873.71 kB）。テスト: 123 ファイル・5,329 件が通る。core は変えていないので、`ZEXDOC` は走らせ直していない。
+
+**ステップ 6: ビルド**（2026-12-15）
+
+| ファイル | 中身 |
+| :--- | :--- |
+| `vite.config.ts` | `base`（S1-6 (a)）、`build.license`（`dist/third-party-licenses.md`）、`codeSplitting.groups`（S1-5 (d)）。グループは、`node_modules` の下のパッケージの名前をそのまま比べる（`react-router` のように名前の前が同じだけのものは取り込まない。区切りは `/` と `\` の両方） |
+| `scripts/check-dist.mjs`（新規） | S1-6 (c) の確かめ。`node scripts/check-dist.mjs [dist] [--base /z80-lens/]` |
+| `package.json` | `check:dist`（`node scripts/check-dist.mjs dist`） |
+| `tests/tsconfig.json` | `scripts/*.mjs` も型を検査する（`allowJs`・`checkJs`。スクリプトは JSDoc で型を書く） |
+
+ビルドの結果（`/` のとき）:
+
+| ファイル | 大きさ（gzip） |
+| :--- | :--- |
+| `codemirror-*.js` | 284.94 kB（91.98 kB） |
+| `react-*.js` | 218.19 kB（68.11 kB） |
+| `index-*.js`（アプリ） | 169.39 kB（53.91 kB） |
+| `asm80-*.js` | 128.09 kB（32.32 kB） |
+| `tiny-basic-*.js` | 72.40 kB（19.62 kB） |
+| `index-*.css` | 24.34 kB（5.61 kB） |
+| `third-party-licenses.md` | 14.85 kB |
+
+* JS は合わせて 873.01 kB で、1 つのときとほぼ同じ。500 kB の警告は出なくなった。`index.html` は、アプリの JS を読み、ほかの 4 つを `modulepreload` で先に読む（最初に読む量は変わらない）。
+* `third-party-licenses.md` には、同梱した 13 のパッケージ（`@asm80/core`、`@codemirror/*` 4 つ、`@lezer/*` 2 つ、`@marijn/find-cluster-break`、`react`、`react-dom`、`scheduler`、`style-mod`、`w3c-keyname`）が並ぶ。どれも MIT。`crelt` は使われていない（取り除かれた）。
+* 今の `dist/` は、`check-dist.mjs` の確かめを通る（`/` でも `/z80-lens/` でも）。ソースのコメントにある `ZEXDOC` の文字は、ビルドで消える。
+
+テスト（125 ファイル・5,381 件。ステップの前から 2 ファイル・52 件増えた）:
+
+* `tests/scripts/check-dist.test.ts`（新規、23 件）: 偽の `dist` を作ってスクリプトを走らせる。問題が無ければ 0（`/` と `/z80-lens/`）。目印の文字 6 通り（大文字と小文字の違いも）、ファイルの名前、フォルダーの中、`zexdoc.com` のバイト列、Base64 と Base64URL（区切りのずれ 3 通り）で 1。`index.html`・`third-party-licenses.md` が無い、`--base` と違う場所を読む、読むファイルが無い、何も読んでいない、フォルダーが無い、`--base` の形が違う（3 通り）で 1。見つけたものをすべて出す。
+* `tests/scripts/vite-config.test.ts`（新規、29 件）: `VITE_BASE_PATH` が無い・空・`/z80-lens/` のときの `base`。ライセンスのファイルの名前。4 つのグループと、それぞれが取り込むもの（15 通り、Windows の区切りも）と、取り込まないもの（9 通り）。
+
+変異チェック: 20 通りすべてにテストが気づく（1 通りは lint も）。
+
+* 設定: 空の `VITE_BASE_PATH` をそのまま使う、`base` を `/` に固定、ライセンスのファイルを出さない、`scheduler` を外す、名前の前が同じだけのパッケージも取り込む、区切りを `/` だけにする、`tiny-basic` のグループを `src/roms/` 全体にする。
+* 確かめのスクリプト: `cringle` を探さない、Base64 の区切りを 1 通りだけにする、Base64URL を探さない、大文字と小文字を区別する、フォルダーの中を見ない、ライセンスのファイルを求めない、読むファイルがあるかを見ない、何も読んでいなくても通す、問題があっても 0 で終わる、ファイルの名前を見ない、`--base` の形を確かめない、バイト列そのものを探さない、公開する場所の下かを見ない。
+
+ブラウザで確かめたこと（Chrome、`VITE_BASE_PATH=/z80-lens/` でビルドして、同じ値で `vite preview`）:
+
+* `http://localhost:4173/z80-lens/?lang=en&sample=tiny-basic` で開くと、6 つのファイル（JS 5 つと CSS）がどれも `/z80-lens/assets/` から読まれ（200）、BASIC が 4 MHz で開く。
+* 共有のボタンは `http://localhost:4173/z80-lens/?sample=tiny-basic` を作る（パスがそのまま入る）。
+* Run して `PRINT 1+2` を打つと `3` と `OK` が出る。実測の速度は 4.00 M T-states/s。コンソールにエラーは出ない。
+
+確かめたこと: 型検査・lint・ビルド: 問題なし（500 kB の警告は出ない）。`npm run check:dist`: 問題なし。テスト: 125 ファイル・5,381 件が通る。core は変えていないので、`ZEXDOC` は走らせ直していない。
+
+気づいたこと: ビルドの直後に全体のテストを走らせたとき、1 度だけ `tests/core/cpu/indexed-equivalence.test.ts` の「IX のビット操作 … T ステートは +8」が失敗した（失敗の文は残せていない）。続けて 3 回走らせても再現しない。このテストは単独で 1.1〜1.2 秒かかるので、ほかのテストと並んで遅くなり、既定の制限時間（5 秒）を越えた可能性がある。GitHub Actions の実行環境は手元より遅いことが多いので、ステップ 8 で時間を見て、制限時間を決める。

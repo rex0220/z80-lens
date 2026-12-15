@@ -10,6 +10,7 @@
   "scripts": {
     "dev": "vite",
     "build": "vite build",
+    "check:dist": "node scripts/check-dist.mjs dist",
     "preview": "vite preview",
     "typecheck": "tsc --noEmit && tsc --noEmit -p src/ui && tsc --noEmit -p tests",
     "lint": "oxlint",
