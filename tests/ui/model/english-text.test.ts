@@ -153,7 +153,7 @@ describe('履歴（英語）', () => {
   });
 
   it('位置の文は、どちらの言語でも、いちばん長いときに幅を決めた枠（等幅で約 43 文字）に収まる', () => {
-    // ControlPanel の min-w-[23rem]（368px）。等幅の text-sm は 1 文字 約 8.4px。
+    // ControlPanel の min-w-[min(23rem,100%)]（広い画面で 368px）。等幅の text-sm は 1 文字 約 8.4px。
     // 日本語の文字は、多めに見て 2 文字ぶんと数える。
     const cells = (text: string): number =>
       Array.from(text).reduce((sum, char) => sum + (/[\u3000-\u30ff\u4e00-\u9fff\uff00-\uffef]/u.test(char) ? 2 : 1), 0);

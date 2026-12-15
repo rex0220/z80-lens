@@ -48,7 +48,7 @@ Everything runs in the browser. There is no server.
 | UART terminal | <kbd>Ctrl</kbd>+<kbd>C</kbd> | Send a Break |
 | UART terminal | <kbd>Enter</kbd> | Send CR, LF or CR+LF (the **Enter key** setting) |
 | UART terminal | <kbd>Backspace</kbd> | Send BS (`0x08`) |
-| Copy URL result | <kbd>Escape</kbd> | Close |
+| Copy URL result | <kbd>Escape</kbd> | Close ("Copied" goes away by itself) |
 
 ## URL parameters
 

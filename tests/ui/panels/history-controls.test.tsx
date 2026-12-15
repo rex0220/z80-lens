@@ -196,6 +196,15 @@ describe('スライダー', () => {
     expect(slider().value).toBe('2');
     expect(slider().max).toBe('3');
   });
+
+  it('位置の文の枠は、幅を決めるが、並びの幅を越えない（狭い画面で横にはみ出さない）', async () => {
+    // happy-dom はレイアウトを計算しないので、クラスで確かめる。はみ出さないことは、ブラウザで確かめた
+    // （docs/architecture.md S1-10 のステップ 9）。
+    await renderApp(COUNTER);
+    const box = document.querySelector('[data-history="position"]');
+    expect(box?.classList.contains('min-w-[min(23rem,100%)]')).toBe(true);
+    expect(box?.parentElement?.classList.contains('flex-wrap')).toBe(true);
+  });
 });
 
 describe('「最新へ」', () => {

@@ -1,6 +1,6 @@
 {
   "name": "z80-lens",
-  "version": "0.0.0",
+  "version": "1.0.0",
   "description": "See inside every instruction. A Z80 CPU simulator and virtual single-board computer that runs in the browser, written in TypeScript.",
   "private": true,
   "license": "MIT",

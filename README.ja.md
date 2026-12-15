@@ -48,7 +48,7 @@ Z80 Lens は、ブラウザで動く Z80 CPU のシミュレーター兼「仮�
 | UART のターミナル | <kbd>Ctrl</kbd>+<kbd>C</kbd> | Break を送る |
 | UART のターミナル | <kbd>Enter</kbd> | CR・LF・CR+LF のどれかを送る（**Enter キー** の設定） |
 | UART のターミナル | <kbd>Backspace</kbd> | BS（`0x08`）を送る |
-| URL をコピーの結果 | <kbd>Escape</kbd> | 閉じる |
+| URL をコピーの結果 | <kbd>Escape</kbd> | 閉じる（「コピーしました」は自然に消える） |
 
 ## URL のパラメーター
 

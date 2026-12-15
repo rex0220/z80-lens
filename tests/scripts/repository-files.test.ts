@@ -11,6 +11,7 @@ function read(path: string): string {
 }
 
 interface PackageJson {
+  readonly version?: unknown;
   readonly description?: unknown;
   readonly private?: unknown;
   readonly license?: unknown;
@@ -148,11 +149,18 @@ describe('LICENSE と package.json', () => {
     expect(PACKAGE.repository).toEqual({ type: 'git', url: 'git+https://github.com/rex0220/z80-lens.git' });
   });
 
-  it('package-lock.json のルートも MIT', () => {
+  it('版は 1.0.0（S1-6 (e)）', () => {
+    expect(PACKAGE.version).toBe('1.0.0');
+  });
+
+  it('package-lock.json のルートも MIT で、版が同じ', () => {
     const lock = JSON.parse(read('package-lock.json')) as {
-      readonly packages: Readonly<Record<string, { readonly license?: unknown }>>;
+      readonly version?: unknown;
+      readonly packages: Readonly<Record<string, { readonly license?: unknown; readonly version?: unknown }>>;
     };
     expect(lock.packages['']?.license).toBe('MIT');
+    expect(lock.version).toBe(PACKAGE.version);
+    expect(lock.packages['']?.version).toBe(PACKAGE.version);
   });
 
   it('デモの URL のパスは、GitHub Pages に置くときの base と同じ', () => {

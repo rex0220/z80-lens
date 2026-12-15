@@ -94,7 +94,16 @@ export function ShareButton({ source, browser = window }: ShareButtonProps) {
   const shown = state.kind !== 'idle' && state.source === source ? state : undefined;
 
   return (
-    <div className="relative">
+    // Escape は、ボタンと結果の枠の、どちらにフォーカスがあっても受け取る（「大きすぎる」「作れない」のときは、
+    // フォーカスはボタンに残る）。「コピーしました」は 2 秒で消えるので、閉じない。
+    <div
+      className="relative"
+      onKeyDown={(event) => {
+        if (event.key === 'Escape' && shown !== undefined && shown.kind !== 'copied') {
+          close();
+        }
+      }}
+    >
       <button
         ref={buttonRef}
         type="button"
@@ -112,11 +121,6 @@ export function ShareButton({ source, browser = window }: ShareButtonProps) {
         {shown === undefined ? null : (
           <div
             data-share-state={shown.kind}
-            onKeyDown={(event) => {
-              if (event.key === 'Escape' && shown.kind !== 'copied') {
-                close();
-              }
-            }}
             className={`flex flex-col gap-2 rounded border border-line bg-raised px-3 py-2 text-sm shadow-lg ${
               shown.kind === 'manual' ? 'w-[min(28rem,80vw)]' : 'w-max max-w-[min(28rem,80vw)]'
             }`}

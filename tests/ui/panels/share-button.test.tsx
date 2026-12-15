@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createAsm80Adapter } from '../../../src/assembler';
 import { TINY_BASIC } from '../../../src/roms/basic';
@@ -194,6 +194,27 @@ describe('共有のボタン', () => {
     expect(result()?.dataset.shareState).toBe('codeTooLarge');
     fireEvent.click(within(result()!).getByRole('button', { name: '閉じる' }));
     expect(result()).toBeNull();
+  });
+
+  it('フォーカスがボタンに残る結果（大きすぎる）も、Escape で閉じる', async () => {
+    const { browser } = fakeBrowser();
+    renderButton('A'.repeat(MAX_SOURCE_BYTES + 1), browser);
+    shareButton().focus();
+    fireEvent.click(shareButton());
+    await waitFor(() => expect(result()?.dataset.shareState).toBe('codeTooLarge'));
+    expect(document.activeElement).toBe(shareButton());
+    fireEvent.keyDown(shareButton(), { key: 'Escape' });
+    expect(result()).toBeNull();
+    expect(document.activeElement).toBe(shareButton());
+  });
+
+  it('「コピーしました」は Escape では閉じない（2 秒で消える）', async () => {
+    const { browser } = fakeBrowser();
+    renderButton(LED.source, browser);
+    await press();
+    expect(result()?.dataset.shareState).toBe('copied');
+    fireEvent.keyDown(shareButton(), { key: 'Escape' });
+    expect(result()?.dataset.shareState).toBe('copied');
   });
 
   it('上限ちょうどのソースは、URL を作ってコピーする', async () => {

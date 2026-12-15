@@ -94,6 +94,27 @@ describe('# の後ろが変わったとき', () => {
     expect(workbench.getSnapshot().source).toBe(OTHER);
   });
 
+  it('確かめを出すときも、前の警告の帯は消す（「やめる」でも戻らない）', async () => {
+    await renderApp(OTHER, 'ja', { warnings: ['unknownSample'], fallbackTitle: LED.title });
+    expect(screen.getByRole('alert')).toBeDefined();
+    changeHash(`#code=${await codeOf(SHARED)}`);
+    await waitFor(() => expect(confirmDialog()).not.toBeNull());
+    expect(screen.queryByRole('alert')).toBeNull();
+    fireEvent.click(within(confirmDialog()!).getByRole('button', { name: 'やめる' }));
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  it('確かめている間に読めない code が届いたら、確かめを消して、帯を出す', async () => {
+    const workbench = await renderApp(OTHER);
+    changeHash(`#code=${await codeOf(SHARED)}`);
+    await waitFor(() => expect(confirmDialog()).not.toBeNull());
+    changeHash('#code=1.%25%25');
+    await screen.findByRole('alert');
+    expect(confirmDialog()).toBeNull();
+    expect(within(screen.getByRole('alert')).getByText('エディタの内容は、そのままです。')).toBeDefined();
+    expect(workbench.getSnapshot().source).toBe(OTHER);
+  });
+
   it('「開く」で読み込む', async () => {
     const workbench = await renderApp(OTHER);
     changeHash(`#code=${await codeOf(SHARED)}`);

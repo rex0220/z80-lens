@@ -116,8 +116,10 @@ export function ControlPanel({ workbench, snapshot }: ControlPanelProps) {
         {/*
           幅を決めておく: 文の長さでスライダーの幅が変わると、ドラッグ中につまみがずれる。
           どちらの言語の文も、いちばん長いときにこの幅（等幅で約 43 文字）に収める（english-text.test.ts）。
+          並びの幅より広くはしない（狭い画面では、スライダーが 1 行を使い、この枠は次の行で折り返す。
+          23rem のままだと、幅 390px 以下の画面で、ページ全体が横にはみ出す）。
         */}
-        <span data-history="position" className="min-w-[23rem] font-mono text-sm text-ink">
+        <span data-history="position" className="min-w-[min(23rem,100%)] font-mono text-sm text-ink">
           {controls.text}
         </span>
         <button
