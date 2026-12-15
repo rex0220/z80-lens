@@ -187,7 +187,7 @@ describe('src/ui の import の境界', () => {
       .map(({ specifier }) => specifier);
     expect(fromMain).toContain('react-dom/client');
     expect(fromMain).toContain('./theme.css');
-    expect(fromMain).toContain('../roms/samples');
+    expect(fromMain).toContain('../roms/presets');
   });
 
   it('規則に合わない import が無い', () => {

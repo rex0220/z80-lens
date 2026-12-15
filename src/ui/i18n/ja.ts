@@ -252,4 +252,14 @@ export const ja: Messages = {
     lastValue: (port, value) => `ポート 0x${port} に最後に書かれた値: ${value}`,
     digit: (position, description) => `左から ${position} 桁目: ${description}`,
   },
+
+  urlNotice: {
+    label: 'URL についての警告',
+    codeUnsupportedVersion: 'この URL のコードは、この版の Z80 Lens では読めない形で書かれています。',
+    codeTooLarge: 'この URL のコードは大きすぎるため、開きませんでした（展開した後の上限は 256 KiB）。',
+    codeInvalid: 'この URL のコードを読めませんでした。壊れているか、途中で切れている可能性があります。',
+    unknownSample: 'この URL が指定したサンプルはありません。',
+    opened: (title) => `代わりに「${title}」を開きました。`,
+    dismiss: '閉じる',
+  },
 };

@@ -320,6 +320,21 @@ export const en = {
     /** 桁の名前と、表示の読み方（読み上げ）。`position` は左から 1 始まり。 */
     digit: (position: string, description: string) => `Digit ${position} from the left: ${description}`,
   },
+
+  /**
+   * URL から受け取ったものを開けなかったときの、警告の帯（docs/architecture.md S1-4 (b)）。
+   * キーは src/ui/url-share.ts の `ShareWarning` と同じ。URL の中の文字は、文に入れない。
+   */
+  urlNotice: {
+    label: 'Problems with this URL',
+    codeUnsupportedVersion: 'The code in this URL is in a format that this version of Z80 Lens cannot read.',
+    codeTooLarge: 'The code in this URL is too large to open (the limit is 256 KiB after decompression).',
+    codeInvalid: 'The code in this URL could not be read. It may be damaged or cut off.',
+    unknownSample: 'The sample named in this URL does not exist.',
+    /** 代わりに開いたプログラム。 */
+    opened: (title: string) => `Opened "${title}" instead.`,
+    dismiss: 'Dismiss',
+  },
 };
 
 /** 辞書の型。ja.ts はこの型に合わせる（キーの抜けや余り、関数の引数の違いは、型の誤りになる）。 */

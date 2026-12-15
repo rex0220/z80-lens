@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { PRESET_PROGRAMS } from '../../roms/presets';
 import { useLang } from '../hooks/use-lang';
-import { matchingSampleId, wouldLoseEdits } from '../model/sample-choice';
+import { loadSample, matchingSampleId, wouldLoseEdits } from '../model/sample-choice';
 import type { Workbench, WorkbenchSnapshot } from '../model/workbench';
 
 interface SampleSelectProps {
@@ -26,10 +26,7 @@ export function SampleSelect({ workbench, snapshot }: SampleSelectProps) {
     const sample = PRESET_PROGRAMS.find((candidate) => candidate.id === id);
     setPendingId(undefined);
     if (sample !== undefined) {
-      if (sample.recommendedSpeedId !== undefined) {
-        workbench.setSpeed(sample.recommendedSpeedId);
-      }
-      void workbench.loadSource(sample.source);
+      void loadSample(workbench, sample);
     }
   };
 

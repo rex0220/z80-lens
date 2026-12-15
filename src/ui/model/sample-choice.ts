@@ -1,6 +1,8 @@
-// サンプルの選択: いまのソースがどのサンプルか、読み込むと編集が失われるか。
+// サンプルの選択: いまのソースがどのサンプルか、読み込むと編集が失われるか、読み込み方。
 //
 // サンプルそのもの（src/roms/）には依存せず、一覧を引数で受け取る。
+
+import type { LoadOutcome, Workbench } from './workbench';
 
 /** 選択に必要な、サンプルの最小限の情報。 */
 export interface SampleEntry {
@@ -22,4 +24,24 @@ export function matchingSampleId(
  */
 export function wouldLoseEdits(samples: readonly SampleEntry[], source: string): boolean {
   return source.trim() !== '' && matchingSampleId(samples, source) === undefined;
+}
+
+/** 読み込みに必要な、サンプルの情報。 */
+export interface LoadableSample extends SampleEntry {
+  /** 勧める速度（`SPEED_SETTINGS` の `id`）。 */
+  readonly recommendedSpeedId?: string | undefined;
+}
+
+/**
+ * サンプルを読み込む。勧める速度があれば、読み込む前にその速度にする。
+ * 一覧から選んだときと、URL の `sample` で開いたとき（docs/architecture.md S1-4 (a)）に使う。
+ */
+export function loadSample(
+  workbench: Pick<Workbench, 'setSpeed' | 'loadSource'>,
+  sample: LoadableSample,
+): Promise<LoadOutcome> {
+  if (sample.recommendedSpeedId !== undefined) {
+    workbench.setSpeed(sample.recommendedSpeedId);
+  }
+  return workbench.loadSource(sample.source);
 }

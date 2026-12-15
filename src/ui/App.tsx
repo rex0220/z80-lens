@@ -20,18 +20,23 @@ import { SevenSegmentPanel } from './panels/SevenSegmentPanel';
 import { SourcePanel } from './panels/SourcePanel';
 import { StackPanel } from './panels/StackPanel';
 import { TerminalPanel } from './panels/TerminalPanel';
+import { UrlNotice } from './panels/UrlNotice';
+import type { StartupNotice } from './url-share';
 
 interface AppProps {
   readonly workbench: Workbench;
   /** 最初の言語。main.tsx が、URL・覚えた言語・ブラウザの言語から決める（docs/architecture.md S1-3 (c)）。 */
   readonly initialLang: Lang;
+  /** URL から受け取ったものを開けなかったときの警告（docs/architecture.md S1-4 (b)）。無ければ帯を出さない。 */
+  readonly startupNotice?: StartupNotice | undefined;
 }
 
 /** 画面全体のレイアウト。画面の言語を持ち、切り替えるとボードの状態はそのままで文だけが変わる。 */
-export function App({ workbench, initialLang }: AppProps) {
+export function App({ workbench, initialLang, startupNotice }: AppProps) {
   const snapshot = useWorkbench(workbench);
   const inPast = isInPast(snapshot.history);
   const [lang, setLang] = useState(initialLang);
+  const [notice, setNotice] = useState(startupNotice);
   const langState = useMemo<LangState>(
     () => ({
       lang,
@@ -65,6 +70,8 @@ export function App({ workbench, initialLang }: AppProps) {
           </div>
           <ControlPanel workbench={workbench} snapshot={snapshot} />
         </header>
+
+        {notice === undefined ? null : <UrlNotice notice={notice} onDismiss={() => setNotice(undefined)} />}
 
         <main className="flex flex-col gap-3">
           {/*

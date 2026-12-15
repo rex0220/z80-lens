@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { SAMPLE_PROGRAMS } from '../../../src/roms/samples';
-import { matchingSampleId, wouldLoseEdits } from '../../../src/ui/model/sample-choice';
+import { loadSample, matchingSampleId, wouldLoseEdits } from '../../../src/ui/model/sample-choice';
+import type { LoadOutcome } from '../../../src/ui/model/workbench';
 
 const SAMPLES = [
   { id: 'a', source: '; A\n        NOP\n' },
@@ -52,5 +53,40 @@ describe('wouldLoseEdits', () => {
     expect(wouldLoseEdits(SAMPLES, '; A\n        NOP\n        NOP\n')).toBe(true);
     expect(wouldLoseEdits(SAMPLES, 'x')).toBe(true);
     expect(wouldLoseEdits([], '; A\n        NOP\n')).toBe(true);
+  });
+});
+
+describe('loadSample', () => {
+  /** 呼ばれた順を記録する、偽の Workbench。 */
+  function fakeWorkbench() {
+    const calls: string[] = [];
+    const outcome: LoadOutcome = { status: 'superseded' };
+    const promise = Promise.resolve(outcome);
+    return {
+      calls,
+      promise,
+      workbench: {
+        setSpeed: (id: string) => {
+          calls.push(`setSpeed ${id}`);
+        },
+        loadSource: (source: string) => {
+          calls.push(`loadSource ${source}`);
+          return promise;
+        },
+      },
+    };
+  }
+
+  it('勧める速度があれば、読み込む前にその速度にする', () => {
+    const fake = fakeWorkbench();
+    const result = loadSample(fake.workbench, { id: 'b', source: 'HALT', recommendedSpeedId: '4mhz' });
+    expect(fake.calls).toEqual(['setSpeed 4mhz', 'loadSource HALT']);
+    expect(result).toBe(fake.promise);
+  });
+
+  it('勧める速度が無ければ、速度は変えない', () => {
+    const fake = fakeWorkbench();
+    void loadSample(fake.workbench, { id: 'a', source: 'NOP' });
+    expect(fake.calls).toEqual(['loadSource NOP']);
   });
 });
