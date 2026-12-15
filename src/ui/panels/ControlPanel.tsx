@@ -75,7 +75,7 @@ export function ControlPanel({ workbench, snapshot }: ControlPanelProps) {
         <ControlButton onClick={() => workbench.reset()}>Reset</ControlButton>
 
         <label className="ml-2 flex items-center gap-2 text-sm text-muted">
-          速度
+          {t.controls.speed}
           <select
             value={snapshot.speedId}
             onChange={(event) => workbench.setSpeed(event.target.value)}
@@ -103,7 +103,7 @@ export function ControlPanel({ workbench, snapshot }: ControlPanelProps) {
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2" data-history="controls">
         <input
           type="range"
-          aria-label="履歴の位置"
+          aria-label={t.controls.historyPosition}
           aria-valuetext={controls.text}
           min={0}
           max={controls.sliderMax}
@@ -113,7 +113,10 @@ export function ControlPanel({ workbench, snapshot }: ControlPanelProps) {
           onChange={(event) => workbench.seekHistory(Number(event.target.value))}
           className="min-w-40 flex-1 accent-accent disabled:cursor-not-allowed disabled:opacity-50"
         />
-        {/* 幅を決めておく: 文の長さでスライダーの幅が変わると、ドラッグ中につまみがずれる。 */}
+        {/*
+          幅を決めておく: 文の長さでスライダーの幅が変わると、ドラッグ中につまみがずれる。
+          どちらの言語の文も、いちばん長いときにこの幅（等幅で約 43 文字）に収める（english-text.test.ts）。
+        */}
         <span data-history="position" className="min-w-[23rem] font-mono text-sm text-ink">
           {controls.text}
         </span>
@@ -123,11 +126,11 @@ export function ControlPanel({ workbench, snapshot }: ControlPanelProps) {
           disabled={!controls.canGoToLatest}
           className="rounded border border-line px-3 py-1 text-sm font-semibold text-ink enabled:hover:bg-raised disabled:cursor-not-allowed disabled:text-faint"
         >
-          最新へ
+          {t.controls.goToLatest}
         </button>
         <label
           className="flex items-center gap-2 text-sm text-muted"
-          title="切ると、持っている履歴を消します（戻れなくなりますが、最高速が速くなります）。止まっているあいだだけ変えられます"
+          title={t.controls.recordHistoryTitle}
         >
           <input
             type="checkbox"
@@ -136,12 +139,12 @@ export function ControlPanel({ workbench, snapshot }: ControlPanelProps) {
             onChange={(event) => workbench.setHistoryRecording(event.target.checked)}
             className="accent-accent disabled:cursor-not-allowed"
           />
-          履歴を記録
+          {t.controls.recordHistory}
         </label>
       </div>
 
       <dl className="m-0 flex flex-wrap gap-x-6 gap-y-1">
-        <Status label="状態">
+        <Status label={t.controls.status}>
           <span
             role="status"
             className={running ? 'text-ok' : stopped ? 'text-changed' : 'text-ink'}
@@ -149,8 +152,8 @@ export function ControlPanel({ workbench, snapshot }: ControlPanelProps) {
             {describeRunState(snapshot, t.runState)}
           </span>
         </Status>
-        <Status label="累計">{describeTotals(snapshot.totalSteps, snapshot.totalTStates, t.runInfo)}</Status>
-        <Status label="実測の速度">{describeMeasuredSpeed(snapshot.measuredSpeed, t.runInfo)}</Status>
+        <Status label={t.controls.totals}>{describeTotals(snapshot.totalSteps, snapshot.totalTStates, t.runInfo)}</Status>
+        <Status label={t.controls.measuredSpeed}>{describeMeasuredSpeed(snapshot.measuredSpeed, t.runInfo)}</Status>
       </dl>
     </div>
   );

@@ -16,7 +16,7 @@ export function FlagPanel({ snapshot }: FlagPanelProps) {
 
   return (
     <Panel
-      title="フラグ"
+      title={t.flagPanel.title}
       aside={<span className="font-mono text-xs text-muted">F = {hex8(snapshot.cpu.F)}</span>}
     >
       <ul className="m-0 flex list-none flex-wrap gap-2 p-0">
@@ -40,7 +40,7 @@ export function FlagPanel({ snapshot }: FlagPanelProps) {
               <span className="text-lg leading-tight font-semibold">{badge.on ? '1' : '0'}</span>
               <span className="sr-only">
                 {badge.description}
-                {badge.changed ? '（変化）' : ''}
+                {badge.changed ? ` ${t.flagPanel.changed}` : ''}
               </span>
             </li>
           );

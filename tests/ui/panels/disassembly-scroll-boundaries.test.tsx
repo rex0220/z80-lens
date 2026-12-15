@@ -5,6 +5,7 @@ import { DISASSEMBLY_ROW_HEIGHT } from '../../../src/ui/model/code-view';
 import { Workbench } from '../../../src/ui/model/workbench';
 import { DisassemblyPanel } from '../../../src/ui/panels/DisassemblyPanel';
 import { FakeClock } from '../../helpers/fake-clock';
+import { langWrapper } from '../../helpers/lang-wrapper';
 
 const HEIGHT = DISASSEMBLY_ROW_HEIGHT;
 const PROGRAM = `        ORG  0x0000\n${'        NOP\n'.repeat(300)}`;
@@ -58,7 +59,7 @@ async function create(source = PROGRAM) {
     />
   );
 
-  const result = render(panel());
+  const result = render(panel(), { wrapper: langWrapper('ja') });
 
   const table = result.container.querySelector('table');
   const frame = table?.parentElement;
@@ -201,6 +202,7 @@ describe('逆アセンブルのスクロール位置の同期', () => {
 
     const result = render(
       <DisassemblyPanel workbench={workbench} snapshot={snapshot} />,
+      { wrapper: langWrapper('ja') },
     );
 
     const peek = vi.spyOn(other.board.memory, 'peek');

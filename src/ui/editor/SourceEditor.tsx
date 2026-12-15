@@ -19,7 +19,7 @@ interface SourceEditorProps extends SourceEditorCallbacks {
    * （編集のあいだは、エディタが印を文に合わせて動かす）。
    */
   readonly errorLines: readonly number[];
-  /** 読み上げ用の名前。 */
+  /** 読み上げ用の名前。変わっても、エディタは作り直さない（名前だけを入れ替える）。 */
   readonly label: string;
   readonly ref?: Ref<SourceEditorHandle>;
 }
@@ -44,6 +44,8 @@ export function SourceEditor({
     callbacksRef.current = { onChange, onToggleBreakpoint, onAssemble };
   });
 
+  // エディタは一度だけ作る。名前は、作るときに今の名前を使い、その後は下の効果で入れ替える。
+  const labelRef = useRef(label);
   useEffect(() => {
     const host = hostRef.current;
     if (host === null) {
@@ -56,27 +58,32 @@ export function SourceEditor({
         onToggleBreakpoint: (line) => callbacksRef.current.onToggleBreakpoint(line),
         onAssemble: () => callbacksRef.current.onAssemble(),
       },
-      { label },
+      { label: labelRef.current },
     );
     controllerRef.current = controller;
     return () => {
       controller.destroy();
       controllerRef.current = null;
     };
+  }, []);
+
+  useEffect(() => {
+    labelRef.current = label;
+    controllerRef.current?.setLabel(label);
   }, [label]);
 
   // 以下の 3 つは、この順に反映する（文書を入れ替えてから、その文書に印を付ける）。
   useEffect(() => {
     controllerRef.current?.setSource(value);
-  }, [value, label]);
+  }, [value]);
 
   useEffect(() => {
     controllerRef.current?.setExecutionMarks(marks);
-  }, [marks, label]);
+  }, [marks]);
 
   useEffect(() => {
     controllerRef.current?.setErrorLines(errorLines);
-  }, [errorLines, label]);
+  }, [errorLines]);
 
   useImperativeHandle(
     ref,

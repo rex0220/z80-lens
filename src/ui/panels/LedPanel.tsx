@@ -1,4 +1,5 @@
 import { memo } from 'react';
+import { useMessages } from '../hooks/use-lang';
 import { bitsOf } from '../model/device-view';
 import { formatBinary, hex8 } from '../model/format';
 import { Panel } from './Panel';
@@ -13,12 +14,13 @@ interface LedPanelProps {
  * 点灯は塗りつぶし、消灯は枠だけで示す（色だけに頼らない）。
  */
 export const LedPanel = memo(function LedPanel({ value }: LedPanelProps) {
+  const t = useMessages();
   return (
     <Panel
       title="LED"
       aside={
-        <span className="font-mono text-xs text-muted" title="ポート 0x10 に最後に書かれた値">
-          0x10 ← {hex8(value)}（{formatBinary(value, 8)}）
+        <span className="font-mono text-xs text-muted" title={t.led.valueTitle}>
+          0x10 ← {t.ports.hexWithBinary(hex8(value), formatBinary(value, 8))}
         </span>
       }
     >
@@ -40,7 +42,7 @@ export const LedPanel = memo(function LedPanel({ value }: LedPanelProps) {
               {bit}
             </span>
             <span className="sr-only">
-              LED {bit}: {on ? '点灯' : '消灯'}
+              LED {bit}: {on ? t.led.on : t.led.off}
             </span>
           </li>
         ))}

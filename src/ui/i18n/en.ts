@@ -65,7 +65,7 @@ export const en = {
     empty: 'History 0 / 0 (nothing recorded yet)',
     latest: (position: string, length: string) => `History ${position} / ${length} (latest)`,
     behind: (position: string, length: string, back: string) =>
-      `History ${position} / ${length} (${back} ${plural(back, 'instruction', 'instructions')} before the latest)`,
+      `History ${position} / ${length} (${back} ${plural(back, 'step', 'steps')} back)`,
   },
 
   /** デバイス（7 セグ、UART）。 */
@@ -143,6 +143,182 @@ export const en = {
   /** 速度の選択。単位つきの名前は言語で変わらないので、ここには無い。 */
   speed: {
     max: 'Max',
+  },
+
+  // ここから下は、パネルそのものの文（見出し・ラベル・ツールチップ・読み上げ・案内）。
+
+  /** 実行コントロール（ヘッダー）。ボタンの Run / Pause / Step Back / Step / Reset は英語のまま。 */
+  controls: {
+    speed: 'Speed',
+    /** 履歴のスライダーの名前（読み上げ）。 */
+    historyPosition: 'History position',
+    goToLatest: 'Go to latest',
+    recordHistory: 'Record history',
+    recordHistoryTitle:
+      'Turning this off discards the recorded history (you can no longer step back, but Max runs faster). It can be changed only while stopped',
+    status: 'Status',
+    totals: 'Total',
+    measuredSpeed: 'Measured speed',
+  },
+
+  /** サンプルの選択（ヘッダー）。 */
+  sampleSelect: {
+    label: 'Sample',
+    /** 今のソースがどのサンプルでもないとき。 */
+    edited: '(edited)',
+    choose: 'Choose one to load',
+    /** 読み込む前に確かめる部品の名前（読み上げ）。 */
+    confirm: 'Confirm loading a sample',
+    willLose: 'The editor contents will be lost.',
+    load: 'Load',
+    cancel: 'Cancel',
+  },
+
+  /** ソースのパネル。Assemble のボタンは英語のまま。 */
+  source: {
+    title: 'Source',
+    dirty: 'Unapplied changes',
+    applied: 'Loaded on the board',
+    /** エディタの名前（読み上げ）。 */
+    editorLabel: 'Assembly source',
+    errors: (count: string) => `Assembly errors: ${count} (the program on the board is unchanged)`,
+    unknownLine: 'Line ?',
+    line: (line: string) => `Line ${line}`,
+    hint: 'Click a line number or press F9: breakpoint / Ctrl+Enter (⌘+Enter on macOS): Assemble',
+  },
+
+  /** 逆アセンブルのパネル。 */
+  disassembly: {
+    title: 'Disassembly',
+    truncated: 'Showing only around PC',
+    breakpointFor: (address: string) => `Breakpoint at 0x${address}`,
+    unimplemented: 'unimplemented',
+    /** 次に実行する行に添える（読み上げ）。 */
+    current: '(next instruction)',
+    columns: {
+      breakpoint: 'Breakpoint',
+      pc: 'Execution position',
+      address: 'Address',
+      bytes: 'Bytes',
+      instruction: 'Instruction',
+      line: 'Line',
+    },
+  },
+
+  /** フラグのパネル。 */
+  flagPanel: {
+    title: 'Flags',
+    /** 直前の命令で変わったフラグに添える（読み上げ）。 */
+    changed: '(changed)',
+  },
+
+  /** レジスタのパネル。 */
+  registerPanel: {
+    title: 'Registers',
+    previous: (value: string) => `Previous: ${value}`,
+    /** 入れ替わったレジスタに添える（読み上げ）。 */
+    swapped: '(swapped)',
+    /** 変わったレジスタに添える（読み上げ）。 */
+    changed: (previous: string) => `(changed; previous ${previous})`,
+    signed: (value: string) => `Signed: ${value}`,
+    columns: {
+      name: 'Name',
+      hex: 'Hex',
+      dec: 'Dec',
+      bin: 'Bin',
+    },
+    none: 'none',
+    /** 変化の一覧の、前の値と今の値の間（読み上げ）。 */
+    to: 'to',
+  },
+
+  /** メモリのパネル。 */
+  memoryPanel: {
+    title: 'Memory',
+    address: 'Address',
+    go: 'Go',
+    jumpTo: (address: string) => `Go to ${address}`,
+    follow: 'Follow memory accesses',
+    invalidAddress: 'Enter the address in hexadecimal (0000–FFFF).',
+    /** ダンプの枠の名前（読み上げ）。 */
+    contents: 'Memory contents',
+    columns: {
+      address: 'Address',
+      region: 'Region',
+    },
+    noAccess: 'No memory access',
+    writes: 'Writes (before → after):',
+  },
+
+  /** スタックのパネル。 */
+  stackPanel: {
+    title: 'Stack',
+    columns: {
+      spPosition: 'SP position',
+      position: 'Position',
+      address: 'Address',
+      value: 'Value (16-bit)',
+      lastStep: 'Last instruction',
+    },
+    /** SP の行に添える（読み上げ）。 */
+    top: '(top of stack)',
+    /** 番地が FFFF から 0000 へ回り込む境目。 */
+    wrapEdge: 'Address wrap (0000 side above, FFFF side below)',
+    hint: 'Higher rows are higher addresses. PUSH and CALL move SP down; POP and RET move it up. Below SP (dimmed rows) is where the next push goes.',
+  },
+
+  /** UART のターミナル。 */
+  terminal: {
+    title: 'UART terminal',
+    enterKey: 'Enter key',
+    newline: 'Received newline',
+    newlineModes: {
+      lf: 'LF: next line, CR: line start',
+      cr: 'CR: new line (LF ignored)',
+    },
+    localEcho: 'Local echo',
+    breakTitle: 'Send a Break to the UART (Ctrl+C inside the terminal)',
+    breakButton: 'Break (Ctrl+C)',
+    clear: 'Clear screen',
+    /** 画面と入力欄の名前（読み上げ）。 */
+    output: 'UART output',
+    input: 'UART input',
+    queueTitle: 'Input the CPU has not read yet',
+    queue: 'Receive queue',
+    breakFlag: 'Break flag',
+    breakSet: '1 (set)',
+    clickToType: 'Click the screen to type. Pasting works too.',
+    skipped: (count: string) =>
+      `${count} non-ASCII ${plural(count, 'character was', 'characters were')} not sent (the UART accepts only ASCII letters, digits and symbols).`,
+  },
+
+  /** LED・DIP スイッチ・7 セグのパネルに共通の書き方。 */
+  ports: {
+    /** ポートの値の 16 進と 2 進（`05 (00000101)`）。 */
+    hexWithBinary: (hex: string, binary: string) => `${hex} (${binary})`,
+  },
+
+  /** LED のパネル。 */
+  led: {
+    valueTitle: 'Last value written to port 0x10',
+    on: 'on',
+    off: 'off',
+  },
+
+  /** DIP スイッチのパネル。 */
+  dip: {
+    title: 'DIP switches',
+    valueTitle: 'Value returned when port 0x11 is read',
+    switchLabel: (bit: string) => `Switch ${bit}`,
+  },
+
+  /** 7 セグのパネル。 */
+  sevenSegment: {
+    title: '7-segment LED',
+    ports: '0x12–0x15',
+    lastValue: (port: string, value: string) => `Last value written to port 0x${port}: ${value}`,
+    /** 桁の名前と、表示の読み方（読み上げ）。`position` は左から 1 始まり。 */
+    digit: (position: string, description: string) => `Digit ${position} from the left: ${description}`,
   },
 };
 

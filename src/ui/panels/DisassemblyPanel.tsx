@@ -1,5 +1,6 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { DisassembledLineKind } from '../../assembler';
+import { useMessages } from '../hooks/use-lang';
 import {
   DISASSEMBLY_HEADER_ROW_INDEX,
   DISASSEMBLY_ROW_HEIGHT,
@@ -54,6 +55,7 @@ const DisassemblyTableRow = memo(function DisassemblyTableRow({
   sourceLine,
   onToggle,
 }: RowProps) {
+  const t = useMessages();
   const label = hex16(address);
   const tone =
     kind === 'instruction' ? 'text-ink' : kind === 'data' ? 'text-muted' : 'text-error';
@@ -71,7 +73,7 @@ const DisassemblyTableRow = memo(function DisassemblyTableRow({
         <button
           type="button"
           aria-pressed={breakpoint}
-          aria-label={`0x${label} のブレークポイント`}
+          aria-label={t.disassembly.breakpointFor(label)}
           onClick={() => onToggle(address)}
           className={`group w-6 rounded leading-none ${
             breakpoint ? 'text-breakpoint' : 'text-transparent hover:text-breakpoint/45'
@@ -91,8 +93,8 @@ const DisassemblyTableRow = memo(function DisassemblyTableRow({
       </td>
       <td className={`py-0.5 pr-3 ${tone} ${current ? 'font-semibold' : ''}`}>
         {text}
-        {kind === 'unimplemented' ? <span className="ml-2 font-sans text-xs">未実装</span> : null}
-        {current ? <span className="sr-only">（次に実行する命令）</span> : null}
+        {kind === 'unimplemented' ? <span className="ml-2 font-sans text-xs">{t.disassembly.unimplemented}</span> : null}
+        {current ? <span className="sr-only"> {t.disassembly.current}</span> : null}
       </td>
       <td className="py-0.5 pr-2 text-right text-faint">{sourceLine ?? ''}</td>
     </tr>
@@ -118,6 +120,7 @@ export function DisassemblyPanel({ workbench, snapshot }: DisassemblyPanelProps)
   const [scrollTop, setScrollTop] = useState(0);
   const [viewportHeight, setViewportHeight] = useState(0);
   const { program, cpu } = snapshot;
+  const t = useMessages();
 
   // メモリは実行で書き換わることがあるので、スナップショットごとに読み直す。
   // スクロールだけで描き直すとき（スナップショットは同じ）は、作り直さない。
@@ -188,11 +191,11 @@ export function DisassemblyPanel({ workbench, snapshot }: DisassemblyPanelProps)
 
   return (
     <Panel
-      title="逆アセンブル"
+      title={t.disassembly.title}
       fill
       aside={
         view.truncated ? (
-          <span className="text-xs text-muted">PC の周辺だけを表示</span>
+          <span className="text-xs text-muted">{t.disassembly.truncated}</span>
         ) : undefined
       }
     >
@@ -209,22 +212,22 @@ export function DisassemblyPanel({ workbench, snapshot }: DisassemblyPanelProps)
             <thead className="sticky top-0 bg-raised text-xs text-muted">
               <tr aria-rowindex={DISASSEMBLY_HEADER_ROW_INDEX}>
                 <th scope="col" className="w-6 p-0">
-                  <span className="sr-only">ブレークポイント</span>
+                  <span className="sr-only">{t.disassembly.columns.breakpoint}</span>
                 </th>
                 <th scope="col" className="w-5 p-0">
-                  <span className="sr-only">実行位置</span>
+                  <span className="sr-only">{t.disassembly.columns.pc}</span>
                 </th>
                 <th scope="col" className="py-1 pr-3 text-left font-normal">
-                  番地
+                  {t.disassembly.columns.address}
                 </th>
                 <th scope="col" className="py-1 pr-3 text-left font-normal">
-                  バイト
+                  {t.disassembly.columns.bytes}
                 </th>
                 <th scope="col" className="py-1 pr-3 text-left font-normal">
-                  命令
+                  {t.disassembly.columns.instruction}
                 </th>
                 <th scope="col" className="py-1 pr-2 text-right font-normal">
-                  行
+                  {t.disassembly.columns.line}
                 </th>
               </tr>
             </thead>

@@ -182,6 +182,49 @@ describe('setSource', () => {
   });
 });
 
+describe('setLabel（言語の切り替え）', () => {
+  it('その場で読み上げ用の名前だけを入れ替える（エディタ・文書・カーソル・元に戻す履歴・印はそのまま）', () => {
+    const { editor, changes } = create('AB\nCD');
+    const content = editor.view.contentDOM;
+    type(editor, 2, '!');
+    editor.setExecutionMarks(marks({ currentLine: 2, breakpointLines: [2], breakableLines: [1, 2] }));
+    editor.setErrorLines([1]);
+    editor.view.dispatch({ selection: { anchor: 1 } });
+
+    editor.setLabel('Assembly source');
+    expect(editor.view.contentDOM).toBe(content);
+    expect(content.getAttribute('aria-label')).toBe('Assembly source');
+    expect(content.getAttribute('spellcheck')).toBe('false');
+    expect(content.getAttribute('autocapitalize')).toBe('off');
+    expect(content.getAttribute('autocorrect')).toBe('off');
+    expect(editor.source).toBe('AB!\nCD');
+    expect(editor.view.state.selection.main.head).toBe(1);
+    expect(executionMarksOf(editor.view.state).currentLine).toBe(2);
+    expect(errorLinesIn(editor.view.state)).toEqual([1]);
+    expect(changes).toEqual(['AB!\nCD']);
+
+    expect(undo(editor.view)).toBe(true);
+    expect(editor.source).toBe('AB\nCD');
+  });
+
+  it('今の名前と同じなら、何もしない（状態も同じもの）', () => {
+    const { editor } = create();
+    const before = editor.view.state;
+    editor.setLabel('テスト用のエディタ');
+    expect(editor.view.state).toBe(before);
+  });
+
+  it('入れ替えた後に setSource で文書を入れ替えても、新しい名前のまま', () => {
+    const { editor } = create();
+    editor.setLabel('Assembly source');
+    editor.setSource('other');
+    expect(editor.view.contentDOM.getAttribute('aria-label')).toBe('Assembly source');
+    editor.setLabel('テスト用のエディタ');
+    editor.setSource('again');
+    expect(editor.view.contentDOM.getAttribute('aria-label')).toBe('テスト用のエディタ');
+  });
+});
+
 describe('setExecutionMarks', () => {
   it('印を入れ替える', () => {
     const { editor } = create();

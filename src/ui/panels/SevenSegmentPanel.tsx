@@ -47,12 +47,12 @@ function Digit({ index, value }: DigitProps) {
       data-digit={index}
       data-value={hex8(value)}
       className="flex flex-col items-center gap-1 font-mono"
-      title={`ポート 0x${port} に最後に書かれた値: ${hex8(value)}`}
+      title={t.sevenSegment.lastValue(port, hex8(value))}
     >
       <svg
         viewBox="0 0 64 100"
         role="img"
-        aria-label={`左から ${index + 1} 桁目: ${describeSegments(value, t.devices)}`}
+        aria-label={t.sevenSegment.digit(String(index + 1), describeSegments(value, t.devices))}
         className="h-20 w-auto rounded bg-canvas p-1"
       >
         <g transform="skewX(-4) translate(4 0)">
@@ -87,10 +87,11 @@ function Digit({ index, value }: DigitProps) {
  * 書かれた値をセグメントのビットとしてそのまま表示し、下にポートと値（16 進）を出す。
  */
 export const SevenSegmentPanel = memo(function SevenSegmentPanel({ digits }: SevenSegmentPanelProps) {
+  const t = useMessages();
   return (
     <Panel
-      title="7 セグメント LED"
-      aside={<span className="font-mono text-xs text-muted">0x12〜0x15</span>}
+      title={t.sevenSegment.title}
+      aside={<span className="font-mono text-xs text-muted">{t.sevenSegment.ports}</span>}
     >
       <ul className="m-0 flex list-none justify-center gap-3 p-0">
         {digits.map((value, index) => (

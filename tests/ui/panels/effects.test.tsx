@@ -168,7 +168,7 @@ describe('レジスタの前の値', () => {
     expect(row.getAttribute('title')).toBe('前の値: FF');
     expect(row.className).toContain('effect-flash');
     expect(visibleText(query(row, 'th'))).toBe('A•');
-    expect(query(row, 'th').textContent).toBe('A•（変化。前の値 FF）');
+    expect(query(row, 'th').textContent).toBe('A• （変化。前の値 FF）');
 
     const unchanged = registerRow('B');
     expect(unchanged.getAttribute('title')).toBeNull();
@@ -196,7 +196,7 @@ describe('レジスタの前の値', () => {
       '直前の命令での変化:A FF → 12PC 0003 → 0005R 01 → 02',
     );
     // 読み上げでは「FF から 12」。
-    expect(query(panel('レジスタ'), '[data-register-change="A"]').textContent).toBe('A FF → から12');
+    expect(query(panel('レジスタ'), '[data-register-change="A"]').textContent).toBe('A FF → から 12');
   });
 
   it('続けて変化した行は、動きを最初からやり直す（要素を作り直す）。変化していない行はそのまま', async () => {
@@ -263,7 +263,7 @@ describe('表と裏の入れ替え', () => {
       expect(row.className).toContain('effect-swap-from-left');
       expect(row.className).not.toContain('effect-swap-from-right');
     }
-    expect(query(registerRow('A'), 'th').textContent).toBe('A⇄（入れ替え）（変化。前の値 14）');
+    expect(query(registerRow('A'), 'th').textContent).toBe('A⇄ （入れ替え） （変化。前の値 14）');
     expect(panel('レジスタ').querySelectorAll('[data-swapped]')).toHaveLength(4);
     // 入れ替えではない変化（PC）は、光るだけ。
     expect(registerRow('PC').className).toContain('effect-flash');
@@ -277,7 +277,7 @@ describe('表と裏の入れ替え', () => {
     expect(row.getAttribute('data-swapped')).toBe('true');
     expect(row.getAttribute('data-changed')).toBeNull();
     expect(row.getAttribute('title')).toBeNull();
-    expect(query(row, 'th').textContent).toBe('B⇄（入れ替え）');
+    expect(query(row, 'th').textContent).toBe('B⇄ （入れ替え）');
     expect(row.className).toContain('effect-swap-from-right');
     expect(registerRow("B'").className).toContain('effect-swap-from-left');
     expect(registerRow('BC').className).toContain('effect-swap-from-right');

@@ -144,16 +144,27 @@ describe('累計・実測の速度・直前のステップ（英語）', () => {
 });
 
 describe('履歴（英語）', () => {
-  it('位置の文。何命令前かは、1 のときだけ単数', () => {
+  it('位置の文。何ステップ前かは、1 のときだけ単数', () => {
     expect(describeHistoryPosition(history(3, 3), en.history)).toBe('History 3 / 3 (latest)');
-    expect(describeHistoryPosition(history(2, 3), en.history)).toBe(
-      'History 2 / 3 (1 instruction before the latest)',
-    );
-    expect(describeHistoryPosition(history(0, 10_000), en.history)).toBe(
-      'History 0 / 10,000 (10,000 instructions before the latest)',
-    );
+    expect(describeHistoryPosition(history(2, 3), en.history)).toBe('History 2 / 3 (1 step back)');
+    expect(describeHistoryPosition(history(0, 10_000), en.history)).toBe('History 0 / 10,000 (10,000 steps back)');
     expect(describeHistoryPosition(history(0, 0), en.history)).toBe('History 0 / 0 (nothing recorded yet)');
     expect(describeHistoryPosition(history(0, 0, false), en.history)).toBe('Not recording (cannot step back)');
+  });
+
+  it('位置の文は、どちらの言語でも、いちばん長いときに幅を決めた枠（等幅で約 43 文字）に収まる', () => {
+    // ControlPanel の min-w-[23rem]（368px）。等幅の text-sm は 1 文字 約 8.4px。
+    // 日本語の文字は、多めに見て 2 文字ぶんと数える。
+    const cells = (text: string): number =>
+      Array.from(text).reduce((sum, char) => sum + (/[\u3000-\u30ff\u4e00-\u9fff\uff00-\uffef]/u.test(char) ? 2 : 1), 0);
+    const cases = [history(1_000, 10_000), history(0, 10_000), history(9_999, 10_000), history(10_000, 10_000), history(0, 0), history(0, 0, false)];
+    for (const messages of [en, ja]) {
+      const widths = cases.map((state) => cells(describeHistoryPosition(state, messages.history)));
+      expect(Math.max(...widths)).toBeLessThanOrEqual(43);
+    }
+    // 数え方の確かめ（いちばん長い場合の文）。
+    expect(describeHistoryPosition(history(1_000, 10_000), en.history)).toBe('History 1,000 / 10,000 (9,000 steps back)');
+    expect(cells(describeHistoryPosition(history(1_000, 10_000), ja.history))).toBe(42);
   });
 
   it('過去の印', () => {

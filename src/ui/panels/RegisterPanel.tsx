@@ -5,8 +5,8 @@ import {
   effectClass,
   effectKey,
 } from '../model/effects';
-import { formatBinary, formatHex, formatSigned, formatUnsigned } from '../model/format';
 import { useMessages } from '../hooks/use-lang';
+import { formatBinary, formatHex, formatSigned, formatUnsigned } from '../model/format';
 import { describeLastStep } from '../model/messages';
 import { buildRegisterChanges, buildRegisterGroups, buildStatusItems } from '../model/register-view';
 import type { RegisterGroup, RegisterRow } from '../model/register-view';
@@ -26,6 +26,7 @@ interface RegisterTableRowProps {
 }
 
 function RegisterTableRow({ row, swapClass, effect }: RegisterTableRowProps) {
+  const t = useMessages();
   const { label, bits, value, changed, previous, swapped } = row;
   const tone = changed ? 'bg-changed/15 text-changed font-semibold' : '';
   const before = previous === undefined ? undefined : formatHex(previous, bits / 4);
@@ -35,7 +36,7 @@ function RegisterTableRow({ row, swapClass, effect }: RegisterTableRowProps) {
       data-register={label}
       data-changed={changed ? 'true' : undefined}
       data-swapped={swapped ? 'true' : undefined}
-      title={before === undefined ? undefined : `前の値: ${before}`}
+      title={before === undefined ? undefined : t.registerPanel.previous(before)}
       className={`${tone} ${motion}`}
     >
       <th scope="row" className="py-0.5 pr-2 pl-2 text-left font-semibold whitespace-nowrap">
@@ -44,11 +45,11 @@ function RegisterTableRow({ row, swapClass, effect }: RegisterTableRowProps) {
         <span aria-hidden="true" className="ml-1 inline-block w-3 text-changed">
           {swapped ? '⇄' : changed ? '•' : ''}
         </span>
-        {swapped ? <span className="sr-only">（入れ替え）</span> : null}
-        {before === undefined ? null : <span className="sr-only">（変化。前の値 {before}）</span>}
+        {swapped ? <span className="sr-only"> {t.registerPanel.swapped}</span> : null}
+        {before === undefined ? null : <span className="sr-only"> {t.registerPanel.changed(before)}</span>}
       </th>
       <td className="py-0.5 pr-2 text-right">{formatHex(value, bits / 4)}</td>
-      <td className="py-0.5 pr-2 text-right" title={`符号つき: ${formatSigned(value, bits)}`}>
+      <td className="py-0.5 pr-2 text-right" title={t.registerPanel.signed(formatSigned(value, bits))}>
         {formatUnsigned(value, bits)}
       </td>
       <td className="py-0.5 pr-2 text-right whitespace-nowrap">{formatBinary(value, bits)}</td>
@@ -62,6 +63,7 @@ interface RegisterTableProps {
 }
 
 function RegisterTable({ group, effect }: RegisterTableProps) {
+  const t = useMessages();
   // 裏レジスタの表は右の列にあるので、裏の行は左から、表の行は右から入ってくる。
   const swapClass = group.id === 'shadow' ? EFFECT_SWAP_FROM_LEFT_CLASS : EFFECT_SWAP_FROM_RIGHT_CLASS;
   return (
@@ -70,16 +72,16 @@ function RegisterTable({ group, effect }: RegisterTableProps) {
       <thead>
         <tr className="text-xs text-muted">
           <th scope="col" className="pr-2 pl-2 text-left font-normal">
-            名前
+            {t.registerPanel.columns.name}
           </th>
           <th scope="col" className="pr-2 text-right font-normal">
-            16 進
+            {t.registerPanel.columns.hex}
           </th>
           <th scope="col" className="pr-2 text-right font-normal">
-            10 進
+            {t.registerPanel.columns.dec}
           </th>
           <th scope="col" className="pr-2 text-right font-normal">
-            2 進
+            {t.registerPanel.columns.bin}
           </th>
         </tr>
       </thead>
@@ -114,7 +116,7 @@ export function RegisterPanel({ snapshot }: RegisterPanelProps) {
   const changes = buildRegisterChanges(snapshot.lastStep);
 
   return (
-    <Panel title="レジスタ">
+    <Panel title={t.registerPanel.title}>
       {/* 左の列（主レジスタ・16bit）は 2 進が 16 桁ぶん要るので、右の列より広く取る。 */}
       <div className="grid gap-x-4 gap-y-4 sm:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)]">
         {groups.map((group) => (
@@ -152,13 +154,13 @@ export function RegisterPanel({ snapshot }: RegisterPanelProps) {
         }`}
       >
         <span className="text-muted">{describeLastStep(snapshot.lastStep, t.registerChanges)}:</span>
-        {changes.length === 0 ? <span className="text-faint">なし</span> : null}
+        {changes.length === 0 ? <span className="text-faint">{t.registerPanel.none}</span> : null}
         {changes.map((change) => (
           <span key={change.label} data-register-change={change.label} className="font-mono whitespace-nowrap">
             <span className="font-semibold text-changed">{change.label}</span>{' '}
             <span className="text-muted">{change.before}</span>
-            <span aria-hidden="true"> → </span>
-            <span className="sr-only">から</span>
+            <span aria-hidden="true"> →</span>
+            <span className="sr-only"> {t.registerPanel.to}</span>{' '}
             <span className="text-ink">{change.after}</span>
           </span>
         ))}

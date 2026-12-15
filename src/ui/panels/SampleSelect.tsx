@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { PRESET_PROGRAMS } from '../../roms/presets';
+import { useMessages } from '../hooks/use-lang';
 import { matchingSampleId, wouldLoseEdits } from '../model/sample-choice';
 import type { Workbench, WorkbenchSnapshot } from '../model/workbench';
 
@@ -15,6 +16,7 @@ interface SampleSelectProps {
  */
 export function SampleSelect({ workbench, snapshot }: SampleSelectProps) {
   const [pendingId, setPendingId] = useState<string>();
+  const t = useMessages();
   const currentId = matchingSampleId(PRESET_PROGRAMS, snapshot.source) ?? '';
   const pending = PRESET_PROGRAMS.find((sample) => sample.id === pendingId);
   const current = PRESET_PROGRAMS.find((sample) => sample.id === currentId);
@@ -43,14 +45,14 @@ export function SampleSelect({ workbench, snapshot }: SampleSelectProps) {
   return (
     <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
       <label className="flex items-center gap-2 text-sm text-muted">
-        サンプル
+        {t.sampleSelect.label}
         <select
           value={pendingId ?? currentId}
           onChange={(event) => choose(event.target.value)}
           title={current?.description}
           className="max-w-64 rounded border border-line bg-raised px-2 py-1.5 text-sm text-ink"
         >
-          <option value="">{currentId === '' ? '（編集した内容）' : '選んで読み込む'}</option>
+          <option value="">{currentId === '' ? t.sampleSelect.edited : t.sampleSelect.choose}</option>
           {PRESET_PROGRAMS.map((sample) => (
             <option key={sample.id} value={sample.id}>
               {sample.title}
@@ -60,21 +62,21 @@ export function SampleSelect({ workbench, snapshot }: SampleSelectProps) {
       </label>
 
       {pending === undefined ? null : (
-        <div role="alertdialog" aria-label="サンプルの読み込みの確認" className="flex flex-wrap items-center gap-2 text-sm">
-          <span className="text-changed">エディタの内容は失われます。</span>
+        <div role="alertdialog" aria-label={t.sampleSelect.confirm} className="flex flex-wrap items-center gap-2 text-sm">
+          <span className="text-changed">{t.sampleSelect.willLose}</span>
           <button
             type="button"
             onClick={() => load(pending.id)}
             className="rounded border border-changed px-2 py-1 font-semibold text-changed hover:bg-changed/15"
           >
-            読み込む
+            {t.sampleSelect.load}
           </button>
           <button
             type="button"
             onClick={() => setPendingId(undefined)}
             className="rounded border border-line px-2 py-1 text-ink hover:bg-raised"
           >
-            やめる
+            {t.sampleSelect.cancel}
           </button>
         </div>
       )}

@@ -51,7 +51,7 @@ export function StackPanel({ workbench, snapshot }: StackPanelProps) {
 
   return (
     <Panel
-      title="スタック"
+      title={t.stackPanel.title}
       aside={
         <span className="font-mono text-xs text-muted">
           {motionText === undefined ? null : (
@@ -67,19 +67,19 @@ export function StackPanel({ workbench, snapshot }: StackPanelProps) {
         <thead className="text-xs text-muted">
           <tr>
             <th scope="col" className="w-5 p-0">
-              <span className="sr-only">SP の位置</span>
+              <span className="sr-only">{t.stackPanel.columns.spPosition}</span>
             </th>
             <th scope="col" className="py-1 pr-3 text-left font-normal">
-              位置
+              {t.stackPanel.columns.position}
             </th>
             <th scope="col" className="py-1 pr-3 text-left font-normal">
-              番地
+              {t.stackPanel.columns.address}
             </th>
             <th scope="col" className="py-1 pr-2 text-right font-normal">
-              値（16bit）
+              {t.stackPanel.columns.value}
             </th>
             <th scope="col" className="w-24 py-1 pr-2 text-left font-normal">
-              <span className="sr-only">直前の命令</span>
+              <span className="sr-only">{t.stackPanel.columns.lastStep}</span>
             </th>
           </tr>
         </thead>
@@ -102,7 +102,7 @@ export function StackPanel({ workbench, snapshot }: StackPanelProps) {
                 </td>
                 <td className="py-0.5 pr-3">
                   {formatStackOffset(row.offset)}
-                  {row.position === 'sp' ? <span className="sr-only">（スタックの一番上）</span> : null}
+                  {row.position === 'sp' ? <span className="sr-only"> {t.stackPanel.top}</span> : null}
                 </td>
                 <th scope="row" className="py-0.5 pr-3 text-left font-normal">
                   {hex16(row.address)}
@@ -125,7 +125,7 @@ export function StackPanel({ workbench, snapshot }: StackPanelProps) {
                     colSpan={5}
                     className="border-y border-dashed border-line py-0.5 text-center font-sans text-xs text-faint"
                   >
-                    番地の端（上が 0000 側、下が FFFF 側）
+                    {t.stackPanel.wrapEdge}
                   </td>
                 </tr>
               ) : null}
@@ -134,7 +134,7 @@ export function StackPanel({ workbench, snapshot }: StackPanelProps) {
         </tbody>
       </table>
       <p className="m-0 mt-2 text-xs text-muted">
-        上ほど大きい番地。PUSH・CALL で SP は下へ、POP・RET で上へ動く。SP より下（薄い行）は、次に積む場所。
+        {t.stackPanel.hint}
       </p>
     </Panel>
   );

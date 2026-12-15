@@ -88,6 +88,34 @@ describe('辞書', () => {
   });
 });
 
+describe('パネルの文（値の入れ方と、英語の単数・複数）', () => {
+  it('英語の skipped は、1 文字のときだけ単数', () => {
+    expect(en.terminal.skipped('1')).toBe(
+      '1 non-ASCII character was not sent (the UART accepts only ASCII letters, digits and symbols).',
+    );
+    expect(en.terminal.skipped('2')).toMatch(/^2 non-ASCII characters were not sent /);
+    expect(en.terminal.skipped('1,000')).toMatch(/^1,000 non-ASCII characters were not sent /);
+    expect(ja.terminal.skipped('1,000')).toMatch(/^ASCII でない 1,000 文字は送りませんでした/);
+  });
+
+  it('値を入れる文は、渡した値をそのまま、決まった場所に入れる', () => {
+    expect(en.ports.hexWithBinary('05', '0000 0101')).toBe('05 (0000 0101)');
+    expect(ja.ports.hexWithBinary('05', '0000 0101')).toBe('05（0000 0101）');
+    expect(en.sevenSegment.lastValue('13', 'FF')).toBe('Last value written to port 0x13: FF');
+    expect(ja.sevenSegment.lastValue('13', 'FF')).toBe('ポート 0x13 に最後に書かれた値: FF');
+    expect(en.sevenSegment.digit('2', 'off')).toBe('Digit 2 from the left: off');
+    expect(ja.sevenSegment.digit('2', '消灯')).toBe('左から 2 桁目: 消灯');
+    expect(en.registerPanel.changed('FF')).toBe('(changed; previous FF)');
+    expect(en.registerPanel.previous('0000')).toBe('Previous: 0000');
+    expect(en.registerPanel.signed('-1')).toBe('Signed: -1');
+    expect(en.source.errors('3')).toBe('Assembly errors: 3 (the program on the board is unchanged)');
+    expect(en.source.line('12')).toBe('Line 12');
+    expect(en.memoryPanel.jumpTo('4000')).toBe('Go to 4000');
+    expect(en.disassembly.breakpointFor('0004')).toBe('Breakpoint at 0x0004');
+    expect(en.dip.switchLabel('7')).toBe('Switch 7');
+  });
+});
+
 describe('切り替えのボタン', () => {
   it('JA、EN の順に並べ、表示と名前は言語によらない', () => {
     expect(LANGS).toEqual(['ja', 'en']);

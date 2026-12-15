@@ -106,4 +106,150 @@ export const ja: Messages = {
   speed: {
     max: '最高速',
   },
+
+  controls: {
+    speed: '速度',
+    historyPosition: '履歴の位置',
+    goToLatest: '最新へ',
+    recordHistory: '履歴を記録',
+    recordHistoryTitle:
+      '切ると、持っている履歴を消します（戻れなくなりますが、最高速が速くなります）。止まっているあいだだけ変えられます',
+    status: '状態',
+    totals: '累計',
+    measuredSpeed: '実測の速度',
+  },
+
+  sampleSelect: {
+    label: 'サンプル',
+    edited: '（編集した内容）',
+    choose: '選んで読み込む',
+    confirm: 'サンプルの読み込みの確認',
+    willLose: 'エディタの内容は失われます。',
+    load: '読み込む',
+    cancel: 'やめる',
+  },
+
+  source: {
+    title: 'ソース',
+    dirty: '未反映の変更あり',
+    applied: 'ボードに反映済み',
+    editorLabel: 'アセンブリのソース',
+    errors: (count) => `アセンブルエラー: ${count} 件（ボードのプログラムは変わっていません）`,
+    unknownLine: '行不明',
+    line: (line) => `行 ${line}`,
+    hint: '行番号をクリック、または F9: ブレークポイント ／ Ctrl+Enter（macOS は ⌘+Enter）: Assemble',
+  },
+
+  disassembly: {
+    title: '逆アセンブル',
+    truncated: 'PC の周辺だけを表示',
+    breakpointFor: (address) => `0x${address} のブレークポイント`,
+    unimplemented: '未実装',
+    current: '（次に実行する命令）',
+    columns: {
+      breakpoint: 'ブレークポイント',
+      pc: '実行位置',
+      address: '番地',
+      bytes: 'バイト',
+      instruction: '命令',
+      line: '行',
+    },
+  },
+
+  flagPanel: {
+    title: 'フラグ',
+    changed: '（変化）',
+  },
+
+  registerPanel: {
+    title: 'レジスタ',
+    previous: (value) => `前の値: ${value}`,
+    swapped: '（入れ替え）',
+    changed: (previous) => `（変化。前の値 ${previous}）`,
+    signed: (value) => `符号つき: ${value}`,
+    columns: {
+      name: '名前',
+      hex: '16 進',
+      dec: '10 進',
+      bin: '2 進',
+    },
+    none: 'なし',
+    to: 'から',
+  },
+
+  memoryPanel: {
+    title: 'メモリ',
+    address: '番地',
+    go: '移動',
+    jumpTo: (address) => `${address} へ移動`,
+    follow: '読み書きした場所へ移動',
+    invalidAddress: '番地は 16 進数（0000〜FFFF）で入力してください。',
+    contents: 'メモリの内容',
+    columns: {
+      address: '番地',
+      region: '領域',
+    },
+    noAccess: 'メモリの読み書きなし',
+    writes: '書き込みの前 → 後:',
+  },
+
+  stackPanel: {
+    title: 'スタック',
+    columns: {
+      spPosition: 'SP の位置',
+      position: '位置',
+      address: '番地',
+      value: '値（16bit）',
+      lastStep: '直前の命令',
+    },
+    top: '（スタックの一番上）',
+    wrapEdge: '番地の端（上が 0000 側、下が FFFF 側）',
+    hint: '上ほど大きい番地。PUSH・CALL で SP は下へ、POP・RET で上へ動く。SP より下（薄い行）は、次に積む場所。',
+  },
+
+  terminal: {
+    title: 'UART ターミナル',
+    enterKey: 'Enter キー',
+    newline: '受信した改行',
+    newlineModes: {
+      lf: 'LF で次の行、CR で行頭',
+      cr: 'CR で改行（LF は無視）',
+    },
+    localEcho: 'ローカルエコー',
+    breakTitle: 'UART へ Break を送る（ターミナルの中では Ctrl+C）',
+    breakButton: 'Break（Ctrl+C）',
+    clear: '画面を消去',
+    output: 'UART の出力',
+    input: 'UART への入力',
+    queueTitle: 'CPU がまだ読み出していない入力',
+    queue: '受信待ち',
+    breakFlag: 'Break フラグ',
+    breakSet: '1（立っている）',
+    clickToType: '画面をクリックして入力。貼り付けもできます。',
+    skipped: (count) =>
+      `ASCII でない ${count} 文字は送りませんでした（UART へ送れるのは半角の英数字と記号だけです）。`,
+  },
+
+  ports: {
+    hexWithBinary: (hex, binary) => `${hex}（${binary}）`,
+  },
+
+  led: {
+    valueTitle: 'ポート 0x10 に最後に書かれた値',
+    on: '点灯',
+    off: '消灯',
+  },
+
+  dip: {
+    title: 'DIP スイッチ',
+    valueTitle: 'ポート 0x11 を読むと返る値',
+    switchLabel: (bit) => `スイッチ ${bit}`,
+  },
+
+  sevenSegment: {
+    title: '7 セグメント LED',
+    ports: '0x12〜0x15',
+    lastValue: (port, value) => `ポート 0x${port} に最後に書かれた値: ${value}`,
+    digit: (position, description) => `左から ${position} 桁目: ${description}`,
+  },
 };

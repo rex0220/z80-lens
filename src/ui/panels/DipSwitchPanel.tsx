@@ -27,10 +27,10 @@ export const DipSwitchPanel = memo(function DipSwitchPanel({
   const t = useMessages();
   return (
     <Panel
-      title="DIP スイッチ"
+      title={t.dip.title}
       aside={
-        <span className="font-mono text-xs text-muted" title="ポート 0x11 を読むと返る値">
-          0x11 → {hex8(value)}（{formatBinary(value, 8)}）
+        <span className="font-mono text-xs text-muted" title={t.dip.valueTitle}>
+          0x11 → {t.ports.hexWithBinary(hex8(value), formatBinary(value, 8))}
         </span>
       }
     >
@@ -41,7 +41,7 @@ export const DipSwitchPanel = memo(function DipSwitchPanel({
               type="button"
               role="switch"
               aria-checked={on}
-              aria-label={`スイッチ ${bit}`}
+              aria-label={t.dip.switchLabel(String(bit))}
               data-dip={bit}
               disabled={inPast}
               aria-describedby={inPast ? noticeId : undefined}

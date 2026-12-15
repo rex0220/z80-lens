@@ -1,7 +1,9 @@
 import { useMemo, useRef } from 'react';
 import { SourceEditor } from '../editor/SourceEditor';
 import type { SourceEditorHandle } from '../editor/SourceEditor';
+import { useMessages } from '../hooks/use-lang';
 import { buildSourceMarks, errorLinesOf } from '../model/code-view';
+import { formatCount } from '../model/format';
 import type { Workbench, WorkbenchSnapshot } from '../model/workbench';
 import { Panel } from './Panel';
 
@@ -17,6 +19,7 @@ interface SourcePanelProps {
 export function SourcePanel({ workbench, snapshot }: SourcePanelProps) {
   const editorRef = useRef<SourceEditorHandle>(null);
   const { program, dirty, cpu, breakpoints, assembleErrors } = snapshot;
+  const t = useMessages();
 
   const marks = useMemo(
     () => buildSourceMarks({ program, dirty, cpu, breakpoints, assembleErrors }),
@@ -25,11 +28,11 @@ export function SourcePanel({ workbench, snapshot }: SourcePanelProps) {
   // エラーの印は、アセンブルし直したときだけ付け直す（Step のたびに付け直さない）。
   const errorLines = useMemo(() => errorLinesOf(assembleErrors), [assembleErrors]);
 
-  const state = dirty ? '未反映の変更あり' : program === undefined ? '' : 'ボードに反映済み';
+  const state = dirty ? t.source.dirty : program === undefined ? '' : t.source.applied;
 
   return (
     <Panel
-      title="ソース"
+      title={t.source.title}
       fill
       aside={
         <div className="flex items-center gap-3">
@@ -57,7 +60,7 @@ export function SourcePanel({ workbench, snapshot }: SourcePanelProps) {
         <div className="absolute inset-0">
           <SourceEditor
             ref={editorRef}
-            label="アセンブリのソース"
+            label={t.source.editorLabel}
             value={snapshot.source}
             marks={marks}
             errorLines={errorLines}
@@ -74,21 +77,21 @@ export function SourcePanel({ workbench, snapshot }: SourcePanelProps) {
           className="max-h-40 overflow-y-auto rounded border border-error/60 bg-error/10 px-3 py-2 text-sm"
         >
           <p className="m-0 font-semibold text-error">
-            アセンブルエラー: {assembleErrors.length} 件（ボードのプログラムは変わっていません）
+            {t.source.errors(formatCount(assembleErrors.length))}
           </p>
           <ul className="m-0 mt-1 list-none p-0 font-mono">
             {assembleErrors.map((error, index) => (
               // 同じ行に同じ文のエラーが重なることがあるので、順番も鍵に入れる。
               <li key={`${index}:${error.line ?? '-'}:${error.message}`} className="flex gap-2 py-0.5">
                 {error.line === undefined ? (
-                  <span className="shrink-0 text-muted">行不明</span>
+                  <span className="shrink-0 text-muted">{t.source.unknownLine}</span>
                 ) : (
                   <button
                     type="button"
                     onClick={() => editorRef.current?.revealLine(error.line ?? 1)}
                     className="shrink-0 rounded text-error underline hover:bg-error/15"
                   >
-                    行 {error.line}
+                    {t.source.line(String(error.line))}
                   </button>
                 )}
                 <span className="min-w-0 break-words">{error.message}</span>
@@ -99,7 +102,7 @@ export function SourcePanel({ workbench, snapshot }: SourcePanelProps) {
       )}
 
       <p className="m-0 text-xs text-muted">
-        行番号をクリック、または F9: ブレークポイント ／ Ctrl+Enter（macOS は ⌘+Enter）: Assemble
+        {t.source.hint}
       </p>
     </Panel>
   );

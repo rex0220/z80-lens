@@ -24,11 +24,6 @@ const ENTER_KEY_LABELS: Readonly<Record<EnterKeyMode, string>> = {
   crlf: 'CR+LF',
 };
 
-const NEWLINE_LABELS: Readonly<Record<NewlineMode, string>> = {
-  lf: 'LF で次の行、CR で行頭',
-  cr: 'CR で改行（LF は無視）',
-};
-
 /** 画面のいちばん下から、この高さ（ピクセル）以内までスクロールしていれば、出力を追いかける。 */
 const STICK_TO_BOTTOM_MARGIN = 8;
 
@@ -183,11 +178,11 @@ export const TerminalPanel = memo(function TerminalPanel({
   const dropWarning = describeUartDrops(uart, t.devices);
 
   return (
-    <Panel title="UART ターミナル">
+    <Panel title={t.terminal.title}>
       <div className="flex flex-col gap-2">
         <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-sm text-muted">
           <label className="flex items-center gap-2">
-            Enter キー
+            {t.terminal.enterKey}
             <select
               value={settings.enterKey}
               onChange={(event) =>
@@ -203,7 +198,7 @@ export const TerminalPanel = memo(function TerminalPanel({
             </select>
           </label>
           <label className="flex items-center gap-2">
-            受信した改行
+            {t.terminal.newline}
             <select
               value={settings.newline}
               onChange={(event) =>
@@ -213,7 +208,7 @@ export const TerminalPanel = memo(function TerminalPanel({
             >
               {NEWLINE_MODES.map((mode) => (
                 <option key={mode} value={mode}>
-                  {NEWLINE_LABELS[mode]}
+                  {t.terminal.newlineModes[mode]}
                 </option>
               ))}
             </select>
@@ -225,7 +220,7 @@ export const TerminalPanel = memo(function TerminalPanel({
               onChange={(event) => workbench.setTerminalSettings({ localEcho: event.target.checked })}
               className="accent-accent"
             />
-            ローカルエコー
+            {t.terminal.localEcho}
           </label>
           <div className="ml-auto flex items-center gap-2">
             <button
@@ -233,17 +228,17 @@ export const TerminalPanel = memo(function TerminalPanel({
               onClick={() => workbench.sendBreak()}
               disabled={inPast}
               aria-describedby={inPast ? noticeId : undefined}
-              title="UART へ Break を送る（ターミナルの中では Ctrl+C）"
+              title={t.terminal.breakTitle}
               className="rounded border border-line px-3 py-1 text-sm font-semibold text-ink enabled:hover:bg-raised disabled:cursor-not-allowed disabled:text-faint"
             >
-              Break（Ctrl+C）
+              {t.terminal.breakButton}
             </button>
             <button
               type="button"
               onClick={() => workbench.clearTerminal()}
               className="rounded border border-line px-3 py-1 text-sm font-semibold text-ink hover:bg-raised"
             >
-              画面を消去
+              {t.terminal.clear}
             </button>
           </div>
         </div>
@@ -253,7 +248,7 @@ export const TerminalPanel = memo(function TerminalPanel({
           <div
             ref={scrollRef}
             role="log"
-            aria-label="UART の出力"
+            aria-label={t.terminal.output}
             data-terminal="screen"
             onClick={focusInput}
             onScroll={(event) => {
@@ -289,7 +284,7 @@ export const TerminalPanel = memo(function TerminalPanel({
           </div>
           <textarea
             ref={inputRef}
-            aria-label="UART への入力"
+            aria-label={t.terminal.input}
             rows={1}
             autoCapitalize="off"
             autoComplete="off"
@@ -311,13 +306,13 @@ export const TerminalPanel = memo(function TerminalPanel({
         </div>
 
         <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted">
-          <span data-uart="queue" title="CPU がまだ読み出していない入力">
-            受信待ち <span className="font-mono text-ink">{describeUartQueue(uart, t.devices)}</span>
+          <span data-uart="queue" title={t.terminal.queueTitle}>
+            {t.terminal.queue} <span className="font-mono text-ink">{describeUartQueue(uart, t.devices)}</span>
           </span>
           <span data-uart="break" data-on={uart.breakDetected ? 'true' : 'false'}>
-            Break フラグ{' '}
+            {t.terminal.breakFlag}{' '}
             <span className={`font-mono ${uart.breakDetected ? 'font-bold text-changed' : 'text-ink'}`}>
-              {uart.breakDetected ? '1（立っている）' : '0'}
+              {uart.breakDetected ? t.terminal.breakSet : '0'}
             </span>
           </span>
           {inPast ? (
@@ -325,13 +320,13 @@ export const TerminalPanel = memo(function TerminalPanel({
               {t.history.pastInputNotice}
             </span>
           ) : (
-            <span className="ml-auto">画面をクリックして入力。貼り付けもできます。</span>
+            <span className="ml-auto">{t.terminal.clickToType}</span>
           )}
         </div>
 
         {skipped > 0 ? (
           <p data-terminal="skipped" role="status" className="m-0 text-sm text-changed">
-            ASCII でない {formatCount(skipped)} 文字は送りませんでした（UART へ送れるのは半角の英数字と記号だけです）。
+            {t.terminal.skipped(formatCount(skipped))}
           </p>
         ) : null}
         {dropWarning === undefined ? null : (

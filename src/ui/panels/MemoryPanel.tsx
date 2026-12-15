@@ -118,11 +118,12 @@ interface JumpButtonProps {
 }
 
 function JumpButton({ label, address, onJump }: JumpButtonProps) {
+  const t = useMessages();
   return (
     <button
       type="button"
       onClick={() => onJump(address)}
-      title={`${hex16(address)} へ移動`}
+      title={t.memoryPanel.jumpTo(hex16(address))}
       className="rounded border border-line px-2 py-1 font-mono text-xs text-ink hover:bg-raised"
     >
       {label}
@@ -228,12 +229,12 @@ export function MemoryPanel({ workbench, snapshot }: MemoryPanelProps) {
   const lineLayout = running ? 'h-5 flex-nowrap overflow-hidden whitespace-nowrap' : 'flex-wrap';
 
   return (
-    <Panel title="メモリ">
+    <Panel title={t.memoryPanel.title}>
       <div className="flex flex-col gap-2">
         <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
           <form onSubmit={submit} className="flex items-center gap-2" noValidate>
             <label className="flex items-center gap-2 text-sm text-muted">
-              番地
+              {t.memoryPanel.address}
               <input
                 type="text"
                 value={addressText}
@@ -256,7 +257,7 @@ export function MemoryPanel({ workbench, snapshot }: MemoryPanelProps) {
               type="submit"
               className="rounded border border-line px-3 py-1 text-sm font-semibold text-ink hover:bg-raised"
             >
-              移動
+              {t.memoryPanel.go}
             </button>
           </form>
 
@@ -280,20 +281,20 @@ export function MemoryPanel({ workbench, snapshot }: MemoryPanelProps) {
               onChange={(event) => setFollow(event.target.checked)}
               className="accent-accent"
             />
-            読み書きした場所へ移動
+            {t.memoryPanel.follow}
           </label>
         </div>
 
         {invalid ? (
           <p id="memory-address-error" role="alert" className="m-0 text-sm text-error">
-            番地は 16 進数（0000〜FFFF）で入力してください。
+            {t.memoryPanel.invalidAddress}
           </p>
         ) : null}
 
         <div
           ref={scrollRef}
           role="group"
-          aria-label="メモリの内容"
+          aria-label={t.memoryPanel.contents}
           tabIndex={0}
           onScroll={(event) => setScrollTop(event.currentTarget.scrollTop)}
           className="h-[23.5rem] overflow-auto rounded border border-line"
@@ -305,10 +306,10 @@ export function MemoryPanel({ workbench, snapshot }: MemoryPanelProps) {
             <thead className="sticky top-0 z-10 bg-raised text-xs text-muted">
               <tr>
                 <th scope="col" className="px-2 py-1 text-left font-normal">
-                  番地
+                  {t.memoryPanel.columns.address}
                 </th>
                 <th scope="col" className="py-1 pr-2 text-left font-normal">
-                  領域
+                  {t.memoryPanel.columns.region}
                 </th>
                 {COLUMN_OFFSETS.map((offset) => (
                   <th
@@ -360,7 +361,7 @@ export function MemoryPanel({ workbench, snapshot }: MemoryPanelProps) {
 
         <p data-memory-access="summary" className={`m-0 flex items-center gap-x-3 gap-y-1 text-sm ${lineLayout}`}>
           <span className="text-muted">{describeLastStep(lastStep, t.lastStep)}:</span>
-          {shownKinds.length === 0 ? <span className="text-faint">メモリの読み書きなし</span> : null}
+          {shownKinds.length === 0 ? <span className="text-faint">{t.memoryPanel.noAccess}</span> : null}
           {shownKinds.map((kind) => (
             <span
               key={kind}
@@ -374,7 +375,7 @@ export function MemoryPanel({ workbench, snapshot }: MemoryPanelProps) {
                   key={range.start}
                   type="button"
                   onClick={() => jumpTo(range.start)}
-                  title={`${hex16(range.start)} へ移動`}
+                  title={t.memoryPanel.jumpTo(hex16(range.start))}
                   className="rounded px-1 font-mono text-ink underline hover:bg-raised"
                 >
                   {formatAddressRange(range)}
@@ -389,7 +390,7 @@ export function MemoryPanel({ workbench, snapshot }: MemoryPanelProps) {
           data-memory-access="writes"
           className={`m-0 flex min-h-5 items-center gap-x-3 gap-y-1 text-sm ${lineLayout}`}
         >
-          {writes.length === 0 ? null : <span className="text-muted">書き込みの前 → 後:</span>}
+          {writes.length === 0 ? null : <span className="text-muted">{t.memoryPanel.writes}</span>}
           {writes.map((write, index) => (
             <span
               // 同じ番地に 2 回書く命令は無いが、起きた順をそのまま key にする。

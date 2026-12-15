@@ -1,11 +1,13 @@
-import { cleanup, fireEvent, render, renderHook, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, renderHook, screen, within } from '@testing-library/react';
 import { afterEach, describe, expect, it } from 'vitest';
 import { createAsm80Adapter } from '../../../src/assembler';
+import type { AssemblerAdapter } from '../../../src/assembler';
 import { App } from '../../../src/ui/App';
 import { LANG_STORAGE_KEY } from '../../../src/ui/browser-lang';
 import { useLang, useMessages } from '../../../src/ui/hooks/use-lang';
 import type { Lang } from '../../../src/ui/i18n';
 import { Workbench } from '../../../src/ui/model/workbench';
+import { PRESET_PROGRAMS } from '../../../src/roms/presets';
 import { FakeClock } from '../../helpers/fake-clock';
 
 // ヘッダーの言語の切り替え（docs/architecture.md S1-3 (c)(d)）。
@@ -41,6 +43,59 @@ function langButton(label: 'JA' | 'EN'): HTMLButtonElement {
 
 function pressed(): string[] {
   return (['JA', 'EN'] as const).filter((label) => langButton(label).getAttribute('aria-pressed') === 'true');
+}
+
+/** 日本語の文字（かな・漢字・全角の記号）。 */
+const JAPANESE = /[\u3000-\u30ff\u4e00-\u9fff\uff00-\uffef]/u;
+
+/** パネルの見出し（`<section aria-label>`）。画面の並びの順。 */
+const PANEL_TITLES: Readonly<Record<Lang, readonly string[]>> = {
+  ja: ['ソース', '逆アセンブル', 'フラグ', 'レジスタ', 'UART ターミナル', 'LED', 'DIP スイッチ', '7 セグメント LED', 'メモリ', 'スタック'],
+  en: ['Source', 'Disassembly', 'Flags', 'Registers', 'UART terminal', 'LED', 'DIP switches', '7-segment LED', 'Memory', 'Stack'],
+};
+
+function panelTitles(): string[] {
+  return screen.getAllByRole('region').map((region) => region.getAttribute('aria-label') ?? '');
+}
+
+function editorContent(): HTMLElement {
+  const content = document.querySelector<HTMLElement>('.cm-content');
+  if (content === null) {
+    throw new Error('エディタが無い');
+  }
+  return content;
+}
+
+/** 読み上げや表示に出る属性の値。 */
+const TEXT_ATTRIBUTES = ['title', 'aria-label', 'aria-valuetext', 'placeholder', 'alt'] as const;
+
+/**
+ * 画面に出る文（文字と、`TEXT_ATTRIBUTES` の値）のうち、日本語の文字を含むもの。
+ * `skip` に当たる要素（とその中）は見ない。
+ */
+function japaneseTexts(skip: (element: Element) => boolean): string[] {
+  const found: string[] = [];
+  const visit = (node: Node): void => {
+    if (node.nodeType === Node.TEXT_NODE) {
+      const text = node.textContent ?? '';
+      if (JAPANESE.test(text)) {
+        found.push(text);
+      }
+      return;
+    }
+    if (!(node instanceof Element) || skip(node)) {
+      return;
+    }
+    for (const name of TEXT_ATTRIBUTES) {
+      const value = node.getAttribute(name);
+      if (value !== null && JAPANESE.test(value)) {
+        found.push(`${name}=${value}`);
+      }
+    }
+    node.childNodes.forEach(visit);
+  };
+  visit(document.body);
+  return found;
 }
 
 describe('言語の切り替え', () => {
@@ -127,6 +182,131 @@ describe('言語の切り替え', () => {
       expect(screen.getByText(text)).toBeDefined();
     }
     expect(maxOption()).toBe('最高速');
+  });
+
+  it('EN にすると、パネルの見出し・ラベル・ツールチップ・読み上げの文も英語になり、JA で戻る', async () => {
+    const workbench = await renderApp('ja');
+    act(() => workbench.step());
+    expect(panelTitles()).toEqual(PANEL_TITLES.ja);
+    expect(screen.getByRole('switch', { name: 'スイッチ 7' })).toBeDefined();
+    expect(screen.getByRole('slider', { name: '履歴の位置' })).toBeDefined();
+
+    fireEvent.click(langButton('EN'));
+    expect(panelTitles()).toEqual(PANEL_TITLES.en);
+    // 実行コントロールとサンプル。
+    expect(screen.getByRole('slider', { name: 'History position' })).toBeDefined();
+    expect(screen.getByRole('button', { name: 'Go to latest' })).toBeDefined();
+    expect(screen.getByRole('checkbox', { name: 'Record history' }).parentElement?.title).toMatch(/^Turning this off/);
+    expect(screen.getByText('Status')).toBeDefined();
+    expect(screen.getByText('Total')).toBeDefined();
+    expect(screen.getByText('Measured speed')).toBeDefined();
+    expect(screen.getByRole('combobox', { name: /^Sample/ })).toBeDefined();
+    // ソースと逆アセンブル。
+    expect(editorContent().getAttribute('aria-label')).toBe('Assembly source');
+    expect(screen.getByText(/^Click a line number or press F9/)).toBeDefined();
+    expect(screen.getByRole('button', { name: 'Breakpoint at 0x0000' })).toBeDefined();
+    expect(document.querySelector('tr[data-current="true"]')?.textContent).toContain(' (next instruction)');
+    // レジスタとフラグ。
+    const registers = within(screen.getByRole('region', { name: 'Registers' }));
+    expect(registers.getAllByRole('columnheader').map((cell) => cell.textContent).slice(0, 4)).toEqual([
+      'Name', 'Hex', 'Dec', 'Bin',
+    ]);
+    expect(document.querySelector('tr[data-register="A"]')?.getAttribute('title')).toBe('Previous: FF');
+    expect(document.querySelector('tr[data-register="A"] th')?.textContent).toBe('A• (changed; previous FF)');
+    expect(document.querySelector('[data-register-change="A"]')?.textContent).toBe('A FF → to 7F');
+    // デバイス。
+    expect(screen.getByRole('switch', { name: 'Switch 7' })).toBeDefined();
+    expect(screen.getByTitle('Value returned when port 0x11 is read').textContent).toBe('0x11 → 00 (0000 0000)');
+    expect(document.querySelector('[data-led="0"]')?.textContent).toBe('0LED 0: off');
+    expect(document.querySelector('[data-digit="0"] svg')?.getAttribute('aria-label')).toBe('Digit 1 from the left: off');
+    expect(document.querySelector('[data-digit="0"]')?.getAttribute('title')).toBe('Last value written to port 0x12: 00');
+    expect(screen.getByRole('log', { name: 'UART output' })).toBeDefined();
+    expect(screen.getByRole('textbox', { name: 'UART input' })).toBeDefined();
+    expect(document.querySelector('[data-uart="break"]')?.textContent).toBe('Break flag 0');
+    // メモリとスタック。
+    expect(screen.getByRole('group', { name: 'Memory contents' })).toBeDefined();
+    expect(screen.getByRole('checkbox', { name: 'Follow memory accesses' })).toBeDefined();
+    expect(screen.getByRole('button', { name: 'PC' }).title).toBe('Go to 0002');
+    expect(document.querySelector('tr[data-position="sp"]')?.textContent).toContain(' (top of stack)');
+    // ADD A,0x01（7F + 1 = 80）で Z が 1 から 0 に変わる（リセットの直後の F は FF）。
+    // 読み上げでは、説明の後に空白を空けて「変化」を添える。
+    act(() => workbench.step());
+    const zero = document.querySelector('[data-flag="Z"]');
+    expect(zero?.getAttribute('data-changed')).toBe('true');
+    expect(zero?.querySelector('.sr-only')?.textContent).toBe('Zero: the result is 0 (changed)');
+
+    fireEvent.click(langButton('JA'));
+    expect(panelTitles()).toEqual(PANEL_TITLES.ja);
+    expect(screen.getByRole('switch', { name: 'スイッチ 7' })).toBeDefined();
+    expect(editorContent().getAttribute('aria-label')).toBe('アセンブリのソース');
+    expect(document.querySelector('[data-register-change="A"]')?.textContent).toBe('A 7F → から 80');
+    expect(document.querySelector('[data-flag="Z"] .sr-only')?.textContent).toBe('ゼロ（Zero）: 結果が 0 （変化）');
+  });
+
+  it('切り替えても、エディタは作り直さず、読み上げ用の名前だけを入れ替える', async () => {
+    await renderApp('ja');
+    const content = editorContent();
+    expect(content.getAttribute('aria-label')).toBe('アセンブリのソース');
+
+    fireEvent.click(langButton('EN'));
+    expect(editorContent()).toBe(content);
+    expect(content.getAttribute('aria-label')).toBe('Assembly source');
+
+    fireEvent.click(langButton('JA'));
+    expect(editorContent()).toBe(content);
+    expect(content.getAttribute('aria-label')).toBe('アセンブリのソース');
+  });
+
+  it('EN の画面には、日本語の文字が残らない（言語の名前と、サンプルの題名を除く。題名はステップ 3 で英語にする）', async () => {
+    const workbench = await renderApp('en');
+    act(() => workbench.step());
+    // 読み込みの確認と、アセンブルエラーの一覧も出しておく。
+    fireEvent.change(screen.getByRole('combobox', { name: /^Sample/ }), { target: { value: PRESET_PROGRAMS[0]?.id } });
+    expect(screen.getByRole('alertdialog', { name: 'Confirm loading a sample' })).toBeDefined();
+    act(() => workbench.setSource('        ORG  0x0000\n        BOGUS A\n'));
+    await act(async () => {
+      await workbench.assemble();
+    });
+    expect(screen.getByText(/^Assembly errors: 1 \(the program on the board is unchanged\)$/)).toBeDefined();
+    expect(screen.getByRole('button', { name: 'Line 2' })).toBeDefined();
+    expect(screen.getByText('Unapplied changes')).toBeDefined();
+
+    // 言語の切り替えのボタンのツールチップは、それぞれの言語で書いた名前（JA は「日本語」）。
+    const skipped = (element: Element): boolean =>
+      element === switcher() ||
+      (element instanceof HTMLOptionElement && PRESET_PROGRAMS.some((sample) => sample.id === element.value));
+    expect(japaneseTexts(skipped)).toEqual([]);
+    // 除いたものが本当に日本語を含む（除き方が広すぎない）ことも確かめる。
+    expect(japaneseTexts(() => false).length).toBeGreaterThan(0);
+  });
+
+  it('アセンブルエラーの件数と行を、今の言語で出す（行の分からないエラーも）', async () => {
+    // 実際のアセンブラは最初の誤りで止まる（1 件）。件数の数え方を確かめるため、2 件を返すものに替える。
+    const real = createAsm80Adapter();
+    const assembler: AssemblerAdapter = {
+      name: 'two-errors',
+      assemble: async (source) =>
+        source.includes('BOGUS')
+          ? { ok: false, errors: [{ line: 2, message: 'unknown instruction' }, { line: undefined, message: 'other' }] }
+          : real.assemble(source),
+    };
+    const workbench = new Workbench({ clock: new FakeClock(), assembler });
+    expect((await workbench.loadSource(PROGRAM)).status).toBe('loaded');
+    render(<App workbench={workbench} initialLang="en" />);
+    act(() => workbench.setSource('        NOP\n        BOGUS\n'));
+    await act(async () => {
+      await workbench.assemble();
+    });
+
+    const alert = screen.getByRole('alert');
+    expect(within(alert).getByText('Assembly errors: 2 (the program on the board is unchanged)')).toBeDefined();
+    expect(within(alert).getByRole('button', { name: 'Line 2' })).toBeDefined();
+    expect(within(alert).getByText('Line ?')).toBeDefined();
+
+    fireEvent.click(langButton('JA'));
+    expect(within(alert).getByText('アセンブルエラー: 2 件（ボードのプログラムは変わっていません）')).toBeDefined();
+    expect(within(alert).getByRole('button', { name: '行 2' })).toBeDefined();
+    expect(within(alert).getByText('行不明')).toBeDefined();
   });
 
   it('URL に lang があれば書き換え、ほかの部分は残す', async () => {

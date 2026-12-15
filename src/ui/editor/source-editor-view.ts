@@ -3,7 +3,7 @@
 // CodeMirror に触るのは src/ui/editor/ の中だけにする（docs/architecture.md P2-9）。
 
 import { defaultKeymap, history, historyKeymap } from '@codemirror/commands';
-import { EditorState } from '@codemirror/state';
+import { Compartment, EditorState } from '@codemirror/state';
 import type { Extension } from '@codemirror/state';
 import { EditorView, drawSelection, keymap } from '@codemirror/view';
 import { scrollDeltaToReveal } from '../model/scroll';
@@ -81,6 +81,22 @@ const followScrollHandler = EditorView.scrollHandler.of((view, _range, options) 
   return true;
 });
 
+/**
+ * 読み上げ用の名前を入れる場所。言語を切り替えたときに、名前だけを入れ替える
+ * （エディタを作り直すと、元に戻す操作の履歴・カーソル・スクロールの位置が消える）。
+ */
+const labelCompartment = new Compartment();
+
+/** 入力欄としての属性（読み上げ用の名前と、綴りの検査などを切ること）。 */
+function contentAttributes(label: string): Extension {
+  return EditorView.contentAttributes.of({
+    'aria-label': label,
+    spellcheck: 'false',
+    autocapitalize: 'off',
+    autocorrect: 'off',
+  });
+}
+
 function extensions(
   callbacks: SourceEditorCallbacks,
   options: SourceEditorOptions,
@@ -120,12 +136,7 @@ function extensions(
       ...historyKeymap,
     ]),
     EditorState.tabSize.of(8),
-    EditorView.contentAttributes.of({
-      'aria-label': options.label,
-      spellcheck: 'false',
-      autocapitalize: 'off',
-      autocorrect: 'off',
-    }),
+    labelCompartment.of(contentAttributes(options.label)),
     EditorView.updateListener.of((update) => {
       if (update.docChanged) {
         callbacks.onChange(update.state.doc.toString());
@@ -159,11 +170,16 @@ export function createSourceEditorView(
 
 /** React から見たエディタ。値と印を渡すと、変わったところだけを反映する。 */
 export class SourceEditorController {
+  /** 今の読み上げ用の名前（`setLabel` で変わる）。 */
+  private label: string;
+
   constructor(
     readonly view: EditorView,
     private readonly callbacks: SourceEditorCallbacks,
-    private readonly options: SourceEditorOptions,
-  ) {}
+    options: SourceEditorOptions,
+  ) {
+    this.label = options.label;
+  }
 
   /** 今の全文。 */
   get source(): string {
@@ -181,7 +197,7 @@ export class SourceEditorController {
       return;
     }
     const marks = executionMarksOf(this.view.state);
-    this.view.setState(createSourceEditorState(source, this.callbacks, this.options, marks));
+    this.view.setState(createSourceEditorState(source, this.callbacks, { label: this.label }, marks));
   }
 
   /**
@@ -217,6 +233,18 @@ export class SourceEditorController {
     });
     view.dispatch({ effects: [setExecutionMarks.of(marks), target] });
     view.scrollDOM.scrollTop += delta;
+  }
+
+  /**
+   * 読み上げ用の名前を入れ替える（言語の切り替え）。文書・元に戻す操作の履歴・カーソル・
+   * 印はそのまま。今の名前と同じなら何もしない。
+   */
+  setLabel(label: string): void {
+    if (label === this.label) {
+      return;
+    }
+    this.label = label;
+    this.view.dispatch({ effects: labelCompartment.reconfigure(contentAttributes(label)) });
   }
 
   /** エラーの行（1 始まり）を入れ替える。 */
