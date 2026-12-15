@@ -3,8 +3,8 @@
 // CodeMirror に触るのは src/ui/editor/ の中だけにする（docs/architecture.md P2-9）。
 
 import { defaultKeymap, history, historyKeymap } from '@codemirror/commands';
-import { EditorSelection, EditorState } from '@codemirror/state';
-import type { Extension, SelectionRange } from '@codemirror/state';
+import { EditorState } from '@codemirror/state';
+import type { Extension } from '@codemirror/state';
 import { EditorView, drawSelection, keymap } from '@codemirror/view';
 import { scrollDeltaToReveal } from '../model/scroll';
 import { asmHighlight } from './highlight';
@@ -36,10 +36,15 @@ export interface SourceEditorOptions {
 }
 
 /**
- * 実行中の行を見せるために CodeMirror へ渡したスクロールの目標（エディタごとに 1 つ）。
- * `followScrollHandler` が、ほかのスクロール（カーソルの移動など）と見分けるのに使う。
+ * 実行中の行を見せるために CodeMirror へ渡すスクロールの目標に付ける印（横の余白 `xMargin` の値）。
+ * `followScrollHandler` が、ほかの目標（カーソルの移動など）と見分けるのに使う。
+ *
+ * 目標の位置（`SelectionRange` のオブジェクト）では見分けない。CodeMirror は、目標を処理する前に
+ * 文書が変わると（実行中に字下げのコマンドを打った場合など）、目標を写し直して別のオブジェクトにする。
+ * 余白の値は、写し直しても引き継がれる。この目標は必ず `followScrollHandler` が引き受けるので、
+ * 横の余白はスクロールには使われない。ほかでは使わない負の値を印にする。
  */
-const followTargets = new WeakMap<EditorView, SelectionRange>();
+const FOLLOW_TARGET_X_MARGIN = -1;
 
 /**
  * `line` 行目（1 始まり）を枠の中に見せるのに要るスクロール量。行の外側に 1 行分の余白を取る。
@@ -58,15 +63,14 @@ function deltaToRevealLine(view: EditorView, line: number): number {
 }
 
 /**
- * 実行中の行を見せるスクロールの目標を、CodeMirror の代わりに処理する。
- * CodeMirror の既定の処理は、ページ全体もスクロールする（エディタが画面の外にあれば、画面が飛ぶ）。
- * ここでは枠の中だけを、実行中の行がまだ見えていなければ動かす（目標を渡したときに、もう動かしてある）。
+ * 実行中の行を見せるスクロールの目標（`FOLLOW_TARGET_X_MARGIN` の印があるもの）を、CodeMirror の
+ * 代わりに処理する。CodeMirror の既定の処理は、ページ全体もスクロールする（エディタが画面の外に
+ * あれば、画面が飛ぶ）。ここでは枠の中だけを、実行中の行がまだ見えていなければ動かす（目標を
+ * 渡したときに、もう動かしてある。目標を渡した後で印が消えていれば、何もしない）。
  * ほかの目標（カーソルの移動、エラーの行へ移るときなど）は、CodeMirror に任せる。
  */
-const followScrollHandler = EditorView.scrollHandler.of((view, range) => {
-  const target = followTargets.get(view);
-  followTargets.delete(view);
-  if (target !== range) {
+const followScrollHandler = EditorView.scrollHandler.of((view, _range, options) => {
+  if (options.xMargin !== FOLLOW_TARGET_X_MARGIN) {
     return false;
   }
   const { currentLine } = executionMarksOf(view.state);
@@ -189,7 +193,8 @@ export class SourceEditorController {
    * （requestAnimationFrame）の中で届くので、CodeMirror の測り直しに任せると次のフレームになり、
    * 印だけが先に画面に出る（1 フレーム遅れる）。動かした先の行は、まだ描かれていないことがあるので、
    * 余白の行（動かした後に枠の端に来る行）をスクロールの目標として渡す。CodeMirror は、目標を渡されると、
-   * その行が入るように描く範囲をその場で決め直して描く。目標は後で `followScrollHandler` が受け取る。
+   * その行が入るように描く範囲をその場で決め直して描く。目標は後で `followScrollHandler` が受け取る
+   * （目標に付けた印で見分ける）。
    */
   setExecutionMarks(marks: ExecutionMarks): void {
     const { view } = this;
@@ -207,9 +212,10 @@ export class SourceEditorController {
     const { doc } = view.state;
     // 下へ動かすなら次の行、上へ動かすなら前の行が、動かした後の枠の端に来る。
     const marginLine = Math.min(Math.max(line + Math.sign(delta), 1), doc.lines);
-    const target = EditorSelection.cursor(doc.line(marginLine).from);
-    followTargets.set(view, target);
-    view.dispatch({ effects: [setExecutionMarks.of(marks), EditorView.scrollIntoView(target)] });
+    const target = EditorView.scrollIntoView(doc.line(marginLine).from, {
+      xMargin: FOLLOW_TARGET_X_MARGIN,
+    });
+    view.dispatch({ effects: [setExecutionMarks.of(marks), target] });
     view.scrollDOM.scrollTop += delta;
   }
 

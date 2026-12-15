@@ -156,6 +156,33 @@ describe('runCpmProgram: 止まる理由', () => {
     const result = runCpmProgram(program(0x00, 0xC3, 0x00, 0x00), { maxInstructions: 2 });
     expect(result).toMatchObject({ stop: 'completed', instructions: 2 });
   });
+
+  it('出力が文字数の上限を越えたら、命令数の上限より先に止まり、上限までの出力を返す', () => {
+    // $ の無い文字列（1 回で 65,536 文字）を出力し続ける。
+    const loop = program(
+      0x0E, 0x09, //       LD C,9
+      0x11, 0x00, 0x80, // LD DE,0x8000
+      0xCD, 0x05, 0x00, // CALL 5
+      0x18, 0xFB, //       JR -5（CALL 5 へ）
+    );
+    const result = runCpmProgram(loop, { maxInstructions: 1_000_000, maxOutput: 100_000 });
+    // LD・LD・CALL（65,536 文字）・RET・JR・CALL の後、2 回目の BDOS の出力の途中で上限を越える。
+    expect(result).toMatchObject({ stop: 'output-limit', pc: 0x0005, instructions: 6 });
+    expect(result.output).toHaveLength(100_000);
+  });
+
+  it('出力が上限ちょうどなら止まらず、1 文字でも越えたら止まる', () => {
+    const twoCharacters = program(
+      0x0E, 0x02, //       LD C,2
+      0x1E, 0x41, //       LD E,'A'
+      0xCD, 0x05, 0x00, // CALL 5
+      0xCD, 0x05, 0x00, // CALL 5
+      0xC3, 0x00, 0x00, // JP 0
+    );
+    expect(runCpmProgram(twoCharacters, { maxOutput: 2 })).toMatchObject({ stop: 'completed', output: 'AA' });
+    expect(runCpmProgram(twoCharacters, { maxOutput: 1 })).toMatchObject({ stop: 'output-limit', output: 'A' });
+    expect(runCpmProgram(twoCharacters, { maxOutput: 0 })).toMatchObject({ stop: 'output-limit', output: '' });
+  });
 });
 
 describe('ZEXDOC のファイル', () => {

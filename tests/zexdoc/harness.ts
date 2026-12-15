@@ -117,6 +117,11 @@ export interface CpmRunOptions {
   readonly only?: number;
   /** 実行する命令数の上限。既定は無制限。 */
   readonly maxInstructions?: number;
+  /**
+   * 出力する文字数の上限。既定は無制限。CPU の誤りで出力を続けるようになったとき、命令数の上限に
+   * 届く前にメモリを使い切らないようにする（`$` の無い文字列の出力は、1 回で 65,536 文字になる）。
+   */
+  readonly maxOutput?: number;
 }
 
 /**
@@ -126,8 +131,9 @@ export interface CpmRunOptions {
  * - `'unimplemented'`: 未実装の命令に出会った
  * - `'halted'`: `HALT` で止まった
  * - `'limit'`: 命令数の上限に達した
+ * - `'output-limit'`: 出力が文字数の上限を越えた（返す出力は、上限の文字数まで）
  */
-export type CpmStopReason = 'completed' | 'unimplemented' | 'halted' | 'limit';
+export type CpmStopReason = 'completed' | 'unimplemented' | 'halted' | 'limit' | 'output-limit';
 
 export interface CpmRunResult {
   /** プログラムが BDOS で出力した文字。 */
@@ -170,6 +176,7 @@ export function runCpmProgram(binary: Uint8Array, options: CpmRunOptions = {}): 
   cpu.setState({ PC: CPM_LOAD_ADDRESS });
 
   const maxInstructions = options.maxInstructions ?? Number.POSITIVE_INFINITY;
+  const maxOutput = options.maxOutput ?? Number.POSITIVE_INFINITY;
   const output: number[] = [];
   let instructions = 0;
   let tStates = 0;
@@ -188,7 +195,8 @@ export function runCpmProgram(binary: Uint8Array, options: CpmRunOptions = {}): 
       } else if (state.C === BDOS_PRINT_STRING) {
         let address = (state.D << 8) | state.E;
         // `$` が無い（壊れた）文字列で止まらなくならないよう、1 周で打ち切る。
-        for (let count = 0; count < 0x10000; count++) {
+        // 出力の上限を越えたら、そこで読むのをやめる（下で止める）。
+        for (let count = 0; count < 0x10000 && output.length <= maxOutput; count++) {
           const character = memory.peek(address);
           if (character === 0x24) {
             break;
@@ -196,6 +204,11 @@ export function runCpmProgram(binary: Uint8Array, options: CpmRunOptions = {}): 
           output.push(character);
           address = (address + 1) & 0xFFFF;
         }
+      }
+      if (output.length > maxOutput) {
+        output.length = maxOutput;
+        stop = 'output-limit';
+        break;
       }
     }
     if (instructions >= maxInstructions) {

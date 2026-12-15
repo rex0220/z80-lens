@@ -163,6 +163,9 @@ export function DisassemblyPanel({ workbench, snapshot }: DisassemblyPanelProps)
   // その行を描いているとは限らないので、DOM ではなく行の位置から計算する。
   // 画面に出す前に直す（useLayoutEffect）。描いた後に直すと、プログラムを切り替えた直後の
   // 1 フレームを、古いスクロール位置で選んだ行の範囲のまま描いてしまう（枠の上が空になる）。
+  // 動かさなかったときも、描く範囲を決めるスクロール位置（state）を、枠の今の位置に合わせる。
+  // スクロールのイベントは急がない更新として後で反映されるので、連続実行のスナップショットが
+  // 先に描かれると、state だけが古いままになり、見えている行（実行中の行も）を描かないことがある。
   const pc = cpu.PC;
   useLayoutEffect(() => {
     const container = scrollRef.current;
@@ -179,8 +182,8 @@ export function DisassemblyPanel({ workbench, snapshot }: DisassemblyPanelProps)
     );
     if (delta !== 0) {
       container.scrollTop += delta;
-      setScrollTop(container.scrollTop);
     }
+    setScrollTop(container.scrollTop);
   }, [pc, program, currentIndex, viewportHeight]);
 
   return (

@@ -40,6 +40,33 @@ describe('scrollDeltaToReveal', () => {
     expect(scrollDeltaToReveal(400, 420, 100, 300, 0)).toBe(120);
   });
 
+  it('枠が低いときは、余白を行が入る分までに抑え、動かした後にもう一度呼ぶと 0 になる', () => {
+    // 枠 100〜130（高さ 30）、行の高さ 20、余白 20: 余白は 10 まで。
+    expect(scrollDeltaToReveal(400, 420, 100, 130, 20)).toBe(300);
+    expect(scrollDeltaToReveal(40, 60, 100, 130, 20)).toBe(-70);
+    for (const [top, visibleHeight] of [
+      [400, 30],
+      [40, 30],
+      [400, 21],
+      [40, 21],
+      [400, 20],
+      [-35, 20],
+    ] as const) {
+      const delta = scrollDeltaToReveal(top, top + 20, 100, 100 + visibleHeight, 20);
+      const nextTop = 100 + delta;
+      expect(top).toBeGreaterThanOrEqual(nextTop);
+      expect(top + 20).toBeLessThanOrEqual(nextTop + visibleHeight);
+      expect(scrollDeltaToReveal(top, top + 20, nextTop, nextTop + visibleHeight, 20)).toBe(0);
+    }
+  });
+
+  it('行が枠より高いときは、行の上の端を枠の上に合わせる（何度呼んでも同じ位置）', () => {
+    expect(scrollDeltaToReveal(400, 450, 100, 130, 20)).toBe(300);
+    expect(scrollDeltaToReveal(40, 90, 100, 130, 20)).toBe(-60);
+    expect(scrollDeltaToReveal(110, 160, 100, 130, 20)).toBe(10);
+    expect(scrollDeltaToReveal(100, 150, 100, 130, 20)).toBe(0);
+  });
+
   it('高さが測れていない（見えている範囲が空）ときは動かさない', () => {
     expect(scrollDeltaToReveal(40, 60, 0, 0, 20)).toBe(0);
     expect(scrollDeltaToReveal(400, 420, 100, 100, 20)).toBe(0);

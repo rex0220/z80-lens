@@ -13,10 +13,17 @@ const binary = loadZexdocBinary();
 // （テストの時間切れ（testTimeout）では、同期で回り続ける処理を止められない）。
 // いちばん多い検査（`aluop a,<b,c,d,e,h,l,(hl),a>`）は 2,461,064,641 命令（P4-13 で実測）で、その約 2 倍。
 const MAX_INSTRUCTIONS = 5_000_000_000;
+// 1 件の検査で出力する文字数の上限。CPU の誤りで出力を続けるようになったとき、命令数の上限より
+// 先にメモリを使い切らないため。正しい出力は 1 件あたり 100 文字ほど。
+const MAX_OUTPUT = 0x10000;
 
 describe('ZEXDOC', () => {
   it.each(listZexTests(binary))('$name', ({ index, name }) => {
-    const result = runCpmProgram(binary, { only: index, maxInstructions: MAX_INSTRUCTIONS });
+    const result = runCpmProgram(binary, {
+      only: index,
+      maxInstructions: MAX_INSTRUCTIONS,
+      maxOutput: MAX_OUTPUT,
+    });
 
     // 途中で止まった場合は、理由と場所が分かるように、まとめて比べる。
     expect({
