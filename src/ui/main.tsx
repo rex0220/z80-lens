@@ -4,6 +4,7 @@ import { createAsm80Adapter } from '../assembler';
 import { SAMPLE_PROGRAMS } from '../roms/samples';
 import { App } from './App';
 import { browserClock } from './browser-clock';
+import { detectInitialLang } from './browser-lang';
 import { Workbench } from './model/workbench';
 import './theme.css';
 
@@ -23,6 +24,6 @@ if (container === null) {
 
 createRoot(container).render(
   <StrictMode>
-    <App workbench={workbench} />
+    <App workbench={workbench} initialLang={detectInitialLang()} />
   </StrictMode>,
 );

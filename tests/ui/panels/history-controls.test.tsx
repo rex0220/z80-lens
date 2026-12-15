@@ -46,7 +46,7 @@ async function renderApp(source: string): Promise<Screen> {
   const clock = new FakeClock();
   const workbench = new Workbench({ clock, assembler: createAsm80Adapter() });
   expect((await workbench.loadSource(source)).status).toBe('loaded');
-  render(<App workbench={workbench} />);
+  render(<App workbench={workbench} initialLang="ja" />);
   return { workbench, clock };
 }
 

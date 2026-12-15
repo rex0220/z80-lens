@@ -17,10 +17,15 @@ import {
 // - CodeMirror（@codemirror/*）は、src/ui/editor/ の中だけ
 //
 // そのうち src/ui/model/ は React に依存しないロジックで、import してよいのは
-// src/ui/model/ の中と、core・assembler の公開 API だけ。パッケージは import しない。
+// src/ui/model/ の中、画面の言語の辞書（src/ui/i18n/）、core・assembler の公開 API だけ。
+// パッケージは import しない。
+//
+// src/ui/i18n/ は辞書と言語の決め方だけの純粋なデータ（docs/architecture.md S1-3 (a)）で、
+// import してよいのは src/ui/i18n/ の中だけ。
 const SRC_DIR = fileURLToPath(new URL('../../src', import.meta.url));
 const UI_DIR = join(SRC_DIR, 'ui');
 const MODEL_DIR = join(UI_DIR, 'model');
+const I18N_DIR = join(UI_DIR, 'i18n');
 const CORE_DIR = join(SRC_DIR, 'core');
 const ASSEMBLER_DIR = join(SRC_DIR, 'assembler');
 const ROMS_DIR = join(SRC_DIR, 'roms');
@@ -40,15 +45,26 @@ function isPublicApi(file: string, specifier: string): boolean {
   return [CORE_DIR, ASSEMBLER_DIR].some((dir) => target === dir || target === join(dir, 'index'));
 }
 
+/** `specifier` が、画面の言語の辞書（src/ui/i18n/ のフォルダーそのもの、またはその中）を指すか。 */
+function isI18nImport(file: string, specifier: string): boolean {
+  if (isRelativeImportInside(I18N_DIR, file, specifier)) {
+    return true;
+  }
+  return specifier.startsWith('../') && resolveRelativeImport(file, specifier) === I18N_DIR;
+}
+
 /** `relativeFile`（src/ui/ からの相対パス）に書かれた `specifier` が、規則に合うか。 */
 function isAllowed(relativeFile: string, specifier: string): boolean {
   const file = join(UI_DIR, relativeFile);
+  if (relativeFile.startsWith(`i18n${sep}`)) {
+    return isRelativeImportInside(I18N_DIR, file, specifier);
+  }
   if (isPublicApi(file, specifier)) {
     return true;
   }
   const inModel = relativeFile.startsWith(`model${sep}`);
   if (inModel) {
-    return isRelativeImportInside(MODEL_DIR, file, specifier);
+    return isRelativeImportInside(MODEL_DIR, file, specifier) || isI18nImport(file, specifier);
   }
   if (relativeFile.startsWith(`editor${sep}`) && EDITOR_PACKAGES.has(specifier)) {
     return true;
@@ -90,6 +106,15 @@ describe('規則そのもの（検査が空振りしないことの確認）', (
     ['panels/SourcePanel.tsx', '../editor/SourceEditor'],
     ['panels/SampleSelect.tsx', '../../roms/samples'],
     ['panels/SampleSelect.tsx', '../../roms/presets'],
+    ['App.tsx', './i18n'],
+    ['browser-lang.ts', './i18n'],
+    ['hooks/use-lang.ts', '../i18n'],
+    ['panels/LangToggle.tsx', '../i18n'],
+    ['model/messages.ts', '../i18n'],
+    ['model/messages.ts', '../i18n/en'],
+    ['model/sub/file.ts', '../../i18n'],
+    ['i18n/ja.ts', './en'],
+    ['i18n/index.ts', './ja'],
   ])('%s から %s は許可', (file, specifier) => {
     expect(isAllowed(file, specifier)).toBe(true);
   });
@@ -132,6 +157,17 @@ describe('規則そのもの（検査が空振りしないことの確認）', (
     ['editor/marks.ts', '@asm80/core'],
     ['editor/marks.ts', '../../core/cpu/z80'],
     ['editorial/marks.ts', '@codemirror/state'],
+    ['model/messages.ts', '../browser-lang'],
+    ['model/messages.ts', '../hooks/use-lang'],
+    ['i18n/en.ts', 'react'],
+    ['i18n/en.ts', '../model/format'],
+    ['i18n/en.ts', '../hooks/use-lang'],
+    ['i18n/ja.ts', '../../core'],
+    ['i18n/ja.ts', '../../assembler'],
+    ['i18n/index.ts', '../../roms/samples'],
+    ['i18n/index.ts', '..'],
+    ['model/messages.ts', '../i18n-extra'],
+    ['model/messages.ts', '..'],
   ])('%s から %s は違反', (file, specifier) => {
     expect(isAllowed(file, specifier)).toBe(false);
   });
@@ -141,6 +177,7 @@ describe('src/ui の import の境界', () => {
   it('検査対象のファイルが存在する（検査の空振りを防ぐ）', () => {
     expect(listTypeScriptFiles(UI_DIR).length).toBeGreaterThan(0);
     expect(listTypeScriptFiles(MODEL_DIR).length).toBeGreaterThan(0);
+    expect(listTypeScriptFiles(I18N_DIR).length).toBeGreaterThan(0);
   });
 
   it('.tsx のファイルと、スタイルシートの import も拾えている', () => {

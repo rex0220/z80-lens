@@ -66,7 +66,7 @@ async function renderApp(source?: string): Promise<Screen> {
   if (source !== undefined) {
     expect((await workbench.loadSource(source)).status).toBe('loaded');
   }
-  render(<App workbench={workbench} />);
+  render(<App workbench={workbench} initialLang="ja" />);
   return { workbench, clock };
 }
 
@@ -211,7 +211,7 @@ describe('ソースのパネル', () => {
     expect((await workbench.loadSource(PROGRAM)).status).toBe('loaded');
     render(
       <StrictMode>
-        <App workbench={workbench} />
+        <App workbench={workbench} initialLang="ja" />
       </StrictMode>,
     );
     expect(document.querySelectorAll('.cm-editor')).toHaveLength(1);
