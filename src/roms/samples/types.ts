@@ -3,14 +3,23 @@
 // src/roms/ はデータだけを置く。core・assembler・UI のどれも import しない
 // （tests/roms/boundaries.test.ts が検査する）。
 
+/**
+ * 画面の言語ごとの文（docs/architecture.md S1-3 (f)）。キーは画面の言語（`src/ui/i18n` の `Lang`）と同じ。
+ * src/roms/ は UI を import しないので、ここで同じキーを書く（UI の側が `text[lang]` で引ける）。
+ */
+export interface LocalizedText {
+  readonly en: string;
+  readonly ja: string;
+}
+
 export interface SampleProgram {
   /** 一意な名前（英小文字・数字・ハイフン）。URL や保存データのキーに使える。 */
   readonly id: string;
-  /** 一覧に表示する名前。 */
-  readonly title: string;
-  /** 何を見せるサンプルかの、1〜2 文の説明。 */
-  readonly description: string;
-  /** Z80 アセンブリのソース。CPU が実装している命令だけで書く。 */
+  /** 一覧に表示する名前。英語の名前は、ソースの 1 行目のコメントと同じ（サンプルの検査が確かめる）。 */
+  readonly title: LocalizedText;
+  /** 何を見せるサンプルかの、1〜2 文の説明（ツールチップに出す）。 */
+  readonly description: LocalizedText;
+  /** Z80 アセンブリのソース。CPU が実装している命令だけで書く。コメントは英語（言語によらず 1 つ）。 */
   readonly source: string;
   /**
    * 勧める速度（画面の速度の選択肢の id。`src/ui/model/run-scheduler.ts` の `SPEED_OPTIONS`）。

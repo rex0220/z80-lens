@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { PRESET_PROGRAMS } from '../../roms/presets';
-import { useMessages } from '../hooks/use-lang';
+import { useLang } from '../hooks/use-lang';
 import { matchingSampleId, wouldLoseEdits } from '../model/sample-choice';
 import type { Workbench, WorkbenchSnapshot } from '../model/workbench';
 
@@ -11,12 +11,13 @@ interface SampleSelectProps {
 
 /**
  * サンプルの選択（サンプルと BASIC）。選ぶと、エディタに入れてアセンブルし、ボードに載せる。
+ * 表示名と説明（ツールチップ）は、画面の言語で出す。ソースは言語によらず 1 つ。
  * 勧める速度があれば、読み込む前にその速度にする。
  * 利用者が書いた内容が失われるときだけ、読み込む前に確かめる。
  */
 export function SampleSelect({ workbench, snapshot }: SampleSelectProps) {
   const [pendingId, setPendingId] = useState<string>();
-  const t = useMessages();
+  const { lang, messages: t } = useLang();
   const currentId = matchingSampleId(PRESET_PROGRAMS, snapshot.source) ?? '';
   const pending = PRESET_PROGRAMS.find((sample) => sample.id === pendingId);
   const current = PRESET_PROGRAMS.find((sample) => sample.id === currentId);
@@ -49,13 +50,13 @@ export function SampleSelect({ workbench, snapshot }: SampleSelectProps) {
         <select
           value={pendingId ?? currentId}
           onChange={(event) => choose(event.target.value)}
-          title={current?.description}
+          title={current?.description[lang]}
           className="max-w-64 rounded border border-line bg-raised px-2 py-1.5 text-sm text-ink"
         >
           <option value="">{currentId === '' ? t.sampleSelect.edited : t.sampleSelect.choose}</option>
           {PRESET_PROGRAMS.map((sample) => (
             <option key={sample.id} value={sample.id}>
-              {sample.title}
+              {sample.title[lang]}
             </option>
           ))}
         </select>

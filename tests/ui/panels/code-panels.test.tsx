@@ -669,7 +669,7 @@ describe('サンプルの選択', () => {
     const options = within(sampleSelect()).getAllByRole<HTMLOptionElement>('option');
     expect(options.map((option) => option.value)).toEqual(['', ...PRESET_PROGRAMS.map(({ id }) => id)]);
     expect(options.slice(1).map((option) => option.textContent)).toEqual(
-      PRESET_PROGRAMS.map(({ title }) => title),
+      PRESET_PROGRAMS.map(({ title }) => title.ja),
     );
     expect(options.at(-1)?.value).toBe(TINY_BASIC.id);
   });

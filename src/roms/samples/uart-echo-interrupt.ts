@@ -2,22 +2,24 @@ import type { SampleProgram } from './types';
 
 export const uartEchoInterrupt: SampleProgram = {
   id: 'uart-echo-interrupt',
-  title: 'UART エコー（割り込み）',
-  description:
-    '「UART エコー」の割り込み版です。主ループは HALT で眠って待ち、文字が届くと割り込み処理（0x0038）へ飛んで送り返す様子を見られます。',
-  source: `; UART エコー（割り込み）
+  title: { en: 'UART echo (interrupt)', ja: 'UART エコー（割り込み）' },
+  description: {
+    en: 'The interrupt version of UART echo. The main loop sleeps in HALT; when a character arrives, the CPU jumps to the handler at 0x0038, which sends it back.',
+    ja: '「UART エコー」の割り込み版です。主ループは HALT で眠って待ち、文字が届くと割り込み処理（0x0038）へ飛んで送り返す様子を見られます。',
+  },
+  source: `; UART echo (interrupt)
 ;
-; ターミナルで打った文字を、そのまま送り返す。Ctrl+C で終わる。
-; 「UART エコー」は状態ポートを見張り続けるが、こちらは文字が届いたときに起きる
-; 受信割り込みで受け取る。主ループは HALT で眠って待つだけ。
+; Sends back each character typed in the terminal. Ctrl+C ends it.
+; UART echo polls the status port; this one takes each character
+; with the receive interrupt instead. The main loop only sleeps in HALT.
 ;
-; 流れ: 文字が届く → UART が割り込みを要求する → CPU が今の PC を積んで 0x0038 へ飛ぶ
-;       → 処理が文字を送り返し、RETI で眠っていた場所の次へ戻る → また HALT で眠る
+; Flow: char arrives -> UART requests an interrupt -> CPU pushes PC, jumps to 0x0038
+;       -> handler sends it back; RETI returns past the HALT -> HALT sleeps again
 
-UARTD:  EQU  0x00            ; UART のデータ（読むと受信、書くと送信）
-UARTS:  EQU  0x01            ; UART の状態（読み）と制御（書き）
-BRK:    EQU  0x04            ; 状態の bit2: Ctrl+C（Break）が押された
-RXIE:   EQU  0x04            ; 制御の bit2: 受信割り込みを許可する
+UARTD:  EQU  0x00            ; UART data (read: receive, write: send)
+UARTS:  EQU  0x01            ; UART status (read) and control (write)
+BRK:    EQU  0x04            ; Status bit2: Ctrl+C (Break) was pressed
+RXIE:   EQU  0x04            ; Control bit2: enable receive interrupt
 CR:     EQU  13
 LF:     EQU  10
 
@@ -25,40 +27,40 @@ LF:     EQU  10
 START:  LD   SP,0x0000
         LD   HL,HELLO
         CALL PUTS
-        LD   A,RXIE          ; UART に、文字が届いたら割り込みを要求させる
+        LD   A,RXIE          ; UART: interrupt when a character arrives
         OUT  (UARTS),A
-        IM   1               ; 割り込みを受け付けたら 0x0038 へ飛ぶ
-        EI                   ; CPU が割り込みを受け付けるようにする
-WAIT:   HALT                 ; 割り込みが来るまで眠る
-        JR   WAIT            ; 処理から戻ってきたら、また眠る
+        IM   1               ; On an interrupt, jump to 0x0038
+        EI                   ; Let the CPU accept interrupts
+WAIT:   HALT                 ; Sleep until an interrupt comes
+        JR   WAIT            ; Back from the handler: sleep again
 
-; 受信割り込みの処理（IM 1 では、ここへ飛んでくる）
+; Receive interrupt handler (IM 1 jumps here)
         ORG  0x0038
-INTR:   PUSH AF              ; 使うレジスタを預ける（主ループの A と F を壊さない）
+INTR:   PUSH AF              ; Save A and F (the main loop needs them)
         IN   A,(UARTS)
-        AND  BRK             ; Ctrl+C が押された？
+        AND  BRK             ; Was Ctrl+C pressed?
         JR   NZ,QUIT
-        IN   A,(UARTD)       ; 届いた 1 文字を受け取る（全部読むと、割り込みの要求も下がる）
-        OUT  (UARTD),A       ; そのまま送り返す
-        CP   CR              ; Enter（CR）だったら
+        IN   A,(UARTD)       ; Take the character (emptying the FIFO drops the request)
+        OUT  (UARTD),A       ; Send it back as is
+        CP   CR              ; If it was Enter (CR),
         JR   NZ,DONE
-        LD   A,LF            ; LF も送って、次の行へ進める
+        LD   A,LF            ; also send LF to move to the next line
         OUT  (UARTD),A
 DONE:   POP  AF
-        EI                   ; 次の割り込みを受け付ける（効くのは、次の RETI の後から）
-        RETI                 ; 眠っていた場所の次へ戻る
+        EI                   ; Accept the next interrupt (after the RETI below)
+        RETI                 ; Return to just past the HALT
 
-; Ctrl+C: 処理から戻らずに終わる（積んだ戻り先と AF は、スタックに残したまま止まる）
-QUIT:   LD   A,0x03          ; 受信した文字を捨て、Break を消す（bit2 が 0 なので、割り込みも止まる）
+; Ctrl+C: stop inside the handler (return address and AF stay on the stack)
+QUIT:   LD   A,0x03          ; Drop input, clear Break (bit2 = 0 also stops interrupts)
         OUT  (UARTS),A
         LD   HL,BYE
         CALL PUTS
-        HALT                 ; 割り込みを受け付けないまま眠るので、ここで止まる
+        HALT                 ; Interrupts are off, so it stops here
 
-; PUTS: HL が指す、0 で終わる文字列を送る。A と HL を壊す。
+; PUTS: send the string at HL, which ends with 0. Destroys A and HL.
 PUTS:   LD   A,(HL)
         OR   A
-        RET  Z               ; 0 なら戻る
+        RET  Z               ; Return at the 0
         OUT  (UARTD),A
         INC  HL
         JR   PUTS

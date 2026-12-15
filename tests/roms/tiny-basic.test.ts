@@ -190,6 +190,22 @@ describe('ソース', () => {
     expect(LINES.filter((line) => line !== line.trimEnd())).toEqual([]);
   });
 
+  it('コメントは英語。ASCII でない文字は、著作権者の名前（Malý）の ý だけ', () => {
+    const others = Array.from(TINY_BASIC.source).filter((char) => !/[\n\x20-\x7e]/.test(char));
+    expect(new Set(others)).toEqual(new Set(['ý']));
+    expect(LINES.filter((line) => line.includes('ý'))).toEqual([
+      ';   of Martin Malý (src/tiny2.a80 in https://github.com/maly/arduino8080basic, 63,972 bytes,',
+      ';   Copyright (c) 2017 Martin Malý',
+    ]);
+  });
+
+  it('表示名は日英とも同じ名前（固有の名前）。説明は日英それぞれ', () => {
+    expect(TINY_BASIC.title).toEqual({ en: 'Palo Alto Tiny BASIC', ja: 'Palo Alto Tiny BASIC' });
+    expect(TINY_BASIC.description.en).toMatch(/^Tiny BASIC from 1976 .*4 MHz\.$/);
+    expect(TINY_BASIC.description.ja).toMatch(/^1976 年の Tiny BASIC.*4 MHz になります。$/);
+    expect(LINES[0]).toBe(`; ${TINY_BASIC.title.en} 2.0`);
+  });
+
   it('出どころとライセンスの表記を残している', () => {
     for (const text of [
       'Palo Alto Tiny BASIC 2.0',
@@ -209,7 +225,7 @@ describe('ソース', () => {
   it('LD A,n として実行する DB 3EH は 2 行。どちらにも読み方の注記がある', () => {
     expect(SKIP_LINES).toHaveLength(2);
     for (const line of SKIP_LINES) {
-      expect(LINES[line - 1]).toContain('[Z80 Lens: 3EH は LD A,n。');
+      expect(LINES[line - 1]).toContain('[Z80 Lens: 3EH is LD A,n.');
     }
   });
 

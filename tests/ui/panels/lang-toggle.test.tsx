@@ -257,7 +257,7 @@ describe('言語の切り替え', () => {
     expect(content.getAttribute('aria-label')).toBe('アセンブリのソース');
   });
 
-  it('EN の画面には、日本語の文字が残らない（言語の名前と、サンプルの題名を除く。題名はステップ 3 で英語にする）', async () => {
+  it('EN の画面には、日本語の文字が残らない（言語の切り替えのボタンを除く）', async () => {
     const workbench = await renderApp('en');
     act(() => workbench.step());
     // 読み込みの確認と、アセンブルエラーの一覧も出しておく。
@@ -272,12 +272,45 @@ describe('言語の切り替え', () => {
     expect(screen.getByText('Unapplied changes')).toBeDefined();
 
     // 言語の切り替えのボタンのツールチップは、それぞれの言語で書いた名前（JA は「日本語」）。
-    const skipped = (element: Element): boolean =>
-      element === switcher() ||
-      (element instanceof HTMLOptionElement && PRESET_PROGRAMS.some((sample) => sample.id === element.value));
+    const skipped = (element: Element): boolean => element === switcher();
     expect(japaneseTexts(skipped)).toEqual([]);
     // 除いたものが本当に日本語を含む（除き方が広すぎない）ことも確かめる。
-    expect(japaneseTexts(() => false).length).toBeGreaterThan(0);
+    expect(japaneseTexts(() => false)).toEqual(['title=日本語']);
+  });
+
+  it.each(PRESET_PROGRAMS.map((sample) => [sample.id, sample] as const))(
+    'プリセット %s を読み込んだ EN の画面にも、日本語の文字が残らない（エディタの中のソースも）',
+    async (_id, sample) => {
+      const workbench = new Workbench({ clock: new FakeClock(), assembler: createAsm80Adapter() });
+      expect((await workbench.loadSource(sample.source)).status).toBe('loaded');
+      render(<App workbench={workbench} initialLang="en" />);
+      expect(editorContent().textContent).toContain(`; ${sample.title.en}`);
+      expect(japaneseTexts((element) => element === switcher())).toEqual([]);
+    },
+  );
+
+  it('サンプルの表示名と説明（ツールチップ）は、今の言語で出す', async () => {
+    const sample = PRESET_PROGRAMS[0];
+    if (sample === undefined) {
+      throw new Error('サンプルが無い');
+    }
+    const workbench = new Workbench({ clock: new FakeClock(), assembler: createAsm80Adapter() });
+    expect((await workbench.loadSource(sample.source)).status).toBe('loaded');
+    render(<App workbench={workbench} initialLang="ja" />);
+    const select = (): HTMLSelectElement => screen.getByRole('combobox', { name: /^(サンプル|Sample)/ });
+    const titles = (): (string | null)[] => Array.from(select().options).slice(1).map((option) => option.textContent);
+    expect(select().value).toBe(sample.id);
+    expect(titles()).toEqual(PRESET_PROGRAMS.map(({ title }) => title.ja));
+    expect(select().title).toBe(sample.description.ja);
+
+    fireEvent.click(langButton('EN'));
+    expect(titles()).toEqual(PRESET_PROGRAMS.map(({ title }) => title.en));
+    expect(select().title).toBe(sample.description.en);
+    expect(select().value).toBe(sample.id);
+
+    fireEvent.click(langButton('JA'));
+    expect(titles()).toEqual(PRESET_PROGRAMS.map(({ title }) => title.ja));
+    expect(select().title).toBe(sample.description.ja);
   });
 
   it('アセンブルエラーの件数と行を、今の言語で出す（行の分からないエラーも）', async () => {

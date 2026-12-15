@@ -7,61 +7,63 @@ import type { SampleProgram } from '../samples/types';
 
 export const tinyBasic: SampleProgram = {
   id: 'tiny-basic',
-  title: 'Palo Alto Tiny BASIC',
-  description:
-    '1976 年の Tiny BASIC（2KB 足らずの機械語）です。Run で起動し、ターミナルで LIST・RUN・PRINT などを大文字で打ちます。読み込むと速度は 4 MHz になります。',
+  title: { en: 'Palo Alto Tiny BASIC', ja: 'Palo Alto Tiny BASIC' },
+  description: {
+    en: 'Tiny BASIC from 1976 (under 2 KB of machine code). Press Run and type LIST, RUN, PRINT and so on in upper case in the terminal. Loading it sets the speed to 4 MHz.',
+    ja: '1976 年の Tiny BASIC（2KB 足らずの機械語）です。Run で起動し、ターミナルで LIST・RUN・PRINT などを大文字で打ちます。読み込むと速度は 4 MHz になります。',
+  },
   recommendedSpeedId: '4mhz',
   source: `; Palo Alto Tiny BASIC 2.0
 ;
-; 1976 年の Tiny BASIC です。2KB 足らずの機械語で、行番号つきのプログラムを打ち込んで走らせられます。
-; ROM（0x0000〜）に置き、RAM は 0x4000〜0x7FFF を使います。速度は 4 MHz を勧めます。
+; Tiny BASIC from 1976. In under 2 KB of machine code, you can type in and run programs with line numbers.
+; It sits in ROM (from 0x0000) and uses RAM at 0x4000-0x7FFF. 4 MHz is the recommended speed.
 ;
-; [使い方]
-;   Run で起動し、「>」が出たらターミナルで打ちます（命令は大文字で）。
-;   行番号から始まる行はプログラムとして覚え、行番号の無い行はすぐに実行します。
-;   行番号だけの行は、その行を消します。
-;   命令: LIST  RUN  NEW  PRINT  INPUT  LET  IF  GOTO  GOSUB  RETURN
-;         FOR ... TO ... STEP  NEXT  REM  STOP（LET は省ける。IF に THEN は付けない）
-;   関数: ABS(X)  RND(X)（1〜X の乱数）  SIZE（プログラムに使える残りのバイト数）
-;   値: 整数（-32767〜32767）。変数は A〜Z と、配列 @(I)
-;   比べる: =  #（等しくない）  >  <  >=  <=（正しければ 1、違えば 0）
-;   PRINT: 項目を , で区切る。#4 で数の桁数を決める。最後を , にすると改行しない
-;   1 行に複数の文を書くときは ; で区切る（例: IF A>5 PRINT A; GOTO 100）
-;   Ctrl+C: 走っているプログラムと、打ちかけの行を止める（先に打ってあった文字も捨てる）。
-;           Ctrl+O: 出力を止める / 戻す
-;   RUN と LIST の実行中に打った文字は、Ctrl+C を調べるときに読んで捨てる。続けて打つのは > が出てから
-;   Backspace: 1 文字消す（消すと \\ を表示する。テレタイプの頃の書き方）。消す文字が無いときは、
-;           改行して ^ の後ろから打ち直す
-;   エラー: WHAT?（書き方の誤り）  HOW?（0 で割る、無い行への GOTO など）
-;           SORRY（メモリが足りない。GOSUB・FOR・括弧の入れ子が深すぎるときも）
+; [How to use]
+;   Press Run, and type in the terminal when > appears (commands in upper case).
+;   A line that starts with a line number is stored as program; a line without one runs at once.
+;   A line with only a line number deletes that line.
+;   Commands: LIST  RUN  NEW  PRINT  INPUT  LET  IF  GOTO  GOSUB  RETURN
+;             FOR ... TO ... STEP  NEXT  REM  STOP (LET may be left out. IF takes no THEN)
+;   Functions: ABS(X)  RND(X) (random number from 1 to X)  SIZE (bytes left for the program)
+;   Values: integers (-32767 to 32767). Variables are A to Z and the array @(I)
+;   Comparisons: =  # (not equal)  >  <  >=  <= (1 if true, 0 if false)
+;   PRINT: separate items with commas. #4 sets the width of numbers. A trailing comma keeps the line
+;   Separate several statements on one line with ; (e.g. IF A>5 PRINT A; GOTO 100)
+;   Ctrl+C: stops the running program or the line being typed (characters typed ahead are dropped).
+;           Ctrl+O: stops / resumes output
+;   Keys typed while RUN or LIST runs are read and dropped by the Ctrl+C check. Type again after >
+;   Backspace: deletes one character (and prints \\, the teletype way). With nothing to delete,
+;              it starts a new line; type the line again after the ^
+;   Errors: WHAT? (syntax error)  HOW? (division by 0, GOTO to a missing line, etc.)
+;           SORRY (out of memory; also when GOSUB, FOR or parentheses nest too deeply)
 ;
-; [出どころ]
-;   Li-Chen Wang の Palo Alto Tiny BASIC を、Roger Rauskolb が Intel 8080 のニーモニックへ書き換えた
-;   2.0 版（1976 年 10 月 10 日。下の見出しのとおり）。Martin Malý のリポジトリにある tiny2.a80
-;   （https://github.com/maly/arduino8080basic の src/tiny2.a80、63,972 バイト、
-;   SHA-256 1f9da51da0860ebe5db3199d1a5f2aafaf5eb53a2ace72138e7c2c27d9e28f15）をもとにしました。
+; [Origin]
+;   Palo Alto Tiny BASIC by Li-Chen Wang, version 2.0 as translated to Intel 8080 mnemonics by
+;   Roger Rauskolb (10 October 1976, as in the banner below). Based on tiny2.a80 in the repository
+;   of Martin Malý (src/tiny2.a80 in https://github.com/maly/arduino8080basic, 63,972 bytes,
+;   SHA-256 1f9da51da0860ebe5db3199d1a5f2aafaf5eb53a2ace72138e7c2c27d9e28f15).
 ;
-; [tiny2.a80 から変えたところ]
-;   1. 8080 のニーモニックを、Z80 のニーモニックへ機械的に書き換えた（MOV → LD、JMP → JP、RST 2 → RST 10H
-;      など）。出てくる機械語は同じ（1,897 バイトすべて一致することを確かめた）。今の ASM80 が読めない
-;      DB '"' を、同じ値の DB 22H にした。タブを空白にし、行末の空白を消した
-;   2. 入出力を、このボードの UART へ向けた（ポートと状態のビット。起動時の ACIA の初期化は、UART の
-;      片付けに替えた）
-;   3. 入力で、Backspace（BS）を、1 文字消す DEL として渡す（3 命令）
-;   4. Ctrl+C で、Break の印と残りの入力を片付けてから再始動する（2 命令）
-;   5. RAM を 4000H〜7FFFH に置いた（元のソースにコメントで残る、大きい RAM 向けの配置の形）
-;   6. 括弧の入れ子（PARN）で、スタックの残りを確かめ、足りなければ SORRY にする（3 命令）。元のソースは
-;      GOSUB と FOR でだけ確かめていて、括弧の深い式では、スタックが入力の場所や変数を上書きしていた
-;   7. 入力の確認（CHKIO）で、Break の印も見る（2 命令）。Break の印があれば、受信した文字より先に
-;      Ctrl+C として扱う。受信 FIFO が満杯で 03H が入らなかったときも止まる
-;   変えた行には [Z80 Lens: ...] と書きました。ほかの行とコメントは、元のままです。
-;   元のままの行のうち、DB 3EH の 2 行にも、読み方を [Z80 Lens: ...] で書き足しました。3EH は
-;   LD A,n の命令の 1 バイト目で、次の 1 バイトの命令を n として読ませて飛ばす、8080 の頃の書き方です。
-;   この 2 行は、データの行ですが、命令として実行します（PC がこの行に来ます）。
+; [Changes from tiny2.a80]
+;   1. Rewrote the 8080 mnemonics as Z80 mnemonics, mechanically (MOV -> LD, JMP -> JP, RST 2 -> RST 10H
+;      and so on). The machine code is the same (all 1,897 bytes were checked). The current ASM80 cannot
+;      read DB '"', so it became DB 22H (the same value). Tabs became spaces; trailing spaces were removed
+;   2. Pointed input and output at the UART of this board (ports and status bits). The ACIA setup at
+;      start-up was replaced by clearing the UART
+;   3. On input, Backspace (BS) is passed on as DEL, which deletes one character (3 instructions)
+;   4. On Ctrl+C, clears the Break flag and the remaining input before restarting (2 instructions)
+;   5. Moved RAM to 4000H-7FFFH (the layout for larger RAM that the original keeps in comments)
+;   6. Parenthesis nesting (PARN) checks the stack left and gives SORRY if it is short (3 instructions).
+;      The original checked only in GOSUB and FOR; deep parentheses let the stack overwrite input and variables
+;   7. The input check (CHKIO) also looks at the Break flag (2 instructions). If it is set, it counts as
+;      Ctrl+C before any received character, so it stops even when a full receive FIFO dropped the 03H
+;   Changed lines are marked [Z80 Lens: ...]. All other lines and comments are as in the original.
+;   Two original lines, DB 3EH, also got a [Z80 Lens: ...] note on how to read them. 3EH is the first
+;   byte of LD A,n: an 8080-era trick that reads the next 1-byte instruction as n and so skips it.
+;   These two lines are data, but they run as instructions (the PC reaches them).
 ;
-; [ライセンス]
-;   元のソースの表記は「@COPYLEFT ALL WRONGS RESERVED」です（下の見出しのとおり）。
-;   tiny2.a80 を含むリポジトリ（maly/arduino8080basic）のライセンスは、次の MIT ライセンスです。
+; [License]
+;   The original notice is "@COPYLEFT ALL WRONGS RESERVED" (as in the banner below).
+;   The repository that contains tiny2.a80 (maly/arduino8080basic) is under the MIT License below.
 ;
 ;   MIT License
 ;
@@ -115,16 +117,16 @@ export const tinyBasic: SampleProgram = {
         DB   <%%1
         .ENDM
 ;
-; [Z80 Lens] このボードの UART のポートと、状態・制御のビット
-UARTD   EQU  00H                        ;データ（読むと受信、書くと送信）
-UARTS   EQU  01H                        ;状態（読み）と制御（書き）
-RXRDY   EQU  01H                        ;状態の bit0: 受信した文字がある
-TXRDY   EQU  02H                        ;状態の bit1: 送信できる
-RXCLR   EQU  03H                        ;制御: 受信した文字と Break の印を消す
-RXBRK   EQU  04H                        ;状態の bit2: Break（Ctrl+C）を受けた
+; [Z80 Lens] UART ports and status / control bits of this board
+UARTD   EQU  00H                        ;Data (read: receive, write: send)
+UARTS   EQU  01H                        ;Status (read) and control (write)
+RXRDY   EQU  01H                        ;Status bit0: a received character is waiting
+TXRDY   EQU  02H                        ;Status bit1: ready to send
+RXCLR   EQU  03H                        ;Control: clear the received characters and the Break flag
+RXBRK   EQU  04H                        ;Status bit2: Break (Ctrl+C) received
 ;
-; [Z80 Lens] 括弧の入れ子（PARN）で、STKLMT より上に残しておくスタックのバイト数。
-; 1 段の入れ子で使う分と、SORRY を出す処理が使う分を合わせた量より多くしておく。
+; [Z80 Lens] Stack bytes to keep free above STKLMT when parentheses nest (PARN).
+; More than one nesting level uses plus what printing SORRY uses.
 STKMRG  EQU  20H
 ;
         ORG  0H
@@ -590,7 +592,7 @@ FR5:    LD   HL,(CURRNT)                ;SAVE CURRENT LINE #
         LD   H,B
         LD   L,B                        ;HL=0 NOW
         ADD  HL,SP                      ;HERE IS THE STACK
-        DB   3EH                        ;[Z80 Lens: 3EH は LD A,n。次の ADD HL,BC を n として飛ばす]
+        DB   3EH                        ;[Z80 Lens: 3EH is LD A,n. Skips the next ADD HL,BC by reading it as n]
 FR7:    ADD  HL,BC                      ;EACH LEVEL IS 10 DEEP
         LD   A,(HL)                     ;GET THAT OLD 'LOPVAR'
         INC  HL
@@ -703,7 +705,7 @@ NX2:    CALL POPA                       ;PURGE THIS LOOP
 ; THIS IS DONE BY 'DEFLT'.
 ;
 REM:    LD   HL,0H                      ;*** REM ***
-        DB   3EH                        ;THIS IS LIKE 'IF 0'  [Z80 Lens: 3EH は LD A,n。次の RST 18H を n として飛ばす]
+        DB   3EH                        ;THIS IS LIKE 'IF 0'  [Z80 Lens: 3EH is LD A,n. Skips the next RST 18H by reading it as n]
 ;
 IFF:    RST  18H                        ;*** IF ***
         LD   A,H                        ;IS THE EXPR.=0?
@@ -955,9 +957,9 @@ XP41:   CALL TSTNUM                     ;OR IS IT A NUMBER
 PARN:   RST  08H
         DB   '('
         DB   XP43-$-1
-        LD   HL,0-STKLMT-STKMRG         ;[Z80 Lens: ここから 3 命令を足した。スタックが STKLMT+STKMRG]
-        ADD  HL,SP                      ;[Z80 Lens: より下なら、括弧が深すぎるので SORRY。元は確かめず、]
-        JP   NC,QSORRY                  ;[Z80 Lens: スタックが入力の場所や変数を上書きしていた]
+        LD   HL,0-STKLMT-STKMRG         ;[Z80 Lens: added these 3 instructions. If the stack is below]
+        ADD  HL,SP                      ;[Z80 Lens: STKLMT+STKMRG, parentheses nest too deeply: SORRY. The]
+        JP   NC,QSORRY                  ;[Z80 Lens: original did not check; the stack overwrote input and variables]
         RST  18H                        ;"(EXPR)"
         RST  08H
         DB   ')'
@@ -1471,8 +1473,8 @@ PU1:    PUSH HL
 ;       LDA  OCSW                       ;CHECK SOFTWARE SWITCH
 ;       ORA  A
 INIT:   LD   (OCSW),A
-        LD   A,RXCLR                    ;RESET UART  [Z80 Lens: 元はポート 16 の ACIA を初期化する 4 命令]
-        OUT  (UARTS),A                  ;[Z80 Lens: UART の受信した文字と Break の印を消す]
+        LD   A,RXCLR                    ;RESET UART  [Z80 Lens: originally 4 instructions that set up the ACIA at port 16]
+        OUT  (UARTS),A                  ;[Z80 Lens: clear the received characters and the Break flag of the UART]
         LD   D,19H
 PATLOP:
         CALL CRLF
@@ -1489,11 +1491,11 @@ PATLOP:
 OC2:    JP   NZ,OC3                     ;IT IS ON
         POP  AF                         ;IT IS OFF
         RET                             ;RESTORE AF AND RETURN
-OC3:    IN   A,(UARTS)                  ;COME HERE TO DO OUTPUT  [Z80 Lens: 元は IN 0]
-        AND  TXRDY                      ;STATUS BIT  [Z80 Lens: 元は 2H]
+OC3:    IN   A,(UARTS)                  ;COME HERE TO DO OUTPUT  [Z80 Lens: originally IN 0]
+        AND  TXRDY                      ;STATUS BIT  [Z80 Lens: originally 2H]
         JP   Z,OC3                      ;NOT READY, WAIT
         POP  AF                         ;READY, GET OLD A BACK
-        OUT  (UARTD),A                  ;AND SEND IT OUT  [Z80 Lens: 元は OUT 1]
+        OUT  (UARTD),A                  ;AND SEND IT OUT  [Z80 Lens: originally OUT 1]
         CP   CR                         ;WAS IT CR?
         RET  NZ                         ;NO, FINISHED
         LD   A,LF                       ;YES, WE SEND LF TOO
@@ -1501,17 +1503,17 @@ OC3:    IN   A,(UARTS)                  ;COME HERE TO DO OUTPUT  [Z80 Lens: 元�
         LD   A,CR                       ;GET CR BACK IN A
         RET
 ;
-CHKIO:  IN   A,(UARTS)                  ;*** CHKIO ***  [Z80 Lens: 元は IN 0]
+CHKIO:  IN   A,(UARTS)                  ;*** CHKIO ***  [Z80 Lens: originally IN 0]
         NOP                             ;STATUS BIT FLIPPED?
-        AND  RXRDY+RXBRK                ;MASK STATUS BIT  [Z80 Lens: 元は 20H。Break の印も見る]
+        AND  RXRDY+RXBRK                ;MASK STATUS BIT  [Z80 Lens: originally 20H. Also checks the Break flag]
         RET  Z                          ;NOT READY, RETURN "Z"
-        AND  RXBRK                      ;[Z80 Lens: 2 命令を足した。Break の印があれば、受信した]
-        JP   NZ,CI2                     ;[Z80 Lens: 文字より先に CONTROL-C として扱う]
-        IN   A,(UARTD)                  ;READY, READ DATA  [Z80 Lens: 元は IN 1]
+        AND  RXBRK                      ;[Z80 Lens: added 2 instructions. If the Break flag is set, it counts]
+        JP   NZ,CI2                     ;[Z80 Lens: as CONTROL-C before any received character]
+        IN   A,(UARTD)                  ;READY, READ DATA  [Z80 Lens: originally IN 1]
         AND  7FH                        ;MASK BIT 7 OFF
-        CP   08H                        ;IS IT BACKSPACE?  [Z80 Lens: ここから 3 命令を足した。]
-        JP   NZ,CI0                     ;NO, MORE CHECKING  [Z80 Lens: ターミナルの Backspace は BS（08H）を送るので、]
-        LD   A,7FH                      ;YES, TREAT IT AS DEL  [Z80 Lens: 1 文字消す DEL（7FH）として渡す]
+        CP   08H                        ;IS IT BACKSPACE?  [Z80 Lens: added these 3 instructions.]
+        JP   NZ,CI0                     ;NO, MORE CHECKING  [Z80 Lens: the terminal sends BS (08H) for Backspace, so]
+        LD   A,7FH                      ;YES, TREAT IT AS DEL  [Z80 Lens: pass it on as DEL (7FH), which deletes one character]
 CI0:    CP   0FH                        ;IS IT CONTROL-O?
         JP   NZ,CI1                     ;NO, MORE CHECKING
         LD   A,(OCSW)                   ;CONTROL-O FLIPS OCSW
@@ -1520,8 +1522,8 @@ CI0:    CP   0FH                        ;IS IT CONTROL-O?
         JP   CHKIO                      ;GET ANOTHER INPUT
 CI1:    CP   3H                         ;IS IT CONTROL-C?
         RET  NZ                         ;NO, RETURN "NZ"
-CI2:    LD   A,RXCLR                    ;CLEAR BREAK AND INPUT  [Z80 Lens: 2 命令を足した。Break の印と]
-        OUT  (UARTS),A                  ;[Z80 Lens: 残りの入力を消す]
+CI2:    LD   A,RXCLR                    ;CLEAR BREAK AND INPUT  [Z80 Lens: added 2 instructions. Clear the Break flag and]
+        OUT  (UARTS),A                  ;[Z80 Lens: the remaining input]
         JP   RSTART                     ;YES, RESTART TBI
 ;
 MSG1:   DB   'TINY '
@@ -1656,7 +1658,7 @@ EX5:    LD   A,(HL)                     ;LOAD HL WITH THE JUMP
         JP   (HL)                       ;AND WE GO DO IT
 ;
 LSTROM:                                 ;ALL ABOVE CAN BE ROM
-        ORG  4000H                      ;HERE DOWN MUST BE RAM  [Z80 Lens: 元は 1000H。RAM は 4000H から]
+        ORG  4000H                      ;HERE DOWN MUST BE RAM  [Z80 Lens: originally 1000H. RAM starts at 4000H]
 ;       ORG  0800H
 OCSW:   DS   1                          ;SWITCH FOR OUTPUT
 CURRNT: DS   2                          ;POINTS TO CURRENT LINE
@@ -1671,14 +1673,14 @@ LOPPT:  DS   2                          ;TEXT POINTER
 RANPNT: DS   2                          ;RANDOM NUMBER POINTER
 TXTUNF: DS   2                          ;->UNFILLED TEXT AREA
 TXTBGN: DS   2                          ;TEXT SAVE AREA BEGINS
-        ORG  7F00H                      ;[Z80 Lens: 元は 1366H。下の 1F00H の形]
+        ORG  7F00H                      ;[Z80 Lens: originally 1366H. The 1F00H layout below]
 ;       ORG  1F00H
 TXTEND: DS   0                          ;TEXT SAVE AREA ENDS
 VARBGN: DS   55                         ;VARIABLE @(0)
 BUFFER: DS   64                         ;INPUT BUFFER
 BUFEND: DS   1                          ;BUFFER ENDS
 STKLMT: DS   1                          ;TOP LIMIT FOR STACK
-        ORG  8000H                      ;[Z80 Lens: 元は 1400H。下の 2000H の形]
+        ORG  8000H                      ;[Z80 Lens: originally 1400H. The 2000H layout below]
 ;       ORG  2000H
 STACK:  DS   0                          ;STACK STARTS HERE
 ;

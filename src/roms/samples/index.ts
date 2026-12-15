@@ -15,7 +15,7 @@ import { uartEcho } from './uart-echo';
 import { uartEchoInterrupt } from './uart-echo-interrupt';
 import { uartHello } from './uart-hello';
 
-export type { SampleProgram } from './types';
+export type { LocalizedText, SampleProgram } from './types';
 
 /** サンプルの一覧。やさしいものから順に並べてある（UI はこの順で表示する）。 */
 export const SAMPLE_PROGRAMS: readonly SampleProgram[] = Object.freeze([

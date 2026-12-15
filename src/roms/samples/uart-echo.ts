@@ -2,18 +2,20 @@ import type { SampleProgram } from './types';
 
 export const uartEcho: SampleProgram = {
   id: 'uart-echo',
-  title: 'UART エコー',
-  description:
-    'ターミナルで打った文字をそのまま送り返します。状態ポートの見張り方と、Ctrl+C（Break）での終了を見られます。',
-  source: `; UART エコー
+  title: { en: 'UART echo', ja: 'UART エコー' },
+  description: {
+    en: 'Sends back whatever you type in the terminal. Shows how to poll the status port and how to stop on Ctrl+C (Break).',
+    ja: 'ターミナルで打った文字をそのまま送り返します。状態ポートの見張り方と、Ctrl+C（Break）での終了を見られます。',
+  },
+  source: `; UART echo
 ;
-; ターミナルで打った文字を、そのまま送り返す。Ctrl+C で終わる。
-; 文字が届いたかどうかは、状態ポート（0x01）のビットを見張って調べる。
+; Sends back each character typed in the terminal. Ctrl+C ends it.
+; It polls a status port bit (0x01) to see whether a character came.
 
-UARTD:  EQU  0x00            ; UART のデータ（読むと受信、書くと送信）
-UARTS:  EQU  0x01            ; UART の状態（読み）と制御（書き）
-RXRDY:  EQU  0x01            ; 状態の bit0: 受信した文字がある
-BRK:    EQU  0x04            ; 状態の bit2: Ctrl+C（Break）が押された
+UARTD:  EQU  0x00            ; UART data (read: receive, write: send)
+UARTS:  EQU  0x01            ; UART status (read) and control (write)
+RXRDY:  EQU  0x01            ; Status bit0: a received character waits
+BRK:    EQU  0x04            ; Status bit2: Ctrl+C (Break) was pressed
 CR:     EQU  13
 LF:     EQU  10
 
@@ -22,32 +24,32 @@ START:  LD   SP,0x0000
         LD   HL,HELLO
         CALL PUTS
 
-WAIT:   IN   A,(UARTS)       ; 状態を読む（読んでも状態は変わらない）
+WAIT:   IN   A,(UARTS)       ; Read the status (reading changes nothing)
         LD   B,A
-        AND  BRK             ; Ctrl+C が押された？
+        AND  BRK             ; Was Ctrl+C pressed?
         JR   NZ,QUIT
         LD   A,B
-        AND  RXRDY           ; 文字が届いている？
-        JR   Z,WAIT          ; まだなら、もう一度見に行く
+        AND  RXRDY           ; Has a character arrived?
+        JR   Z,WAIT          ; Not yet: look again
 
-        IN   A,(UARTD)       ; 届いた 1 文字を受け取る
-        OUT  (UARTD),A       ; そのまま送り返す
-        CP   CR              ; Enter（CR）だったら
+        IN   A,(UARTD)       ; Take the character
+        OUT  (UARTD),A       ; Send it back as is
+        CP   CR              ; If it was Enter (CR),
         JR   NZ,WAIT
-        LD   A,LF            ; LF も送って、次の行へ進める
+        LD   A,LF            ; also send LF to move to the next line
         OUT  (UARTD),A
         JR   WAIT
 
-QUIT:   LD   A,0x03          ; 制御の bit0 = 受信した文字を捨てる、bit1 = Break を消す
+QUIT:   LD   A,0x03          ; Control bit0 = drop input, bit1 = clear Break
         OUT  (UARTS),A
         LD   HL,BYE
         CALL PUTS
         HALT
 
-; PUTS: HL が指す、0 で終わる文字列を送る。A と HL を壊す。
+; PUTS: send the string at HL, which ends with 0. Destroys A and HL.
 PUTS:   LD   A,(HL)
         OR   A
-        RET  Z               ; 0 なら戻る
+        RET  Z               ; Return at the 0
         OUT  (UARTD),A
         INC  HL
         JR   PUTS

@@ -13,9 +13,11 @@ describe('プリセットの一覧', () => {
     expect(Object.isFrozen(PRESET_PROGRAMS)).toBe(true);
   });
 
-  it('id と表示名は重ならない。id は英小文字・数字・ハイフンだけ', () => {
+  it('id と表示名は重ならない（表示名は言語ごとに）。id は英小文字・数字・ハイフンだけ', () => {
     expect(new Set(PRESET_PROGRAMS.map(({ id }) => id)).size).toBe(PRESET_PROGRAMS.length);
-    expect(new Set(PRESET_PROGRAMS.map(({ title }) => title)).size).toBe(PRESET_PROGRAMS.length);
+    for (const lang of ['en', 'ja'] as const) {
+      expect(new Set(PRESET_PROGRAMS.map(({ title }) => title[lang])).size).toBe(PRESET_PROGRAMS.length);
+    }
     for (const { id } of PRESET_PROGRAMS) {
       expect(id).toMatch(/^[a-z0-9]+(-[a-z0-9]+)*$/);
     }

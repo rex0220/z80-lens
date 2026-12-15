@@ -218,16 +218,27 @@ describe.each(SAMPLE_PROGRAMS.map((sample) => [sample.id, sample] as const))(
       expect(sample.id).toMatch(/^[a-z0-9]+(-[a-z0-9]+)*$/);
     });
 
-    it('表示名と説明がある', () => {
-      expect(sample.title.trim()).toBe(sample.title);
-      expect(sample.title.length).toBeGreaterThan(0);
-      expect(sample.description.trim()).toBe(sample.description);
-      expect(sample.description.length).toBeGreaterThan(10);
-      expect(sample.description.endsWith('。')).toBe(true);
+    it('表示名と説明が、日英ともにある（日本語の説明は「。」、英語は「.」で終わる）', () => {
+      for (const lang of ['en', 'ja'] as const) {
+        expect(sample.title[lang].trim()).toBe(sample.title[lang]);
+        expect(sample.title[lang].length).toBeGreaterThan(0);
+        expect(sample.description[lang].trim()).toBe(sample.description[lang]);
+        expect(sample.description[lang].length).toBeGreaterThan(10);
+      }
+      expect(sample.description.ja.endsWith('。')).toBe(true);
+      expect(sample.description.en.endsWith('.')).toBe(true);
+      expect(sample.title.en).not.toBe(sample.title.ja);
+      expect(`${sample.title.en} ${sample.description.en}`).toMatch(/^[\x20-\x7e]+$/);
     });
 
-    it('ソースの 1 行目は、表示名を書いたコメント', () => {
-      expect(sample.source.split('\n')[0]).toBe(`; ${sample.title}`);
+    it('ソースの 1 行目は、英語の表示名を書いたコメント', () => {
+      expect(sample.source.split('\n')[0]).toBe(`; ${sample.title.en}`);
+    });
+
+    it('ソースは ASCII の文字だけ（コメントは英語）。1 行は 100 文字まで（エディタで横に送らずに読めるように）', () => {
+      const lines = sample.source.split('\n');
+      expect(lines.filter((line) => !/^[\x20-\x7e]*$/.test(line))).toEqual([]);
+      expect(lines.filter((line) => line.length > 100)).toEqual([]);
     });
 
     it('ソースの書式がそろっている（LF、タブなし、行末の空白なし、末尾は改行 1 つ）', () => {
