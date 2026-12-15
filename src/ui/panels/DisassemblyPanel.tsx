@@ -1,6 +1,7 @@
-import { memo, useCallback, useEffect, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { DisassembledLineKind } from '../../assembler';
 import {
+  DISASSEMBLY_HEADER_ROW_INDEX,
   DISASSEMBLY_ROW_HEIGHT,
   buildDisassemblyView,
   disassemblyTableLines,
@@ -17,6 +18,8 @@ interface DisassemblyPanelProps {
 }
 
 interface RowProps {
+  /** 読み上げ用の表の中での行の番号（`aria-rowindex`）。見えている行だけを描くので、行ごとに付ける。 */
+  readonly rowIndex: number;
   readonly address: number;
   /** バイト列を 16 進で並べたもの（`D3 10`）。長いデータは途中まで。 */
   readonly bytes: string;
@@ -40,6 +43,7 @@ const ROW_STYLE = { height: DISASSEMBLY_ROW_HEIGHT } as const;
 
 /** 逆アセンブルの 1 行。値が変わった行だけを描き直す（連続実行中は、毎フレーム全体が届くため）。 */
 const DisassemblyTableRow = memo(function DisassemblyTableRow({
+  rowIndex,
   address,
   bytes,
   allBytes,
@@ -55,6 +59,7 @@ const DisassemblyTableRow = memo(function DisassemblyTableRow({
     kind === 'instruction' ? 'text-ink' : kind === 'data' ? 'text-muted' : 'text-error';
   return (
     <tr
+      aria-rowindex={rowIndex}
       data-address={label}
       data-kind={kind}
       data-current={current ? 'true' : undefined}
@@ -112,17 +117,24 @@ export function DisassemblyPanel({ workbench, snapshot }: DisassemblyPanelProps)
   const scrollRef = useRef<HTMLDivElement>(null);
   const [scrollTop, setScrollTop] = useState(0);
   const [viewportHeight, setViewportHeight] = useState(0);
-  const { program, cpu, breakpoints } = snapshot;
+  const { program, cpu } = snapshot;
 
   // メモリは実行で書き換わることがあるので、スナップショットごとに読み直す。
-  const view = buildDisassemblyView((address) => workbench.board.memory.peek(address), {
-    program,
-    cpu,
-    breakpoints,
-  });
-  const lines = disassemblyTableLines(view);
-  const rowCount = lines.filter((line) => line.kind === 'row').length;
-  const currentIndex = lines.findIndex((line) => line.kind === 'row' && line.row.current);
+  // スクロールだけで描き直すとき（スナップショットは同じ）は、作り直さない。
+  const { view, lines, rowCount, currentIndex } = useMemo(() => {
+    const built = buildDisassemblyView((address) => workbench.board.memory.peek(address), {
+      program: snapshot.program,
+      cpu: snapshot.cpu,
+      breakpoints: snapshot.breakpoints,
+    });
+    const tableLines = disassemblyTableLines(built);
+    return {
+      view: built,
+      lines: tableLines,
+      rowCount: tableLines.filter((line) => line.kind === 'row').length,
+      currentIndex: tableLines.findIndex((line) => line.kind === 'row' && line.row.current),
+    };
+  }, [workbench, snapshot]);
   const lineWindow = visibleDisassemblyWindow(lines.length, scrollTop, viewportHeight);
   const shown = lines.slice(lineWindow.first, lineWindow.first + lineWindow.count);
   const linesAfter = lines.length - lineWindow.first - shown.length;
@@ -149,8 +161,10 @@ export function DisassemblyPanel({ workbench, snapshot }: DisassemblyPanelProps)
 
   // 次に実行する行が枠の外に出たら、枠の中だけをスクロールして見えるようにする。
   // その行を描いているとは限らないので、DOM ではなく行の位置から計算する。
+  // 画面に出す前に直す（useLayoutEffect）。描いた後に直すと、プログラムを切り替えた直後の
+  // 1 フレームを、古いスクロール位置で選んだ行の範囲のまま描いてしまう（枠の上が空になる）。
   const pc = cpu.PC;
-  useEffect(() => {
+  useLayoutEffect(() => {
     const container = scrollRef.current;
     if (container === null || currentIndex < 0) {
       return;
@@ -190,7 +204,7 @@ export function DisassemblyPanel({ workbench, snapshot }: DisassemblyPanelProps)
             className="w-full border-collapse font-mono text-sm whitespace-nowrap"
           >
             <thead className="sticky top-0 bg-raised text-xs text-muted">
-              <tr>
+              <tr aria-rowindex={DISASSEMBLY_HEADER_ROW_INDEX}>
                 <th scope="col" className="w-6 p-0">
                   <span className="sr-only">ブレークポイント</span>
                 </th>
@@ -229,6 +243,7 @@ export function DisassemblyPanel({ workbench, snapshot }: DisassemblyPanelProps)
                 ) : (
                   <DisassemblyTableRow
                     key={line.row.address}
+                    rowIndex={line.rowIndex}
                     address={line.row.address}
                     bytes={formatByteList(line.row.bytes, MAX_SHOWN_BYTES)}
                     allBytes={formatByteList(line.row.bytes)}

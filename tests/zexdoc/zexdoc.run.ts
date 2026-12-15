@@ -9,9 +9,14 @@ import { listZexTests, loadZexdocBinary, runCpmProgram } from './harness';
 
 const binary = loadZexdocBinary();
 
+// 1 件の検査で実行する命令数の上限。CPU の誤りで止まらなくなったときにも戻ってくるため
+// （テストの時間切れ（testTimeout）では、同期で回り続ける処理を止められない）。
+// いちばん多い検査（`aluop a,<b,c,d,e,h,l,(hl),a>`）は 2,461,064,641 命令（P4-13 で実測）で、その約 2 倍。
+const MAX_INSTRUCTIONS = 5_000_000_000;
+
 describe('ZEXDOC', () => {
   it.each(listZexTests(binary))('$name', ({ index, name }) => {
-    const result = runCpmProgram(binary, { only: index });
+    const result = runCpmProgram(binary, { only: index, maxInstructions: MAX_INSTRUCTIONS });
 
     // 途中で止まった場合は、理由と場所が分かるように、まとめて比べる。
     expect({

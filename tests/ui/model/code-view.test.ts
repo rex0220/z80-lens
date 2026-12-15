@@ -608,6 +608,10 @@ describe('disassemblyTableLines', () => {
     expect(view.blocks).toHaveLength(1);
     expect(lines.every((line) => line.kind === 'row')).toBe(true);
     expect(lines.map((line) => (line.kind === 'row' ? line.row : undefined))).toEqual(view.blocks[0]?.rows);
+    // 読み上げ用の行の番号は、見出し（1）の次から 1 ずつ
+    expect(lines.map((line) => (line.kind === 'row' ? line.rowIndex : undefined))).toEqual(
+      lines.map((_, index) => index + 2),
+    );
   });
 
   it('まとまりの間に、区切りの行を 1 行ずつはさむ', async () => {
@@ -620,6 +624,10 @@ describe('disassemblyTableLines', () => {
     expect(lines.findIndex((line) => line.kind === 'gap')).toBe(programRows);
     expect(lines.filter((line) => line.kind === 'gap')).toHaveLength(1);
     expect(lines[programRows + 1]).toMatchObject({ kind: 'row', row: { address: 0x4000, current: true } });
+    // 区切りの行は、読み上げ用の行の番号に数えない
+    expect(lines[programRows - 1]).toMatchObject({ kind: 'row', rowIndex: programRows + 1 });
+    expect(lines[programRows + 1]).toMatchObject({ kind: 'row', rowIndex: programRows + 2 });
+    expect(lines.at(-1)).toMatchObject({ kind: 'row', rowIndex: lines.length });
   });
 
   it('まとまりが無ければ、行も無い', () => {
@@ -646,15 +654,30 @@ describe('visibleDisassemblyWindow', () => {
   });
 
   it('末尾: 行の総数で切る', () => {
-    expect(visibleDisassemblyWindow(500, 495 * height, 10 * height)).toEqual({
-      first: 495 - DISASSEMBLY_OVERSCAN_ROWS,
-      count: 5 + DISASSEMBLY_OVERSCAN_ROWS,
+    // 500 行・10 行ぶんの高さなら、スクロールできるのは 490 行目まで。490〜499 行目が見える。
+    expect(visibleDisassemblyWindow(500, 490 * height, 10 * height)).toEqual({
+      first: 490 - DISASSEMBLY_OVERSCAN_ROWS,
+      count: DISASSEMBLY_OVERSCAN_ROWS + 10,
     });
   });
 
-  it('行の総数より先までスクロールしていても、最後の行は描く（行が減った直後）', () => {
+  it('取りうる範囲より先のスクロール位置は、範囲の終わりとみなす（行が減った直後）', () => {
+    // 表のほうが短い: 全部の行を描く
     expect(visibleDisassemblyWindow(5, 400 * height, 10 * height)).toEqual({ first: 0, count: 5 });
-    expect(visibleDisassemblyWindow(100, 400 * height, 10 * height)).toEqual({
+    // 100 行に減った: ブラウザが詰めた後の位置（90 行目）と同じ範囲を描く
+    const clamped = visibleDisassemblyWindow(100, 90 * height, 10 * height);
+    expect(clamped).toEqual({ first: 90 - DISASSEMBLY_OVERSCAN_ROWS, count: DISASSEMBLY_OVERSCAN_ROWS + 10 });
+    expect(visibleDisassemblyWindow(100, 400 * height, 10 * height)).toEqual(clamped);
+    expect(visibleDisassemblyWindow(100, 90 * height + 1, 10 * height)).toEqual(clamped);
+    // 範囲の終わりの 1 ピクセル手前は、まだ 89 行目が見えている
+    expect(visibleDisassemblyWindow(100, 90 * height - 1, 10 * height)).toEqual({
+      first: 89 - DISASSEMBLY_OVERSCAN_ROWS,
+      count: DISASSEMBLY_OVERSCAN_ROWS + 11,
+    });
+  });
+
+  it('高さが測れなければ、行の総数で収める（取りうる範囲が分からないため）', () => {
+    expect(visibleDisassemblyWindow(100, 400 * height, 0)).toEqual({
       first: 99 - DISASSEMBLY_OVERSCAN_ROWS,
       count: 1 + DISASSEMBLY_OVERSCAN_ROWS,
     });

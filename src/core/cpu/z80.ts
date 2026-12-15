@@ -53,9 +53,8 @@ function assertPackedStateRange(buffer: Uint16Array, offset: number): void {
   }
 }
 
-/** 詰めた状態（`packState` の形）の中での、`PC` と `eiDelay` の位置。 */
+/** 詰めた状態（`packState` の形）の中での、`PC` の位置。 */
 const PACKED_PC = CPU_STATE_KEYS.indexOf('PC');
-const PACKED_EI_DELAY = CPU_STATE_KEYS.indexOf('eiDelay');
 
 export interface Z80CpuOptions {
   /**
@@ -256,9 +255,6 @@ export class Z80Cpu {
     const opcode = this.memory.peek(state.PC) & 0xFF;
     const instruction = this.instructions.main.lookup(opcode);
     trace.begin(state);
-    // 「直前の命令が EI」の印は、次の 1 命令（これから実行する命令）で消える。
-    // その命令が EI なら、命令の処理が立て直す。未実装で止まるなら、`stopAtUnimplemented` が戻す。
-    state.eiDelay = false;
     if (instruction === undefined) {
       // プレフィックスなしの表に無いもの: プレフィックスつきの命令か、未実装。
       // プレフィックスなしの命令（大多数）は、ここを通らない。
@@ -266,6 +262,9 @@ export class Z80Cpu {
     }
 
     // 4. 実行: オペコードを取り出して PC と R を進め、命令の処理を呼ぶ。
+    //    「直前の命令が EI」の印は、命令が決まってから、次の 1 命令（これから実行する命令）で
+    //    消す。その命令が EI なら、命令の処理が立て直す。未実装の並びでは消さない（何も変えない）。
+    state.eiDelay = false;
     this.fetchOpcode();
     const tStates = instruction.execute(this.context);
     trace.status = 'executed';
@@ -309,6 +308,7 @@ export class Z80Cpu {
         if (instruction === undefined) {
           return this.stopAtUnimplemented(4);
         }
+        state.eiDelay = false;
         this.fetchOpcode();
         this.fetchOpcode();
         const displacement = context.fetch8();
@@ -334,8 +334,9 @@ export class Z80Cpu {
     return tStates;
   }
 
-  /** プレフィックスとオペコードの 2 バイトを取り出し、命令の処理を呼ぶ。 */
+  /** 「直前の命令が EI」の印を消し、プレフィックスとオペコードの 2 バイトを取り出して、命令の処理を呼ぶ。 */
   private executePrefixed(instruction: InstructionDefinition): number {
+    this.state.eiDelay = false;
     this.fetchOpcode();
     this.fetchOpcode();
     return instruction.execute(this.context);
@@ -348,8 +349,7 @@ export class Z80Cpu {
    * @param length 命令を決めるために見たバイト数（`PC` から）。
    */
   private stopAtUnimplemented(length: number): number {
-    // 何も変えない: `advance()` が消した「直前の命令が EI」の印も、実行前の値へ戻す。
-    this.state.eiDelay = (this.trace.before[PACKED_EI_DELAY] ?? 0) !== 0;
+    // 何も変えない（「直前の命令が EI」の印も、命令が決まるまでは消していない）。
     const pc = this.state.PC;
     const bytes: number[] = [];
     for (let offset = 0; offset < length; offset++) {

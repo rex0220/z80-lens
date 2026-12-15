@@ -32,7 +32,8 @@ export const tinyBasic: SampleProgram = {
 ;   RUN と LIST の実行中に打った文字は、Ctrl+C を調べるときに読んで捨てる。続けて打つのは > が出てから
 ;   Backspace: 1 文字消す（消すと \\ を表示する。テレタイプの頃の書き方）。消す文字が無いときは、
 ;           改行して ^ の後ろから打ち直す
-;   エラー: WHAT?（書き方の誤り）  HOW?（0 で割る、無い行への GOTO など）  SORRY（メモリが足りない）
+;   エラー: WHAT?（書き方の誤り）  HOW?（0 で割る、無い行への GOTO など）
+;           SORRY（メモリが足りない。GOSUB・FOR・括弧の入れ子が深すぎるときも）
 ;
 ; [出どころ]
 ;   Li-Chen Wang の Palo Alto Tiny BASIC を、Roger Rauskolb が Intel 8080 のニーモニックへ書き換えた
@@ -49,6 +50,10 @@ export const tinyBasic: SampleProgram = {
 ;   3. 入力で、Backspace（BS）を、1 文字消す DEL として渡す（3 命令）
 ;   4. Ctrl+C で、Break の印と残りの入力を片付けてから再始動する（2 命令）
 ;   5. RAM を 4000H〜7FFFH に置いた（元のソースにコメントで残る、大きい RAM 向けの配置の形）
+;   6. 括弧の入れ子（PARN）で、スタックの残りを確かめ、足りなければ SORRY にする（3 命令）。元のソースは
+;      GOSUB と FOR でだけ確かめていて、括弧の深い式では、スタックが入力の場所や変数を上書きしていた
+;   7. 入力の確認（CHKIO）で、Break の印も見る（2 命令）。Break の印があれば、受信した文字より先に
+;      Ctrl+C として扱う。受信 FIFO が満杯で 03H が入らなかったときも止まる
 ;   変えた行には [Z80 Lens: ...] と書きました。ほかの行とコメントは、元のままです。
 ;   元のままの行のうち、DB 3EH の 2 行にも、読み方を [Z80 Lens: ...] で書き足しました。3EH は
 ;   LD A,n の命令の 1 バイト目で、次の 1 バイトの命令を n として読ませて飛ばす、8080 の頃の書き方です。
@@ -116,6 +121,11 @@ UARTS   EQU  01H                        ;状態（読み）と制御（書き）
 RXRDY   EQU  01H                        ;状態の bit0: 受信した文字がある
 TXRDY   EQU  02H                        ;状態の bit1: 送信できる
 RXCLR   EQU  03H                        ;制御: 受信した文字と Break の印を消す
+RXBRK   EQU  04H                        ;状態の bit2: Break（Ctrl+C）を受けた
+;
+; [Z80 Lens] 括弧の入れ子（PARN）で、STKLMT より上に残しておくスタックのバイト数。
+; 1 段の入れ子で使う分と、SORRY を出す処理が使う分を合わせた量より多くしておく。
+STKMRG  EQU  20H
 ;
         ORG  0H
 START:  LD   SP,STACK                   ;*** COLD START ***
@@ -945,6 +955,9 @@ XP41:   CALL TSTNUM                     ;OR IS IT A NUMBER
 PARN:   RST  08H
         DB   '('
         DB   XP43-$-1
+        LD   HL,0-STKLMT-STKMRG         ;[Z80 Lens: ここから 3 命令を足した。スタックが STKLMT+STKMRG]
+        ADD  HL,SP                      ;[Z80 Lens: より下なら、括弧が深すぎるので SORRY。元は確かめず、]
+        JP   NC,QSORRY                  ;[Z80 Lens: スタックが入力の場所や変数を上書きしていた]
         RST  18H                        ;"(EXPR)"
         RST  08H
         DB   ')'
@@ -1490,8 +1503,10 @@ OC3:    IN   A,(UARTS)                  ;COME HERE TO DO OUTPUT  [Z80 Lens: 元�
 ;
 CHKIO:  IN   A,(UARTS)                  ;*** CHKIO ***  [Z80 Lens: 元は IN 0]
         NOP                             ;STATUS BIT FLIPPED?
-        AND  RXRDY                      ;MASK STATUS BIT  [Z80 Lens: 元は 20H]
+        AND  RXRDY+RXBRK                ;MASK STATUS BIT  [Z80 Lens: 元は 20H。Break の印も見る]
         RET  Z                          ;NOT READY, RETURN "Z"
+        AND  RXBRK                      ;[Z80 Lens: 2 命令を足した。Break の印があれば、受信した]
+        JP   NZ,CI2                     ;[Z80 Lens: 文字より先に CONTROL-C として扱う]
         IN   A,(UARTD)                  ;READY, READ DATA  [Z80 Lens: 元は IN 1]
         AND  7FH                        ;MASK BIT 7 OFF
         CP   08H                        ;IS IT BACKSPACE?  [Z80 Lens: ここから 3 命令を足した。]
@@ -1505,7 +1520,7 @@ CI0:    CP   0FH                        ;IS IT CONTROL-O?
         JP   CHKIO                      ;GET ANOTHER INPUT
 CI1:    CP   3H                         ;IS IT CONTROL-C?
         RET  NZ                         ;NO, RETURN "NZ"
-        LD   A,RXCLR                    ;CLEAR BREAK AND INPUT  [Z80 Lens: 2 命令を足した。Break の印と]
+CI2:    LD   A,RXCLR                    ;CLEAR BREAK AND INPUT  [Z80 Lens: 2 命令を足した。Break の印と]
         OUT  (UARTS),A                  ;[Z80 Lens: 残りの入力を消す]
         JP   RSTART                     ;YES, RESTART TBI
 ;

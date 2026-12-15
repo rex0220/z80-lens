@@ -21,6 +21,8 @@ export const CPM_MEMORY_TOP = 0xF000;
 const BDOS_CONSOLE_OUTPUT = 2;
 const BDOS_PRINT_STRING = 9;
 const OPCODE_RET = 0xC9;
+/** 文字コードを文字列にするとき、1 度に渡す数（関数の引数の数の上限より十分に小さく）。 */
+const STRING_CHUNK = 0x1000;
 
 const FIXTURE = new URL('../fixtures/zexdoc/zexdoc.com', import.meta.url);
 
@@ -214,11 +216,23 @@ export function runCpmProgram(binary: Uint8Array, options: CpmRunOptions = {}): 
   }
 
   return {
-    output: String.fromCharCode(...output),
+    output: charactersToString(output),
     stop,
     pc: cpu.pc,
     instructions,
     tStates,
     ...(stop === 'unimplemented' ? { unimplemented: cpu.lastResult()?.bytes ?? [] } : {}),
   };
+}
+
+/**
+ * 文字コードの並びを文字列にする。出力が長くても（BDOS の文字列の出力を何度も呼んだ場合など）、
+ * 関数の引数の数の上限を越えないよう、分けて変換する。
+ */
+function charactersToString(codes: readonly number[]): string {
+  let text = '';
+  for (let start = 0; start < codes.length; start += STRING_CHUNK) {
+    text += String.fromCharCode(...codes.slice(start, start + STRING_CHUNK));
+  }
+  return text;
 }

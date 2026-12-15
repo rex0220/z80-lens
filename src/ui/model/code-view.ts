@@ -257,20 +257,31 @@ export const DISASSEMBLY_DEFAULT_VISIBLE_ROWS = 40;
 /** 見えている範囲の前後に、余分に描いておく行数（スクロールしたときに空白が見えないように）。 */
 export const DISASSEMBLY_OVERSCAN_ROWS = 8;
 
-/** 逆アセンブルの表の 1 行: 命令やデータの行か、まとまりの間の区切り（表示していないアドレスがある印）。 */
+/**
+ * 逆アセンブルの表の 1 行: 命令やデータの行か、まとまりの間の区切り（表示していないアドレスがある印）。
+ *
+ * `rowIndex` は、読み上げ用の表の中での行の番号（`aria-rowindex`）。見出しの行が 1 で、命令やデータの
+ * 行は 2 から数える。区切りの行は読み上げに出さない（`aria-hidden`）ので、数えない。
+ * 見えている行だけを描くので、描いた行の並びからは番号が分からないため。
+ */
 export type DisassemblyTableLine =
-  | { readonly kind: 'row'; readonly row: DisassemblyRow }
+  | { readonly kind: 'row'; readonly row: DisassemblyRow; readonly rowIndex: number }
   | { readonly kind: 'gap' };
+
+/** 見出しの行の `aria-rowindex`。 */
+export const DISASSEMBLY_HEADER_ROW_INDEX = 1;
 
 /** まとまりを、間に区切りの行をはさんで、表の行の並びにする。 */
 export function disassemblyTableLines(view: DisassemblyView): DisassemblyTableLine[] {
   const lines: DisassemblyTableLine[] = [];
+  let rowIndex = DISASSEMBLY_HEADER_ROW_INDEX;
   view.blocks.forEach((block, index) => {
     if (index > 0) {
       lines.push({ kind: 'gap' });
     }
     for (const row of block.rows) {
-      lines.push({ kind: 'row', row });
+      rowIndex++;
+      lines.push({ kind: 'row', row, rowIndex });
     }
   });
   return lines;
@@ -290,6 +301,10 @@ export interface DisassemblyLineWindow {
  * 大きなプログラムでは表が数百行になる（BASIC で 150〜640 行）。連続実行中は毎フレーム実行中の行が動くので、全部の行を
  * 描いていると、そのたびに表全体のレイアウトがやり直しになり、CPU が遅い状態では 4MHz に届かない。
  *
+ * スクロール位置は、実際に取りうる範囲（0 から「行の総数ぶんの高さ − 見えている高さ」まで）に
+ * 収めてから使う。表が短くなった直後は、ブラウザがスクロール位置を詰める前の古い値が来ることが
+ * あり、そのまま使うと、描く範囲が下に寄って、見えている上の行が欠けるため。
+ *
  * @param lineCount 表の行の総数（区切りの行を含む）。
  * @param scrollTop 枠のスクロール位置（ピクセル）。
  * @param viewportHeight 行が見えている部分の高さ（ピクセル。見出しの行は除く）。測れなければ 0。
@@ -299,15 +314,18 @@ export function visibleDisassemblyWindow(
   scrollTop: number,
   viewportHeight: number,
 ): DisassemblyLineWindow {
-  const top = Number.isFinite(scrollTop) ? Math.max(scrollTop, 0) : 0;
+  const measured = Number.isFinite(viewportHeight) && viewportHeight > 0;
+  const maxTop = measured
+    ? Math.max(lineCount * DISASSEMBLY_ROW_HEIGHT - viewportHeight, 0)
+    : Number.POSITIVE_INFINITY;
+  const top = Number.isFinite(scrollTop) ? Math.min(Math.max(scrollTop, 0), maxTop) : 0;
   const firstVisible = Math.min(
     Math.floor(top / DISASSEMBLY_ROW_HEIGHT),
     Math.max(lineCount - 1, 0),
   );
-  const visibleRows =
-    Number.isFinite(viewportHeight) && viewportHeight > 0
-      ? Math.ceil(viewportHeight / DISASSEMBLY_ROW_HEIGHT) + 1
-      : DISASSEMBLY_DEFAULT_VISIBLE_ROWS;
+  const visibleRows = measured
+    ? Math.ceil(viewportHeight / DISASSEMBLY_ROW_HEIGHT) + 1
+    : DISASSEMBLY_DEFAULT_VISIBLE_ROWS;
   const first = Math.max(firstVisible - DISASSEMBLY_OVERSCAN_ROWS, 0);
   const end = Math.min(firstVisible + visibleRows + DISASSEMBLY_OVERSCAN_ROWS, lineCount);
   return { first, count: end - first };

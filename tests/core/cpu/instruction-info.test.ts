@@ -240,7 +240,7 @@ describe('buildInstructionInfos: 表 1 つぶんの情報', () => {
     expect(infos.filter((info) => info !== undefined)).toHaveLength(4);
   });
 
-  it('DD CB d xx の表は、変位が最後のオペコードの前（先頭から 2 バイト目）で、長さは 4', () => {
+  it('DD CB d xx の表は、変位が最後のオペコードの前（先頭から 3 バイト目。offset 2）で、長さは 4', () => {
     const table = new OpcodeTable<IndexedBitHandler>();
     table.define(0x06, 'RLC (IX+d)', noop);
     table.define(0x5E, 'BIT 3,(IX+d)', noop);

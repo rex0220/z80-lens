@@ -837,11 +837,47 @@ describe('disassembleRange: 対応表の命令の行と、メモリの内容が�
     ]);
   });
 
-  it('PC がその行にあっても、表示は変わらない', () => {
+  it('PC がその行にあれば、CPU が見た並びを 1 行の DB にし、行の残りを DB（データ）にする', () => {
+    // 対応表では 3 バイトの命令の行。CPU が見るのは DD 00 の 2 バイト（停止の文と同じ並び）
     const { peek } = memoryWith({ 0x0000: [0xDD, 0x00, 0x05, 0x76] });
     const sourceMap = createSourceMap([code(1, 0, 3), code(2, 3, 1)]);
-    expect(disassembleRange(peek, 0, 4, { sourceMap, pc: 0 })).toEqual(
-      disassembleRange(peek, 0, 4, { sourceMap }),
+    expect(disassembleRange(peek, 0, 4, { sourceMap, pc: 0 })).toEqual([
+      { address: 0, bytes: [0xDD, 0x00], text: 'DB 0xDD,0x00', kind: 'unimplemented' },
+      { address: 2, bytes: [0x05], text: 'DB 0x05', kind: 'data' },
+      { address: 3, bytes: [0x76], text: 'HALT', kind: 'instruction' },
+    ]);
+  });
+
+  it('PC の未実装の並びが行より長ければ、行の切れ目をまたいで見せる', () => {
+    // 対応表では 1 バイトの命令の行が 4 つ。CPU が見るのは DD CB 80 00 の 4 バイト
+    const { peek } = memoryWith({ 0x4000: [0xDD, 0xCB, 0x80, 0x00, 0x76] });
+    const sourceMap = createSourceMap([
+      code(1, 0x4000, 1),
+      code(2, 0x4001, 1),
+      code(3, 0x4002, 1),
+      code(4, 0x4003, 1),
+      code(5, 0x4004, 1),
+    ]);
+    expect(disassembleRange(peek, 0x4000, 0x4005, { sourceMap, pc: 0x4000 })).toEqual([
+      {
+        address: 0x4000,
+        bytes: [0xDD, 0xCB, 0x80, 0x00],
+        text: 'DB 0xDD,0xCB,0x80,0x00',
+        kind: 'unimplemented',
+      },
+      { address: 0x4004, bytes: [0x76], text: 'HALT', kind: 'instruction' },
+    ]);
+    // PC が無ければ、行ごとに切る（DD と CB は 1 バイトでは未実装、80 は ADD A,B、00 は NOP）
+    expect(
+      disassembleRange(peek, 0x4000, 0x4005, { sourceMap }).map((line) => line.text),
+    ).toEqual(['DB 0xDD', 'DB 0xCB', 'ADD A,B', 'NOP', 'HALT']);
+  });
+
+  it('PC の未実装の並びが行と同じ長さなら、PC が無いときと同じ', () => {
+    const { peek } = memoryWith({ 0x0000: [0xED, 0x00, 0x76] });
+    const sourceMap = createSourceMap([code(1, 0, 2), code(2, 2, 1)]);
+    expect(disassembleRange(peek, 0, 3, { sourceMap, pc: 0 })).toEqual(
+      disassembleRange(peek, 0, 3, { sourceMap }),
     );
   });
 

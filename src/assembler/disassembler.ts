@@ -219,7 +219,10 @@ function nextLine(
     const entryEnd = entry.address + entry.length;
     // 対応表の命令の行を、そのまま 1 行にできる場合（行の先頭にいて、行の途中に PC が無い）。
     if (entry.address === cursor && entry.kind === 'code' && entryEnd <= boundary) {
-      if (decoded.kind === 'unimplemented') {
+      // 未実装の並びは、行全体を 1 行の DB にする。ただし PC にあるときは、CPU が見た並び
+      // （`decoded` の 1・2・4 バイト）のまま見せる（停止の文と同じ並びになる。行と長さが
+      // 違うのは、アセンブルの後でメモリが書き換わった場合だけ）。
+      if (decoded.kind === 'unimplemented' && !atPc) {
         return dataLine(peek, cursor, entry.length, 'unimplemented');
       }
       // 実装済みの命令は、下の「次の切れ目に収まるか」で決める。行と同じ長さなら必ず収まる。

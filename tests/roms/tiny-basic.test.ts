@@ -234,11 +234,11 @@ describe('ソース', () => {
 });
 
 describe('組み立て', () => {
-  it('ROM の先頭から、1,904 バイトの 1 まとまりで置く', async () => {
+  it('ROM の先頭から、1,916 バイトの 1 まとまりで置く', async () => {
     const assembledProgram = await program();
     expect(assembledProgram.entry).toBe(0x0000);
     expect(assembledProgram.segments.map(({ address, bytes }) => [address, bytes.length])).toEqual([
-      [0x0000, 1904],
+      [0x0000, 1916],
     ]);
   });
 

@@ -11,11 +11,14 @@
 // 戻すときは記録の旧値を当て、進めるときは新値を当てる（命令を実行し直さない）。
 
 import type { MemoryBus } from '../bus/types';
-import { PACKED_STATE_LENGTH } from '../cpu/state';
+import { CPU_STATE_KEYS, PACKED_STATE_LENGTH } from '../cpu/state';
 import type { StepResult } from '../cpu/step-result';
 import { ACCESS_WRITE, MAX_STEP_ACCESSES, StepTrace, buildStepResult } from '../cpu/step-trace';
 import type { Z80Cpu } from '../cpu/z80';
 import type { Device, DeviceChange } from '../devices/device';
+
+/** 詰めた状態（`packState` の形）の中での、`nmiPending` の位置。 */
+const PACKED_NMI_PENDING = CPU_STATE_KEYS.indexOf('nmiPending');
 
 /** 履歴に持つ命令数の既定値（要件 5.1 の「5,000〜10,000 ステップ」の上限）。 */
 export const DEFAULT_HISTORY_CAPACITY = 10_000;
@@ -83,6 +86,8 @@ export class History {
   private readonly latestState = new Uint16Array(PACKED_STATE_LENGTH);
   /** `resultAt` が、記録を `StepResult` の組み立てに渡すために使い回す領域。 */
   private readonly scratch = new StepTrace();
+  /** `resultAt` が組み立てに使う「実行後の状態」の写し（NMI の控えを 0 にするため。`resultAt` を参照）。 */
+  private readonly resultAfter = new Uint16Array(PACKED_STATE_LENGTH);
 
   /** 今の位置までに実行した命令数と T ステート数（`reset()` からの累計）。 */
   private stepTotal = 0;
@@ -335,7 +340,7 @@ export class History {
 
   /**
    * `position` へ着いた命令（`position` 番目の記録）の結果。実行したときに `Z80Cpu.step()` が
-   * 返すものと同じ中身になる。
+   * 返すものと同じ中身になる（記録のあいだに `requestNmi()` を呼んでいても変わらない）。
    *
    * @returns 位置 0（着いた命令の記録が無い）と、0〜`length` の整数でない位置では undefined。
    */
@@ -369,17 +374,22 @@ export class History {
     scratch.tStates = this.tStates[slot] ?? 0;
 
     // 実行後の状態は、次の記録の「実行前の状態」。最後の記録だけは、最新の位置の状態。
+    const after = this.resultAfter;
     if (position < this.count) {
-      return buildStepResult(
-        scratch,
-        this.states,
-        this.slotOf(position) * PACKED_STATE_LENGTH,
-      );
+      const afterBase = this.slotOf(position) * PACKED_STATE_LENGTH;
+      after.set(this.states.subarray(afterBase, afterBase + PACKED_STATE_LENGTH));
+    } else {
+      if (this.cursor === this.count) {
+        this.cpu.savePackedState(this.latestState, 0);
+      }
+      after.set(this.latestState);
     }
-    if (this.cursor === this.count) {
-      this.cpu.savePackedState(this.latestState, 0);
-    }
-    return buildStepResult(scratch, this.latestState, 0);
+    // どのステップも、実行した直後の NMI の控えは 0（控えがあれば、そのステップは NMI の
+    // 受け付けになり、控えを消す。命令は控えを立てない）。記録のあいだに `requestNmi()` が
+    // 立てた控えは、次の記録の「実行前の状態」と最新の位置の状態に入る（戻れば控えも戻る）が、
+    // このステップの変化ではないので、ここで 0 にする。
+    after[PACKED_NMI_PENDING] = 0;
+    return buildStepResult(scratch, after, 0);
   }
 
   // -------------------------------------------------------------------------

@@ -71,7 +71,7 @@ export function operandsOf(mnemonic: string): OperandSymbol[] {
  *
  * @param prefix この表の命令の前に付くプレフィックス。
  * @param indexedBit `DD CB d xx` / `FD CB d xx` の表なら真。変位が最後のオペコードの前
- *                   （先頭から 2 バイト目）にあり、ほかに即値は無い。
+ *                   （先頭から 3 バイト目。offset 2）にあり、ほかに即値は無い。
  * @throws ニーモニックの記号の並びが誤っている場合、`indexedBit` の表の命令が変位 `d`
  *         ちょうど 1 つを持たない場合。
  */

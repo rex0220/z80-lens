@@ -1,7 +1,7 @@
 import { EditorView, runScopeHandlers } from '@codemirror/view';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { StrictMode } from 'react';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createAsm80Adapter } from '../../../src/assembler';
 import { TINY_BASIC } from '../../../src/roms/basic';
 import { PRESET_PROGRAMS } from '../../../src/roms/presets';
@@ -129,6 +129,11 @@ function disassemblyRows(): string[] {
     // cells: [ブレークポイント, 実行位置, バイト, 命令, 行]
     return [address, cells[2], cells[3], cells[4]].join('|');
   });
+}
+
+/** 逆アセンブルの、描いた命令やデータの行の、読み上げ用の行の番号（`aria-rowindex`）。 */
+function disassemblyRowIndexes(): (string | null)[] {
+  return Array.from(document.querySelectorAll('tr[data-address]'), (row) => row.getAttribute('aria-rowindex'));
 }
 
 /** 逆アセンブルの表をスクロールする枠。 */
@@ -527,6 +532,9 @@ describe('逆アセンブルのパネル', () => {
     expect(gap?.getAttribute('aria-hidden')).toBe('true');
     expect(disassemblyRows()[0]).toBe('0000|C3 00 40|JP 0x4000|2');
     expect(disassemblyRows()[1]).toBe('4000|00|NOP|');
+    // 読み上げ用の行の番号は、区切りの行を数えずに続く。
+    expect(gap?.hasAttribute('aria-rowindex')).toBe(false);
+    expect(disassemblyRowIndexes().slice(0, 2)).toEqual(['2', '3']);
   });
 
   it('次に実行する行には、読み上げ用の説明も付ける（色と記号だけに頼らない）', async () => {
@@ -600,6 +608,45 @@ describe('逆アセンブルのパネル', () => {
       click('Step Back');
       expect(currentAddresses()).toEqual(['0000']);
       expect(Math.max(disassemblyFrame().scrollTop, 0)).toBe(0);
+    });
+
+    it('描いた行それぞれに、表の中での行の番号を付ける（読み上げで位置が分かるように）', async () => {
+      await renderApp(LARGE_PROGRAM);
+      const table = disassemblyFrame().querySelector('table');
+      expect(table?.getAttribute('aria-rowcount')).toBe('513');
+      expect(table?.querySelector('thead tr')?.getAttribute('aria-rowindex')).toBe('1');
+      expect(disassemblyRowIndexes().slice(0, 3)).toEqual(['2', '3', '4']);
+      const frame = disassemblyFrame();
+      frame.scrollTop = 200 * 24;
+      fireEvent.scroll(frame);
+      // 描いた最初の行は 192 行目（0 始まり）で、見出しの次から数えて 194 番。最後は 56 行後。
+      const indexes = disassemblyRowIndexes();
+      expect(indexes).toHaveLength(56);
+      expect(indexes[0]).toBe('194');
+      expect(indexes.at(-1)).toBe(String(194 + 55));
+      // スペーサーの行には付けない。
+      const spacers = frame.querySelectorAll('tbody tr[aria-hidden="true"]:not([data-gap])');
+      expect(spacers).toHaveLength(2);
+      for (const spacer of spacers) {
+        expect(spacer.hasAttribute('aria-rowindex')).toBe(false);
+      }
+    });
+
+    it('スクロールだけでは、逆アセンブルを作り直さない（メモリを読み直さない）', async () => {
+      const { workbench } = await renderApp(LARGE_PROGRAM);
+      const peek = vi.spyOn(workbench.board.memory, 'peek');
+      try {
+        const frame = disassemblyFrame();
+        frame.scrollTop = 200 * 24;
+        fireEvent.scroll(frame);
+        expect(disassemblyRows()[0]).toBe('0180|3E 12|LD A,0x12|194');
+        expect(peek).not.toHaveBeenCalled();
+        // スナップショットが変われば、作り直す。
+        click('Step');
+        expect(peek).toHaveBeenCalled();
+      } finally {
+        peek.mockRestore();
+      }
     });
   });
 

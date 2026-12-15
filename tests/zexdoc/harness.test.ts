@@ -104,6 +104,24 @@ describe('runCpmProgram: BDOS の代わり', () => {
     expect(result.output).toHaveLength(0x10000);
     expect(result.stop).toBe('completed');
   });
+
+  it('出力が長くても（$ の無い文字列を 3 回。192KB）、終わった結果を返す', () => {
+    const result = runCpmProgram(
+      program(
+        0x0E, 0x09, //       LD C,9
+        0x11, 0x00, 0x80, // LD DE,0x8000
+        0xCD, 0x05, 0x00, // CALL 5
+        0xCD, 0x05, 0x00, // CALL 5
+        0xCD, 0x05, 0x00, // CALL 5
+        0xC3, 0x00, 0x00, // JP 0
+      ),
+      { maxInstructions: 20 },
+    );
+    expect(result.stop).toBe('completed');
+    expect(result.output).toHaveLength(3 * 0x10000);
+    // 分けて変換した境目でも、文字の並びは変わらない（メモリは 0x00 で、プログラムの範囲だけ違う）
+    expect(result.output.slice(0x10000, 0x10000 + 0x100)).toBe(result.output.slice(0, 0x100));
+  });
 });
 
 describe('runCpmProgram: 止まる理由', () => {
