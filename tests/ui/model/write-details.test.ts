@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { createAsm80Adapter } from '../../../src/assembler';
 import type { MemoryWrite, StepResult } from '../../../src/core';
+import { ja } from '../../../src/ui/i18n/ja';
 import { buildWriteDetails } from '../../../src/ui/model/memory-access';
 import { isDataAccess } from '../../../src/ui/model/memory-view';
 import { Workbench } from '../../../src/ui/model/workbench';
@@ -51,23 +52,23 @@ async function lastStepAfter(count: number): Promise<StepResult | undefined> {
 
 describe('buildWriteDetails', () => {
   it('直前の命令が無い、書き込みが無い場合は空', async () => {
-    expect(buildWriteDetails(undefined)).toEqual([]);
-    expect(buildWriteDetails(stepOf([]))).toEqual([]);
-    expect(buildWriteDetails(await lastStepAfter(0))).toEqual([]);
-    expect(buildWriteDetails(await lastStepAfter(2))).toEqual([]); // LD BC,0x1234
+    expect(buildWriteDetails(undefined, ja.writeDetail)).toEqual([]);
+    expect(buildWriteDetails(stepOf([]), ja.writeDetail)).toEqual([]);
+    expect(buildWriteDetails(await lastStepAfter(0), ja.writeDetail)).toEqual([]);
+    expect(buildWriteDetails(await lastStepAfter(2), ja.writeDetail)).toEqual([]); // LD BC,0x1234
   });
 
   it('書けた書き込みは、前の値と書いた値を出す', async () => {
-    expect(buildWriteDetails(await lastStepAfter(5))).toEqual([
+    expect(buildWriteDetails(await lastStepAfter(5), ja.writeDetail)).toEqual([
       { address: 0x4005, oldValue: 0x00, newValue: 0x01, written: true, text: '4005: 00 → 01' },
     ]);
-    expect(buildWriteDetails(await lastStepAfter(6))).toEqual([
+    expect(buildWriteDetails(await lastStepAfter(6), ja.writeDetail)).toEqual([
       { address: 0x4005, oldValue: 0x01, newValue: 0x02, written: true, text: '4005: 01 → 02' },
     ]);
   });
 
   it('2 バイトを書く命令は、書いた順に並べる（PUSH は上位バイトが先）', async () => {
-    expect(buildWriteDetails(await lastStepAfter(3))).toEqual([
+    expect(buildWriteDetails(await lastStepAfter(3), ja.writeDetail)).toEqual([
       { address: 0x7FFF, oldValue: 0x00, newValue: 0x12, written: true, text: '7FFF: 00 → 12' },
       { address: 0x7FFE, oldValue: 0x00, newValue: 0x34, written: true, text: '7FFE: 00 → 34' },
     ]);
@@ -75,7 +76,7 @@ describe('buildWriteDetails', () => {
 
   it('ROM への書き込みは、書けなかったことを出す', async () => {
     // 0x0020 は ROM（プログラムの外なので 0x00）。A はリセット直後の 0xFF。
-    expect(buildWriteDetails(await lastStepAfter(7))).toEqual([
+    expect(buildWriteDetails(await lastStepAfter(7), ja.writeDetail)).toEqual([
       {
         address: 0x0020,
         oldValue: 0x00,
@@ -93,6 +94,7 @@ describe('buildWriteDetails', () => {
         { address: 0xC000, oldValue: 0xFF, newValue: 0x0A, status: 'unmapped' },
         { address: 0xFFFE, oldValue: 0x00, newValue: 0x0A, status: 'written' },
       ]),
+      ja.writeDetail,
     );
     expect(details.map(({ text }) => text)).toEqual([
       '0000: 31 のまま（48 は書けなかった）',
@@ -104,7 +106,7 @@ describe('buildWriteDetails', () => {
 
   it('同じ値を書いた場合も、書き込みとして出す', () => {
     expect(
-      buildWriteDetails(stepOf([{ address: 0x4000, oldValue: 0x7F, newValue: 0x7F, status: 'written' }])),
+      buildWriteDetails(stepOf([{ address: 0x4000, oldValue: 0x7F, newValue: 0x7F, status: 'written' }]), ja.writeDetail),
     ).toEqual([{ address: 0x4000, oldValue: 0x7F, newValue: 0x7F, written: true, text: '4000: 7F → 7F' }]);
   });
 });

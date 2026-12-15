@@ -8,12 +8,13 @@ import {
   FLAG_S,
   FLAG_Z,
 } from '../../../src/core';
+import { ja } from '../../../src/ui/i18n/ja';
 import {
   buildFlagBadges,
   buildStatusItems,
 } from '../../../src/ui/model/register-view';
 import {
-  describeLastStepNoun,
+  describeLastStep,
   describeRunState,
 } from '../../../src/ui/model/messages';
 
@@ -124,7 +125,7 @@ describe('実 CPU と UI: フラグ境界を履歴越しに表示する', () => 
     expect(result.changedFlags & DOCUMENTED)
       .toBe(testCase.flags);
 
-    const badges = buildFlagBadges(after, result);
+    const badges = buildFlagBadges(after, result, ja.flags);
 
     expect(badges).toHaveLength(6);
 
@@ -150,7 +151,7 @@ describe('実 CPU と UI: フラグ境界を履歴越しに表示する', () => 
     expect(board.history.position).toBe(1);
     expect(board.history.length).toBe(1);
 
-    expect(buildFlagBadges(board.cpu.getState(), replayed))
+    expect(buildFlagBadges(board.cpu.getState(), replayed, ja.flags))
       .toEqual(badges);
   });
 });
@@ -234,7 +235,7 @@ describe('プレフィックスと R の境界', () => {
           address: result.pc,
           bytes: result.bytes,
         },
-      }),
+      }, ja.runState),
     ).toBe(
       '未実装の命令 0xED 0x00 で停止（0xFFFF）',
     );
@@ -273,13 +274,14 @@ describe('HALT 待ちと履歴上の状態表示', () => {
     expect(after.PC).toBe(waiting.PC);
     expect(after.halted).toBe(true);
 
-    expect(describeLastStepNoun(result))
+    expect(describeLastStep(result, ja.lastStep))
       .toBe('直前の命令');
 
     const items = buildStatusItems(
       after,
       result,
       board.uart.interruptRequested,
+      ja.statusItems,
     );
 
     expect(items.find((item) => item.label === 'INT'))

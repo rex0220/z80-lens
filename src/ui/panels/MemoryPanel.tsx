@@ -1,10 +1,10 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
+import { useMessages } from '../hooks/use-lang';
 import { EFFECT_RING_CLASS, effectClass, effectKey, pendingEffect } from '../model/effects';
 import { hex16, hex8 } from '../model/format';
-import { describeLastStepNoun } from '../model/messages';
+import { describeLastStep } from '../model/messages';
 import {
-  MEMORY_ACCESS_LABELS,
   buildAccessMap,
   buildWriteDetails,
   followTarget,
@@ -69,6 +69,7 @@ interface RowProps {
  */
 const MemoryTableRow = memo(
   function MemoryTableRow({ row, target, effect }: RowProps) {
+    const t = useMessages();
     const kind = row.cells[0]?.kind ?? 'unmapped';
     return (
       <tr data-row-address={hex16(row.address)} style={{ height: MEMORY_ROW_HEIGHT }}>
@@ -86,7 +87,7 @@ const MemoryTableRow = memo(
             title={
               cell.access === undefined
                 ? undefined
-                : `${hex16(cell.address)}: ${MEMORY_ACCESS_LABELS[cell.access]}`
+                : `${hex16(cell.address)}: ${t.memoryAccess[cell.access]}`
             }
             className={`px-1 py-0 text-center ${offset === 8 ? 'border-l border-line' : ''} ${
               KIND_TEXT[cell.kind]
@@ -151,7 +152,8 @@ export function MemoryPanel({ workbench, snapshot }: MemoryPanelProps) {
   const kindOf = useMemo(() => createRegionLookup(regions), [regions]);
   const accessMap = useMemo(() => buildAccessMap(lastStep), [lastStep]);
   const summary = useMemo(() => summarizeAccesses(accessMap), [accessMap]);
-  const writes = useMemo(() => buildWriteDetails(lastStep), [lastStep]);
+  const t = useMessages();
+  const writes = useMemo(() => buildWriteDetails(lastStep, t.writeDetail), [lastStep, t]);
 
   // 行が見えている部分の高さ（見出しの行を除く）を測る。枠の大きさが変わったら測り直す。
   useEffect(() => {
@@ -357,7 +359,7 @@ export function MemoryPanel({ workbench, snapshot }: MemoryPanelProps) {
         </div>
 
         <p data-memory-access="summary" className={`m-0 flex items-center gap-x-3 gap-y-1 text-sm ${lineLayout}`}>
-          <span className="text-muted">{describeLastStepNoun(lastStep)}:</span>
+          <span className="text-muted">{describeLastStep(lastStep, t.lastStep)}:</span>
           {shownKinds.length === 0 ? <span className="text-faint">メモリの読み書きなし</span> : null}
           {shownKinds.map((kind) => (
             <span
@@ -366,7 +368,7 @@ export function MemoryPanel({ workbench, snapshot }: MemoryPanelProps) {
               className={`flex items-center gap-1 ${running ? 'shrink-0' : 'flex-wrap'}`}
             >
               <span className={`rounded px-1 font-mono ${accessClass(kind)}`}>00</span>
-              <span className="text-muted">{MEMORY_ACCESS_LABELS[kind]}</span>
+              <span className="text-muted">{t.memoryAccess[kind]}</span>
               {summary[kind].map((range) => (
                 <button
                   key={range.start}

@@ -15,6 +15,7 @@ import {
   decodeInstruction,
 } from '../../core';
 import type { CpuState, CpuStateKey, StepResult } from '../../core';
+import type { Messages } from '../i18n';
 import { hex16, hex8 } from './format';
 
 /** レジスタ 1 行。 */
@@ -78,13 +79,14 @@ const PAIRS = [
 const WIDE_KEYS = ['IX', 'IY', 'SP', 'PC'] as const;
 const SPECIAL_KEYS = ['I', 'R'] as const;
 
+/** フラグの名前、F のビット、説明の辞書のキー（`P/V` はキーに使えないので `PV`）。 */
 const FLAGS = [
-  ['S', FLAG_S, '符号（Sign）: 結果の最上位ビットが 1'],
-  ['Z', FLAG_Z, 'ゼロ（Zero）: 結果が 0'],
-  ['H', FLAG_H, 'ハーフキャリー（Half carry）: 下位 4 ビットからの桁上がり・桁借り（16bit の加算では下位 12 ビットから）'],
-  ['P/V', FLAG_PV, 'パリティ / オーバーフロー（Parity / Overflow）'],
-  ['N', FLAG_N, '減算（Add / Subtract）: 直前の演算が引き算'],
-  ['C', FLAG_C, 'キャリー（Carry）: 最上位ビットからの桁上がり・桁借り'],
+  ['S', FLAG_S, 'S'],
+  ['Z', FLAG_Z, 'Z'],
+  ['H', FLAG_H, 'H'],
+  ['P/V', FLAG_PV, 'PV'],
+  ['N', FLAG_N, 'N'],
+  ['C', FLAG_C, 'C'],
 ] as const;
 
 function changedKeys(lastStep: StepResult | undefined): ReadonlySet<CpuStateKey> {
@@ -136,6 +138,7 @@ export function swapKindOf(lastStep: StepResult | undefined): SwapKind | undefin
 export function buildRegisterGroups(
   cpu: Readonly<CpuState>,
   lastStep: StepResult | undefined,
+  t: Messages['registerGroups'],
 ): RegisterGroup[] {
   const changed = changedKeys(lastStep);
   const previous = previousValues(lastStep);
@@ -173,10 +176,10 @@ export function buildRegisterGroups(
   };
 
   return [
-    { id: 'main', title: '主レジスタ', rows: MAIN_KEYS.map(row8) },
-    { id: 'shadow', title: '裏レジスタ', rows: SHADOW_KEYS.map(row8) },
-    { id: 'wide', title: '16bit', rows: [...PAIRS.map(pairRow), ...WIDE_KEYS.map(row16)] },
-    { id: 'special', title: '割り込み・リフレッシュ', rows: SPECIAL_KEYS.map(row8) },
+    { id: 'main', title: t.main, rows: MAIN_KEYS.map(row8) },
+    { id: 'shadow', title: t.shadow, rows: SHADOW_KEYS.map(row8) },
+    { id: 'wide', title: t.wide, rows: [...PAIRS.map(pairRow), ...WIDE_KEYS.map(row16)] },
+    { id: 'special', title: t.special, rows: SPECIAL_KEYS.map(row8) },
   ];
 }
 
@@ -195,6 +198,7 @@ export function buildStatusItems(
   cpu: Readonly<CpuState>,
   lastStep: StepResult | undefined,
   interruptRequested: boolean,
+  t: Messages['statusItems'],
 ): StatusItem[] {
   const changed = changedKeys(lastStep);
   const flag = (value: boolean): string => (value ? '1' : '0');
@@ -205,18 +209,18 @@ export function buildStatusItems(
     description,
   });
   return [
-    item('IFF1', flag(cpu.IFF1), '割り込みの許可。1 のとき INT を受け付ける（EI で 1、DI と受け付けで 0）'),
-    item('IFF2', flag(cpu.IFF2), 'IFF1 の控え。NMI の処理から RETN で戻るときに IFF1 へ戻す'),
-    item('IM', String(cpu.IM), '割り込みモード。IM 1 は 0x0038 へ、IM 2 は I と表から飛び先を決める'),
-    item('halted', flag(cpu.halted), 'HALT で停止している。割り込みを受け付けると解除される'),
+    item('IFF1', flag(cpu.IFF1), t.IFF1),
+    item('IFF2', flag(cpu.IFF2), t.IFF2),
+    item('IM', String(cpu.IM), t.IM),
+    item('halted', flag(cpu.halted), t.halted),
     {
       label: INT_LINE_LABEL,
       text: flag(interruptRequested),
       changed: false,
-      description: 'INT の線が有効（UART の受信割り込みを許可していて、受信した文字が残っている）',
+      description: t.intLine,
     },
-    item('eiDelay', flag(cpu.eiDelay), 'EI の直後の 1 命令のあいだ 1。そのあいだは INT を受け付けない'),
-    item('nmiPending', flag(cpu.nmiPending), 'NMI の控え。次のステップで受け付ける（このボードに発生元は無い）'),
+    item('eiDelay', flag(cpu.eiDelay), t.eiDelay),
+    item('nmiPending', flag(cpu.nmiPending), t.nmiPending),
   ];
 }
 
@@ -224,11 +228,12 @@ export function buildStatusItems(
 export function buildFlagBadges(
   cpu: Readonly<CpuState>,
   lastStep: StepResult | undefined,
+  t: Messages['flags'],
 ): FlagBadge[] {
   const changedFlags = lastStep?.changedFlags ?? 0;
-  return FLAGS.map(([name, mask, description]) => ({
+  return FLAGS.map(([name, mask, key]) => ({
     name,
-    description,
+    description: t[key],
     mask,
     on: (cpu.F & mask) !== 0,
     changed: (changedFlags & mask) !== 0,

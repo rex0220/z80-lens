@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { createAsm80Adapter } from '../../../src/assembler';
 import type { AssemblerAdapter } from '../../../src/assembler';
+import { ja } from '../../../src/ui/i18n/ja';
 import { Workbench } from '../../../src/ui/model/workbench';
 import {
   buildRegisterChanges,
@@ -109,7 +110,7 @@ describe('算術境界値と表裏交換の履歴復元', () => {
     expect(s.cpu.C).toBe(0xFF);
     expect(s.cpu.F & FLAG_MASK).toBe(0x95);
 
-    const bc = buildRegisterGroups(s.cpu, s.lastStep)
+    const bc = buildRegisterGroups(s.cpu, s.lastStep, ja.registerGroups)
       .flatMap((group) => group.rows)
       .find((row) => row.label === 'BC');
 
@@ -160,7 +161,7 @@ describe('スタックの番地境界と ROM 保護の復元', () => {
       const s = snapshot();
       const access = buildAccessMap(s.lastStep);
       const motion = buildStackMotion(s.lastStep);
-      const details = buildWriteDetails(s.lastStep);
+      const details = buildWriteDetails(s.lastStep, ja.writeDetail);
 
       expect(s.cpu.SP).toBe(low);
       expect(motion?.kind).toBe('push');

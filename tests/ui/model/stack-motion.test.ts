@@ -1,10 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import { createAsm80Adapter } from '../../../src/assembler';
 import type { MemoryRead, MemoryWrite, MemoryWriteStatus, StepResult } from '../../../src/core';
+import { ja } from '../../../src/ui/i18n/ja';
 import { buildAccessMap } from '../../../src/ui/model/memory-access';
 import type { MemoryAccessKind } from '../../../src/ui/model/memory-access';
 import {
-  STACK_MARK_LABELS,
   buildStackMotion,
   buildStackRows,
   formatStackMark,
@@ -101,7 +101,7 @@ describe('buildStackMotion', () => {
     it('LD SP,nn は、積んでも取り出してもいない', async () => {
       const motion = await motionAfter(1);
       expect(motion).toEqual({ kind: 'move', from: 0xFFFF, to: 0x8000, bytes: 0, addresses: new Set(), blocked: [] });
-      expect(formatStackMotion(motion)).toBe('SP FFFF → 8000');
+      expect(formatStackMotion(motion, ja.stack)).toBe('SP FFFF → 8000');
     });
 
     it('PUSH は 2 バイト積む', async () => {
@@ -114,7 +114,7 @@ describe('buildStackMotion', () => {
         addresses: new Set([0x7FFE, 0x7FFF]),
         blocked: [],
       });
-      expect(formatStackMotion(motion)).toBe('SP −2（積んだ）');
+      expect(formatStackMotion(motion, ja.stack)).toBe('SP −2（積んだ）');
     });
 
     it('POP は 2 バイト取り出す', async () => {
@@ -127,7 +127,7 @@ describe('buildStackMotion', () => {
         addresses: new Set([0x7FFE, 0x7FFF]),
         blocked: [],
       });
-      expect(formatStackMotion(motion)).toBe('SP +2（取り出した）');
+      expect(formatStackMotion(motion, ja.stack)).toBe('SP +2（取り出した）');
     });
 
     it('CALL は戻り先を積み、RET は取り出す', async () => {
@@ -142,10 +142,10 @@ describe('buildStackMotion', () => {
     it('INC SP・DEC SP は、積んでも取り出してもいない', async () => {
       const inc = await motionAfter(7);
       expect(inc).toEqual({ kind: 'move', from: 0x8000, to: 0x8001, bytes: 0, addresses: new Set(), blocked: [] });
-      expect(formatStackMotion(inc)).toBe('SP 8000 → 8001');
+      expect(formatStackMotion(inc, ja.stack)).toBe('SP 8000 → 8001');
       const dec = await motionAfter(8);
       expect(dec).toEqual({ kind: 'move', from: 0x8001, to: 0x8000, bytes: 0, addresses: new Set(), blocked: [] });
-      expect(formatStackMotion(dec)).toBe('SP 8001 → 8000');
+      expect(formatStackMotion(dec, ja.stack)).toBe('SP 8001 → 8000');
     });
 
     it('スタックが ROM にあって 1 バイトも書けなければ、積んだことにしない', async () => {
@@ -156,7 +156,7 @@ describe('buildStackMotion', () => {
 `;
       const motion = await motionAfter(2, source);
       expect(motion).toEqual({ kind: 'move', from: 0x1000, to: 0x0FFE, bytes: 0, addresses: new Set(), blocked: [] });
-      expect(formatStackMotion(motion)).toBe('SP 1000 → 0FFE');
+      expect(formatStackMotion(motion, ja.stack)).toBe('SP 1000 → 0FFE');
     });
 
     it('ROM と RAM の境目に積むと、書けたバイトだけが積んだバイトになる', async () => {
@@ -169,7 +169,7 @@ describe('buildStackMotion', () => {
       expect(motion).toMatchObject({ kind: 'push', from: 0x4001, to: 0x3FFF, bytes: 2 });
       expect(sorted(motion)).toEqual([0x4000]);
       expect(motion?.blocked).toEqual([0x3FFF]);
-      expect(formatStackMotion(motion)).toBe('SP −2（積んだ。3FFF は書けなかった）');
+      expect(formatStackMotion(motion, ja.stack)).toBe('SP −2（積んだ。3FFF は書けなかった）');
     });
 
     it('リセット直後（SP = 0xFFFF）の PUSH は、0xFFFE と 0xFFFD に積む', async () => {
@@ -184,7 +184,7 @@ describe('buildStackMotion', () => {
       const motion = buildStackMotion(stepOf(0x0000, 0xFFFE, { writes: [write(0xFFFF), write(0xFFFE)] }));
       expect(motion).toMatchObject({ kind: 'push', from: 0x0000, to: 0xFFFE, bytes: 2 });
       expect(sorted(motion)).toEqual([0xFFFE, 0xFFFF]);
-      expect(formatStackMotion(motion)).toBe('SP −2（積んだ）');
+      expect(formatStackMotion(motion, ja.stack)).toBe('SP −2（積んだ）');
     });
 
     it('SP = 0x0001 から積むと、0x0000 と 0xFFFF に積む', () => {
@@ -199,7 +199,7 @@ describe('buildStackMotion', () => {
       const motion = buildStackMotion(stepOf(0xFFFF, 0x0001, { reads: [data(0xFFFF), data(0x0000)] }));
       expect(motion).toMatchObject({ kind: 'pop', from: 0xFFFF, to: 0x0001, bytes: 2 });
       expect(sorted(motion)).toEqual([0x0000, 0xFFFF]);
-      expect(formatStackMotion(motion)).toBe('SP +2（取り出した）');
+      expect(formatStackMotion(motion, ja.stack)).toBe('SP +2（取り出した）');
     });
 
     it('SP = 0xFFFE から取り出すと、0x0000 になる', () => {
@@ -301,20 +301,20 @@ describe('buildStackMotion', () => {
   it('1 バイトだけの積み下ろしも判定できる', () => {
     const push = buildStackMotion(stepOf(0x8000, 0x7FFF, { writes: [write(0x7FFF)] }));
     expect(push).toMatchObject({ kind: 'push', bytes: 1 });
-    expect(formatStackMotion(push)).toBe('SP −1（積んだ）');
+    expect(formatStackMotion(push, ja.stack)).toBe('SP −1（積んだ）');
     const pop = buildStackMotion(stepOf(0x7FFF, 0x8000, { reads: [data(0x7FFF)] }));
     expect(pop).toMatchObject({ kind: 'pop', bytes: 1 });
-    expect(formatStackMotion(pop)).toBe('SP +1（取り出した）');
+    expect(formatStackMotion(pop, ja.stack)).toBe('SP +1（取り出した）');
   });
 });
 
 describe('formatStackMotion', () => {
   it('動きが無ければ undefined', () => {
-    expect(formatStackMotion(undefined)).toBeUndefined();
+    expect(formatStackMotion(undefined, ja.stack)).toBeUndefined();
   });
 
   it('印の名前', () => {
-    expect(STACK_MARK_LABELS).toEqual({ pushed: '積んだ', popped: '取り出した' });
+    expect(ja.stack).toMatchObject({ pushed: '積んだ', popped: '取り出した' });
   });
 });
 
@@ -335,7 +335,7 @@ describe('一部のバイトが書けなかった PUSH', () => {
       addresses: new Set([0x4000]),
       blocked: [0x3FFF],
     });
-    expect(formatStackMotion(motion)).toBe('SP −2（積んだ。3FFF は書けなかった）');
+    expect(formatStackMotion(motion, ja.stack)).toBe('SP −2（積んだ。3FFF は書けなかった）');
   });
 
   it('上位のバイトだけ書けなかった場合も同じ（未割り当ての領域でも）', () => {
@@ -344,7 +344,7 @@ describe('一部のバイトが書けなかった PUSH', () => {
     );
     expect(sorted(motion)).toEqual([0x3FFE]);
     expect(motion?.blocked).toEqual([0x3FFF]);
-    expect(formatStackMotion(motion)).toBe('SP −2（積んだ。3FFF は書けなかった）');
+    expect(formatStackMotion(motion, ja.stack)).toBe('SP −2（積んだ。3FFF は書けなかった）');
   });
 
   it('書けなかったバイトが複数あれば、書こうとした順に並べる', () => {
@@ -352,7 +352,7 @@ describe('一部のバイトが書けなかった PUSH', () => {
       stepOf(0x1003, 0x1000, { writes: [write(0x1002, ROM), write(0x1001), write(0x1000, 'unmapped')] }),
     );
     expect(motion?.blocked).toEqual([0x1002, 0x1000]);
-    expect(formatStackMotion(motion)).toBe('SP −3（積んだ。1002・1000 は書けなかった）');
+    expect(formatStackMotion(motion, ja.stack)).toBe('SP −3（積んだ。1002・1000 は書けなかった）');
   });
 
   it('番地の端をまたいでも、書けなかったバイトを拾う', () => {
@@ -361,7 +361,7 @@ describe('一部のバイトが書けなかった PUSH', () => {
     );
     expect(sorted(motion)).toEqual([0xFFFF]);
     expect(motion?.blocked).toEqual([0x0000]);
-    expect(formatStackMotion(motion)).toBe('SP −2（積んだ。0000 は書けなかった）');
+    expect(formatStackMotion(motion, ja.stack)).toBe('SP −2（積んだ。0000 は書けなかった）');
   });
 
   it('積んだ範囲の外で書けなかった書き込みは、数えない', () => {
@@ -369,7 +369,7 @@ describe('一部のバイトが書けなかった PUSH', () => {
       stepOf(0x8000, 0x7FFE, { writes: [write(0x7FFF), write(0x7FFE), write(0x8000, ROM), write(0x7FFD, ROM)] }),
     );
     expect(motion?.blocked).toEqual([]);
-    expect(formatStackMotion(motion)).toBe('SP −2（積んだ）');
+    expect(formatStackMotion(motion, ja.stack)).toBe('SP −2（積んだ）');
   });
 
   it('全部書けた PUSH・POP・move では、blocked は空', () => {
@@ -397,7 +397,7 @@ describe('一部のバイトが書けなかった PUSH', () => {
     it('書けたバイトと書けなかったバイトの両方がある行は、積んだ行で、一部が書けなかった行', () => {
       const row = rowAt(0x3FFF, 0x4005);
       expect(row).toMatchObject({ value: 0x1200, mark: 'pushed', partial: true, access: 'blocked' });
-      expect(formatStackMark(row)).toBe('積んだ（一部は書けず）');
+      expect(formatStackMark(row, ja.stack)).toBe('積んだ（一部は書けず）');
     });
 
     it('上位のバイトだけが書けなかった行も、一部が書けなかった行', () => {
@@ -450,7 +450,7 @@ describe('一部のバイトが書けなかった PUSH', () => {
     workbench.step();
     const { lastStep, cpu } = workbench.getSnapshot();
     const motion = buildStackMotion(lastStep);
-    expect(formatStackMotion(motion)).toBe('SP −2（積んだ。3FFF は書けなかった）');
+    expect(formatStackMotion(motion, ja.stack)).toBe('SP −2（積んだ。3FFF は書けなかった）');
 
     const { memory } = workbench.board;
     const rows = buildStackRows((address) => memory.peek(address), cpu.SP, 0x4005, buildAccessMap(lastStep), motion);
@@ -462,17 +462,17 @@ describe('一部のバイトが書けなかった PUSH', () => {
 
 describe('formatStackMark', () => {
   it('印が無ければ空文字列（partial によらない）', () => {
-    expect(formatStackMark({ mark: undefined, partial: false })).toBe('');
-    expect(formatStackMark({ mark: undefined, partial: true })).toBe('');
+    expect(formatStackMark({ mark: undefined, partial: false }, ja.stack)).toBe('');
+    expect(formatStackMark({ mark: undefined, partial: true }, ja.stack)).toBe('');
   });
 
   it('積んだ・取り出した', () => {
-    expect(formatStackMark({ mark: 'pushed', partial: false })).toBe('積んだ');
-    expect(formatStackMark({ mark: 'popped', partial: false })).toBe('取り出した');
+    expect(formatStackMark({ mark: 'pushed', partial: false }, ja.stack)).toBe('積んだ');
+    expect(formatStackMark({ mark: 'popped', partial: false }, ja.stack)).toBe('取り出した');
   });
 
   it('一部が書けなかった行には、そのことを足す', () => {
-    expect(formatStackMark({ mark: 'pushed', partial: true })).toBe('積んだ（一部は書けず）');
+    expect(formatStackMark({ mark: 'pushed', partial: true }, ja.stack)).toBe('積んだ（一部は書けず）');
   });
 });
 

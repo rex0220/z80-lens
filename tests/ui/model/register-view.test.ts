@@ -11,6 +11,7 @@ import {
   createResetState,
 } from '../../../src/core';
 import type { CpuState, CpuStateKey, StepResult } from '../../../src/core';
+import { ja } from '../../../src/ui/i18n/ja';
 import {
   INT_LINE_LABEL,
   buildFlagBadges,
@@ -65,11 +66,11 @@ function distinctState(): CpuState {
 }
 
 function labelsOf(cpu: CpuState, lastStep?: StepResult): string[][] {
-  return buildRegisterGroups(cpu, lastStep).map(({ rows }) => rows.map(({ label }) => label));
+  return buildRegisterGroups(cpu, lastStep, ja.registerGroups).map(({ rows }) => rows.map(({ label }) => label));
 }
 
 function changedLabels(cpu: CpuState, lastStep?: StepResult): string[] {
-  return buildRegisterGroups(cpu, lastStep)
+  return buildRegisterGroups(cpu, lastStep, ja.registerGroups)
     .flatMap(({ rows }) => rows)
     .filter(({ changed }) => changed)
     .map(({ label }) => label);
@@ -77,7 +78,7 @@ function changedLabels(cpu: CpuState, lastStep?: StepResult): string[] {
 
 describe('buildRegisterGroups', () => {
   it('主レジスタ・裏レジスタ・16bit・特殊の 4 組を、この順に出す', () => {
-    const groups = buildRegisterGroups(createResetState(), undefined);
+    const groups = buildRegisterGroups(createResetState(), undefined, ja.registerGroups);
     expect(groups.map(({ id }) => id)).toEqual(['main', 'shadow', 'wide', 'special']);
     expect(groups.every(({ title }) => title.length > 0)).toBe(true);
     expect(new Set(groups.map(({ title }) => title)).size).toBe(4);
@@ -93,7 +94,7 @@ describe('buildRegisterGroups', () => {
   });
 
   it('それぞれの値とビット幅', () => {
-    const groups = buildRegisterGroups(distinctState(), undefined);
+    const groups = buildRegisterGroups(distinctState(), undefined, ja.registerGroups);
     expect(groups.map(({ rows }) => rows.map(({ value, bits }) => [value, bits]))).toEqual([
       [
         [0x01, 8],
@@ -133,12 +134,12 @@ describe('buildRegisterGroups', () => {
 
   it('組にした 16bit は、上位が B・D・H、下位が C・E・L', () => {
     const cpu = { ...createResetState(), B: 0xFF, C: 0x00, D: 0x00, E: 0xFF, H: 0x80, L: 0x01 };
-    const wide = buildRegisterGroups(cpu, undefined)[2];
+    const wide = buildRegisterGroups(cpu, undefined, ja.registerGroups)[2];
     expect(wide?.rows.slice(0, 3).map(({ value }) => value)).toEqual([0xFF00, 0x00FF, 0x8001]);
   });
 
   it('リセット直後の値', () => {
-    const groups = buildRegisterGroups(createResetState(), undefined);
+    const groups = buildRegisterGroups(createResetState(), undefined, ja.registerGroups);
     const values = Object.fromEntries(
       groups.flatMap(({ rows }) => rows.map(({ label, value }) => [label, value])),
     );
@@ -209,11 +210,11 @@ describe('buildRegisterGroups', () => {
 
   it('CPU の状態が、レジスタか状態表示のどちらかに 1 回ずつ出ている（状態表示には、ほかに INT の線がある）', () => {
     const cpu = createResetState();
-    const registers = buildRegisterGroups(cpu, undefined)
+    const registers = buildRegisterGroups(cpu, undefined, ja.registerGroups)
       .flatMap(({ rows }) => rows)
       .map(({ label }) => label)
       .filter((label) => !['BC', 'DE', 'HL'].includes(label));
-    const statuses = buildStatusItems(cpu, undefined, false)
+    const statuses = buildStatusItems(cpu, undefined, false, ja.statusItems)
       .map(({ label }) => label)
       .filter((label) => label !== INT_LINE_LABEL);
     const shown = [...registers, ...statuses];
@@ -225,7 +226,7 @@ describe('buildRegisterGroups', () => {
 
 describe('buildStatusItems', () => {
   it('IFF1・IFF2・IM・HALT・INT・EI delay・NMI pending の順。どれにも説明が付く', () => {
-    const items = buildStatusItems(createResetState(), undefined, false);
+    const items = buildStatusItems(createResetState(), undefined, false, ja.statusItems);
     expect(items.map(({ label, text, changed }) => ({ label, text, changed }))).toEqual([
       { label: 'IFF1', text: '0', changed: false },
       { label: 'IFF2', text: '0', changed: false },
@@ -252,18 +253,18 @@ describe('buildStatusItems', () => {
       eiDelay: true,
       nmiPending: false,
     };
-    expect(buildStatusItems(cpu, undefined, true).map(({ text }) => text)).toEqual([
+    expect(buildStatusItems(cpu, undefined, true, ja.statusItems).map(({ text }) => text)).toEqual([
       '1', '0', '2', '1', '1', '1', '0',
     ]);
     const other: CpuState = { ...createResetState(), eiDelay: false, nmiPending: true };
-    expect(buildStatusItems(other, undefined, false).map(({ text }) => text).slice(4)).toEqual(['0', '0', '1']);
+    expect(buildStatusItems(other, undefined, false, ja.statusItems).map(({ text }) => text).slice(4)).toEqual(['0', '0', '1']);
   });
 
   it('INT の線は、CPU の状態と関係なく、渡した値を出す', () => {
     for (const requested of [false, true]) {
       for (const iff1 of [false, true]) {
         const cpu: CpuState = { ...createResetState(), IFF1: iff1 };
-        const line = buildStatusItems(cpu, undefined, requested).find(({ label }) => label === 'INT');
+        const line = buildStatusItems(cpu, undefined, requested, ja.statusItems).find(({ label }) => label === 'INT');
         expect(line?.text).toBe(requested ? '1' : '0');
       }
     }
@@ -277,19 +278,19 @@ describe('buildStatusItems', () => {
     ['eiDelay', 'EI delay'],
     ['nmiPending', 'NMI pending'],
   ] as const)('%s が変わったら、%s だけを強調する', (key, label) => {
-    const items = buildStatusItems(createResetState(), stepWith([key]), true);
+    const items = buildStatusItems(createResetState(), stepWith([key]), true, ja.statusItems);
     expect(items.filter(({ changed }) => changed).map((item) => item.label)).toEqual([label]);
   });
 
   it('レジスタが変わっても強調しない。INT の線は強調しない（CPU の状態の変化ではない）', () => {
-    const items = buildStatusItems(createResetState(), stepWith(['A', 'F', 'PC', 'I', 'R']), true);
+    const items = buildStatusItems(createResetState(), stepWith(['A', 'F', 'PC', 'I', 'R']), true, ja.statusItems);
     expect(items.some(({ changed }) => changed)).toBe(false);
   });
 });
 
 describe('buildFlagBadges', () => {
   it('S Z H P/V N C の順に、F のビットと対応する', () => {
-    const badges = buildFlagBadges(createResetState(), undefined);
+    const badges = buildFlagBadges(createResetState(), undefined, ja.flags);
     expect(badges.map(({ name, mask }) => [name, mask])).toEqual([
       ['S', FLAG_S],
       ['Z', FLAG_Z],
@@ -302,13 +303,13 @@ describe('buildFlagBadges', () => {
   });
 
   it('説明がそれぞれにあり、重複しない', () => {
-    const badges = buildFlagBadges(createResetState(), undefined);
+    const badges = buildFlagBadges(createResetState(), undefined, ja.flags);
     expect(badges.every(({ description }) => description.length > 0)).toBe(true);
     expect(new Set(badges.map(({ description }) => description)).size).toBe(6);
   });
 
   it('H の説明は、8bit の演算と 16bit の加算の両方に合う（ADD HL,rr は bit 11 からの桁上がり）', () => {
-    const h = buildFlagBadges(createResetState(), undefined).find(({ name }) => name === 'H');
+    const h = buildFlagBadges(createResetState(), undefined, ja.flags).find(({ name }) => name === 'H');
     expect(h?.description).toBe(
       'ハーフキャリー（Half carry）: 下位 4 ビットからの桁上がり・桁借り（16bit の加算では下位 12 ビットから）',
     );
@@ -326,12 +327,12 @@ describe('buildFlagBadges', () => {
     [0x28, []],
     [0x45, ['Z', 'P/V', 'C']],
   ])('F = %i のとき立っているのは %j（未定義のビット 5・3 はバッジにしない）', (f, expected) => {
-    const badges = buildFlagBadges({ ...createResetState(), F: f }, undefined);
+    const badges = buildFlagBadges({ ...createResetState(), F: f }, undefined, ja.flags);
     expect(badges.filter(({ on }) => on).map(({ name }) => name)).toEqual(expected);
   });
 
   it('直前の命令が無ければ、どれも強調しない', () => {
-    const badges = buildFlagBadges(createResetState(), undefined);
+    const badges = buildFlagBadges(createResetState(), undefined, ja.flags);
     expect(badges.some(({ changed }) => changed)).toBe(false);
   });
 
@@ -347,13 +348,13 @@ describe('buildFlagBadges', () => {
     [0x28, []],
     [0x00, []],
   ])('変化したビットが %i なら、強調するのは %j', (changedFlags, expected) => {
-    const badges = buildFlagBadges(createResetState(), stepWith(['F'], changedFlags));
+    const badges = buildFlagBadges(createResetState(), stepWith(['F'], changedFlags), ja.flags);
     expect(badges.filter(({ changed }) => changed).map(({ name }) => name)).toEqual(expected);
   });
 
   it('強調は「変化した」ことで、「立っている」こととは別', () => {
     // Z が 1 → 0 に変わった: 立ってはいないが、強調する。
-    const badges = buildFlagBadges({ ...createResetState(), F: FLAG_C }, stepWith(['F'], FLAG_Z));
+    const badges = buildFlagBadges({ ...createResetState(), F: FLAG_C }, stepWith(['F'], FLAG_Z), ja.flags);
     expect(badges.find(({ name }) => name === 'Z')).toMatchObject({ on: false, changed: true });
     expect(badges.find(({ name }) => name === 'C')).toMatchObject({ on: true, changed: false });
   });

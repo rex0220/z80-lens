@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { createAsm80Adapter } from '../../../src/assembler';
 import type { MemoryRead, MemoryWrite, MemoryWriteStatus, StepResult } from '../../../src/core';
+import { ja } from '../../../src/ui/i18n/ja';
 import {
-  MEMORY_ACCESS_LABELS,
   buildAccessMap,
   followTarget,
   formatAddressRange,
@@ -63,9 +63,9 @@ describe('strongerAccess', () => {
   });
 });
 
-describe('MEMORY_ACCESS_LABELS', () => {
-  it('画面に出す名前', () => {
-    expect(MEMORY_ACCESS_LABELS).toEqual({
+describe('アクセスの種類の名前（辞書の memoryAccess）', () => {
+  it('画面に出す名前（日本語）', () => {
+    expect(ja.memoryAccess).toEqual({
       fetch: '命令の取り出し',
       read: '読み出し',
       write: '書き込み',

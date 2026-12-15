@@ -1,7 +1,8 @@
 import type { ReactNode } from 'react';
+import { useMessages } from '../hooks/use-lang';
 import { buildHistoryControls } from '../model/history-view';
 import { describeMeasuredSpeed, describeRunState, describeTotals } from '../model/messages';
-import { SPEED_OPTIONS } from '../model/run-scheduler';
+import { SPEED_OPTIONS, speedLabel } from '../model/run-scheduler';
 import type { Workbench, WorkbenchSnapshot } from '../model/workbench';
 
 interface ControlPanelProps {
@@ -53,7 +54,8 @@ function Status({ label, children }: StatusProps) {
 export function ControlPanel({ workbench, snapshot }: ControlPanelProps) {
   const { running, stop, history } = snapshot;
   const stopped = !running && stop !== undefined;
-  const controls = buildHistoryControls(history, running);
+  const t = useMessages();
+  const controls = buildHistoryControls(history, running, t.history);
 
   return (
     <div className="flex flex-col gap-3">
@@ -81,7 +83,7 @@ export function ControlPanel({ workbench, snapshot }: ControlPanelProps) {
           >
             {SPEED_OPTIONS.map((option) => (
               <option key={option.id} value={option.id}>
-                {option.label}
+                {speedLabel(option, t.speed)}
               </option>
             ))}
           </select>
@@ -144,11 +146,11 @@ export function ControlPanel({ workbench, snapshot }: ControlPanelProps) {
             role="status"
             className={running ? 'text-ok' : stopped ? 'text-changed' : 'text-ink'}
           >
-            {describeRunState(snapshot)}
+            {describeRunState(snapshot, t.runState)}
           </span>
         </Status>
-        <Status label="累計">{describeTotals(snapshot.totalSteps, snapshot.totalTStates)}</Status>
-        <Status label="実測の速度">{describeMeasuredSpeed(snapshot.measuredSpeed)}</Status>
+        <Status label="累計">{describeTotals(snapshot.totalSteps, snapshot.totalTStates, t.runInfo)}</Status>
+        <Status label="実測の速度">{describeMeasuredSpeed(snapshot.measuredSpeed, t.runInfo)}</Status>
       </dl>
     </div>
   );

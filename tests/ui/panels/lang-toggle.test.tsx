@@ -101,6 +101,34 @@ describe('言語の切り替え', () => {
     expect(before.cpu.PC).toBe(0x0004);
   });
 
+  it('EN にすると、model が作る文（状態・累計・履歴・速度の名前・フラグの説明）も英語になり、JA で戻る', async () => {
+    await renderApp('ja');
+    const maxOption = (): string | null | undefined => document.querySelector('option[value="max"]')?.textContent;
+    const japanese = ['停止中', '0 命令・0 T ステート', '履歴 0 / 0（まだ記録がありません）'];
+    const english = ['Stopped', '0 instructions · 0 T-states', 'History 0 / 0 (nothing recorded yet)'];
+    for (const text of japanese) {
+      expect(screen.getByText(text)).toBeDefined();
+    }
+    expect(maxOption()).toBe('最高速');
+    expect(document.querySelector('[title="ゼロ（Zero）: 結果が 0"]')).not.toBeNull();
+
+    fireEvent.click(langButton('EN'));
+    for (const text of english) {
+      expect(screen.getByText(text)).toBeDefined();
+    }
+    for (const text of japanese) {
+      expect(screen.queryByText(text)).toBeNull();
+    }
+    expect(maxOption()).toBe('Max');
+    expect(document.querySelector('[title="Zero: the result is 0"]')).not.toBeNull();
+
+    fireEvent.click(langButton('JA'));
+    for (const text of japanese) {
+      expect(screen.getByText(text)).toBeDefined();
+    }
+    expect(maxOption()).toBe('最高速');
+  });
+
   it('URL に lang があれば書き換え、ほかの部分は残す', async () => {
     window.history.replaceState(null, '', '/?sample=led-counter&lang=ja#code=1.abc');
     await renderApp('ja');

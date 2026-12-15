@@ -4,6 +4,7 @@
 // 表示する番地の範囲は、SP が端に近づくまで動かさない（SP の印のほうが動いて見えるように）。
 
 import type { StepResult } from '../../core';
+import type { Messages } from '../i18n';
 import { hex16 } from './format';
 import type { MemoryAccessKind, MemoryAccessMap } from './memory-access';
 import { strongerAccess } from './memory-access';
@@ -79,27 +80,19 @@ export function nextStackAnchor(previous: number | undefined, sp: number): numbe
   return (sp + STACK_DEFAULT_SP_ROW * 2) & 0xFFFF;
 }
 
-/** スタックの行に付ける印。 */
+/** スタックの行に付ける印。画面に出す名前は、画面の言語の辞書の `stack`（印と同じキー）。 */
 export type StackMark = 'pushed' | 'popped';
-
-/** 画面に出す名前。 */
-export const STACK_MARK_LABELS: Readonly<Record<StackMark, string>> = {
-  pushed: '積んだ',
-  popped: '取り出した',
-};
-
-/** 片方のバイトが書けなかった行の印に足す言葉。 */
-const STACK_PARTIAL_NOTE = '（一部は書けず）';
 
 /**
  * 行の印を、画面に出す言葉にする。印が無ければ空文字列。
  * 片方のバイトが書けなかった行は `積んだ（一部は書けず）`。
  */
-export function formatStackMark(row: Pick<StackRow, 'mark' | 'partial'>): string {
+export function formatStackMark(row: Pick<StackRow, 'mark' | 'partial'>, t: Messages['stack']): string {
   if (row.mark === undefined) {
     return '';
   }
-  return row.partial ? `${STACK_MARK_LABELS[row.mark]}${STACK_PARTIAL_NOTE}` : STACK_MARK_LABELS[row.mark];
+  const label = t[row.mark];
+  return row.partial ? t.partial(label) : label;
 }
 
 /**
@@ -194,18 +187,21 @@ export function buildStackMotion(lastStep: StepResult | undefined): StackMotion 
  * - 積んだが、一部のバイトが書けなかった: `SP −2（積んだ。3FFF は書けなかった）`
  * - それ以外: `SP FFFF → 8000`（値を入れ直す命令では、動いた量に意味が無いので、前後の値を出す）
  */
-export function formatStackMotion(motion: StackMotion | undefined): string | undefined {
+export function formatStackMotion(
+  motion: StackMotion | undefined,
+  t: Messages['stack'],
+): string | undefined {
   if (motion === undefined) {
     return undefined;
   }
+  const bytes = String(motion.bytes);
   switch (motion.kind) {
-    case 'push': {
-      const failed =
-        motion.blocked.length === 0 ? '' : `。${motion.blocked.map((address) => hex16(address)).join('・')} は書けなかった`;
-      return `SP −${motion.bytes}（${STACK_MARK_LABELS.pushed}${failed}）`;
-    }
+    case 'push':
+      return motion.blocked.length === 0
+        ? t.push(bytes)
+        : t.pushBlocked(bytes, motion.blocked.map((address) => hex16(address)));
     case 'pop':
-      return `SP +${motion.bytes}（${STACK_MARK_LABELS.popped}）`;
+      return t.pop(bytes);
     case 'move':
       return `SP ${hex16(motion.from)} → ${hex16(motion.to)}`;
   }

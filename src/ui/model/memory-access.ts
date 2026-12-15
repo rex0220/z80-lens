@@ -3,6 +3,7 @@
 // StepResult（core が 1 命令ごとに返す記録）から、アドレスごとの「何をしたか」を引けるようにする。
 
 import type { StepResult } from '../../core';
+import type { Messages } from '../i18n';
 import { hex16, hex8 } from './format';
 
 /**
@@ -12,6 +13,8 @@ import { hex16, hex8 } from './format';
  * - `'read'`: データの読み出し
  * - `'write'`: 書き込み（メモリが書き換わった）
  * - `'blocked'`: 書き込もうとしたが、ROM や未割り当ての領域なので書き換わらなかった
+ *
+ * 画面に出す名前は、画面の言語の辞書の `memoryAccess`（種類と同じキー）。
  */
 export type MemoryAccessKind = 'fetch' | 'read' | 'write' | 'blocked';
 
@@ -28,14 +31,6 @@ const PRIORITY: Readonly<Record<MemoryAccessKind, number>> = {
   read: 2,
   write: 3,
   blocked: 4,
-};
-
-/** 画面に出す名前。 */
-export const MEMORY_ACCESS_LABELS: Readonly<Record<MemoryAccessKind, string>> = {
-  fetch: '命令の取り出し',
-  read: '読み出し',
-  write: '書き込み',
-  blocked: '書けなかった書き込み',
 };
 
 export type MemoryAccessMap = ReadonlyMap<number, MemoryAccessKind>;
@@ -160,7 +155,10 @@ export interface WriteDetail {
  * 直前の命令の書き込みを、起きた順に、前の値と書いた値つきで返す。
  * 書き込みが無ければ（直前の命令が無い場合も）空。
  */
-export function buildWriteDetails(lastStep: StepResult | undefined): WriteDetail[] {
+export function buildWriteDetails(
+  lastStep: StepResult | undefined,
+  t: Messages['writeDetail'],
+): WriteDetail[] {
   return (lastStep?.memoryWrites ?? []).map(({ address, oldValue, newValue, status }) => {
     const written = status === 'written';
     const where = hex16(address);
@@ -171,7 +169,7 @@ export function buildWriteDetails(lastStep: StepResult | undefined): WriteDetail
       written,
       text: written
         ? `${where}: ${hex8(oldValue)} → ${hex8(newValue)}`
-        : `${where}: ${hex8(oldValue)} のまま（${hex8(newValue)} は書けなかった）`,
+        : t.blocked(where, hex8(oldValue), hex8(newValue)),
     };
   });
 }

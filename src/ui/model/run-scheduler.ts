@@ -4,6 +4,7 @@
 // テストでは偽の時計で動かせる。実行そのもの（runBatch の呼び出し）も外から受け取る。
 
 import type { RunLimits, RunSummary, StopReason } from '../../core';
+import type { Messages } from '../i18n';
 
 /**
  * 実行速度。
@@ -19,8 +20,11 @@ export type SpeedSetting =
 
 export interface SpeedOption {
   readonly id: string;
-  /** 画面に出す名前。単位が 2 種類あるので、必ず単位を含める。 */
-  readonly label: string;
+  /**
+   * 画面に出す名前。単位が 2 種類あるので、必ず単位を含める。単位つきの名前は言語で変わらないので、
+   * ここに持つ。最高速は言語で変わるので持たない（`speedLabel` が辞書から引く）。
+   */
+  readonly label: string | undefined;
   readonly setting: SpeedSetting;
 }
 
@@ -40,8 +44,13 @@ export const SPEED_OPTIONS: readonly SpeedOption[] = Object.freeze([
     label: '4 MHz (T-states/s)',
     setting: Object.freeze({ kind: 'tStates', perSecond: 4_000_000 }),
   }),
-  Object.freeze({ id: 'max', label: '最高速', setting: Object.freeze({ kind: 'max' }) }),
+  Object.freeze({ id: 'max', label: undefined, setting: Object.freeze({ kind: 'max' }) }),
 ]);
+
+/** 速度の選択肢の、画面に出す名前。 */
+export function speedLabel(option: SpeedOption, t: Messages['speed']): string {
+  return option.label ?? t.max;
+}
 
 /** 最初に選ばれている速度。 */
 export const DEFAULT_SPEED_ID = '100';

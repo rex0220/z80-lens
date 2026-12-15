@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { Board } from '../../../src/core';
 import type { UartState } from '../../../src/core';
+import { ja } from '../../../src/ui/i18n/ja';
 import {
   SEGMENT_BITS,
   bitsOf,
@@ -225,7 +226,7 @@ describe('7 セグメント LED', () => {
 
   it('describeSegments: サンプルの表（0〜F）の形を、その文字として読む', () => {
     const table = [0x3F, 0x06, 0x5B, 0x4F, 0x66, 0x6D, 0x7D, 0x07, 0x7F, 0x6F, 0x77, 0x7C, 0x39, 0x5E, 0x79, 0x71];
-    expect(table.map(describeSegments).join('')).toBe('0123456789AbCdEF');
+    expect(table.map((value) => describeSegments(value, ja.devices)).join('')).toBe('0123456789AbCdEF');
   });
 
   it.each([
@@ -241,42 +242,42 @@ describe('7 セグメント LED', () => {
     [0x13F, '0'],
     [0x100, '消灯'],
   ])('describeSegments(0x%s) は %j', (value, expected) => {
-    expect(describeSegments(value)).toBe(expected);
+    expect(describeSegments(value, ja.devices)).toBe(expected);
   });
 });
 
 describe('describeUartQueue', () => {
   it('たまっている量と容量', () => {
-    expect(describeUartQueue(IDLE_UART)).toBe('0 / 4,096 バイト');
-    expect(describeUartQueue({ ...IDLE_UART, rxCount: 1234 })).toBe('1,234 / 4,096 バイト');
-    expect(describeUartQueue({ ...IDLE_UART, rxCount: 3, rxCapacity: 16 })).toBe('3 / 16 バイト');
+    expect(describeUartQueue(IDLE_UART, ja.devices)).toBe('0 / 4,096 バイト');
+    expect(describeUartQueue({ ...IDLE_UART, rxCount: 1234 }, ja.devices)).toBe('1,234 / 4,096 バイト');
+    expect(describeUartQueue({ ...IDLE_UART, rxCount: 3, rxCapacity: 16 }, ja.devices)).toBe('3 / 16 バイト');
   });
 });
 
 describe('describeUartDrops', () => {
   it('捨てていなければ undefined', () => {
-    expect(describeUartDrops(IDLE_UART)).toBeUndefined();
-    expect(describeUartDrops({ ...IDLE_UART, rxCount: 4096, breakDetected: true })).toBeUndefined();
+    expect(describeUartDrops(IDLE_UART, ja.devices)).toBeUndefined();
+    expect(describeUartDrops({ ...IDLE_UART, rxCount: 4096, breakDetected: true }, ja.devices)).toBeUndefined();
   });
 
   it('入力を捨てたとき', () => {
-    expect(describeUartDrops({ ...IDLE_UART, rxDroppedCount: 1 })).toBe(
+    expect(describeUartDrops({ ...IDLE_UART, rxDroppedCount: 1 }, ja.devices)).toBe(
       '受信バッファがいっぱいで、入力の 1 バイトを捨てました（プログラムが読み出すのを待ってから、入力してください）。',
     );
-    expect(describeUartDrops({ ...IDLE_UART, rxDroppedCount: 1234 })).toContain('入力の 1,234 バイトを');
+    expect(describeUartDrops({ ...IDLE_UART, rxDroppedCount: 1234 }, ja.devices)).toContain('入力の 1,234 バイトを');
   });
 
   it('出力を捨てたとき', () => {
-    expect(describeUartDrops({ ...IDLE_UART, txDroppedCount: 2500 })).toBe(
+    expect(describeUartDrops({ ...IDLE_UART, txDroppedCount: 2500 }, ja.devices)).toBe(
       '出力が多すぎて、2,500 バイトを表示できませんでした。',
     );
-    expect(describeUartDrops({ ...IDLE_UART, txDroppedCount: 1 })).toBe(
+    expect(describeUartDrops({ ...IDLE_UART, txDroppedCount: 1 }, ja.devices)).toBe(
       '出力が多すぎて、1 バイトを表示できませんでした。',
     );
   });
 
   it('両方のとき', () => {
-    const message = describeUartDrops({ ...IDLE_UART, rxDroppedCount: 3, txDroppedCount: 5 });
+    const message = describeUartDrops({ ...IDLE_UART, rxDroppedCount: 3, txDroppedCount: 5 }, ja.devices);
     // 2 つの文を、間に何も入れずにつなぐ。
     expect(message).toBe(
       '受信バッファがいっぱいで、入力の 3 バイトを捨てました（プログラムが読み出すのを待ってから、入力してください）。' +

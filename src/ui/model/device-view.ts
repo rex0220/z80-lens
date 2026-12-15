@@ -14,6 +14,7 @@ import {
   SEGMENT_G,
 } from '../../core';
 import type { Board, UartState } from '../../core';
+import type { Messages } from '../i18n';
 import { formatCount } from './format';
 
 /** ある時点のデバイスの状態。作った後は変わらない。 */
@@ -141,10 +142,10 @@ const SEGMENT_CHARACTERS: ReadonlyMap<number, string> = new Map([
  * 0〜9・A〜F・`-` の形なら、その文字（小数点が点いていれば `.` を付ける）。
  * 何も点いていなければ「消灯」。それ以外の形は、点いているセグメントの名前を並べる。
  */
-export function describeSegments(value: number): string {
+export function describeSegments(value: number, t: Messages['devices']): string {
   const masked = value & 0xFF;
   if (masked === 0x00) {
-    return '消灯';
+    return t.segmentsOff;
   }
   const point = (masked & SEGMENT_DP) !== 0;
   const shape = masked & ~SEGMENT_DP & 0xFF;
@@ -155,12 +156,12 @@ export function describeSegments(value: number): string {
   if (character !== undefined) {
     return point ? `${character}.` : character;
   }
-  return `セグメント ${litSegments(masked).join(' ')}`;
+  return t.segments(litSegments(masked).join(' '));
 }
 
 /** UART の受信バッファにたまっている量（`12 / 4,096 バイト`）。 */
-export function describeUartQueue(uart: UartState): string {
-  return `${formatCount(uart.rxCount)} / ${formatCount(uart.rxCapacity)} バイト`;
+export function describeUartQueue(uart: UartState, t: Messages['devices']): string {
+  return t.uartQueue(formatCount(uart.rxCount), formatCount(uart.rxCapacity));
 }
 
 /**
@@ -168,15 +169,13 @@ export function describeUartQueue(uart: UartState): string {
  *
  * 数は Reset するまでの累計。
  */
-export function describeUartDrops(uart: UartState): string | undefined {
+export function describeUartDrops(uart: UartState, t: Messages['devices']): string | undefined {
   const parts: string[] = [];
   if (uart.rxDroppedCount > 0) {
-    parts.push(
-      `受信バッファがいっぱいで、入力の ${formatCount(uart.rxDroppedCount)} バイトを捨てました（プログラムが読み出すのを待ってから、入力してください）。`,
-    );
+    parts.push(t.uartRxDropped(formatCount(uart.rxDroppedCount)));
   }
   if (uart.txDroppedCount > 0) {
-    parts.push(`出力が多すぎて、${formatCount(uart.txDroppedCount)} バイトを表示できませんでした。`);
+    parts.push(t.uartTxDropped(formatCount(uart.txDroppedCount)));
   }
-  return parts.length === 0 ? undefined : parts.join('');
+  return parts.length === 0 ? undefined : t.joinWarnings(parts);
 }

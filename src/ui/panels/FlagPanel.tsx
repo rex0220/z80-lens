@@ -1,3 +1,4 @@
+import { useMessages } from '../hooks/use-lang';
 import { EFFECT_FLASH_CLASS, effectClass, effectKey } from '../model/effects';
 import { hex8 } from '../model/format';
 import { buildFlagBadges } from '../model/register-view';
@@ -10,7 +11,8 @@ interface FlagPanelProps {
 
 /** フラグ: `S Z H P/V N C` を独立したバッジで表示し、直前の命令で変化したものを強調する。 */
 export function FlagPanel({ snapshot }: FlagPanelProps) {
-  const badges = buildFlagBadges(snapshot.cpu, snapshot.lastStep);
+  const t = useMessages();
+  const badges = buildFlagBadges(snapshot.cpu, snapshot.lastStep, t.flags);
 
   return (
     <Panel

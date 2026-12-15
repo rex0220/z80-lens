@@ -1,5 +1,6 @@
 import { memo } from 'react';
 import { PORT_SEVEN_SEGMENT_BASE } from '../../core';
+import { useMessages } from '../hooks/use-lang';
 import { describeSegments, litSegments } from '../model/device-view';
 import type { SegmentName } from '../model/device-view';
 import { hex8 } from '../model/format';
@@ -38,6 +39,7 @@ interface DigitProps {
 }
 
 function Digit({ index, value }: DigitProps) {
+  const t = useMessages();
   const lit = new Set(litSegments(value));
   const port = hex8(PORT_SEVEN_SEGMENT_BASE + index);
   return (
@@ -50,7 +52,7 @@ function Digit({ index, value }: DigitProps) {
       <svg
         viewBox="0 0 64 100"
         role="img"
-        aria-label={`左から ${index + 1} 桁目: ${describeSegments(value)}`}
+        aria-label={`左から ${index + 1} 桁目: ${describeSegments(value, t.devices)}`}
         className="h-20 w-auto rounded bg-canvas p-1"
       >
         <g transform="skewX(-4) translate(4 0)">

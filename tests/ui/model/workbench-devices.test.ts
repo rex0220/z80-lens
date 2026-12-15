@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { createAsm80Adapter } from '../../../src/assembler';
 import { SAMPLE_PROGRAMS } from '../../../src/roms/samples';
+import { ja } from '../../../src/ui/i18n/ja';
 import { describeRunState } from '../../../src/ui/model/messages';
 import { DEFAULT_TERMINAL_SETTINGS } from '../../../src/ui/model/terminal';
 import type { TerminalSettings } from '../../../src/ui/model/terminal';
@@ -665,7 +666,7 @@ WAIT:   HALT
   it('割り込みを待つ停止で Step すると、停止中の 1 サイクル（4 T）だけ進む。止まった扱いにしない', async () => {
     const harness = await waiting();
     const before = harness.snapshot();
-    expect(describeRunState(before)).toBe('割り込み待ち（HALT。Run で待ち続け、届いたら処理へ進みます）');
+    expect(describeRunState(before, ja.runState)).toBe('割り込み待ち（HALT。Run で待ち続け、届いたら処理へ進みます）');
 
     harness.workbench.step();
     const after = harness.snapshot();
@@ -676,7 +677,7 @@ WAIT:   HALT
     expect(after.stop).toBeUndefined();
     expect(after.history.length).toBe(7);
     expect(after.effect).not.toBe(before.effect);
-    expect(describeRunState(after)).toBe('割り込み待ち（HALT。Run で待ち続け、届いたら処理へ進みます）');
+    expect(describeRunState(after, ja.runState)).toBe('割り込み待ち（HALT。Run で待ち続け、届いたら処理へ進みます）');
   });
 
   it('割り込みが来ていれば、Step はその受け付けを 1 ステップとして行う', async () => {
@@ -690,7 +691,7 @@ WAIT:   HALT
     expect(accepted.lastStep).toMatchObject({ status: 'interrupt', interrupt: 'INT', pc: AFTER_HALT, tStates: 13 });
     expect(accepted.cpu).toMatchObject({ PC: 0x0038, SP: 0xEFFE, IFF1: false, IFF2: false, halted: false });
     expect(accepted.stop).toBeUndefined();
-    expect(describeRunState(accepted)).toBe('割り込みを受け付けた（INT、IM 1）');
+    expect(describeRunState(accepted, ja.runState)).toBe('割り込みを受け付けた（INT、IM 1）');
     // 受け付けではまだ文字を読んでいないので、要求は続いている（IFF1 が 0 なので、受け付けない）
     expect(accepted.interruptRequested).toBe(true);
 
@@ -698,7 +699,7 @@ WAIT:   HALT
     harness.workbench.step();
     harness.workbench.step();
     expect(harness.snapshot().interruptRequested).toBe(false);
-    expect(describeRunState(harness.snapshot())).toBe('停止中');
+    expect(describeRunState(harness.snapshot(), ja.runState)).toBe('停止中');
   });
 
   it('割り込みでも起きない停止（IFF1 = 0）では、Step も Run も今までどおり断る', async () => {
@@ -731,7 +732,7 @@ WAIT:   HALT
     expect(accepted.lastStep).toMatchObject({ status: 'interrupt', interrupt: 'NMI', tStates: 11 });
     expect(accepted.cpu).toMatchObject({ PC: 0x0066, halted: false, nmiPending: false });
     expect(accepted.stop).toBeUndefined();
-    expect(describeRunState(accepted)).toBe('割り込みを受け付けた（NMI）');
+    expect(describeRunState(accepted, ja.runState)).toBe('割り込みを受け付けた（NMI）');
   });
 
   it('割り込みを待つ停止からも Run できる。Pause してから Run し直しても、届いた文字で起きる', async () => {
@@ -740,13 +741,13 @@ WAIT:   HALT
     workbench.setSpeed('10k');
     workbench.run();
     expect(harness.snapshot()).toMatchObject({ running: true, stop: undefined });
-    expect(describeRunState(harness.snapshot())).toBe('実行中・割り込み待ち（HALT）');
+    expect(describeRunState(harness.snapshot(), ja.runState)).toBe('実行中・割り込み待ち（HALT）');
     clock.frames(5, 20);
     expect(harness.snapshot().totalSteps).toBe(6);
 
     workbench.pause();
     expect(harness.snapshot().stop).toMatchObject({ cause: 'paused', address: AFTER_HALT });
-    expect(describeRunState(harness.snapshot())).toBe(
+    expect(describeRunState(harness.snapshot(), ja.runState)).toBe(
       'Pause で停止（PC = 0x000B。HALT で割り込み待ち）',
     );
 

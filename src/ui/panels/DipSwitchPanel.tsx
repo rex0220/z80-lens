@@ -1,7 +1,7 @@
 import { memo, useId } from 'react';
+import { useMessages } from '../hooks/use-lang';
 import { bitsOf } from '../model/device-view';
 import { formatBinary, hex8 } from '../model/format';
-import { PAST_INPUT_NOTICE } from '../model/history-view';
 import type { Workbench } from '../model/workbench';
 import { Panel } from './Panel';
 
@@ -24,6 +24,7 @@ export const DipSwitchPanel = memo(function DipSwitchPanel({
 }: DipSwitchPanelProps) {
   // 押せない理由の文を、スイッチから参照する（読み上げで、スイッチと一緒に伝わる）。
   const noticeId = useId();
+  const t = useMessages();
   return (
     <Panel
       title="DIP スイッチ"
@@ -65,7 +66,7 @@ export const DipSwitchPanel = memo(function DipSwitchPanel({
       </ul>
       {inPast ? (
         <p id={noticeId} data-dip-notice="past" className="m-0 mt-2 text-xs text-changed">
-          {PAST_INPUT_NOTICE}
+          {t.history.pastInputNotice}
         </p>
       ) : null}
     </Panel>

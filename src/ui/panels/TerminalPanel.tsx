@@ -1,9 +1,9 @@
 import { memo, useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import type { KeyboardEvent } from 'react';
 import type { UartState } from '../../core';
+import { useMessages } from '../hooks/use-lang';
 import { describeUartDrops, describeUartQueue } from '../model/device-view';
 import { formatCount } from '../model/format';
-import { PAST_INPUT_NOTICE } from '../model/history-view';
 import { ENTER_KEY_MODES, NEWLINE_MODES, TERMINAL_LINE_HEIGHT, visibleLineWindow } from '../model/terminal';
 import type { EnterKeyMode, NewlineMode, TerminalScreen, TerminalSettings } from '../model/terminal';
 import type { Workbench } from '../model/workbench';
@@ -85,6 +85,7 @@ export const TerminalPanel = memo(function TerminalPanel({
 }: TerminalPanelProps) {
   // 入力できない理由の文を、Break のボタンと入力欄から参照する（読み上げで、一緒に伝わる）。
   const noticeId = useId();
+  const t = useMessages();
   const scrollRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
   /** 日本語入力などで、変換の途中か。 */
@@ -179,7 +180,7 @@ export const TerminalPanel = memo(function TerminalPanel({
   const lastIndex = lineCount - 1;
   const lineWindow = visibleLineWindow(lineCount, scrollTop, viewportHeight, stick);
   const linesAfter = lineCount - lineWindow.first - lineWindow.count;
-  const dropWarning = describeUartDrops(uart);
+  const dropWarning = describeUartDrops(uart, t.devices);
 
   return (
     <Panel title="UART ターミナル">
@@ -311,7 +312,7 @@ export const TerminalPanel = memo(function TerminalPanel({
 
         <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted">
           <span data-uart="queue" title="CPU がまだ読み出していない入力">
-            受信待ち <span className="font-mono text-ink">{describeUartQueue(uart)}</span>
+            受信待ち <span className="font-mono text-ink">{describeUartQueue(uart, t.devices)}</span>
           </span>
           <span data-uart="break" data-on={uart.breakDetected ? 'true' : 'false'}>
             Break フラグ{' '}
@@ -321,7 +322,7 @@ export const TerminalPanel = memo(function TerminalPanel({
           </span>
           {inPast ? (
             <span id={noticeId} data-terminal="past-notice" className="ml-auto text-changed">
-              {PAST_INPUT_NOTICE}
+              {t.history.pastInputNotice}
             </span>
           ) : (
             <span className="ml-auto">画面をクリックして入力。貼り付けもできます。</span>

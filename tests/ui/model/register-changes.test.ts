@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { createAsm80Adapter } from '../../../src/assembler';
 import { createResetState } from '../../../src/core';
 import type { CpuState, StateChange, StepResult, StepStatus } from '../../../src/core';
+import { ja } from '../../../src/ui/i18n/ja';
 import {
   buildRegisterChanges,
   buildRegisterGroups,
@@ -40,7 +41,7 @@ async function after(count: number): Promise<WorkbenchSnapshot> {
 }
 
 function rowsOf(snapshot: WorkbenchSnapshot): Map<string, RegisterRow> {
-  const groups = buildRegisterGroups(snapshot.cpu, snapshot.lastStep);
+  const groups = buildRegisterGroups(snapshot.cpu, snapshot.lastStep, ja.registerGroups);
   return new Map(groups.flatMap((group) => group.rows.map((row) => [row.label, row])));
 }
 
@@ -69,7 +70,7 @@ function stateWith(values: Partial<CpuState>): CpuState {
 }
 
 function pairRow(cpu: CpuState, lastStep: StepResult, label: string): RegisterRow | undefined {
-  return buildRegisterGroups(cpu, lastStep)
+  return buildRegisterGroups(cpu, lastStep, ja.registerGroups)
     .flatMap((group) => group.rows)
     .find((row) => row.label === label);
 }

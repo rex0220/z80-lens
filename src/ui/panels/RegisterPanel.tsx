@@ -6,7 +6,8 @@ import {
   effectKey,
 } from '../model/effects';
 import { formatBinary, formatHex, formatSigned, formatUnsigned } from '../model/format';
-import { describeLastStepNoun } from '../model/messages';
+import { useMessages } from '../hooks/use-lang';
+import { describeLastStep } from '../model/messages';
 import { buildRegisterChanges, buildRegisterGroups, buildStatusItems } from '../model/register-view';
 import type { RegisterGroup, RegisterRow } from '../model/register-view';
 import type { WorkbenchSnapshot } from '../model/workbench';
@@ -102,8 +103,14 @@ function RegisterTable({ group, effect }: RegisterTableProps) {
  */
 export function RegisterPanel({ snapshot }: RegisterPanelProps) {
   const { effect } = snapshot;
-  const groups = buildRegisterGroups(snapshot.cpu, snapshot.lastStep);
-  const statusItems = buildStatusItems(snapshot.cpu, snapshot.lastStep, snapshot.interruptRequested);
+  const t = useMessages();
+  const groups = buildRegisterGroups(snapshot.cpu, snapshot.lastStep, t.registerGroups);
+  const statusItems = buildStatusItems(
+    snapshot.cpu,
+    snapshot.lastStep,
+    snapshot.interruptRequested,
+    t.statusItems,
+  );
   const changes = buildRegisterChanges(snapshot.lastStep);
 
   return (
@@ -144,7 +151,7 @@ export function RegisterPanel({ snapshot }: RegisterPanelProps) {
           snapshot.running ? 'h-[3.25rem] overflow-y-auto' : 'min-h-[3.25rem]'
         }`}
       >
-        <span className="text-muted">{describeLastStepNoun(snapshot.lastStep)}での変化:</span>
+        <span className="text-muted">{describeLastStep(snapshot.lastStep, t.registerChanges)}:</span>
         {changes.length === 0 ? <span className="text-faint">なし</span> : null}
         {changes.map((change) => (
           <span key={change.label} data-register-change={change.label} className="font-mono whitespace-nowrap">

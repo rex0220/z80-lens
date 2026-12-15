@@ -1,7 +1,8 @@
 import { Fragment, useMemo, useState } from 'react';
+import { useMessages } from '../hooks/use-lang';
 import { EFFECT_FLASH_CLASS, effectClass, effectKey } from '../model/effects';
 import { hex16 } from '../model/format';
-import { MEMORY_ACCESS_LABELS, buildAccessMap } from '../model/memory-access';
+import { buildAccessMap } from '../model/memory-access';
 import {
   buildStackMotion,
   buildStackRows,
@@ -35,7 +36,8 @@ export function StackPanel({ workbench, snapshot }: StackPanelProps) {
   const { lastStep, effect } = snapshot;
   const accessMap = useMemo(() => buildAccessMap(lastStep), [lastStep]);
   const motion = useMemo(() => buildStackMotion(lastStep), [lastStep]);
-  const motionText = formatStackMotion(motion);
+  const t = useMessages();
+  const motionText = formatStackMotion(motion, t.stack);
 
   // 表示する番地の範囲は、SP が端に近づくまで動かさない（SP の印のほうが動いて見えるように）。
   const [anchor, setAnchor] = useState(() => nextStackAnchor(undefined, sp));
@@ -108,13 +110,13 @@ export function StackPanel({ workbench, snapshot }: StackPanelProps) {
                 <td className="py-0.5 pr-2 text-right">
                   <span
                     className={`rounded px-1 ${accessClass(row.access)}`}
-                    title={row.access === undefined ? undefined : MEMORY_ACCESS_LABELS[row.access]}
+                    title={row.access === undefined ? undefined : t.memoryAccess[row.access]}
                   >
                     {hex16(row.value)}
                   </span>
                 </td>
                 <td className="w-24 py-0.5 pr-2 text-left font-sans text-xs font-semibold text-changed">
-                  {formatStackMark(row)}
+                  {formatStackMark(row, t.stack)}
                 </td>
               </tr>
               {row.wrapsBelow ? (

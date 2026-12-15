@@ -2530,7 +2530,7 @@ function runCpmProgram(binary: Uint8Array, options?: { only?: number; maxInstruc
 | :--- | :--- |
 | レジスタ（状態の表示） | 7 つ並べる: `IFF1` `IFF2` `IM` `HALT` `INT` `EI delay` `NMI pending`。`INT` は INT の線（UART が受信割り込みを要求しているか。`WorkbenchSnapshot.interruptRequested`）で、CPU の状態ではないので、変化の強調は付けない。過去の位置では、その位置の UART から決まる。項目ごとの説明を、マウスを載せたときの文（`title`）に出す（例: `EI delay` は「EI の直後の 1 命令のあいだ 1。そのあいだは INT を受け付けない」） |
 | 実行コントロール（状態の文） | 連続実行中で停止していれば「実行中・割り込み待ち（HALT）」。止まっていて、直前のステップが受け付けなら「割り込みを受け付けた（INT、IM 1）」（NMI なら「割り込みを受け付けた（NMI）」）。割り込みを待つ停止なら「割り込み待ち（HALT。Run で待ち続け、届いたら処理へ進みます）」。待っているあいだに Pause したら「Pause で停止（PC = 0x000B。HALT で割り込み待ち）」。割り込みでも起きない停止は、今までどおり「HALT で停止（Reset で最初から実行できます）」 |
-| 「直前の命令」の見出し | 直前のステップが受け付けなら、レジスタの「直前の命令での変化」とメモリの「直前の命令」を、「直前の割り込みの受け付け」に替える（`describeLastStepNoun`）。受け付けたステップは命令ではないため |
+| 「直前の命令」の見出し | 直前のステップが受け付けなら、レジスタの「直前の命令での変化」とメモリの「直前の命令」を、「直前の割り込みの受け付け」に替える（`describeLastStepNoun`。Stage 1 のステップ 1 で、2 つの言い方を辞書から受け取る `describeLastStep` に替えた）。受け付けたステップは命令ではないため |
 | Step / Run（`Workbench`） | 断るのは、割り込みでも起きない停止（`HALT` で停止していて、`IFF1` = 0 で、受け付けられる割り込みも無い）だけ。割り込みを待つ停止では、Step は停止中の 1 サイクル（4 T、`R` +1。履歴に 1 件）を進め、割り込みが来ていれば受け付ける。Run は始めて、届くまで何も進めずに待つ（Pause した後も、続きを Run できる）。止まった理由（`stop`）は、Step の後と位置を動かした後に、起きない停止のときだけ `'halted'` にする |
 | スタック・メモリ | スタックの判定と強調、メモリのアクセスの判定は変えていない。受け付けで積んだ戻り先に、「積んだ」の印と強調が付く。メモリの「直前の命令」の見出しは、上の行のとおり替わる |
 | サンプル | 9 本目「UART エコー（割り込み）」（`uart-echo-interrupt`）を、一覧の最後に足した。主ループは `IM 1` / `EI` の後 `HALT` / `JR` で待つだけ。`0x0038` の処理は `PUSH AF` → Break の確認 → 1 文字を読んで返す（CR なら LF も）→ `POP AF` / `EI` / `RETI`。Ctrl+C では、処理から戻らずに「Bye!」を送って `HALT` で止まる（`IFF1` = 0 なので起きない。積んだ戻り先と AF はスタックに残る） |
@@ -3670,3 +3670,38 @@ export const ja: Messages = {
 * `JA / EN` は、ヘッダーの右（サンプルの選択の隣）に並ぶ。
 
 確かめたこと: 型検査・lint・ビルド: 問題なし（JS は 855.56 kB で、まだ分けていない。分けるのはステップ 6）。テスト: 117 ファイル・5,102 件が通る。core は変えていないので、`ZEXDOC` は走らせ直していない。
+
+**ステップ 1: model の文を辞書へ**（2026-12-15）
+
+`src/ui/model/` の 7 ファイルにあった日本語の文を、辞書（`en.ts`・`ja.ts`）へ移した。model の関数は、辞書のうち使う部分を最後の引数で受け取る。
+
+| ファイル | 変えたこと | 辞書の部分 |
+| :--- | :--- | :--- |
+| `messages.ts` | `describeRunState`、`describeMeasuredSpeed`、`describeTotals`。`describeLastStepNoun` は、2 つの言い方を受け取る `describeLastStep` に替えた（メモリの見出しは `lastStep`、レジスタの見出しは `registerChanges`。英語では「〜での変化」の語順が変わるため、句ごと辞書に置く） | `runState`、`runInfo`、`lastStep`、`registerChanges` |
+| `history-view.ts` | `buildHistoryControls`、`describeHistoryPosition`。定数 `PAST_INPUT_NOTICE` は辞書へ移した | `history` |
+| `device-view.ts` | `describeSegments`、`describeUartQueue`、`describeUartDrops`（2 つの警告をつなぐ方法も辞書: 英語は空白、日本語はそのまま） | `devices` |
+| `memory-access.ts` | `buildWriteDetails`。定数 `MEMORY_ACCESS_LABELS` は辞書へ移した（キーはアクセスの種類と同じ） | `writeDetail`、`memoryAccess` |
+| `register-view.ts` | `buildRegisterGroups`、`buildStatusItems`、`buildFlagBadges`。フラグの表は、説明の代わりに辞書のキーを持つ（`P/V` のキーは `PV`） | `registerGroups`、`statusItems`、`flags` |
+| `stack-view.ts` | `formatStackMark`、`formatStackMotion`。定数 `STACK_MARK_LABELS` は辞書へ移した | `stack` |
+| `run-scheduler.ts` | 最高速の `label` を持たない（`undefined`）ようにし、`speedLabel` が辞書から引く。単位つきの名前（`4 MHz (T-states/s)` など）は言語で変わらないので、そのまま | `speed` |
+
+* パネル（8 つ）は `useMessages()` で辞書を受け取り、model へ渡す。パネルそのものの文（見出し・ラベルなど）は、ステップ 2 で移す。
+* 数は、書式を整えた文字列で辞書に渡す。英語の単数・複数は、その文字列が `1` かで選ぶ（`1 instruction`・`2 instructions`、`1 byte was`・`3 bytes were`）。スタックの書けなかったアドレスは、1 つなら `was`、2 つ以上なら `were`。
+* 日本語の文は、ステップの前と同じ（今のテストの期待値は変えていない）。`src/ui/model/` のコードに、日本語の文は残っていない（コメントを除く）。
+
+テスト（118 ファイル・5,134 件。ステップの前から 1 ファイル・32 件増えた）:
+
+* model のテスト 11 ファイルは、日本語の辞書を渡すようにした。期待値は変えていない。
+* `tests/ui/model/english-text.test.ts`（新規）: 文を返す関数を英語の辞書で呼ぶ。単数・複数の選び分け、2 つの警告のつなぎ方、フラグと状態の項目が辞書のどの文を使うか（日英とも）、速度の名前（最高速だけが辞書から引く。日英とも重複が無い）。
+* `tests/ui/panels/lang-toggle.test.tsx`: `EN` を押すと、model が作る文（状態・累計・履歴・速度の名前・フラグの説明）が英語になり、`JA` で戻る。
+
+変異チェック: 20 通りすべてに気づく（19 通りはテスト、1 通りは lint）。
+
+* model: 状態の文の取り違え、未実装の命令のバイトの有無、最新の位置の判定、7 セグの消灯、書き込みの前後の値の入れ替え、フラグの `P/V` のキー、状態の項目の説明の取り違え、組の見出しの取り違え、スタックの「一部は書けず」、速度の名前を辞書から引かない。
+* 辞書: 英語の単数・複数（累計・履歴・受信の警告・スタック）、警告のつなぎ方、日本語の「最新の n 命令前」。
+* パネル: レジスタの見出しにメモリの言い方を使う、操作のパネルとフラグのパネルを日本語に固定する。
+* lint だけが気づいたもの: メモリの書き込みの一覧の `useMemo` の依存に辞書が無い（言語を切り替えても、次の命令まで古い言語のまま残る）。`react/exhaustive-deps` が見つける。
+
+ブラウザで確かめたこと（Chrome、ビルドしたもの、`?lang=en`）: 4 命令 Step した後、状態（`Stopped`）、累計（`4 instructions · 29 T-states`）、履歴（`History 4 / 4 (latest)`）、レジスタの組の見出し、`Changes by the last instruction`、速度の `Max` が英語で出る。パネルの見出しとラベルは、まだ日本語（ステップ 2）。
+
+確かめたこと: 型検査・lint・ビルド: 問題なし。テスト: 118 ファイル・5,134 件が通る。core は変えていないので、`ZEXDOC` は走らせ直していない。
