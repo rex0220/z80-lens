@@ -121,9 +121,17 @@ describe('tokenizeLine', () => {
     expect(tokens('+LOOP:')).toEqual([]);
   });
 
+  it('上限（256 KiB）の長さの 1 行でも、行の終わりまで字句を分ける（時間は見ない）', () => {
+    const tail = 'L: LD A,0x12 ; end';
+    const line = `${' '.repeat(262144 - tail.length)}${tail}`;
+    expect(line.length).toBe(262144);
+    expect(tokens(line)).toEqual(['label:L:', 'mnemonic:LD', 'number:0x12', 'comment:; end']);
+  });
+
   it('長い 1 行でも、行の長さに比例する手間で終わる（URL のソースは 256 KiB まで）', () => {
-    // 長い空白の後に語が並ぶ行。語ごとに行頭から読み直すと、長さの 2 乗の手間になる
-    // （この長さで数秒）。比例する手間なら数ミリ秒なので、余裕をもって 1 秒で区切る。
+    // 手間が長さの 2 乗になっていないかを、時間で見る。長い空白の後に語が並ぶ行は、語ごとに行頭から読み直すと
+    // 2 乗の手間になる。差がはっきり出るよう、上限の 2 倍の長さ（512 KiB）で試す（2 乗なら数秒、比例する手間なら
+    // 数ミリ秒なので、余裕をもって 1 秒で区切る。手間の大きさを保証するものではない）。
     const line = `${' '.repeat(262144)}L: ${'a '.repeat(131072)}`;
     const start = performance.now();
     const result = tokenizeLine(line);

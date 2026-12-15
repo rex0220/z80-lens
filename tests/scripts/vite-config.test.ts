@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -10,6 +10,17 @@ import type { InlineConfig, Plugin, UserConfig } from 'vite';
 // tests/ の下をビルドに入れないこと（S1-6 (c)）。
 
 const ROOT = fileURLToPath(new URL('../..', import.meta.url));
+
+/** このプロジェクトのファイルシステムが、名前の大文字と小文字を区別しないか（macOS・Windows の既定）。 */
+const CASE_INSENSITIVE = existsSync(join(ROOT, 'TESTS'));
+
+/** `vite.config.ts` の forbidTestFiles。 */
+type ForbidTestFiles = (root?: string) => Plugin[];
+
+/** フォルダーへのシンボリックリンクを作る（Windows は、権限の要らない junction）。 */
+function linkDirectory(target: string, link: string): void {
+  symlinkSync(target, link, process.platform === 'win32' ? 'junction' : 'dir');
+}
 
 interface Group {
   readonly name: unknown;
@@ -110,11 +121,15 @@ describe('まとまりの分け方', () => {
 });
 
 describe('tests/ の下をビルドに入れない', () => {
-  type ForbidTestFiles = (root?: string) => Plugin;
-
-  async function forbidTestFiles(): Promise<ForbidTestFiles> {
+  /** 2 つのプラグイン（先に走る files と、普通の順の urls）。 */
+  async function forbid(root?: string): Promise<{ files: Plugin; urls: Plugin }> {
     vi.resetModules();
-    return ((await import('../../vite.config')) as { forbidTestFiles: ForbidTestFiles }).forbidTestFiles;
+    const { forbidTestFiles } = (await import('../../vite.config')) as { forbidTestFiles: ForbidTestFiles };
+    const [files, urls, ...rest] = forbidTestFiles(root);
+    if (files === undefined || urls === undefined || rest.length > 0) {
+      throw new Error('プラグインが 2 つではない');
+    }
+    return { files, urls };
   }
 
   /** ビルドと同じように、`this.error` が投げる文脈で、プラグインの関数を呼ぶ。 */
@@ -137,10 +152,17 @@ describe('tests/ の下をビルドに入れない', () => {
     (plugin.generateBundle as (this: typeof context, options: unknown, bundle: unknown) => void).call(context, {}, bundle);
   }
 
-  it('設定の最初のプラグインで、ほかより先に走る', async () => {
+  function transform(plugin: Plugin, code: string, id: string): unknown {
+    return (plugin.transform as (this: typeof context, code: string, id: string) => unknown).call(context, code, id);
+  }
+
+  it('読み込みを見るプラグインは設定の最初で、ほかより先に走る。new URL を見るプラグインは普通の順', async () => {
     const plugins = ((await loadConfig()).plugins ?? []).flat() as Plugin[];
     expect(plugins[0]?.name).toBe('z80-lens:forbid-test-files');
     expect(plugins[0]?.enforce).toBe('pre');
+    // Vite が TypeScript を JavaScript にした後で、new URL のアセットを扱う前に走る（enforce が無い）。
+    expect(plugins[1]?.name).toBe('z80-lens:forbid-test-urls');
+    expect(plugins[1]?.enforce).toBeUndefined();
   });
 
   it.each([
@@ -149,7 +171,7 @@ describe('tests/ の下をビルドに入れない', () => {
     `${join(ROOT, 'tests', 'fixtures', 'zexdoc', 'zexdoc.com')}?url`,
     join(ROOT, 'tests', 'helpers', 'fake-clock.ts'),
   ])('%s を読み込んだら止める', async (id) => {
-    const plugin = (await forbidTestFiles())();
+    const { files: plugin } = await forbid();
     expect(() => load(plugin, id)).toThrow(`tests/ の下のファイルは、ビルドに入れない: ${id}`);
   });
 
@@ -162,12 +184,12 @@ describe('tests/ の下をビルドに入れない', () => {
     '/elsewhere/tests/x.ts',
     '\0virtual:module',
   ])('%s は、そのまま（ほかのプラグインに任せる）', async (id) => {
-    const plugin = (await forbidTestFiles())();
+    const { files: plugin } = await forbid();
     expect(load(plugin, id)).toBeNull();
   });
 
   it('new URL で置くアセット（load を通らない）も、元のファイルが tests/ の下なら止める', async () => {
-    const plugin = (await forbidTestFiles())();
+    const { files: plugin } = await forbid();
     expect(() =>
       generateBundle(plugin, {
         type: 'asset',
@@ -178,7 +200,7 @@ describe('tests/ の下をビルドに入れない', () => {
   });
 
   it('チャンクのモジュールが tests/ の下でも止める', async () => {
-    const plugin = (await forbidTestFiles())();
+    const { files: plugin } = await forbid();
     const id = join(ROOT, 'tests', 'helpers', 'fake-clock.ts');
     expect(() =>
       generateBundle(plugin, { type: 'chunk', fileName: 'assets/index-abc.js', moduleIds: [join(ROOT, 'src', 'ui', 'main.tsx'), id] }),
@@ -186,7 +208,7 @@ describe('tests/ の下をビルドに入れない', () => {
   });
 
   it('アプリのものだけなら、そのまま', async () => {
-    const plugin = (await forbidTestFiles())();
+    const { files: plugin } = await forbid();
     expect(() =>
       generateBundle(
         plugin,
@@ -200,29 +222,115 @@ describe('tests/ の下をビルドに入れない', () => {
     const real = mkdtempSync(join(tmpdir(), 'z80-lens-real-'));
     const link = `${real}-link`;
     try {
-      symlinkSync(real, link);
-      const plugin = (await forbidTestFiles())(link);
-      expect(() => load(plugin, join(realpathSync(real), 'tests', 'x.ts'))).toThrow('ビルドに入れない');
-      expect(() => load(plugin, join(link, 'tests', 'x.ts'))).toThrow('ビルドに入れない');
-      expect(load(plugin, join(realpathSync(real), 'src', 'x.ts'))).toBeNull();
+      try {
+        linkDirectory(real, link);
+        const { files: plugin } = await forbid(link);
+        expect(() => load(plugin, join(realpathSync(real), 'tests', 'x.ts'))).toThrow('ビルドに入れない');
+        expect(() => load(plugin, join(link, 'tests', 'x.ts'))).toThrow('ビルドに入れない');
+        expect(load(plugin, join(realpathSync(real), 'src', 'x.ts'))).toBeNull();
+      } finally {
+        rmSync(link, { force: true });
+      }
     } finally {
-      rmSync(link, { force: true });
       rmSync(real, { recursive: true, force: true });
     }
   });
 
+  it('tests/ そのものが、根の外へのシンボリックリンクでも止める', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'z80-lens-root-'));
+    const outside = mkdtempSync(join(tmpdir(), 'z80-lens-outside-'));
+    try {
+      try {
+        mkdirSync(join(root, 'src'));
+        writeFileSync(join(root, 'src', 'x.ts'), '');
+        writeFileSync(join(outside, 'helper.ts'), '');
+        linkDirectory(outside, join(root, 'tests'));
+        const { files: plugin } = await forbid(root);
+        // Vite は本当のパス（根の外）で読む。
+        expect(() => load(plugin, `${join(realpathSync(outside), 'helper.ts')}?raw`)).toThrow('ビルドに入れない');
+        expect(() => load(plugin, join(root, 'tests', 'helper.ts'))).toThrow('ビルドに入れない');
+        expect(() =>
+          generateBundle(plugin, { type: 'chunk', fileName: 'a.js', moduleIds: [join(realpathSync(outside), 'helper.ts')] }),
+        ).toThrow('ビルドに入れない');
+        expect(load(plugin, join(realpathSync(root), 'src', 'x.ts'))).toBeNull();
+      } finally {
+        rmSync(join(root, 'tests'), { force: true });
+      }
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+      rmSync(outside, { recursive: true, force: true });
+    }
+  });
+
+  it.skipIf(!CASE_INSENSITIVE)('大文字と小文字を区別しないファイルシステムでは、TESTS/ も同じ tests/ として止める', async () => {
+    const { files: plugin } = await forbid();
+    const upper = join(ROOT, 'TESTS', 'fixtures', 'zexdoc', 'zexdoc.com');
+    expect(() => load(plugin, `${upper}?raw`)).toThrow('ビルドに入れない');
+    expect(() => load(plugin, join(ROOT, 'Tests', 'helpers', 'fake-clock.ts'))).toThrow('ビルドに入れない');
+    expect(() =>
+      generateBundle(plugin, { type: 'asset', fileName: 'a.com', originalFileNames: ['TESTS/fixtures/zexdoc/zexdoc.com'] }),
+    ).toThrow('ビルドに入れない');
+  });
+
+  it('大文字と小文字を区別するファイルシステムでは、別のフォルダーの TESTS/ は止めない', async (test) => {
+    const root = mkdtempSync(join(tmpdir(), 'z80-lens-case-'));
+    try {
+      mkdirSync(join(root, 'tests'));
+      // 区別しないファイルシステムなら、同じフォルダーになる（確かめられない）。
+      test.skip(existsSync(join(root, 'TESTS')));
+      mkdirSync(join(root, 'TESTS'));
+      writeFileSync(join(root, 'TESTS', 'x.ts'), '');
+      const { files: plugin } = await forbid(root);
+      expect(load(plugin, join(root, 'TESTS', 'x.ts'))).toBeNull();
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
   it('new URL の行き先は、読み込み元の ? から後ろを除いた場所から見る（? の後ろに / があっても）', async () => {
-    const plugin = (await forbidTestFiles())();
-    const transform = (code: string, id: string): unknown =>
-      (plugin.transform as (this: typeof context, code: string, id: string) => unknown).call(context, code, id);
+    const { urls: plugin } = await forbid();
     const code = 'new URL("../tests/helpers/fake-clock.ts", import.meta.url)';
-    expect(() => transform(code, `${join(ROOT, 'src', 'probe.ts')}?worker_file&type=module&x=/a/b`)).toThrow('ビルドに入れない');
-    expect(transform(code.replace('../tests/', './tests/'), join(ROOT, 'src', 'probe.ts'))).toBeNull();
-    expect(transform('console.log(import.meta.url);', join(ROOT, 'src', 'probe.ts'))).toBeNull();
+    expect(() => transform(plugin, code, `${join(ROOT, 'src', 'probe.ts')}?worker_file&type=module&x=/a/b`)).toThrow(
+      'ビルドに入れない',
+    );
+    expect(transform(plugin, code.replace('../tests/', './tests/'), join(ROOT, 'src', 'probe.ts'))).toBeNull();
+    expect(transform(plugin, 'console.log(import.meta.url);', join(ROOT, 'src', 'probe.ts'))).toBeNull();
+  });
+
+  it.each([
+    ['括弧', 'new URL(("../tests/helpers/fake-clock.ts"), (import.meta.url))'],
+    ['${} の無いテンプレート文字列', 'new URL(`../tests/helpers/fake-clock.ts`, import.meta.url)'],
+    ['import.meta["url"]', 'new URL("../tests/helpers/fake-clock.ts", import.meta["url"])'],
+    ['3 つ目の引数', 'new URL("../tests/helpers/fake-clock.ts", import.meta.url, 1)'],
+    ['式の中', 'const f = () => [new URL("../tests/helpers/fake-clock.ts", import.meta.url)];'],
+  ])('new URL を構文で探す（%s）', async (_label, code) => {
+    const { urls: plugin } = await forbid();
+    expect(() => transform(plugin, code, join(ROOT, 'src', 'probe.ts'))).toThrow(
+      'ビルドに入れない: new URL("../tests/helpers/fake-clock.ts", import.meta.url)',
+    );
+  });
+
+  it.each([
+    ['行コメント', '// new URL("../tests/helpers/fake-clock.ts", import.meta.url)\nconsole.log(import.meta.url);'],
+    ['ブロックコメント', '/* new URL("../tests/helpers/fake-clock.ts", import.meta.url) */ console.log(import.meta.url);'],
+    ['文字', `console.log('new URL("../tests/helpers/fake-clock.ts", import.meta.url)');`],
+    ['テンプレート文字列', 'console.log(`new URL("../tests/helpers/fake-clock.ts", import.meta.url)`);'],
+    ['URL でない', 'new Link("../tests/helpers/fake-clock.ts", import.meta.url);'],
+    ['import.meta.url でない', 'new URL("../tests/helpers/fake-clock.ts", location.href);'],
+  ])('コメントや文字の中の new URL は、止めない（%s）', async (_label, code) => {
+    const { urls: plugin } = await forbid();
+    expect(transform(plugin, code, join(ROOT, 'src', 'probe.ts'))).toBeNull();
+  });
+
+  it('構文を読めなければ、Vite と同じ正規表現で探す（止める側）', async () => {
+    const { urls: plugin } = await forbid();
+    expect(() =>
+      transform(plugin, 'new URL("../tests/helpers/fake-clock.ts", import.meta.url) +* ;', join(ROOT, 'src', 'probe.ts')),
+    ).toThrow('ビルドに入れない');
   });
 
   it('Windows の区切りでも止める', async () => {
-    const plugin = (await forbidTestFiles())('C:\\p\\');
+    const { files: plugin } = await forbid('C:\\p\\');
     expect(() => load(plugin, 'C:/p/tests/fixtures/zexdoc/zexdoc.com?raw')).toThrow('ビルドに入れない');
     expect(() => load(plugin, 'C:\\p\\tests\\fixtures\\zexdoc\\zexdoc.com')).toThrow('ビルドに入れない');
     expect(() =>
@@ -314,10 +422,40 @@ describe('実際の Vite のビルドで、tests/ の下を止める', () => {
       buildProbe('import text from "../tests/fixtures/zexdoc/zexdoc.z80?raw"; console.log(text);'),
     ).rejects.toThrow('tests/ の下のファイルは、ビルドに入れない');
   });
+
+  // TypeScript を JavaScript にすると消える書き方（Vite は、消えた後の形で埋め込む）。
+  it.each([
+    ['1 つ目の引数の as string', 'new URL("../tests/fixtures/zexdoc/zexdoc.z80?inline" as string, import.meta.url)'],
+    ['2 つ目の引数の as string', 'new URL("../tests/fixtures/zexdoc/zexdoc.z80?inline", import.meta.url as string)'],
+    ['satisfies', 'new URL("../tests/fixtures/zexdoc/zexdoc.z80?inline" satisfies string, import.meta.url)'],
+    ['引数の後ろのコメント', 'new URL("../tests/fixtures/zexdoc/zexdoc.z80?inline" /* asset */, import.meta.url)'],
+    ['import.meta.url の括弧', 'new URL("../tests/fixtures/zexdoc/zexdoc.z80?inline", (import.meta.url))'],
+    ['16 進のエスケープ', String.raw`new URL("../te\x73ts/fixtures/zexdoc/zexdoc.z80?inline", import.meta.url)`],
+    ['Unicode のエスケープ', String.raw`new URL("../\u0074ests/fixtures/zexdoc/zexdoc.z80?inline", import.meta.url)`],
+    ['小さいファイルと as string', 'new URL("../tests/fixtures/zexdoc/README.upstream.md" as string, import.meta.url)'],
+  ])('%s でも止める', async (_label, expression) => {
+    await expect(buildProbe(`console.log(${expression});`)).rejects.toThrow('tests/ の下のファイルは、ビルドに入れない');
+  });
+
+  it.each([
+    ['行コメント', '// new URL("../tests/fixtures/zexdoc/zexdoc.z80?inline", import.meta.url)\nconsole.log(1);'],
+    ['ブロックコメント', '/* new URL("../tests/fixtures/zexdoc/zexdoc.z80?inline", import.meta.url) */ console.log(1);'],
+    ['テンプレート文字列', 'console.log(`new URL("../tests/fixtures/zexdoc/zexdoc.z80?inline", import.meta.url)`);'],
+    ['文字', `console.log('new URL("../tests/fixtures/zexdoc/zexdoc.z80?inline", import.meta.url)');`],
+  ])('%s の中の new URL では止めない（組み立てられる）', async (_label, code) => {
+    await expect(buildProbe(code)).resolves.toBeDefined();
+  });
+
+  it.skipIf(!CASE_INSENSITIVE).each([
+    ['new URL と ?inline', 'console.log(new URL("../TESTS/fixtures/zexdoc/zexdoc.z80?inline", import.meta.url));'],
+    ['?raw の読み込み', 'import text from "../TESTS/fixtures/zexdoc/zexdoc.z80?raw"; console.log(text);'],
+    ['?url の読み込み', 'import url from "../Tests/fixtures/zexdoc/zexdoc.com?url"; console.log(url);'],
+  ])('大文字と小文字を区別しないファイルシステムでは、TESTS/ と書いても止める（%s）', async (_label, code) => {
+    await expect(buildProbe(code)).rejects.toThrow('tests/ の下のファイルは、ビルドに入れない');
+  });
 });
 
 describe('Worker のビルドでも、tests/ の下を止める', () => {
-  type ForbidTestFiles = (root?: string) => Plugin;
   let made: string[] = [];
 
   afterEach(() => {
@@ -332,13 +470,14 @@ describe('Worker のビルドでも、tests/ の下を止める', () => {
    * 一時フォルダーは、シンボリックリンクを通る場所のこともある（macOS の /var → /private/var）。
    * プラグインは、根の本当のパスとも比べる。
    */
-  function workerProject(): string {
+  function workerProject(worker: string): string {
     const root = mkdtempSync(join(tmpdir(), 'z80-lens-worker-'));
     made.push(root);
     const files: Record<string, string> = {
       'src/main.js': 'new Worker(new URL("./worker.js", import.meta.url), { type: "module" });',
-      'src/worker.js': 'import { value } from "../tests/helper.js"; postMessage(value);',
+      'src/worker.js': worker,
       'tests/helper.js': 'export const value = 1;',
+      'tests/data.txt': 'data',
     };
     for (const [name, content] of Object.entries(files)) {
       const path = join(root, name);
@@ -348,17 +487,23 @@ describe('Worker のビルドでも、tests/ の下を止める', () => {
     return root;
   }
 
-  async function buildWorkerProject(inWorkerPlugins: boolean): Promise<unknown> {
+  /** Worker の中で読み込むもの（tests/ の下の JavaScript）と、new URL で埋め込むもの（tests/ の下の文字）。 */
+  const WORKERS = {
+    import: 'import { value } from "../tests/helper.js"; postMessage(value);',
+    url: 'postMessage(String(new URL("../tests/data.txt?inline", import.meta.url)));',
+  };
+
+  async function buildWorkerProject(inWorkerPlugins: boolean, worker: string = WORKERS.import): Promise<unknown> {
     vi.resetModules();
     const { forbidTestFiles } = (await import('../../vite.config')) as { forbidTestFiles: ForbidTestFiles };
-    const root = workerProject();
+    const root = workerProject(worker);
     return build({
       root,
       configFile: false,
       publicDir: false,
       logLevel: 'silent',
-      plugins: [forbidTestFiles(root)],
-      worker: { plugins: () => (inWorkerPlugins ? [forbidTestFiles(root)] : []) },
+      plugins: forbidTestFiles(root),
+      worker: { plugins: () => (inWorkerPlugins ? forbidTestFiles(root) : []) },
       build: { write: false, rolldownOptions: { input: join(root, 'src', 'main.js') } },
     });
   }
@@ -366,14 +511,14 @@ describe('Worker のビルドでも、tests/ の下を止める', () => {
   it('設定の worker.plugins に入っている', async () => {
     const config = await loadConfig();
     const plugins = (config.worker?.plugins?.() ?? []).flat() as Plugin[];
-    expect(plugins.map((plugin) => plugin.name)).toContain('z80-lens:forbid-test-files');
+    expect(plugins.map((plugin) => plugin.name)).toEqual(['z80-lens:forbid-test-files', 'z80-lens:forbid-test-urls']);
   });
 
-  it('worker.plugins に入れれば、Worker が tests/ の下を読み込むと止める', async () => {
-    await expect(buildWorkerProject(true)).rejects.toThrow('tests/ の下のファイルは、ビルドに入れない');
+  it.each(Object.entries(WORKERS))('worker.plugins に入れれば、Worker が tests/ の下を使うと止める（%s）', async (_label, worker) => {
+    await expect(buildWorkerProject(true, worker)).rejects.toThrow('tests/ の下のファイルは、ビルドに入れない');
   });
 
-  it('plugins だけでは、Worker のビルドに効かない（worker.plugins が要る理由）', async () => {
-    await expect(buildWorkerProject(false)).resolves.toBeDefined();
+  it.each(Object.entries(WORKERS))('plugins だけでは、Worker のビルドに効かない（worker.plugins が要る理由。%s）', async (_label, worker) => {
+    await expect(buildWorkerProject(false, worker)).resolves.toBeDefined();
   });
 });

@@ -94,7 +94,7 @@ export function App({ workbench, initialLang, startupNotice, startupHref }: AppP
                 snapshot={snapshot}
                 pendingId={pendingSampleId}
                 onPendingIdChange={setPendingSampleId}
-                closeOtherConfirm={hashShare.cancelPending}
+                closeOtherConfirm={hashShare.closePending}
               />
               <LangToggle />
             </div>

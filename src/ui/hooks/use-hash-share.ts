@@ -30,8 +30,13 @@ export interface HashShare {
   readonly pendingSource: string | undefined;
   /** 確かめていたソースを、エディタに入れる（アセンブルはしない）。 */
   readonly openPending: () => void;
-  /** 確かめていたソースを入れない（エディタはそのまま）。 */
+  /** 確かめていたソースを入れない（エディタはそのまま）。確かめの「やめる」。 */
   readonly cancelPending: () => void;
+  /**
+   * 出している確かめと、出すことにした（まだ描いていない）確かめを、どれも閉じる。サンプルの選択の確かめを
+   * 出すときと、サンプルを読み込むときに使う（読み込む前の確かめは、一度に 1 つだけ出す）。
+   */
+  readonly closePending: () => void;
 }
 
 /** 確かめているソースと、それを決めた変化の番号。 */
@@ -52,7 +57,8 @@ interface Pending {
  * 最後に扱ったものと同じ `#` の後ろへの変化は、扱わない。
  *
  * 確かめの「開く」「やめる」は、いま出している確かめのものだけが効く。閉じた確かめ・前の変化の確かめの
- * もの（描き直す前の古い関数）は、何もしない（新しい確かめも消さない）。
+ * もの（描き直す前の古い関数）は、何もしない（新しい確かめも消さない）。`closePending` は、どの確かめも閉じる。
+ * 受け取るのをやめた後（画面を外した後）は、「開く」は何もしない。
  */
 export function useHashShare(
   workbench: Workbench,
@@ -66,8 +72,13 @@ export function useHashShare(
   // いま出している確かめの番号（出していなければ undefined）。「開く」「やめる」が古い確かめのものでないかを、
   // 描き直しを待たずに見る。変化が届いたとき・開いたとき・やめたときに、すぐ外す。
   const shownConfirm = useRef<number | undefined>(undefined);
+  // 受け取っている間だけ true。外した後に、残った「開く」が呼ばれても、エディタを変えない（「やめる」「閉じる」は、
+  // 外した後に呼ばれても、このフックの中しか変えない）。受け取り直したとき（effect の再実行）は、出している
+  // 確かめを残し、また効くようにする。
+  const listening = useRef(false);
 
   useEffect(() => {
+    listening.current = true;
     // 最後に扱った `#` の後ろ。同じものへの変化は扱わない（ブラウザは送らないが、念のため。
     // 扱った後に出した確かめを、消してしまわないように）。
     let handledHash = new URL(startupHref ?? browser.location.href).hash;
@@ -112,6 +123,7 @@ export function useHashShare(
     onHashChange();
     return () => {
       // 外した後に届いた結果は使わない。
+      listening.current = false;
       generation.current += 1;
       browser.removeEventListener('hashchange', onHashChange);
     };
@@ -121,7 +133,7 @@ export function useHashShare(
     pendingSource: pending?.source,
     openPending: () => {
       // 閉じた確かめ・前の変化の確かめの「開く」なら、何もしない（いま出している確かめも残す）。
-      if (pending === undefined || pending.generation !== shownConfirm.current) {
+      if (!listening.current || pending === undefined || pending.generation !== shownConfirm.current) {
         return;
       }
       shownConfirm.current = undefined;
@@ -131,11 +143,16 @@ export function useHashShare(
       setNotice(SOURCE_IN_EDITOR_NOTICE);
     },
     cancelPending: () => {
-      // 前の変化の確かめの「やめる」は、いま出している確かめを消さない。確かめを描く前に呼べば
-      // （サンプルの選択の確かめを出すとき）、出したばかりの確かめも閉じる。ほどいている途中の変化は止めない。
-      if (pending !== undefined && pending.generation !== shownConfirm.current) {
+      // 前の変化の確かめの「やめる」は、いま出している確かめを消さない。
+      if (pending === undefined || pending.generation !== shownConfirm.current) {
         return;
       }
+      shownConfirm.current = undefined;
+      setPending(undefined);
+    },
+    closePending: () => {
+      // どの確かめも閉じる（描き直す前に、次の確かめを出すことにしていても）。ほどいている途中の変化は止めない
+      // （ほどき終わって確かめを出すときは、サンプルの選択の確かめを閉じる）。
       shownConfirm.current = undefined;
       setPending(undefined);
     },

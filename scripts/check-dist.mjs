@@ -16,17 +16,19 @@
 //    - ほかのサイトのもの（`https:`・`//` など）を読まない
 //    - どれも、公開する場所（`--base`。既定は `/`）の下にあり、dist/ の中の普通のファイルを、名前の
 //      大文字と小文字まで同じに指す（`..` などで dist/ の外や、フォルダーを指さない）
-//    属性の書き方は、引用符（" ' なし）・大文字と小文字・`=` の前後の空白によらず読む。
-//    コメントの中と、data-src などのほかの属性は読まない。
-//    ブラウザと読み方が違いうるものは、確かめの外にせず、問題にする（Vite は出さない）: 読めない script・link
-//    などの開始タグ（属性の前に空白が無い など）、属性の文字参照（`&`）、`<base>`（読む起点が変わる）、
-//    `<template>`（中は読み込まれない）、`<svg>`・`<math>`（中の読み方が違う）。
+//    index.html は、頭から終わりまで、ブラウザと同じ区切りで読み切る（読み飛ばすところを作らない）。
+//    属性の書き方は、引用符（" ' なし）・大文字と小文字・`=` の前後の空白によらず読む。空白は HTML の空白
+//    （タブ・改行・FF・CR・空白）だけ。コメント・属性の値・title などの中の文字と、data-src などのほかの属性は読まない。
+//    ブラウザと読み方が違いうるものは、確かめの外にせず、問題にする（Vite は出さない）: 読めないタグ
+//    （属性の前に空白が無い など）、script・link の属性の文字参照（`&`）、script の中の `<!--`、`<base>`
+//    （読む起点が変わる）、`<template>`（中は読み込まれない）、`<svg>`・`<math>`・`<noscript>` など中の読み方が
+//    変わる要素。
 //
 // 使い方: node scripts/check-dist.mjs [dist のフォルダー。既定は dist] [--base /z80-lens/]
 // 問題が無ければ 0、あれば 1 で終わる（見つけたものを標準エラーに出す）。
 
 import { existsSync, lstatSync, readFileSync, readdirSync } from 'node:fs';
-import { join, relative, resolve } from 'node:path';
+import { join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 
@@ -62,19 +64,81 @@ const REQUIRED_LICENSES = ['@asm80/core', '@codemirror/view', 'react', 'react-do
 /** index.html の `link` のうち、読むファイルとして確かめる `rel`。 */
 const RESOURCE_RELS = ['stylesheet', 'modulepreload', 'preload', 'icon', 'manifest'];
 
-/** 中身を読み飛ばす要素（中の文字は、タグではない）。 */
-const RAW_TEXT_ELEMENTS = ['script', 'style'];
-
-/** 開始タグを読めなければならない要素（読めなければ、問題にする）。 */
-const WATCHED_ELEMENTS = ['script', 'link', 'base', 'template', 'svg', 'math'];
+/** 中身を文字として読む要素。中身は、名前の後ろに空白・`/`・`>` が続く終わりのタグの前まで（中にタグは無い）。 */
+const TEXT_CONTENT_ELEMENTS = ['script', 'style', 'title', 'textarea'];
 
 /** index.html にあれば、問題にする要素と、その理由。 */
 const FORBIDDEN_ELEMENTS = new Map([
   ['base', '読むファイルの起点が変わる'],
   ['template', '中のものは読み込まれない'],
+]);
+
+/** 中の読み方が、普通の HTML と違う要素と、その理由。あれば問題にして、そこから後ろは読まない。 */
+const FOREIGN_CONTENT_ELEMENTS = new Map([
   ['svg', '中の読み方が HTML と違う'],
   ['math', '中の読み方が HTML と違う'],
+  ['xmp', '中を文字として読む'],
+  ['iframe', '中を文字として読む'],
+  ['noembed', '中を文字として読む'],
+  ['noframes', '中を文字として読む'],
+  ['noscript', 'スクリプトが動くブラウザは、中を文字として読む'],
+  ['plaintext', '後ろをすべて文字として読む'],
 ]);
+
+/** HTML の空白（タブ・改行・FF・CR・空白）。NBSP や全角の空白などは、名前や値の一部。 */
+const SPACE = '[\\t\\n\\f\\r ]';
+
+/**
+ * 属性 1 つ（名前と、あれば値）の正規表現の文字。名前と、引用符の無い値には、HTML が誤りとする文字（引用符・
+ * `<`・`=` など）を認めない（ブラウザは読むが、ここでは読めないとする）。`capture` なら、名前と値
+ * （" で囲んだもの・' で囲んだもの・引用符なし）を取り出す。
+ *
+ * @param {boolean} capture
+ */
+function attributePattern(capture) {
+  const group = capture ? '(' : '(?:';
+  return `${group}[^\\t\\n\\f\\r "'<>/=]+)(?:${SPACE}*=${SPACE}*(?:"${group}[^"]*)"|'${group}[^']*)'|${group}[^\\t\\n\\f\\r "'=<>\`]+)))?`;
+}
+
+/** タグの名前（ブラウザと同じく、空白・`/`・`>` の前まで）。 */
+const TAG_NAME = '[a-zA-Z][^\\t\\n\\f\\r />]*';
+
+/** index.html の、ひとまとまりずつの形（どれも、決まった位置から読む）。 */
+const HTML_PARTS = {
+  /** タグでない文字。 */
+  text: /[^<]+/y,
+  /** タグにならない `<`（後ろが英字・`!`・`/`・`?` でない）。 */
+  lessThan: /<(?![a-zA-Z!/?])/y,
+  /** コメント。`-->` か `--!>` まで。`<!-->` と `<!--->` は、そこで終わる。終わりが無ければ、最後まで。 */
+  comment: /<!--(?:>|->|[\s\S]*?(?:--!?>|$))/y,
+  doctype: new RegExp(`<!doctype${SPACE}+html${SPACE}*>`, 'iy'),
+  /** 開始タグ（名前と、属性の並び）。 */
+  startTag: new RegExp(`<(${TAG_NAME})((?:${SPACE}+${attributePattern(false)})*)${SPACE}*/?>`, 'y'),
+  /** 終わりのタグ（属性があっても、ブラウザは使わない）。 */
+  endTag: new RegExp(`</${TAG_NAME}(?:${SPACE}+${attributePattern(false)})*${SPACE}*/?>`, 'y'),
+  /** 開始タグの属性の並びから、属性を 1 つずつ。 */
+  attribute: new RegExp(attributePattern(true), 'g'),
+  /** 読めないタグの名前を出すのに使う。 */
+  tagName: new RegExp(`</?(${TAG_NAME})`, 'y'),
+};
+
+/**
+ * 英字だけを小文字にする（HTML の名前の比べ方。`K`（ケルビン）などは変えない）。
+ *
+ * @param {string} text
+ */
+function asciiLowerCase(text) {
+  return text.replaceAll(/[A-Z]+/g, (letters) => letters.toLowerCase());
+}
+
+/**
+ * 前後の HTML の空白を除く。
+ *
+ * @param {string} text
+ */
+function stripSpaces(text) {
+  return text.replaceAll(/^[\t\n\f\r ]+|[\t\n\f\r ]+$/g, '');
+}
 
 /** 見つけた目印に添える説明。 */
 const ZEXDOC_NOTE = '（ZEXDOC に関連する目印。GPL v2 の ZEXDOC が入っていないか確かめる）';
@@ -163,67 +227,84 @@ function isRegularFile(path) {
   }
 }
 
+/** 中身を文字として読む要素の、終わりのタグ（名前ごと）。 */
+const END_OF_CONTENT = new Map(
+  TEXT_CONTENT_ELEMENTS.map((name) => [name, new RegExp(`</${name}(?=[\\t\\n\\f\\r />])`, 'gi')]),
+);
+
 /**
- * HTML の開始タグを、要素の名前と属性（名前は小文字）にして並べる。読むのは WATCHED_ELEMENTS と
- * RAW_TEXT_ELEMENTS の要素だけ。コメントと、script・style の中身は飛ばす。区切りはブラウザに合わせる:
+ * index.html を、頭から終わりまで読む。開始タグを、要素の名前と属性（名前は小文字）にして並べる。
+ * どの部分も、文字・タグにならない `<`・コメント・`<!doctype html>`・開始タグ・終わりのタグのどれかとして読む
+ * （読み飛ばすところは無い）。区切りはブラウザに合わせる。title・textarea・script・style の中身は文字として、
+ * 終わりのタグの前まで飛ばす（終わりのタグが無ければ、最後まで）。
  *
- * - コメントは `<!--` から `-->` か `--!>` まで。`<!-->` と `<!--->` は、そこで終わる
- * - script・style の中身は、名前の後ろに空白・`/`・`>` が続く終わりのタグ（`</script>` など）の前まで
- *
- * ブラウザと違うところは、どれも、ブラウザより多く読む側にずれる（確かめが厳しくなるだけ）。
- * 属性の前には空白が要る。WATCHED_ELEMENTS の開始タグが読めなければ、`unreadable` に名前を入れる
- * （ブラウザは読むかもしれないので、確かめの外にしない）。
+ * 読めない部分や、ブラウザと読み方が違いうるもの（script の中の `<!--`、FOREIGN_CONTENT_ELEMENTS）があれば、
+ * `problems` に入れて、そこから後ろは読まない（ブラウザがどう読むかを決められない）。
  *
  * @param {string} html
- * @returns {{ tags: { name: string; attributes: Map<string, string> }[]; unreadable: string[] }}
+ * @returns {{ tags: { name: string; attributes: Map<string, string> }[]; problems: string[] }}
  */
-function parseStartTags(html) {
+function readHtml(html) {
+  /** @type {{ name: string; attributes: Map<string, string> }[]} */
   const tags = [];
   /** @type {string[]} */
-  const unreadable = [];
-  // コメントか、開始タグの始まり（`<` と名前）。
-  const openPattern = /<!--(?:>|->|[\s\S]*?(?:--!?>|$))|<([a-zA-Z][a-zA-Z0-9-]*)/g;
-  // 開始タグの全体。openPattern が見つけた位置から読む。
-  const tagPattern = /<[a-zA-Z][a-zA-Z0-9-]*((?:\s+[^\s"'<>/=]+(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s"'=<>`]+))?)*)\s*\/?>/y;
-  const attributePattern = /([^\s"'<>/=]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+)))?/g;
-  let match;
-  while ((match = openPattern.exec(html)) !== null) {
-    const rawName = match[1];
-    if (rawName === undefined) {
-      // コメント。
+  const problems = [];
+  const stopped = '。ここから後ろは確かめていない';
+  let position = 0;
+  /** @param {RegExp} pattern */
+  const at = (pattern) => {
+    pattern.lastIndex = position;
+    return pattern.exec(html);
+  };
+  while (position < html.length) {
+    const other = at(HTML_PARTS.text) ?? at(HTML_PARTS.lessThan) ?? at(HTML_PARTS.comment) ?? at(HTML_PARTS.doctype) ?? at(HTML_PARTS.endTag);
+    if (other !== null) {
+      position += other[0].length;
       continue;
     }
-    const name = rawName.toLowerCase();
-    if (!WATCHED_ELEMENTS.includes(name) && !RAW_TEXT_ELEMENTS.includes(name)) {
-      continue;
-    }
-    tagPattern.lastIndex = match.index;
-    const tag = tagPattern.exec(html);
+    const tag = at(HTML_PARTS.startTag);
     if (tag === null) {
-      if (WATCHED_ELEMENTS.includes(name)) {
-        unreadable.push(name);
-      }
-      continue;
+      const name = at(HTML_PARTS.tagName)?.[1];
+      const what =
+        name === undefined
+          ? `${position + 1} 文字目の ${JSON.stringify(html.slice(position, position + 16))}`
+          : html.startsWith('</', position)
+            ? `</${asciiLowerCase(name)}> の終わりのタグ`
+            : `<${asciiLowerCase(name)}> の開始タグ`;
+      problems.push(`index.html: ${what}を読めない（属性の前の空白・引用符など。ブラウザは読むかもしれない${stopped}）`);
+      break;
     }
-    openPattern.lastIndex = tagPattern.lastIndex;
+    position += tag[0].length;
+    const name = asciiLowerCase(tag[1] ?? '');
     /** @type {Map<string, string>} */
     const attributes = new Map();
-    for (const attribute of (tag[1] ?? '').matchAll(attributePattern)) {
-      const key = (attribute[1] ?? '').toLowerCase();
+    for (const attribute of (tag[2] ?? '').matchAll(HTML_PARTS.attribute)) {
+      const key = asciiLowerCase(attribute[1] ?? '');
       // 同じ名前が 2 度あれば、最初のものを使う（HTML の決まりと同じ）。
       if (!attributes.has(key)) {
         attributes.set(key, attribute[2] ?? attribute[3] ?? attribute[4] ?? '');
       }
     }
     tags.push({ name, attributes });
-    if (RAW_TEXT_ELEMENTS.includes(name)) {
-      const endPattern = new RegExp(`</${name}(?=[\\s/>])`, 'gi');
-      endPattern.lastIndex = openPattern.lastIndex;
-      const end = endPattern.exec(html);
-      openPattern.lastIndex = end === null ? html.length : end.index;
+    const foreign = FOREIGN_CONTENT_ELEMENTS.get(name);
+    if (foreign !== undefined) {
+      problems.push(`index.html: <${name}> がある（${foreign}${stopped}）`);
+      break;
+    }
+    const end = END_OF_CONTENT.get(name);
+    if (end !== undefined) {
+      end.lastIndex = position;
+      const found = end.exec(html);
+      const contentEnd = found === null ? html.length : found.index;
+      // `<!--` があると、ブラウザは、中身の終わりを別のところで見ることがある（`<script>` を重ねたとき）。
+      if (name === 'script' && html.slice(position, contentEnd).includes('<!--')) {
+        problems.push(`index.html: <script> の中に <!-- がある（ブラウザが中身の終わりを別のところで見ることがある${stopped}）`);
+        break;
+      }
+      position = contentEnd;
     }
   }
-  return { tags, unreadable };
+  return { tags, problems };
 }
 
 /**
@@ -236,10 +317,7 @@ function parseStartTags(html) {
 function resourceReferences(html) {
   /** @type {{ url: string; module: boolean }[]} */
   const references = [];
-  const { tags, unreadable } = parseStartTags(html);
-  const problems = unreadable.map(
-    (name) => `index.html: <${name}> の開始タグを読めない（属性の前の空白・引用符など。ブラウザは読むかもしれない）`,
-  );
+  const { tags, problems } = readHtml(html);
   for (const { name, attributes } of tags) {
     const reason = FORBIDDEN_ELEMENTS.get(name);
     if (reason !== undefined) {
@@ -248,14 +326,15 @@ function resourceReferences(html) {
     if ((name === 'script' || name === 'link') && [...attributes.values()].some((value) => value.includes('&'))) {
       problems.push(`index.html: <${name}> の属性に文字参照（&）がある（確かめとブラウザで、読み方が違わないように）`);
     }
+    // URL は、そのまま `new URL` に渡す（前後の制御文字と空白だけを、ブラウザと同じに除く）。
     const src = attributes.get('src');
     if (name === 'script' && src !== undefined) {
-      references.push({ url: src.trim(), module: (attributes.get('type') ?? '').trim().toLowerCase() === 'module' });
+      references.push({ url: src, module: asciiLowerCase(stripSpaces(attributes.get('type') ?? '')) === 'module' });
     }
     const href = attributes.get('href');
-    const rels = (attributes.get('rel') ?? '').toLowerCase().split(/\s+/);
+    const rels = asciiLowerCase(attributes.get('rel') ?? '').split(/[\t\n\f\r ]+/);
     if (name === 'link' && href !== undefined && rels.some((rel) => RESOURCE_RELS.includes(rel))) {
-      references.push({ url: href.trim(), module: false });
+      references.push({ url: href, module: false });
     }
   }
   return { references, problems };
@@ -368,7 +447,8 @@ function checkDist(dir, base) {
   /** @type {string[]} */
   const others = [];
   const files = listFiles(dir, others);
-  const names = new Set(files.map((file) => relative(dir, file).replaceAll('\\', '/')));
+  // 区切りだけを `/` にする（POSIX では、`\\` は名前の一部）。
+  const names = new Set(files.map((file) => relative(dir, file).split(sep).join('/')));
   /** @type {string[]} */
   const problems = others.map((path) => `${relative(dir, path)}: 普通のファイルでない（シンボリックリンクなど。dist には置かない）`);
 

@@ -359,9 +359,15 @@ describe('index.html の読み方', () => {
     expect(result.stderr).toContain('最初に読むモジュールのスクリプト（<script type="module" src>）が無い');
   });
 
-  it('壊れた HTML でも終わり（正規表現が戻りすぎない。止まれば run の制限時間で分かる）、読めない link を問題にする', () => {
+  it('壊れた HTML でも終わり（正規表現が戻りすぎない。止まれば run の制限時間で分かる）、読めないタグを問題にする', () => {
     const broken = `${MODULE}${STYLE}<a ${'x '.repeat(20_000)}${'y="'.repeat(2_000)}<link rel=stylesheet ${'z=/'.repeat(5_000)}`;
     const result = checkHead(broken);
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain('index.html: <a> の開始タグを読めない（属性の前の空白・引用符など。ブラウザは読むかもしれない。ここから後ろは確かめていない）');
+  });
+
+  it('読めない link を問題にする（その前は読めている）', () => {
+    const result = checkHead(`${MODULE}${STYLE}<link rel=stylesheet ${'z=/'.repeat(5_000)}`);
     expect(result.status).toBe(1);
     expect(result.stderr).toContain('index.html: <link> の開始タグを読めない');
   });
@@ -438,6 +444,173 @@ describe('index.html の読み方', () => {
   it('rel が複数あり、引用符の中に > があってもよい', () => {
     const result = checkHead(`${MODULE}<link title="x > y" rel="preload stylesheet" href="/z80-lens/assets/index-abc.css">`);
     expect(result).toMatchObject({ status: 0, stderr: '' });
+  });
+});
+
+// Codex の第 2 回の再レビュー（S1-13）。読み飛ばしと、HTML と JavaScript の空白の違い。
+describe('index.html を、頭から終わりまで読む', () => {
+  const EXTERNAL = '<script src="https://example.test/x.js"></script>';
+  const EXTERNAL_FOUND = 'index.html: https://example.test/x.js は、ほかのサイトなどにある';
+  const NO_MODULE = '最初に読むモジュールのスクリプト（<script type="module" src>）が無い';
+
+  it.each([
+    '<div title="<!--"></div>',
+    "<div title='<!--'></div>",
+    '<p data-example="<!--">example</p>',
+    '<div title="<script>"></div>',
+    '<div title="<style>"></div>',
+    '<div title="-->"></div>',
+  ])('属性の値の中の文字で、後ろを読み飛ばさない: %s', (text) => {
+    const result = checkHead(`${MODULE}${STYLE}${text}${EXTERNAL}`);
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain(EXTERNAL_FOUND);
+  });
+
+  it('属性の値の中の <!-- の後ろの <base> も見る', () => {
+    const result = checkHead(`${MODULE}${STYLE}<div title="<!--"></div><base href="https://example.test/">`);
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain('index.html: <base> がある（');
+  });
+
+  it.each(['<title><script></title>', '<textarea><script></textarea>', '<TITLE><style></TITLE >'])(
+    'title・textarea の中は文字として読む（後ろを読み飛ばさない）: %s',
+    (text) => {
+      const result = checkHead(`${MODULE}${STYLE}${text}${EXTERNAL}`);
+      expect(result.status).toBe(1);
+      expect(result.stderr).toContain(EXTERNAL_FOUND);
+    },
+  );
+
+  it.each(['title', 'textarea'])('%s の中にしかないモジュールは、数えない', (name) => {
+    const result = checkHead(`<${name}>${MODULE}</${name}>${STYLE}`);
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain(NO_MODULE);
+  });
+
+  it.each(['xmp', 'iframe', 'noembed', 'noframes', 'noscript', 'plaintext', 'NoScript'])(
+    '中の読み方が変わる要素は 1（中のモジュールは数えない）: %s',
+    (name) => {
+      const result = checkHead(`<${name}>${MODULE}</${name}>${STYLE}`);
+      expect(result.status).toBe(1);
+      expect(result.stderr).toContain(`index.html: <${name.toLowerCase()}> がある（`);
+      expect(result.stderr).toContain('ここから後ろは確かめていない');
+    },
+  );
+
+  it('属性の値の中にしかないモジュールは、数えない', () => {
+    const result = checkHead(`<div title='${MODULE}'></div>${STYLE}`);
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain(NO_MODULE);
+  });
+
+  it('script の中の <!-- は 1（<script> を重ねると、ブラウザは中身の終わりを別のところで見る）', () => {
+    const result = checkHead(`<script><!--<script></script>${MODULE}</script>${STYLE}`);
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain('index.html: <script> の中に <!-- がある（');
+  });
+
+  it.each([
+    ['</div x="', '</div> の終わりのタグ'],
+    ['<div title=<!-- class=x></div>', '<div> の開始タグ'],
+    ['<!x>', '文字目の "<!x>'],
+    ['<?xml version="1.0"?>', '文字目の "<?xml'],
+    ['</>', '文字目の "</>'],
+    ['<!DOCTYPE html PUBLIC "-//W3C//DTD HTML 4.01//EN">', '文字目の "<!DOCTYPE html P"'],
+  ])('ブラウザが読み飛ばすかもしれないものは 1: %s', (text, what) => {
+    const result = checkHead(`${MODULE}${STYLE}${text}`);
+    expect(result.status).toBe(1);
+    // 読めない文字の位置と、そこからの 16 文字（後ろの HTML を含む）を出す。
+    expect(result.stderr).toMatch(/index\.html: .*を読めない（/);
+    expect(result.stderr).toContain(what);
+  });
+
+  it.each(['<p>a < b</p>', '<p>i <3 z80</p>', '<!DOCTYPE HTML>', '<p>x</p ><br/><br />', '<div hidden></div>', '<!-- a -- b --->'])(
+    'HTML のふつうの書き方はよい: %s',
+    (text) => {
+      const result = checkHead(`${MODULE}${STYLE}${text}`);
+      expect(result).toMatchObject({ status: 0, stderr: '' });
+    },
+  );
+
+  it.each([
+    ['NBSP', '\u00A0'],
+    ['垂直タブ', '\u000B'],
+    ['全角の空白', '\u3000'],
+  ])('%s は属性の区切りではない（名前の一部。後ろの外部の src を見落とさない）', (_label, space) => {
+    const result = checkHead(`${MODULE}${STYLE}<script data-x${space}src="/z80-lens/assets/index-abc.js" src="https://example.test/x.js"></script>`);
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain(EXTERNAL_FOUND);
+  });
+
+  it.each([
+    ['NBSP', '\u00A0'],
+    ['垂直タブ', '\u000B'],
+    ['全角の空白', '\u3000'],
+  ])('%s はタグの名前の区切りではない（script として数えない）', (_label, space) => {
+    const result = checkHead(`<script${space}type="module" src="/z80-lens/assets/index-abc.js"></script>${STYLE}`);
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain(NO_MODULE);
+  });
+
+  it('URL の前後の NBSP は除かない（別のファイルを指す）', () => {
+    const result = checkHead(`<script type="module" src="\u00A0/z80-lens/assets/index-abc.js"></script>${STYLE}`);
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain('index.html: \u00A0/z80-lens/assets/index-abc.js が dist の中に無い');
+  });
+
+  it('URL の前後の HTML の空白は、ブラウザと同じに除く', () => {
+    const result = checkHead(`<script type=" module\t" src=" /z80-lens/assets/index-abc.js\n"></script>${STYLE}`);
+    expect(result).toMatchObject({ status: 0, stderr: '' });
+  });
+
+  it('type の前後の NBSP は除かない（モジュールではない）', () => {
+    const result = checkHead(`<script type="\u00A0module" src="/z80-lens/assets/index-abc.js"></script>${STYLE}`);
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain(NO_MODULE);
+  });
+
+  it('引用符の後ろの NBSP は、属性の区切りではない（ブラウザは NBSP の付いた名前にして、後ろの href を使う）', () => {
+    const result = checkHead(
+      `${MODULE}${STYLE}<link rel="stylesheet"\u00A0href="/z80-lens/assets/index-abc.css" href="https://example.test/x.css">`,
+    );
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain('index.html: <link> の開始タグを読めない');
+  });
+
+  it('中の読み方が変わる要素の後ろは読まない（問題はその要素だけ）', () => {
+    const result = checkHead(`${MODULE}${STYLE}<noscript>${EXTERNAL}</noscript>`);
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain('問題が 1 件');
+    expect(result.stderr).toContain('index.html: <noscript> がある（');
+  });
+
+  it('rel は HTML の空白だけで区切る（NBSP でつないだものは、知らない rel）', () => {
+    const result = checkHead(`${MODULE}${STYLE}<link rel="preload\u00A0stylesheet" href="https://example.test/x.css">`);
+    expect(result).toMatchObject({ status: 0, stderr: '' });
+  });
+
+  it('タグの名前は英字だけを小文字にして比べる（K（ケルビン）の入った名前は link ではない）', () => {
+    const result = checkHead(`${MODULE}${STYLE}<LIN\u212A rel="stylesheet" href="https://example.test/x.css">`);
+    expect(result).toMatchObject({ status: 0, stderr: '' });
+  });
+
+  it('HTML の空白である FF・タブ・改行は、区切りとして読む', () => {
+    const result = checkHead(`<script\ftype="module"\tsrc="/z80-lens/assets/index-abc.js"\n></script>${STYLE}`);
+    expect(result).toMatchObject({ status: 0, stderr: '' });
+  });
+
+  it('前の確かめで使っていた仮の起点（https://pages.invalid）も、ほかのサイトとして 1', () => {
+    const result = checkHead(`${MODULE}${STYLE}<script src="https://pages.invalid/z80-lens/assets/index-abc.js"></script>`);
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain('index.html: https://pages.invalid/z80-lens/assets/index-abc.js は、ほかのサイトなどにある');
+  });
+
+  it.skipIf(process.platform === 'win32')('名前に \\ のあるファイルを、フォルダーの中のファイルとみなさない（POSIX では名前の一部）', () => {
+    const result = checkHead(`${MODULE}${STYLE}<link rel="modulepreload" href="/z80-lens/assets/lib/a.js">`, {
+      'assets/lib\\a.js': 'export {};',
+    });
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain('index.html: /z80-lens/assets/lib/a.js が dist の中に無い');
   });
 });
 
