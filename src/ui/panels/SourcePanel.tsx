@@ -6,6 +6,7 @@ import { buildSourceMarks, errorLinesOf } from '../model/code-view';
 import { formatCount } from '../model/format';
 import type { Workbench, WorkbenchSnapshot } from '../model/workbench';
 import { Panel } from './Panel';
+import { ShareButton } from './ShareButton';
 
 interface SourcePanelProps {
   readonly workbench: Workbench;
@@ -13,7 +14,7 @@ interface SourcePanelProps {
 }
 
 /**
- * ソース: アセンブリの編集、Assemble、エラーの表示。
+ * ソース: アセンブリの編集、Assemble、エラーの表示、共有の URL のコピー。
  * 実行中の行を強調し、行番号の横をクリックするとブレークポイントを置ける。
  */
 export function SourcePanel({ workbench, snapshot }: SourcePanelProps) {
@@ -35,7 +36,7 @@ export function SourcePanel({ workbench, snapshot }: SourcePanelProps) {
       title={t.source.title}
       fill
       aside={
-        <div className="flex items-center gap-3">
+        <div className="flex flex-wrap items-center justify-end gap-x-3 gap-y-1">
           <span
             data-source-state={dirty ? 'dirty' : 'clean'}
             className={`text-xs ${dirty ? 'font-semibold text-changed' : 'text-muted'}`}
@@ -43,6 +44,7 @@ export function SourcePanel({ workbench, snapshot }: SourcePanelProps) {
             {dirty ? <span aria-hidden="true">● </span> : null}
             {state}
           </span>
+          <ShareButton source={snapshot.source} />
           <button
             type="button"
             onClick={() => void workbench.assemble()}

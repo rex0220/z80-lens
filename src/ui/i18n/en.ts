@@ -335,6 +335,19 @@ export const en = {
     opened: (title: string) => `Opened "${title}" instead.`,
     dismiss: 'Dismiss',
   },
+
+  /** ソースのパネルの、共有のボタン（docs/architecture.md S1-4 (e)）。 */
+  share: {
+    button: 'Copy URL',
+    title: 'Copy a URL that opens the current source. An unchanged sample is shared by its name.',
+    copied: 'Copied',
+    codeTooLarge: 'The source is too large to share as a URL (the limit is 256 KiB in UTF-8).',
+    shareFailed: 'This browser could not make the URL.',
+    manual: 'Could not copy automatically. Copy the URL below.',
+    /** 手でコピーする欄の名前（読み上げ）。 */
+    urlLabel: 'URL to share',
+    close: 'Close',
+  },
 };
 
 /** 辞書の型。ja.ts はこの型に合わせる（キーの抜けや余り、関数の引数の違いは、型の誤りになる）。 */

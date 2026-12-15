@@ -4,7 +4,7 @@ import { TINY_BASIC } from '../../src/roms/basic';
 import { PRESET_PROGRAMS } from '../../src/roms/presets';
 import { DEFAULT_SPEED_ID } from '../../src/ui/model/run-scheduler';
 import { Workbench } from '../../src/ui/model/workbench';
-import { encodeSharedSource, openStartup } from '../../src/ui/url-share';
+import { buildShareUrl, encodeSharedSource, openStartup } from '../../src/ui/url-share';
 import { FakeClock } from '../helpers/fake-clock';
 
 // 起動のときに、URL で開くものを決めて載せる（docs/architecture.md S1-4 (a)(b)）。
@@ -109,5 +109,35 @@ describe('openStartup', () => {
     const result = await openStartup(workbench, `${BASE}?sample=x`, []);
     expect(result).toEqual({ notice: { warnings: ['unknownSample'], fallbackTitle: undefined }, loading: undefined });
     expect(workbench.getSnapshot().source).toBe('');
+  });
+});
+
+describe('共有の URL で開き直す（往復）', () => {
+  it.each(PRESET_PROGRAMS.map((preset) => [preset.id, preset] as const))(
+    '%s: 同じプログラムが、勧める速度で開く',
+    async (_id, preset) => {
+      const shared = await buildShareUrl(BASE, preset.source, PRESET_PROGRAMS);
+      if (!shared.ok) {
+        throw new Error(shared.reason);
+      }
+      const { snapshot, notice } = await open(shared.url);
+      expect(snapshot.source).toBe(preset.source);
+      expect(snapshot.speedId).toBe(preset.recommendedSpeedId ?? DEFAULT_SPEED_ID);
+      expect(notice).toBeUndefined();
+    },
+  );
+
+  it('手を加えた BASIC: 同じソースが開き、ボードに載る', async () => {
+    const edited = TINY_BASIC.source.replace('; Palo Alto Tiny BASIC 2.0', '; Palo Alto Tiny BASIC 2.0 (edited)');
+    expect(edited).not.toBe(TINY_BASIC.source);
+    const shared = await buildShareUrl(BASE, edited, PRESET_PROGRAMS);
+    if (!shared.ok) {
+      throw new Error(shared.reason);
+    }
+    expect(shared.kind).toBe('code');
+    const { snapshot, outcome, notice } = await open(shared.url);
+    expect(outcome?.status).toBe('loaded');
+    expect(snapshot.source).toBe(edited);
+    expect(notice).toBeUndefined();
   });
 });

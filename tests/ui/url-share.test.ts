@@ -7,6 +7,7 @@ import {
   MAX_CODE_LENGTH,
   MAX_SOURCE_BYTES,
   SHARE_CODE_VERSION,
+  buildShareUrl,
   decodeSharedSource,
   encodeSharedSource,
   planStartup,
@@ -460,5 +461,84 @@ describe('startupNoticeOf', () => {
       warnings: ['unknownSample'],
       fallbackTitle: undefined,
     });
+  });
+});
+
+// ---------------------------------------------------------------------------
+// 共有の URL
+// ---------------------------------------------------------------------------
+
+describe('buildShareUrl', () => {
+  const BASE = 'https://example.test/z80-lens/';
+
+  async function codeSourceOf(url: string): Promise<string> {
+    const params = readShareParams(new URL(url));
+    expect(params.sample).toBeUndefined();
+    const decoded = await decodeSharedSource(params.code ?? '');
+    if (!decoded.ok) {
+      throw new Error(decoded.reason);
+    }
+    return decoded.source;
+  }
+
+  it.each(PRESET_PROGRAMS.map((preset) => [preset.id, preset] as const))(
+    '手を加えていない %s は ?sample=',
+    async (id, preset) => {
+      expect(await buildShareUrl(BASE, preset.source, PRESET_PROGRAMS)).toEqual({
+        ok: true,
+        kind: 'sample',
+        url: `${BASE}?sample=${id}`,
+      });
+    },
+  );
+
+  it.each([
+    ['1 文字足したサンプル', `${PRESET_PROGRAMS[0]!.source} `],
+    ['自分で書いたソース', '; mine\nNOP\n'],
+    ['空のソース', ''],
+    ['日本語のコメント', '; メモ\nHALT\n'],
+  ])('%s は #code=（ほどくと同じソース）', async (_name, source) => {
+    const result = await buildShareUrl(BASE, source, PRESET_PROGRAMS);
+    expect(result.ok && result.kind).toBe('code');
+    if (result.ok) {
+      expect(result.url.startsWith(`${BASE}#code=1.`)).toBe(true);
+      expect(await codeSourceOf(result.url)).toBe(source);
+    }
+  });
+
+  it('lang は付けない（受け取った人の言語で開く）。ページの場所（パス）はそのまま', async () => {
+    for (const source of [PRESET_PROGRAMS[0]!.source, 'NOP']) {
+      const result = await buildShareUrl(BASE, source, PRESET_PROGRAMS);
+      if (!result.ok) {
+        throw new Error(result.reason);
+      }
+      const url = new URL(result.url);
+      expect(url.searchParams.has('lang')).toBe(false);
+      expect(url.pathname).toBe('/z80-lens/');
+      expect(url.origin).toBe('https://example.test');
+    }
+  });
+
+  it('一覧に無ければ、サンプルと同じソースでも #code=', async () => {
+    const result = await buildShareUrl(BASE, PRESET_PROGRAMS[0]!.source, []);
+    expect(result.ok && result.kind).toBe('code');
+  });
+
+  it('上限を越えるソースは作らない', async () => {
+    expect(await buildShareUrl(BASE, 'A'.repeat(MAX_SOURCE_BYTES + 1), PRESET_PROGRAMS)).toEqual({
+      ok: false,
+      reason: 'codeTooLarge',
+    });
+  });
+
+  it('符号化が例外を出したら shareFailed（圧縮の機能が無いブラウザーなど）', async () => {
+    const throwing = (): Promise<never> => Promise.reject(new ReferenceError('CompressionStream is not defined'));
+    expect(await buildShareUrl(BASE, 'NOP', PRESET_PROGRAMS, throwing)).toEqual({ ok: false, reason: 'shareFailed' });
+  });
+
+  it('サンプルなら、符号化を呼ばない', async () => {
+    const throwing = (): Promise<never> => Promise.reject(new Error('must not be called'));
+    const result = await buildShareUrl(BASE, PRESET_PROGRAMS[1]!.source, PRESET_PROGRAMS, throwing);
+    expect(result.ok && result.kind).toBe('sample');
   });
 });

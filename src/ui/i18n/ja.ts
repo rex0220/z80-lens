@@ -262,4 +262,15 @@ export const ja: Messages = {
     opened: (title) => `代わりに「${title}」を開きました。`,
     dismiss: '閉じる',
   },
+
+  share: {
+    button: 'URL をコピー',
+    title: '今のソースを開く URL をコピーします。手を加えていないサンプルは、サンプルの名前で渡します。',
+    copied: 'コピーしました',
+    codeTooLarge: 'ソースが大きすぎるため、URL にできません（上限は UTF-8 で 256 KiB）。',
+    shareFailed: 'このブラウザーでは URL を作れませんでした。',
+    manual: '自動でコピーできませんでした。下の URL をコピーしてください。',
+    urlLabel: '共有する URL',
+    close: '閉じる',
+  },
 };

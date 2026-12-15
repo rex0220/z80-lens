@@ -1,6 +1,7 @@
 // URL でのソースの受け渡し（docs/architecture.md S1-4）。
 //
-// ここにあるのは、符号化と復号、URL から受け取るものの読み取り、起動のときに開くものを決めて載せること。
+// ここにあるのは、符号化と復号、URL から受け取るものの読み取り、起動のときに開くものを決めて載せること、
+// 共有の URL を作ること。
 // どれも、ブラウザの `location` や `clipboard` には触れない（呼ぶ側が URL などを渡す）。
 // 使うのは、ブラウザと Node.js の両方にある標準の API（CompressionStream・DecompressionStream・
 // TextEncoder・TextDecoder・atob・btoa・Blob・Response）だけで、テストは Node.js の環境で走らせる。
@@ -9,7 +10,8 @@
 // `1` は形の版。
 
 import type { SampleProgram } from '../roms/samples';
-import { loadSample } from './model/sample-choice';
+import { loadSample, matchingSampleId } from './model/sample-choice';
+import type { SampleEntry } from './model/sample-choice';
 import type { LoadOutcome, Workbench } from './model/workbench';
 
 /** 今の形の版。 */
@@ -319,4 +321,44 @@ export async function openStartup<T extends StartupPreset>(
     loading = loadSample(workbench, plan.open.preset);
   }
   return { notice: startupNoticeOf(plan), loading };
+}
+
+// ---------------------------------------------------------------------------
+// 共有の URL
+// ---------------------------------------------------------------------------
+
+/** 共有の URL を作った結果。 */
+export type ShareUrlResult =
+  | { readonly ok: true; readonly kind: 'sample' | 'code'; readonly url: string }
+  | { readonly ok: false; readonly reason: 'codeTooLarge' | 'shareFailed' };
+
+/**
+ * `source` を開く URL を作る（S1-4 (e)）。`base` はページの場所（`location.origin + location.pathname`）。
+ *
+ * - 手を加えていないプログラム（`presets` のどれかと同じソース）なら `?sample=<id>`
+ * - ほかは `#code=`。UTF-8 で上限を越えるソースは作らない（`codeTooLarge`）
+ *
+ * `lang` は付けない（受け取った人の言語で開く）。圧縮の機能が無いなどで作れなければ `shareFailed`。
+ */
+export async function buildShareUrl(
+  base: string,
+  source: string,
+  presets: readonly SampleEntry[],
+  encode: (source: string) => Promise<EncodeResult> = encodeSharedSource,
+): Promise<ShareUrlResult> {
+  const sampleId = matchingSampleId(presets, source);
+  if (sampleId !== undefined) {
+    const query = new URLSearchParams({ [SAMPLE_PARAM]: sampleId });
+    return { ok: true, kind: 'sample', url: `${base}?${query.toString()}` };
+  }
+  let encoded: EncodeResult;
+  try {
+    encoded = await encode(source);
+  } catch {
+    return { ok: false, reason: 'shareFailed' };
+  }
+  if (!encoded.ok) {
+    return { ok: false, reason: encoded.reason };
+  }
+  return { ok: true, kind: 'code', url: `${base}#${CODE_PARAM}=${encoded.code}` };
 }
