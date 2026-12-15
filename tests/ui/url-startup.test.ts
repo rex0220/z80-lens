@@ -116,6 +116,14 @@ describe('openStartup', () => {
     expect(workbench.getSnapshot().assembleErrors.length).toBeGreaterThan(0);
   });
 
+  it('CR だけの改行のソースでも、Assemble のエラーは正しい行を指す（エディタと同じ数え方）', async () => {
+    const source = '        NOP\r        BADOP 1';
+    const { workbench, snapshot } = await open(`${BASE}#code=${await codeOf(source)}`);
+    expect(snapshot.source).toBe(source);
+    expect((await workbench.assemble()).status).toBe('failed');
+    expect(workbench.getSnapshot().assembleErrors.map(({ line }) => line)).toEqual([2]);
+  });
+
   it('サンプル（sample と、一覧の最初）は、今までどおりアセンブルして載せる', async () => {
     expect((await open(`${BASE}?sample=tiny-basic`)).assembleCalls).toBe(1);
     expect((await open(BASE)).assembleCalls).toBe(1);

@@ -62,9 +62,16 @@ function scanWhile(text: string, from: number, accepts: (character: string) => b
   return position;
 }
 
-/** 1 行を字句に分ける。字句は位置の昇順で、重ならない。 */
+/**
+ * 1 行を字句に分ける。字句は位置の昇順で、重ならない。
+ *
+ * URL から受け取った長い 1 行（256 KiB まで）も来るので、行の長さに比例する手間で終える
+ * （同じところを何度も読み直さない）。
+ */
 export function tokenizeLine(text: string): AsmToken[] {
   const tokens: AsmToken[] = [];
+  // 行の最初の語の位置（空白でない最初の文字）。ラベルは、ここから始まる語だけ。
+  const firstWordStart = text.search(/\S/);
   let position = 0;
 
   while (position < text.length) {
@@ -120,8 +127,7 @@ export function tokenizeLine(text: string): AsmToken[] {
     if (isWordStart(character)) {
       const to = scanWhile(text, position, isWordPart);
       const word = text.slice(position, to);
-      const isFirstWord = text.slice(0, position).trim() === '';
-      if (isFirstWord && text.charAt(to) === ':') {
+      if (position === firstWordStart && text.charAt(to) === ':') {
         tokens.push({ from: position, to: to + 1, kind: 'label' });
         position = to + 1;
         continue;

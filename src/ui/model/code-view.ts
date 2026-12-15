@@ -14,11 +14,22 @@ import type { WorkbenchSnapshot } from './workbench';
 
 const ADDRESS_SPACE_SIZE = 0x10000;
 
-/** ソースの行数。空のソースも 1 行と数える（エディタの数え方と同じ）。 */
+/**
+ * ソースの行数。空のソースも 1 行と数える。改行は LF・CRLF・CR だけのもの（エディタとアセンブラの
+ * 数え方と同じ。CRLF は 1 つの改行。URL から受け取ったソースは、CR だけの改行のこともある）。
+ */
 export function countLines(source: string): number {
   let lines = 1;
-  for (let index = source.indexOf('\n'); index !== -1; index = source.indexOf('\n', index + 1)) {
-    lines++;
+  for (let index = 0; index < source.length; index++) {
+    const code = source.charCodeAt(index);
+    if (code === 0x0A) {
+      lines++;
+    } else if (code === 0x0D) {
+      lines++;
+      if (source.charCodeAt(index + 1) === 0x0A) {
+        index++;
+      }
+    }
   }
   return lines;
 }

@@ -1,12 +1,15 @@
 import { act, cleanup, fireEvent, render, renderHook, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import type { MockInstance } from 'vitest';
 import { createAsm80Adapter } from '../../../src/assembler';
 import { TINY_BASIC } from '../../../src/roms/basic';
 import { PRESET_PROGRAMS } from '../../../src/roms/presets';
 import { App } from '../../../src/ui/App';
 import { useHashShare } from '../../../src/ui/hooks/use-hash-share';
+import type { HashBrowser } from '../../../src/ui/hooks/use-hash-share';
 import type { Lang } from '../../../src/ui/i18n';
 import { Workbench } from '../../../src/ui/model/workbench';
+import * as share from '../../../src/ui/url-share';
 import { encodeSharedSource } from '../../../src/ui/url-share';
 import type { ShareNotice } from '../../../src/ui/url-share';
 import { FakeClock } from '../../helpers/fake-clock';
@@ -31,8 +34,25 @@ const OTHER = `; Other program
 
 afterEach(() => {
   cleanup();
+  vi.restoreAllMocks();
   window.history.replaceState(null, '', '/');
 });
+
+/** renderApp で作ったボードの、アセンブラの呼び出し（最初に載せた分は数えない）。 */
+let assemble: MockInstance<(source: string) => Promise<unknown>>;
+
+/** `#` の後ろの変化をほどく関数を、本物のまま見張る。返す関数で、ほどき終わるのを待てる。 */
+function watchPlans(): { readonly plan: MockInstance<typeof share.planHashChange>; readonly settled: () => Promise<void> } {
+  const plan = vi.spyOn(share, 'planHashChange');
+  return {
+    plan,
+    settled: async () => {
+      await act(async () => {
+        await Promise.all(plan.mock.results.map(({ value }) => value));
+      });
+    },
+  };
+}
 
 async function codeOf(source: string): Promise<string> {
   const result = await encodeSharedSource(source);
@@ -48,8 +68,11 @@ async function renderApp(
   startupNotice?: ShareNotice,
   startupHref?: string,
 ): Promise<Workbench> {
-  const workbench = new Workbench({ clock: new FakeClock(), assembler: createAsm80Adapter() });
+  const assembler = createAsm80Adapter();
+  assemble = vi.spyOn(assembler, 'assemble');
+  const workbench = new Workbench({ clock: new FakeClock(), assembler });
   expect((await workbench.loadSource(source)).status).toBe('loaded');
+  assemble.mockClear();
   render(<App workbench={workbench} initialLang={lang} startupNotice={startupNotice} startupHref={startupHref} />);
   return workbench;
 }
@@ -67,19 +90,43 @@ function sampleSelect(): HTMLSelectElement {
   return screen.getByRole('combobox', { name: 'サンプル' }) as HTMLSelectElement;
 }
 
-/** アセンブルが走っていれば終わるくらい待つ（アセンブルしないことを確かめるため）。 */
-async function settle(): Promise<void> {
-  await new Promise((resolve) => setTimeout(resolve, 100));
-}
-
 /**
  * 画面を描く前に、URL の `#` の後ろを変えておく（起動の処理の間に変わったとき）。
- * happy-dom は replaceState でも、少し後に hashchange を送る。それが過ぎるのを待ってから描く
+ * happy-dom は replaceState でも、少し後に hashchange を送る。その変化の hashchange が届いてから描く
  * （ブラウザでは、受け取り始める前の変化は届かない。その場合を作る）。
  */
 async function changeHashBeforeRender(path: string): Promise<void> {
+  const target = new URL(path, window.location.href).href;
+  const delivered = new Promise<void>((resolve) => {
+    const onChange = (event: HashChangeEvent): void => {
+      if (event.newURL === target) {
+        window.removeEventListener('hashchange', onChange);
+        resolve();
+      }
+    };
+    window.addEventListener('hashchange', onChange);
+  });
   window.history.replaceState(null, '', path);
-  await new Promise((resolve) => setTimeout(resolve, 50));
+  await delivered;
+}
+
+/** `#` の後ろの変化を、手で送るブラウザ（フックだけを試すとき）。 */
+function fakeBrowser(): { readonly browser: HashBrowser; readonly change: (hash: string) => void } {
+  const listeners = new Set<() => void>();
+  const location = { href: 'https://example.test/' };
+  return {
+    browser: {
+      location,
+      addEventListener: (_type, listener) => listeners.add(listener),
+      removeEventListener: (_type, listener) => listeners.delete(listener),
+    },
+    change: (hash) => {
+      location.href = `https://example.test/${hash}`;
+      for (const listener of [...listeners]) {
+        listener();
+      }
+    },
+  };
 }
 
 /** アドレス欄で `#` の後ろだけを変えたときと同じ: URL を変えて、hashchange を送る。 */
@@ -101,7 +148,8 @@ describe('# の後ろが変わったとき', () => {
     workbench.setSpeed('4mhz');
     changeHash(`#code=${await codeOf(SHARED)}`);
     await waitFor(() => expect(workbench.getSnapshot().source).toBe(SHARED));
-    await settle();
+    // アセンブルするなら、エディタに入れるのと同じときに呼ぶ（アセンブラは、呼ばれた時点で数える）。
+    expect(assemble).not.toHaveBeenCalled();
     expect(workbench.getSnapshot().program).toBe(program);
     expect(workbench.getSnapshot().dirty).toBe(true);
     expect(workbench.getSnapshot().speedId).toBe('4mhz');
@@ -174,9 +222,8 @@ describe('# の後ろが変わったとき', () => {
     fireEvent.click(within(confirmDialog()!).getByRole('button', { name: '開く' }));
     expect(confirmDialog()).toBeNull();
     expect(workbench.getSnapshot().source).toBe(SHARED);
-    await settle();
+    expect(assemble).not.toHaveBeenCalled();
     expect(workbench.getSnapshot().program).toBe(program);
-    expect(workbench.getSnapshot().source).toBe(SHARED);
     expect(sourceNote()).not.toBeNull();
   });
 
@@ -229,10 +276,12 @@ describe('# の後ろが変わったとき', () => {
   it('code の無い # や、今と同じソースでは、何もしない', async () => {
     const workbench = await renderApp(OTHER);
     const before = workbench.getSnapshot();
+    const { plan, settled } = watchPlans();
     changeHash('#top');
     changeHash(`#code=${await codeOf(OTHER)}`);
-    // ほどくのを待つ（同じソースなので、何も変わらない）。
-    await new Promise((resolve) => setTimeout(resolve, 50));
+    // ほどき終わるのを待つ（同じソースなので、何も変わらない）。
+    expect(plan).toHaveBeenCalledTimes(2);
+    await settled();
     expect(workbench.getSnapshot()).toBe(before);
     expect(confirmDialog()).toBeNull();
     expect(screen.queryByRole('alert')).toBeNull();
@@ -242,10 +291,13 @@ describe('# の後ろが変わったとき', () => {
     const workbench = await renderApp(LED.source);
     // 先の分は大きなソース（ほどくのに時間がかかる）、後の分は版の違う code（すぐに読めないと分かる）。
     const slow = await codeOf(TINY_BASIC.source.replace('; Palo Alto Tiny BASIC 2.0', '; edited'));
+    const { plan, settled } = watchPlans();
     changeHash(`#code=${slow}`);
     changeHash('#code=2.AwA');
     expect(await screen.findByText('エディタの内容は、そのままです。')).toBeDefined();
-    await new Promise((resolve) => setTimeout(resolve, 200));
+    // 先の分のほどきも終わってから見る。
+    expect(plan).toHaveBeenCalledTimes(2);
+    await settled();
     expect(workbench.getSnapshot().source).toBe(LED.source);
     expect(screen.getByRole('alert')).toBeDefined();
   });
@@ -253,8 +305,9 @@ describe('# の後ろが変わったとき', () => {
   it('画面を外した後は、受け取らない', async () => {
     const workbench = await renderApp(LED.source);
     cleanup();
+    const { plan } = watchPlans();
     changeHash(`#code=${await codeOf(SHARED)}`);
-    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(plan).not.toHaveBeenCalled();
     expect(workbench.getSnapshot().source).toBe(LED.source);
   });
 });
@@ -276,6 +329,67 @@ describe('古い確かめの「開く」', () => {
       expect(setNotice).toHaveBeenLastCalledWith(expect.objectContaining({ kind: 'warning', keptCurrent: true })),
     );
     expect(workbench.getSnapshot().source).toBe(OTHER);
+  });
+
+  /** 手を加えたソースのボードと、手で送るブラウザで、フックだけを描く。 */
+  function renderHashShare() {
+    const assembler = createAsm80Adapter();
+    const assembleSpy = vi.spyOn(assembler, 'assemble');
+    const workbench = new Workbench({ clock: new FakeClock(), assembler });
+    workbench.setSource(OTHER);
+    const setNotice = vi.fn();
+    const navigation = fakeBrowser();
+    const hook = renderHook(() => useHashShare(workbench, setNotice, {}, navigation.browser));
+    return { workbench, setNotice, assembleSpy, ...navigation, ...hook };
+  }
+
+  /** 次の変化を、確かめになる結果でほどいたことにして送る。 */
+  async function confirmFor(change: (hash: string) => void, hash: string, source: string): Promise<void> {
+    vi.spyOn(share, 'planHashChange').mockResolvedValueOnce({ kind: 'confirm', source });
+    await act(async () => change(hash));
+  }
+
+  it('「やめる」で閉じた確かめの「開く」を後から呼んでも、何もしない', async () => {
+    const { workbench, setNotice, assembleSpy, change, result } = renderHashShare();
+    await confirmFor(change, '#code=a', SHARED);
+    expect(result.current.pendingSource).toBe(SHARED);
+    const staleOpen = result.current.openPending;
+    act(() => result.current.cancelPending());
+    expect(result.current.pendingSource).toBeUndefined();
+    setNotice.mockClear();
+    act(() => staleOpen());
+    expect(workbench.getSnapshot().source).toBe(OTHER);
+    expect(setNotice).not.toHaveBeenCalled();
+    expect(assembleSpy).not.toHaveBeenCalled();
+  });
+
+  it('前の変化の確かめの「開く」「やめる」は、いま出している確かめを消さない', async () => {
+    const { workbench, change, result } = renderHashShare();
+    await confirmFor(change, '#code=a', SHARED);
+    const staleOpen = result.current.openPending;
+    const staleCancel = result.current.cancelPending;
+    await confirmFor(change, '#code=b', LED.source);
+    expect(result.current.pendingSource).toBe(LED.source);
+    act(() => staleOpen());
+    act(() => staleCancel());
+    expect(workbench.getSnapshot().source).toBe(OTHER);
+    expect(result.current.pendingSource).toBe(LED.source);
+    // いまの確かめの「開く」は効く。
+    act(() => result.current.openPending());
+    expect(workbench.getSnapshot().source).toBe(LED.source);
+    expect(result.current.pendingSource).toBeUndefined();
+  });
+
+  it('一度開いた確かめの「開く」をもう一度呼んでも、その後の書き換えを消さない', async () => {
+    const { workbench, assembleSpy, change, result } = renderHashShare();
+    await confirmFor(change, '#code=a', SHARED);
+    const open = result.current.openPending;
+    act(() => open());
+    expect(workbench.getSnapshot().source).toBe(SHARED);
+    act(() => workbench.setSource(`${SHARED}; edited again\n`));
+    act(() => open());
+    expect(workbench.getSnapshot().source).toBe(`${SHARED}; edited again\n`);
+    expect(assembleSpy).not.toHaveBeenCalled();
   });
 });
 
@@ -300,10 +414,11 @@ describe('起動の処理の間に # の後ろが変わったとき', () => {
     const hash = `#code=${await codeOf(SHARED)}`;
     await changeHashBeforeRender(`/?lang=en${hash}`);
     const startupHref = new URL(`/?lang=ja${hash}`, window.location.href).href;
+    const { plan } = watchPlans();
     const workbench = await renderApp(LED.source, 'ja', undefined, startupHref);
-    const before = workbench.getSnapshot();
-    await new Promise((resolve) => setTimeout(resolve, 50));
-    expect(workbench.getSnapshot()).toBe(before);
+    // 受け取り始めたときの確かめで、ほどきもしない。
+    expect(plan).not.toHaveBeenCalled();
+    expect(workbench.getSnapshot().source).toBe(LED.source);
     expect(sourceNote()).toBeNull();
   });
 });

@@ -80,6 +80,12 @@ describe('countLines', () => {
     ['a\nb', 2],
     ['\n\n', 3],
     ['a\nb\nc\n', 4],
+    // CR だけの改行と CRLF も数える（CRLF は 1 つ）。エディタとアセンブラの数え方と同じ。
+    ['a\rb', 2],
+    ['a\r\nb', 2],
+    ['a\r\n', 2],
+    ['a\n\rb', 3],
+    ['\r\r\n\n', 4],
   ])('%j は %i 行', (source, expected) => {
     expect(countLines(source)).toBe(expected);
   });

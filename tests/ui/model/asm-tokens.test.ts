@@ -116,6 +116,19 @@ describe('tokenizeLine', () => {
 
   it('行頭の語でなければ、: が続いてもラベルにしない', () => {
     expect(tokens('        LD   A,B:')).toEqual(['mnemonic:LD']);
+    expect(tokens('\tLOOP: JP LOOP:')).toEqual(['label:LOOP:', 'mnemonic:JP']);
+    expect(tokens('"x" LOOP:')).toEqual(['string:"x"']);
+    expect(tokens('+LOOP:')).toEqual([]);
+  });
+
+  it('長い 1 行でも、行の長さに比例する手間で終わる（URL のソースは 256 KiB まで）', () => {
+    // 長い空白の後に語が並ぶ行。語ごとに行頭から読み直すと、長さの 2 乗の手間になる
+    // （この長さで数秒）。比例する手間なら数ミリ秒なので、余裕をもって 1 秒で区切る。
+    const line = `${' '.repeat(262144)}L: ${'a '.repeat(131072)}`;
+    const start = performance.now();
+    const result = tokenizeLine(line);
+    expect(performance.now() - start).toBeLessThan(1000);
+    expect(result).toEqual([{ from: 262144, to: 262146, kind: 'label' }]);
   });
 
   it('命令と同じ名前のラベルは、ラベルとして扱う', () => {

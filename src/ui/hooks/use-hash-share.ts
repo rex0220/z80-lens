@@ -48,9 +48,11 @@ interface Pending {
  * - 手を加えた内容が失われるときは、入れる前に確かめる（`pendingSource`）
  * - 速度は変えない
  *
- * 続けて変わったときは、最後の変化の分だけを使う。変化が届いた時点で、前の変化の確かめは消す
- * （消す前に押された「開く」も、番号が古ければ何もしない）。最後に扱ったものと同じ `#` の後ろへの
- * 変化は、扱わない。
+ * 続けて変わったときは、最後の変化の分だけを使う。変化が届いた時点で、前の変化の確かめは消す。
+ * 最後に扱ったものと同じ `#` の後ろへの変化は、扱わない。
+ *
+ * 確かめの「開く」「やめる」は、いま出している確かめのものだけが効く。閉じた確かめ・前の変化の確かめの
+ * もの（描き直す前の古い関数）は、何もしない（新しい確かめも消さない）。
  */
 export function useHashShare(
   workbench: Workbench,
@@ -59,8 +61,11 @@ export function useHashShare(
   browser: HashBrowser = window,
 ): HashShare {
   const [pending, setPending] = useState<Pending>();
-  // 届いた変化の番号。確かめの「開く」でも見るので、描き直しをまたいで持つ。
+  // 届いた変化の番号。ほどき終わった結果が、最後の変化のものかを見る。
   const generation = useRef(0);
+  // いま出している確かめの番号（出していなければ undefined）。「開く」「やめる」が古い確かめのものでないかを、
+  // 描き直しを待たずに見る。変化が届いたとき・開いたとき・やめたときに、すぐ外す。
+  const shownConfirm = useRef<number | undefined>(undefined);
 
   useEffect(() => {
     // 最後に扱った `#` の後ろ。同じものへの変化は扱わない（ブラウザは送らないが、念のため。
@@ -74,6 +79,7 @@ export function useHashShare(
       }
       handledHash = hash;
       const id = ++generation.current;
+      shownConfirm.current = undefined;
       setPending(undefined);
       void planHashChange(href, () => workbench.getSnapshot().source, PRESET_PROGRAMS).then(
         (plan) => {
@@ -94,6 +100,7 @@ export function useHashShare(
             case 'confirm':
               closeOtherConfirm?.();
               setNotice(undefined);
+              shownConfirm.current = id;
               setPending({ source: plan.source, generation: id });
               return;
           }
@@ -113,14 +120,24 @@ export function useHashShare(
   return {
     pendingSource: pending?.source,
     openPending: () => {
-      setPending(undefined);
-      // 押した後に `#` の後ろが変わっていれば（描き直す前の古い確かめ）、何もしない。
-      // サンプルの選択の確かめは、この確かめを出したときに閉じている（出せば、こちらが閉じる）。
-      if (pending !== undefined && pending.generation === generation.current) {
-        workbench.setSource(pending.source);
-        setNotice(SOURCE_IN_EDITOR_NOTICE);
+      // 閉じた確かめ・前の変化の確かめの「開く」なら、何もしない（いま出している確かめも残す）。
+      if (pending === undefined || pending.generation !== shownConfirm.current) {
+        return;
       }
+      shownConfirm.current = undefined;
+      setPending(undefined);
+      // サンプルの選択の確かめは、この確かめを出したときに閉じている（出せば、こちらが閉じる）。
+      workbench.setSource(pending.source);
+      setNotice(SOURCE_IN_EDITOR_NOTICE);
     },
-    cancelPending: () => setPending(undefined),
+    cancelPending: () => {
+      // 前の変化の確かめの「やめる」は、いま出している確かめを消さない。確かめを描く前に呼べば
+      // （サンプルの選択の確かめを出すとき）、出したばかりの確かめも閉じる。ほどいている途中の変化は止めない。
+      if (pending !== undefined && pending.generation !== shownConfirm.current) {
+        return;
+      }
+      shownConfirm.current = undefined;
+      setPending(undefined);
+    },
   };
 }

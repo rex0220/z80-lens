@@ -3,33 +3,52 @@
 //
 // 1. テストだけで使う GPL v2 のもの（tests/fixtures/zexdoc/ の ZEXDOC）に関連する目印が無い。探すもの:
 //    - 文字（大文字と小文字を区別しない）: TEXT_MARKERS（ファイルの名前と中身）
-//    - zexdoc.com の一部（45 バイト）の、バイト列・16 進の文字（大文字と小文字）・Base64・Base64URL
-//      （Base64 は 3 通りのずれ）。16 進と Base64 は、空白と改行を除いた中身でも探す（折り返したもの）
+//    - zexdoc.com（実行ファイル）と zexdoc.z80（ソース）の一部（45 バイトずつ）の、バイト列・16 進の文字
+//      （大文字と小文字）・Base64・Base64URL（Base64 は 3 通りのずれ）。16 進と Base64 は、空白と改行を
+//      除いた中身でも探す（折り返したもの）。ソースを Base64 にすると、文字の目印には当たらないので
 //    見つかったら、ZEXDOC が入っていないかを人が確かめる（コメントで名前に触れただけ、のこともある）。
-//    ビルドに入る道（モジュールとして読み込む）は、vite.config.ts が tests/ の下を断って塞ぐ。
+//    ビルドに入る道（読み込む・`new URL` で置く・埋め込む）は、vite.config.ts が tests/ の下を断って塞ぐ。
 // 2. dist/ の中は、普通のファイルとフォルダーだけ（シンボリックリンクなどは置かない）。
 // 3. 要るファイル（REQUIRED_FILES）が、普通のファイルとしてある。ライセンスの表記は空でなく、
-//    主なライブラリ（REQUIRED_LICENSES）の見出しがある。
+//    主なライブラリ（REQUIRED_LICENSES）の見出し（版も空でない）がある。
 // 4. index.html が読むファイル（script の src と、link の rel が RESOURCE_RELS のどれかの href）:
 //    - 少なくとも 1 つ、モジュールのスクリプト（`<script type="module" src>`）がある
 //    - ほかのサイトのもの（`https:`・`//` など）を読まない
-//    - どれも、公開する場所（`--base`。既定は `/`）の下にあり、dist/ の中の普通のファイルを指す
-//      （`..` などで dist/ の外や、フォルダーを指さない）
+//    - どれも、公開する場所（`--base`。既定は `/`）の下にあり、dist/ の中の普通のファイルを、名前の
+//      大文字と小文字まで同じに指す（`..` などで dist/ の外や、フォルダーを指さない）
 //    属性の書き方は、引用符（" ' なし）・大文字と小文字・`=` の前後の空白によらず読む。
 //    コメントの中と、data-src などのほかの属性は読まない。
+//    ブラウザと読み方が違いうるものは、確かめの外にせず、問題にする（Vite は出さない）: 読めない script・link
+//    などの開始タグ（属性の前に空白が無い など）、属性の文字参照（`&`）、`<base>`（読む起点が変わる）、
+//    `<template>`（中は読み込まれない）、`<svg>`・`<math>`（中の読み方が違う）。
 //
 // 使い方: node scripts/check-dist.mjs [dist のフォルダー。既定は dist] [--base /z80-lens/]
 // 問題が無ければ 0、あれば 1 で終わる（見つけたものを標準エラーに出す）。
 
 import { existsSync, lstatSync, readFileSync, readdirSync } from 'node:fs';
-import { isAbsolute, join, relative, resolve } from 'node:path';
+import { join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 
-/** 探す ZEXDOC の実行ファイル（バイト列の目印を、ここから取る）。 */
-const ZEXDOC_COM = join(ROOT, 'tests', 'fixtures', 'zexdoc', 'zexdoc.com');
+/** バイト列の目印の長さ。 */
+const WINDOW_LENGTH = 45;
+
+/**
+ * バイト列の目印を取る ZEXDOC のファイルと、目印にする位置。
+ * zexdoc.com は、先頭の 16 バイト（JP と 0 が多い）を避ける。zexdoc.z80 は、真ん中（試験の値の行）。
+ *
+ * @type {{ name: string; path: string; startOf: (length: number) => number }[]}
+ */
+const ZEXDOC_FILES = [
+  { name: 'zexdoc.com', path: join(ROOT, 'tests', 'fixtures', 'zexdoc', 'zexdoc.com'), startOf: () => 16 },
+  {
+    name: 'zexdoc.z80',
+    path: join(ROOT, 'tests', 'fixtures', 'zexdoc', 'zexdoc.z80'),
+    startOf: (length) => Math.floor(length / 2),
+  },
+];
 
 /** 探す文字（小文字で書く）。ファイルの名前、元のソースの題名と著作権者、実行ファイルの中の題名。 */
 const TEXT_MARKERS = ['zexdoc', 'zexall', 'instruction set exerciser', 'instruction exerciser', 'cringle'];
@@ -46,12 +65,19 @@ const RESOURCE_RELS = ['stylesheet', 'modulepreload', 'preload', 'icon', 'manife
 /** 中身を読み飛ばす要素（中の文字は、タグではない）。 */
 const RAW_TEXT_ELEMENTS = ['script', 'style'];
 
+/** 開始タグを読めなければならない要素（読めなければ、問題にする）。 */
+const WATCHED_ELEMENTS = ['script', 'link', 'base', 'template', 'svg', 'math'];
+
+/** index.html にあれば、問題にする要素と、その理由。 */
+const FORBIDDEN_ELEMENTS = new Map([
+  ['base', '読むファイルの起点が変わる'],
+  ['template', '中のものは読み込まれない'],
+  ['svg', '中の読み方が HTML と違う'],
+  ['math', '中の読み方が HTML と違う'],
+]);
+
 /** 見つけた目印に添える説明。 */
 const ZEXDOC_NOTE = '（ZEXDOC に関連する目印。GPL v2 の ZEXDOC が入っていないか確かめる）';
-
-/** バイト列の目印に使う、zexdoc.com の中の位置と長さ（先頭の 16 バイトは JP と 0 が多いので避ける）。 */
-const WINDOW_START = 16;
-const WINDOW_LENGTH = 45;
 
 /**
  * @typedef {{ label: string; bytes: Buffer; where: 'raw' | 'compact' | 'compact-lower' }} ByteMarker
@@ -60,36 +86,46 @@ const WINDOW_LENGTH = 45;
  */
 
 /**
- * zexdoc.com から、探すバイト列を作る。そのままのバイト列、16 進の文字、Base64・Base64URL にしたもの。
+ * ZEXDOC のファイル 1 つから、探すバイト列を作る。そのままのバイト列、16 進の文字、Base64・Base64URL にしたもの。
  * Base64 は 3 バイトずつ区切るので、区切りの位置が違う 3 通りを作る（どこから符号化しても、どれかに当たる）。
  *
- * @param {Buffer} com
+ * @param {string} name
+ * @param {Buffer} content
+ * @param {number} start
  * @returns {ByteMarker[]}
  */
-function byteMarkers(com) {
-  if (com.length < WINDOW_START + WINDOW_LENGTH + 2) {
-    throw new Error(`${ZEXDOC_COM} が短すぎる（${com.length} バイト）`);
+function byteMarkers(name, content, start) {
+  if (content.length < start + WINDOW_LENGTH + 2) {
+    throw new Error(`${name} が短すぎる（${content.length} バイト）`);
   }
-  const window = com.subarray(WINDOW_START, WINDOW_START + WINDOW_LENGTH);
+  const window = content.subarray(start, start + WINDOW_LENGTH);
   /** @type {ByteMarker[]} */
   const markers = [
-    { label: 'zexdoc.com のバイト列', bytes: window, where: 'raw' },
-    { label: 'zexdoc.com の 16 進の文字', bytes: Buffer.from(window.toString('hex')), where: 'compact-lower' },
+    { label: `${name} のバイト列`, bytes: window, where: 'raw' },
+    { label: `${name} の 16 進の文字`, bytes: Buffer.from(window.toString('hex')), where: 'compact-lower' },
   ];
   for (let shift = 0; shift < 3; shift += 1) {
-    const shifted = com.subarray(WINDOW_START + shift, WINDOW_START + shift + WINDOW_LENGTH);
+    const shifted = content.subarray(start + shift, start + shift + WINDOW_LENGTH);
     markers.push({
-      label: `zexdoc.com の Base64（ずれ ${shift}）`,
+      label: `${name} の Base64（ずれ ${shift}）`,
       bytes: Buffer.from(shifted.toString('base64')),
       where: 'compact',
     });
     markers.push({
-      label: `zexdoc.com の Base64URL（ずれ ${shift}）`,
+      label: `${name} の Base64URL（ずれ ${shift}）`,
       bytes: Buffer.from(shifted.toString('base64url')),
       where: 'compact',
     });
   }
   return markers;
+}
+
+/** @returns {ByteMarker[]} ZEXDOC のファイルすべての、バイト列の目印。 */
+function zexdocMarkers() {
+  return ZEXDOC_FILES.flatMap(({ name, path, startOf }) => {
+    const content = readFileSync(path);
+    return byteMarkers(name, content, startOf(content.length));
+  });
 }
 
 /**
@@ -128,28 +164,51 @@ function isRegularFile(path) {
 }
 
 /**
- * HTML の開始タグを、要素の名前と属性（名前は小文字）にして並べる。コメントと、script・style の中身は飛ばす。
- * 属性の前には空白が要る（無いタグは読まない。読めないタグは、確かめの外になる）。
+ * HTML の開始タグを、要素の名前と属性（名前は小文字）にして並べる。読むのは WATCHED_ELEMENTS と
+ * RAW_TEXT_ELEMENTS の要素だけ。コメントと、script・style の中身は飛ばす。区切りはブラウザに合わせる:
+ *
+ * - コメントは `<!--` から `-->` か `--!>` まで。`<!-->` と `<!--->` は、そこで終わる
+ * - script・style の中身は、名前の後ろに空白・`/`・`>` が続く終わりのタグ（`</script>` など）の前まで
+ *
+ * ブラウザと違うところは、どれも、ブラウザより多く読む側にずれる（確かめが厳しくなるだけ）。
+ * 属性の前には空白が要る。WATCHED_ELEMENTS の開始タグが読めなければ、`unreadable` に名前を入れる
+ * （ブラウザは読むかもしれないので、確かめの外にしない）。
  *
  * @param {string} html
- * @returns {{ name: string; attributes: Map<string, string> }[]}
+ * @returns {{ tags: { name: string; attributes: Map<string, string> }[]; unreadable: string[] }}
  */
 function parseStartTags(html) {
   const tags = [];
-  const tagPattern =
-    /<!--[\s\S]*?(?:-->|$)|<([a-zA-Z][a-zA-Z0-9-]*)((?:\s+[^\s"'<>/=]+(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s"'=<>`]+))?)*)\s*\/?>/g;
+  /** @type {string[]} */
+  const unreadable = [];
+  // コメントか、開始タグの始まり（`<` と名前）。
+  const openPattern = /<!--(?:>|->|[\s\S]*?(?:--!?>|$))|<([a-zA-Z][a-zA-Z0-9-]*)/g;
+  // 開始タグの全体。openPattern が見つけた位置から読む。
+  const tagPattern = /<[a-zA-Z][a-zA-Z0-9-]*((?:\s+[^\s"'<>/=]+(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s"'=<>`]+))?)*)\s*\/?>/y;
   const attributePattern = /([^\s"'<>/=]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+)))?/g;
   let match;
-  while ((match = tagPattern.exec(html)) !== null) {
+  while ((match = openPattern.exec(html)) !== null) {
     const rawName = match[1];
     if (rawName === undefined) {
       // コメント。
       continue;
     }
     const name = rawName.toLowerCase();
+    if (!WATCHED_ELEMENTS.includes(name) && !RAW_TEXT_ELEMENTS.includes(name)) {
+      continue;
+    }
+    tagPattern.lastIndex = match.index;
+    const tag = tagPattern.exec(html);
+    if (tag === null) {
+      if (WATCHED_ELEMENTS.includes(name)) {
+        unreadable.push(name);
+      }
+      continue;
+    }
+    openPattern.lastIndex = tagPattern.lastIndex;
     /** @type {Map<string, string>} */
     const attributes = new Map();
-    for (const attribute of (match[2] ?? '').matchAll(attributePattern)) {
+    for (const attribute of (tag[1] ?? '').matchAll(attributePattern)) {
       const key = (attribute[1] ?? '').toLowerCase();
       // 同じ名前が 2 度あれば、最初のものを使う（HTML の決まりと同じ）。
       if (!attributes.has(key)) {
@@ -158,23 +217,37 @@ function parseStartTags(html) {
     }
     tags.push({ name, attributes });
     if (RAW_TEXT_ELEMENTS.includes(name)) {
-      const end = html.toLowerCase().indexOf(`</${name}`, tagPattern.lastIndex);
-      tagPattern.lastIndex = end < 0 ? html.length : end;
+      const endPattern = new RegExp(`</${name}(?=[\\s/>])`, 'gi');
+      endPattern.lastIndex = openPattern.lastIndex;
+      const end = endPattern.exec(html);
+      openPattern.lastIndex = end === null ? html.length : end.index;
     }
   }
-  return tags;
+  return { tags, unreadable };
 }
 
 /**
- * index.html が読むファイル（URL）と、それがモジュールのスクリプトか。
+ * index.html が読むファイル（URL）と、それがモジュールのスクリプトか。ブラウザと読み方が違いうるものは
+ * `problems` に入れる。
  *
  * @param {string} html
- * @returns {{ url: string; module: boolean }[]}
+ * @returns {{ references: { url: string; module: boolean }[]; problems: string[] }}
  */
 function resourceReferences(html) {
   /** @type {{ url: string; module: boolean }[]} */
   const references = [];
-  for (const { name, attributes } of parseStartTags(html)) {
+  const { tags, unreadable } = parseStartTags(html);
+  const problems = unreadable.map(
+    (name) => `index.html: <${name}> の開始タグを読めない（属性の前の空白・引用符など。ブラウザは読むかもしれない）`,
+  );
+  for (const { name, attributes } of tags) {
+    const reason = FORBIDDEN_ELEMENTS.get(name);
+    if (reason !== undefined) {
+      problems.push(`index.html: <${name}> がある（${reason}）`);
+    }
+    if ((name === 'script' || name === 'link') && [...attributes.values()].some((value) => value.includes('&'))) {
+      problems.push(`index.html: <${name}> の属性に文字参照（&）がある（確かめとブラウザで、読み方が違わないように）`);
+    }
     const src = attributes.get('src');
     if (name === 'script' && src !== undefined) {
       references.push({ url: src.trim(), module: (attributes.get('type') ?? '').trim().toLowerCase() === 'module' });
@@ -185,7 +258,7 @@ function resourceReferences(html) {
       references.push({ url: href.trim(), module: false });
     }
   }
-  return references;
+  return { references, problems };
 }
 
 /**
@@ -193,20 +266,19 @@ function resourceReferences(html) {
  *
  * @param {string} dir
  * @param {string} base
+ * @param {ReadonlySet<string>} names dist の中の普通のファイル（dist からのパス。区切りは `/`）
  * @returns {string[]} 問題の一覧
  */
-function checkIndexReferences(dir, base) {
-  const references = resourceReferences(readFileSync(join(dir, 'index.html'), 'utf8'));
+function checkIndexReferences(dir, base, names) {
+  const { references, problems } = resourceReferences(readFileSync(join(dir, 'index.html'), 'utf8'));
   if (references.length === 0) {
-    return ['index.html: 読むファイル（script の src・link の href）が 1 つも無い'];
+    return [...problems, 'index.html: 読むファイル（script の src・link の href）が 1 つも無い'];
   }
-  /** @type {string[]} */
-  const problems = [];
   if (!references.some((reference) => reference.module)) {
     problems.push('index.html: 最初に読むモジュールのスクリプト（<script type="module" src>）が無い');
   }
   for (const { url } of references) {
-    const problem = checkReference(dir, base, url);
+    const problem = checkReference(names, base, url);
     if (problem !== undefined) {
       problems.push(`index.html: ${url} ${problem}`);
     }
@@ -214,51 +286,51 @@ function checkIndexReferences(dir, base) {
   return problems;
 }
 
-/** 公開する場所の URL の、仮の起点（パスを整えるためだけに使う）。 */
-const PAGE_ORIGIN = 'https://pages.invalid';
+/**
+ * 公開する場所の URL の、仮の起点（パスを整えるためだけに使う）。違う 2 つで読み、どちらでも仮の起点のまま
+ * のものだけを、dist の中を指すとみなす（仮の起点そのものを書いた URL も、ほかのサイトとして断る）。
+ */
+const PAGE_ORIGINS = ['https://a.pages.invalid', 'https://b.pages.invalid'];
 
 /**
  * 読むファイル 1 つを確かめる。問題が無ければ undefined。
  *
- * @param {string} dir
+ * @param {ReadonlySet<string>} names dist の中の普通のファイル（dist からのパス。区切りは `/`）
  * @param {string} base
  * @param {string} url
  * @returns {string | undefined}
  */
-function checkReference(dir, base, url) {
-  /** @type {URL} */
+function checkReference(names, base, url) {
+  /** @type {URL[]} */
   let parsed;
   try {
     // ブラウザと同じに読む。`..` などは整え（`%2e%2e` も）、`https:`・`//`・`data:` などは、仮の起点と
     // 違う起点になる。
-    parsed = new URL(url, `${PAGE_ORIGIN}${base}`);
+    parsed = PAGE_ORIGINS.map((origin) => new URL(url, `${origin}${base}`));
   } catch {
     return 'を、URL として読めない';
   }
-  if (parsed.origin !== PAGE_ORIGIN) {
+  if (parsed.some((each, index) => each.origin !== PAGE_ORIGINS[index])) {
     return 'は、ほかのサイトなどにある（dist の中のファイルだけを読む）';
   }
-  if (!parsed.pathname.startsWith(base)) {
+  const { pathname } = /** @type {URL} */ (parsed[0]);
+  if (!pathname.startsWith(base)) {
     return `が、公開する場所 ${base} の下にない`;
   }
   /** @type {string[]} */
   let segments;
   try {
-    segments = parsed.pathname.slice(base.length).split('/').map(decodeURIComponent);
+    segments = pathname.slice(base.length).split('/').map(decodeURIComponent);
   } catch {
     return 'のパスを読めない（% の後ろが壊れている）';
   }
   if (segments.some((segment) => segment === '' || segment === '.' || segment === '..' || /[/\\]/.test(segment))) {
     return 'が、ファイルを指していない（フォルダー、空の区切り、. や .. がある）';
   }
-  const path = resolve(dir, ...segments);
-  // 念のため、もう一度 dist の中かを確かめる（上の区切りの確かめを通れば、ここで外になることは無い）。
-  const inside = relative(dir, path);
-  if (inside === '' || inside.startsWith('..') || isAbsolute(inside)) {
-    return 'が、dist の外を指す';
-  }
-  if (!isRegularFile(path)) {
-    return 'が dist の中に無い（普通のファイルとして）';
+  // dist の中の普通のファイルの名前と、そのまま比べる（大文字と小文字を区別しないファイルシステムでも、
+  // 公開する先と同じに。dist の外は、名前の一覧に無い）。
+  if (!names.has(segments.join('/'))) {
+    return 'が dist の中に無い（普通のファイルとして。名前は大文字と小文字まで同じに）';
   }
   return undefined;
 }
@@ -274,9 +346,11 @@ function checkLicenses(path) {
   if (text.trim() === '') {
     return ['third-party-licenses.md が空'];
   }
-  return REQUIRED_LICENSES.filter((name) => !text.split('\n').some((line) => line.startsWith(`## ${name} - `))).map(
-    (name) => `third-party-licenses.md に ${name} の見出し（## ${name} - 版）が無い`,
-  );
+  // 版の後ろの空白（CRLF の CR も）は除いて、空でないかを見る。
+  const lines = text.split('\n');
+  return REQUIRED_LICENSES.filter(
+    (name) => !lines.some((line) => line.startsWith(`## ${name} - `) && line.slice(`## ${name} - `.length).trim() !== ''),
+  ).map((name) => `third-party-licenses.md に ${name} の見出し（## ${name} - 版。版も書く）が無い`);
 }
 
 /**
@@ -290,10 +364,11 @@ function checkDist(dir, base) {
   if (!existsSync(dir) || !lstatSync(dir).isDirectory()) {
     return { problems: [`${dir} というフォルダーが無い（先にビルドする）`], fileCount: 0 };
   }
-  const markers = byteMarkers(readFileSync(ZEXDOC_COM));
+  const markers = zexdocMarkers();
   /** @type {string[]} */
   const others = [];
   const files = listFiles(dir, others);
+  const names = new Set(files.map((file) => relative(dir, file).replaceAll('\\', '/')));
   /** @type {string[]} */
   const problems = others.map((path) => `${relative(dir, path)}: 普通のファイルでない（シンボリックリンクなど。dist には置かない）`);
 
@@ -329,7 +404,7 @@ function checkDist(dir, base) {
     problems.push(...checkLicenses(join(dir, 'third-party-licenses.md')));
   }
   if (isRegularFile(join(dir, 'index.html'))) {
-    problems.push(...checkIndexReferences(dir, base));
+    problems.push(...checkIndexReferences(dir, base, names));
   }
   return { problems, fileCount: files.length };
 }
