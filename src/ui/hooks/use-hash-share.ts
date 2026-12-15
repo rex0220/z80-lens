@@ -13,9 +13,10 @@ export interface HashBrowser {
 
 export interface HashShareOptions {
   /**
-   * 起動のときに読んだ URL（main.tsx が `openStartup` に渡したもの）。受け取り始めたときに、
+   * 起動のときに読んだ URL（main.tsx が `openStartup` に渡したもの）。初めて受け取り始めたときに、
    * `#` の後ろがこれと違えば（起動の処理の間に変わった）、変わったときと同じように扱う。
-   * 無ければ、受け取り始めたときの URL をもとにする（この確かめはしない）。
+   * 無ければ、初めて受け取り始めたときの URL をもとにする（この確かめはしない）。受け取り直したとき
+   * （effect の再実行）は使わない（それまでに扱ったものを覚えている）。
    */
   readonly startupHref?: string | undefined;
   /**
@@ -59,6 +60,11 @@ interface Pending {
  * 確かめの「開く」「やめる」は、いま出している確かめのものだけが効く。閉じた確かめ・前の変化の確かめの
  * もの（描き直す前の古い関数）は、何もしない（新しい確かめも消さない）。`closePending` は、どの確かめも閉じる。
  * 受け取るのをやめた後（画面を外した後）は、「開く」は何もしない。
+ *
+ * 受け取り直したとき（渡した関数などが変わって effect が再び走ったとき）は、扱った `#` の後ろを覚えている
+ * （やめた確かめを出し直さない・出している確かめを作り直さない）。ほどいている途中だったものは、いまの URL を
+ * もう一度ほどく。`workbench` が替わったら、出している確かめを閉じる（前のボードの内容をもとに決めたもの。
+ * App は替えない）。
  */
 export function useHashShare(
   workbench: Workbench,
@@ -76,20 +82,37 @@ export function useHashShare(
   // 外した後に呼ばれても、このフックの中しか変えない）。受け取り直したとき（effect の再実行）は、出している
   // 確かめを残し、また効くようにする。
   const listening = useRef(false);
+  // 最後に扱った（ほどいている）`#` の後ろ。受け取り直しても持っている。同じものへの変化は扱わない（ブラウザは
+  // 送らないが、念のため。扱った後に出した確かめを、消したり出し直したりしないように）。
+  // undefined: まだ受け取り始めていない。null: ほどいている途中で受け取るのをやめた（受け取り直したら、いまの
+  // URL をもう一度扱う）。
+  const handledHash = useRef<string | null | undefined>(undefined);
+  // ほどいている途中の変化の番号（無ければ undefined）。
+  const decoding = useRef<number | undefined>(undefined);
+
+  // ボードが替わったら（外したときも）、出している確かめを閉じる。古い「開く」が前のボードを変えないように。
+  useEffect(
+    () => () => {
+      shownConfirm.current = undefined;
+      setPending(undefined);
+    },
+    [workbench],
+  );
 
   useEffect(() => {
     listening.current = true;
-    // 最後に扱った `#` の後ろ。同じものへの変化は扱わない（ブラウザは送らないが、念のため。
-    // 扱った後に出した確かめを、消してしまわないように）。
-    let handledHash = new URL(startupHref ?? browser.location.href).hash;
+    if (handledHash.current === undefined) {
+      handledHash.current = new URL(startupHref ?? browser.location.href).hash;
+    }
     const onHashChange = (): void => {
       const href = browser.location.href;
       const hash = new URL(href).hash;
-      if (hash === handledHash) {
+      if (hash === handledHash.current) {
         return;
       }
-      handledHash = hash;
+      handledHash.current = hash;
       const id = ++generation.current;
+      decoding.current = id;
       shownConfirm.current = undefined;
       setPending(undefined);
       void planHashChange(href, () => workbench.getSnapshot().source, PRESET_PROGRAMS).then(
@@ -97,6 +120,7 @@ export function useHashShare(
           if (id !== generation.current) {
             return;
           }
+          decoding.current = undefined;
           switch (plan.kind) {
             case 'none':
               return;
@@ -122,9 +146,13 @@ export function useHashShare(
     // 起動の処理（ほどく・載せる）の間は、まだ受け取っていない。その間に変わっていれば、ここで扱う。
     onHashChange();
     return () => {
-      // 外した後に届いた結果は使わない。
+      // 外した後に届いた結果は使わない。ほどいている途中なら、受け取り直したときに、いまの URL をもう一度扱う。
       listening.current = false;
       generation.current += 1;
+      if (decoding.current !== undefined) {
+        decoding.current = undefined;
+        handledHash.current = null;
+      }
       browser.removeEventListener('hashchange', onHashChange);
     };
   }, [workbench, setNotice, startupHref, closeOtherConfirm, browser]);

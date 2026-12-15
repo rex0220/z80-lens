@@ -287,14 +287,103 @@ describe('tests/ の下をビルドに入れない', () => {
     }
   });
 
-  it('new URL の行き先は、読み込み元の ? から後ろを除いた場所から見る（? の後ろに / があっても）', async () => {
+  it('new URL の行き先は、Vite と同じに、読み込み元の id（? から後ろも）のフォルダーから見る', async () => {
     const { urls: plugin } = await forbid();
     const code = 'new URL("../tests/helpers/fake-clock.ts", import.meta.url)';
-    expect(() => transform(plugin, code, `${join(ROOT, 'src', 'probe.ts')}?worker_file&type=module&x=/a/b`)).toThrow(
+    expect(() => transform(plugin, code, `${join(ROOT, 'src', 'probe.ts')}?worker_file&type=module`)).toThrow(
       'ビルドに入れない',
     );
+    // ? の後ろの / も、Vite の path.dirname と path.resolve は、パスの区切りとして読む。
+    expect(() =>
+      transform(
+        plugin,
+        'new URL("./zexdoc.z80?inline", import.meta.url)',
+        `${join(ROOT, 'src', 'probe.ts')}?x=/../../tests/fixtures/zexdoc/q`,
+      ),
+    ).toThrow('ビルドに入れない: new URL("./zexdoc.z80?inline", import.meta.url)');
+    // 1 つ目の引数の ? の後ろの / も同じ。
+    expect(() =>
+      transform(plugin, 'new URL("./x?/../../tests/fixtures/zexdoc/zexdoc.z80?inline", import.meta.url)', join(ROOT, 'src', 'probe.ts')),
+    ).toThrow('ビルドに入れない');
     expect(transform(plugin, code.replace('../tests/', './tests/'), join(ROOT, 'src', 'probe.ts'))).toBeNull();
     expect(transform(plugin, 'console.log(import.meta.url);', join(ROOT, 'src', 'probe.ts'))).toBeNull();
+  });
+
+  it('\\ は、Vite と同じに / として読む（Windows でなくても）', async () => {
+    const { urls: plugin } = await forbid();
+    for (const url of [String.raw`..\\tests\\helpers\\fake-clock.ts`, String.raw`.\\..\\tests\\helpers\\fake-clock.ts`]) {
+      expect(() => transform(plugin, `new URL("${url}", import.meta.url)`, join(ROOT, 'src', 'probe.ts'))).toThrow(
+        'ビルドに入れない',
+      );
+    }
+  });
+
+  it('テンプレート文字列: ? より後ろにだけ ${} があれば、パスは決まっているので確かめる', async () => {
+    const { urls: plugin } = await forbid();
+    const probe = join(ROOT, 'src', 'probe.ts');
+    expect(() =>
+      transform(plugin, 'new URL(`../tests/fixtures/zexdoc/zexdoc.z80?inline&v=${version}`, import.meta.url)', probe),
+    ).toThrow('ビルドに入れない: new URL("../tests/fixtures/zexdoc/zexdoc.z80?inline&v=${version}", import.meta.url)');
+    // ? より前に ${} があれば、Vite が import.meta.glob の読み込みにする（load で止まる）。
+    expect(transform(plugin, 'new URL(`../tests/fixtures/zexdoc/${name}.z80?inline`, import.meta.url)', probe)).toBeNull();
+    // ${} の中の ? は、区切りではない（Vite も {} の中は数えない）。
+    expect(transform(plugin, 'new URL(`../tests/${a ? "x" : "y"}.z80`, import.meta.url)', probe)).toBeNull();
+    expect(transform(plugin, 'new URL(`./ui/main.tsx?inline&v=${version}`, import.meta.url)', probe)).toBeNull();
+  });
+
+  it('? より前を読めないテンプレート文字列は、決まったパスとして確かめる（止める側）', async () => {
+    const { urls: plugin } = await forbid();
+    // コード全体も読めないので、Vite と同じ正規表現で探す。? より前の `\u{` は、テンプレート文字列として誤り。
+    expect(() =>
+      transform(plugin, 'new URL(`../tests/x\\u{?inline${1}`, import.meta.url)', join(ROOT, 'src', 'probe.ts')),
+    ).toThrow('ビルドに入れない');
+  });
+
+  it.each([
+    ['/ で始まる（根から）', '/tests/fixtures/zexdoc/zexdoc.z80?inline'],
+    ['/ で始まる（tests/ の外）', '/src/ui/main.tsx'],
+    ['/@fs/', `/@fs/${ROOT}tests/fixtures/zexdoc/zexdoc.z80?inline`],
+    ['ファイルシステムの絶対パス', `${ROOT}tests/fixtures/zexdoc/zexdoc.z80?inline`],
+    ['./ の無い相対', 'tests/fixtures/zexdoc/zexdoc.z80?inline'],
+    ['パッケージの名前', 'some-package/file.bin'],
+    ['https:', 'https://example.test/x.png'],
+  ])('./・../ で始まらない new URL は止める（%s）', async (_label, url) => {
+    const { urls: plugin } = await forbid();
+    expect(() => transform(plugin, `new URL(${JSON.stringify(url)}, import.meta.url)`, join(ROOT, 'src', 'probe.ts'))).toThrow(
+      `new URL の 1 つ目の引数は、./ か ../ で始める（ほかの書き方は、Vite が読む場所を確かめられないので使わない）: new URL(${JSON.stringify(url)}, import.meta.url)`,
+    );
+  });
+
+  it.each([
+    ['data:', 'new URL("data:text/plain,x", import.meta.url)'],
+    ['空', 'new URL("", import.meta.url)'],
+    ['tests/ の外', 'new URL("./ui/main.tsx?inline", import.meta.url)'],
+    ['名前が tests で始まるだけ', 'new URL("../tests-extra/x.png", import.meta.url)'],
+  ])('アセットにならない・tests/ の外の new URL は、そのまま（%s）', async (_label, code) => {
+    const { urls: plugin } = await forbid();
+    expect(transform(plugin, code, join(ROOT, 'src', 'probe.ts'))).toBeNull();
+  });
+
+  it('無いファイルは、いちばん近くにある上のフォルダーの本当のパスで見る（Vite が拡張子を足して読むとき）', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'z80-lens-near-'));
+    try {
+      try {
+        mkdirSync(join(root, 'tests'));
+        writeFileSync(join(root, 'tests', 'helper.ts'), '');
+        // tests/ へのリンク（名前は tests で始まらない）。
+        linkDirectory(join(root, 'tests'), join(root, 'link'));
+        const { files, urls } = await forbid(root);
+        expect(() => load(files, join(root, 'link', 'helper'))).toThrow('ビルドに入れない');
+        expect(() => transform(urls, 'new URL("../link/helper?inline", import.meta.url)', join(root, 'src', 'x.ts'))).toThrow(
+          'ビルドに入れない',
+        );
+        expect(load(files, join(root, 'src', 'missing', 'helper'))).toBeNull();
+      } finally {
+        rmSync(join(root, 'link'), { force: true });
+      }
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
   });
 
   it.each([
@@ -346,13 +435,14 @@ describe('実際の Vite のビルドで、tests/ の下を止める', () => {
   const ENTRY = join(ROOT, 'src', 'publication-probe.ts');
   const STYLE = join(ROOT, 'src', 'publication-probe.css');
 
-  async function buildProbe(entry: string, style?: string): Promise<unknown> {
+  /** `input` は入り口の id（`?` を付けたものも。中身は `entry`）。 */
+  async function buildProbe(entry: string, style?: string, input: string = ENTRY): Promise<unknown> {
     const config = await loadConfig();
     const probe: Plugin = {
       name: 'publication-probe',
       enforce: 'pre',
-      resolveId: (id) => (id === ENTRY || id === STYLE ? id : null),
-      load: (id) => (id === ENTRY ? entry : id === STYLE ? (style ?? '') : null),
+      resolveId: (id) => (id === input || id === STYLE ? id : null),
+      load: (id) => (id === input ? entry : id === STYLE ? (style ?? '') : null),
     };
     const inline: InlineConfig = {
       root: ROOT,
@@ -361,10 +451,14 @@ describe('実際の Vite のビルドで、tests/ の下を止める', () => {
       logLevel: 'silent',
       plugins: [...((config.plugins ?? []) as Plugin[]), probe],
       worker: config.worker,
-      build: { write: false, rolldownOptions: { input: ENTRY } },
+      build: { write: false, rolldownOptions: { input } },
     };
     return build(inline);
   }
+
+  const TESTS_BLOCKED = 'tests/ の下のファイルは、ビルドに入れない';
+  const FORM_BLOCKED = 'new URL の 1 つ目の引数は、./ か ../ で始める';
+  const ZEXDOC = join(ROOT, 'tests', 'fixtures', 'zexdoc', 'zexdoc.z80').replaceAll('\\', '/');
 
   it('アプリのものだけなら、組み立てられる', async () => {
     await expect(buildProbe('console.log(new URL("./ui/main.tsx", import.meta.url));')).resolves.toBeDefined();
@@ -386,16 +480,38 @@ describe('実際の Vite のビルドで、tests/ の下を止める', () => {
   it.each([
     ['`../tests/fixtures/zexdoc/${name}`', '${ } を含む（Vite が glob の読み込みにする）'],
     ['`../tests/fixtures/zexdoc/${name}?inline`', '${ } と ?inline'],
-    ["'/tests/fixtures/zexdoc/zexdoc.z80?inline'", '/ で始まる（根から）'],
+    ['`../tests/fixtures/zexdoc/zexdoc.z80?inline&v=${name}`', '? より後ろにだけ ${ }（パスは決まっている）'],
+    [JSON.stringify(String.raw`..\tests\fixtures\zexdoc\zexdoc.z80?inline`), '\\ の区切り'],
+    [JSON.stringify(String.raw`.\..\tests\fixtures\zexdoc\zexdoc.z80?inline`), '.\\ で始まる \\ の区切り'],
+    ['"./x?/../../tests/fixtures/zexdoc/zexdoc.z80?inline"', '? の後ろの /../'],
   ])('new URL(%s, import.meta.url) も止める（%s）', async (literal) => {
     await expect(
       buildProbe(`const name = String(Date.now()); console.log(new URL(${literal}, import.meta.url));`),
-    ).rejects.toThrow('tests/ の下のファイルは、ビルドに入れない');
+    ).rejects.toThrow(TESTS_BLOCKED);
+  });
+
+  it('読み込み元の id の ? の後ろに /../ があっても止める（Vite はそこからのパスで読む）', async () => {
+    await expect(
+      buildProbe('console.log(new URL("./zexdoc.z80?inline", import.meta.url));', undefined, `${ENTRY}?x=/../../tests/fixtures/zexdoc/q`),
+    ).rejects.toThrow(TESTS_BLOCKED);
+  });
+
+  it.each([
+    ['/ で始まる（根から）', '/tests/fixtures/zexdoc/zexdoc.z80?inline'],
+    ['/@fs/ と / 2 つ', `/@fs/${ZEXDOC}?inline`],
+    ['/@fs と / 1 つ', `/@fs${ZEXDOC.startsWith('/') ? '' : '/'}${ZEXDOC}?inline`],
+    ['ファイルシステムの絶対パス', `${ZEXDOC}?inline`],
+    ['./ の無い相対', 'tests/fixtures/zexdoc/zexdoc.z80?inline'],
+    ['tests/ の外でも', '/src/ui/main.tsx'],
+  ])('./・../ で始まらない new URL は、組み立てを止める（%s）', async (_label, url) => {
+    await expect(buildProbe(`console.log(new URL(${JSON.stringify(url)}, import.meta.url));`)).rejects.toThrow(FORM_BLOCKED);
   });
 
   it('tests/ の外を指す new URL は、そのまま（アプリのファイル）', async () => {
     await expect(
-      buildProbe('const name = "main.tsx"; console.log(new URL(`./ui/${name}`, import.meta.url), new URL("/src/ui/main.tsx", import.meta.url));'),
+      buildProbe(
+        'const name = "main.tsx"; console.log(new URL(`./ui/${name}`, import.meta.url), new URL(`./ui/main.tsx?inline&v=${name}`, import.meta.url), new URL("data:text/plain,x", import.meta.url));',
+      ),
     ).resolves.toBeDefined();
   });
 
@@ -448,6 +564,7 @@ describe('実際の Vite のビルドで、tests/ の下を止める', () => {
 
   it.skipIf(!CASE_INSENSITIVE).each([
     ['new URL と ?inline', 'console.log(new URL("../TESTS/fixtures/zexdoc/zexdoc.z80?inline", import.meta.url));'],
+    ['無いファイル（Vite が拡張子を足す）', 'console.log(new URL("../TESTS/helpers/fake-clock?inline", import.meta.url));'],
     ['?raw の読み込み', 'import text from "../TESTS/fixtures/zexdoc/zexdoc.z80?raw"; console.log(text);'],
     ['?url の読み込み', 'import url from "../Tests/fixtures/zexdoc/zexdoc.com?url"; console.log(url);'],
   ])('大文字と小文字を区別しないファイルシステムでは、TESTS/ と書いても止める（%s）', async (_label, code) => {

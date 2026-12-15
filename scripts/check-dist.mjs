@@ -83,6 +83,7 @@ const FOREIGN_CONTENT_ELEMENTS = new Map([
   ['noframes', '中を文字として読む'],
   ['noscript', 'スクリプトが動くブラウザは、中を文字として読む'],
   ['plaintext', '後ろをすべて文字として読む'],
+  ['frameset', 'ブラウザは、中の script などの普通の要素を無視する'],
 ]);
 
 /** HTML の空白（タブ・改行・FF・CR・空白）。NBSP や全角の空白などは、名前や値の一部。 */
@@ -132,12 +133,29 @@ function asciiLowerCase(text) {
 }
 
 /**
- * 前後の HTML の空白を除く。
+ * `code` が HTML の空白（タブ・改行・FF・CR・空白）の文字コードか。
+ *
+ * @param {number} code
+ */
+function isSpace(code) {
+  return code === 0x09 || code === 0x0a || code === 0x0c || code === 0x0d || code === 0x20;
+}
+
+/**
+ * 前後の HTML の空白を除く（長さに比例する時間で。正規表現の `[…]+$` は、空白の続く長い値で遅くなる）。
  *
  * @param {string} text
  */
 function stripSpaces(text) {
-  return text.replaceAll(/^[\t\n\f\r ]+|[\t\n\f\r ]+$/g, '');
+  let start = 0;
+  let end = text.length;
+  while (start < end && isSpace(text.charCodeAt(start))) {
+    start += 1;
+  }
+  while (end > start && isSpace(text.charCodeAt(end - 1))) {
+    end -= 1;
+  }
+  return text.slice(start, end);
 }
 
 /** 見つけた目印に添える説明。 */
@@ -236,10 +254,12 @@ const END_OF_CONTENT = new Map(
  * index.html を、頭から終わりまで読む。開始タグを、要素の名前と属性（名前は小文字）にして並べる。
  * どの部分も、文字・タグにならない `<`・コメント・`<!doctype html>`・開始タグ・終わりのタグのどれかとして読む
  * （読み飛ばすところは無い）。区切りはブラウザに合わせる。title・textarea・script・style の中身は文字として、
- * 終わりのタグの前まで飛ばす（終わりのタグが無ければ、最後まで）。
+ * 終わりのタグの前まで飛ばす（終わりのタグが無ければ、最後まで。script なら問題にする。ブラウザは、終わりの
+ * タグが無いまま終わった script を動かさない）。
  *
  * 読めない部分や、ブラウザと読み方が違いうるもの（script の中の `<!--`、FOREIGN_CONTENT_ELEMENTS）があれば、
- * `problems` に入れて、そこから後ろは読まない（ブラウザがどう読むかを決められない）。
+ * `problems` に入れて、そこから後ろは読まない（ブラウザがどう読むかを決められない）。NUL があれば、何も読まない
+ * （ブラウザは、属性の値などの NUL を別の文字に置き換えて読む）。
  *
  * @param {string} html
  * @returns {{ tags: { name: string; attributes: Map<string, string> }[]; problems: string[] }}
@@ -249,6 +269,9 @@ function readHtml(html) {
   const tags = [];
   /** @type {string[]} */
   const problems = [];
+  if (html.includes('\0')) {
+    return { tags, problems: ['index.html: NUL 文字がある（ブラウザは、別の文字に置き換えて読むことがある。確かめていない）'] };
+  }
   const stopped = '。ここから後ろは確かめていない';
   let position = 0;
   /** @param {RegExp} pattern */
@@ -295,6 +318,10 @@ function readHtml(html) {
     if (end !== undefined) {
       end.lastIndex = position;
       const found = end.exec(html);
+      if (found === null && name === 'script') {
+        problems.push(`index.html: <script> の終わりのタグが無い（ブラウザは、このスクリプトを動かさない${stopped}）`);
+        break;
+      }
       const contentEnd = found === null ? html.length : found.index;
       // `<!--` があると、ブラウザは、中身の終わりを別のところで見ることがある（`<script>` を重ねたとき）。
       if (name === 'script' && html.slice(position, contentEnd).includes('<!--')) {

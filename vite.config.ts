@@ -30,8 +30,28 @@ function realPathOf(path: string): string | undefined {
 }
 
 /**
+ * `path` の本当のパス。無いパスなら、いちばん近くにある上のフォルダーの本当のパス（Vite は、無いパスに拡張子や
+ * index を足して読むことがある。そのときも、どのフォルダーの下かで分かる。無い部分は、tests/ の下かを変えない）。
+ */
+function realPathOrParent(path: string): string | undefined {
+  let current = path;
+  for (;;) {
+    const real = realPathOf(current);
+    if (real !== undefined) {
+      return real;
+    }
+    const parent = dirname(current);
+    if (parent === current) {
+      return undefined;
+    }
+    current = parent;
+  }
+}
+
+/**
  * 構文を読めなかったときに使う、`new URL('…', import.meta.url)` の形（Vite の vite:asset-import-meta-url と
- * 同じ正規表現）。コメントや文字の中にあっても当たる（止める側にずれる）。
+ * 同じ正規表現。1 つ目のかっこは、引用符も含めた書いたままの文字）。コメントや文字の中にあっても当たる
+ * （止める側にずれる）。
  */
 const NEW_URL_PATTERN = /\bnew\s+URL\s*\(\s*('[^']+'|"[^"]+"|`[^`]+`)\s*,\s*import\.meta\.url\s*(?:,\s*)?\)/g;
 
@@ -48,6 +68,7 @@ function isAstNode(value: unknown): value is AstNode {
 /**
  * `value` が、決まった文字（文字列か、`${}` の無いテンプレート文字列）なら、その値。
  * 構文は JavaScript にした後のもの（`as` などは無い）。Vite の parseAst は、括弧の要素を作らない。
+ * `import.meta["url"]` を見るのに使う。
  */
 function stringValue(value: unknown): string | undefined {
   if (!isAstNode(value)) {
@@ -80,10 +101,11 @@ function isImportMetaUrl(value: unknown): boolean {
 }
 
 /**
- * プログラムの中の `new URL(<決まった文字>, import.meta.url)` の 1 つ目の引数を、すべて返す。
+ * プログラムの中の `new URL(<文字列かテンプレート文字列>, import.meta.url)` の 1 つ目の引数を、書いたままの
+ * 文字（引用符も含む。Vite も、書いたままの文字を読む）で、すべて返す。`code` は、構文を読んだ元のコード。
  * コメントと文字の中は、構文ではないので当たらない。
  */
-function newUrlArguments(program: unknown): string[] {
+function newUrlArguments(program: unknown, code: string): string[] {
   const found: string[] = [];
   const stack: unknown[] = [program];
   while (stack.length > 0) {
@@ -100,9 +122,12 @@ function newUrlArguments(program: unknown): string[] {
     if (isAstNode(value) && value.type === 'NewExpression') {
       const { callee } = value;
       const args = Array.isArray(value.arguments) ? (value.arguments as unknown[]) : [];
-      const url = stringValue(args[0]);
-      if (isAstNode(callee) && callee.type === 'Identifier' && callee.name === 'URL' && url !== undefined && isImportMetaUrl(args[1])) {
-        found.push(url);
+      const [url] = args;
+      const isText =
+        isAstNode(url) && ((url.type === 'Literal' && typeof url.value === 'string') || url.type === 'TemplateLiteral');
+      if (isAstNode(callee) && callee.type === 'Identifier' && callee.name === 'URL' && isText && isImportMetaUrl(args[1])) {
+        // 位置は、JavaScript の文字の数え方（parseAst が UTF-16 に直している）。
+        found.push(code.slice(Number(url.start), Number(url.end)));
       }
     }
     for (const child of Object.values(value)) {
@@ -111,6 +136,51 @@ function newUrlArguments(program: unknown): string[] {
   }
   return found;
 }
+
+/** Vite の getQueryDelimiterIndex と同じ。`{}` の外の、最初の `?` の位置（無ければ -1）。 */
+function queryDelimiterIndex(raw: string): number {
+  let depth = 0;
+  for (let index = 0; index < raw.length; index += 1) {
+    const char = raw[index];
+    if (char === '{') {
+      depth += 1;
+    } else if (char === '}') {
+      depth -= 1;
+    } else if (char === '?' && depth === 0) {
+      return index;
+    }
+  }
+  return -1;
+}
+
+/** テンプレート文字列（書いたままの文字）が `${}` を含むか。読めなければ false（決まったパスとして確かめる側）。 */
+function hasExpressions(template: string): boolean {
+  try {
+    const [statement] = parseAst(template).body;
+    const expression = statement?.type === 'ExpressionStatement' ? (statement.expression as unknown) : undefined;
+    return isAstNode(expression) && Array.isArray(expression.expressions) && expression.expressions.length > 0;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Vite（vite:asset-import-meta-url）が、`new URL` の 1 つ目の引数（書いたままの文字）を、どの URL として読むか。
+ * `?` より前に `${}` があるテンプレート文字列は、Vite が `import.meta.glob` の読み込みに直す（load で止まる）
+ * ので undefined。`?` より後ろにだけ `${}` があれば、パスは決まっている（`${…}` も、そのまま URL の文字になる）。
+ */
+function assetUrlOf(raw: string): string | undefined {
+  if (raw.startsWith('`') && raw.includes('${')) {
+    const query = queryDelimiterIndex(raw);
+    if (hasExpressions(query === -1 ? raw : `${raw.slice(0, query)}\``)) {
+      return undefined;
+    }
+  }
+  return raw.slice(1, -1);
+}
+
+/** Vite が、アセットとして読まない URL（`data:`）。 */
+const DATA_URL = /^\s*data:/i;
 
 /**
  * テストだけで使うもの（tests/ の下）を、ビルドに入れない（docs/architecture.md S1-6 (c)）。
@@ -126,11 +196,14 @@ function newUrlArguments(program: unknown): string[] {
  *    アセットを扱う前）
  *    - transform: `new URL('…', import.meta.url)` で tests/ の下を指す（Worker も）。Vite はこのファイルを
  *      load を通さずに読み、`?inline` や小さいファイルは JS に埋め込む（元のファイルの名前が残らない）ので、
- *      書いてあるところで止める。Vite と同じく、JavaScript にした後のコードを見る（`as string`・括弧・
- *      コメント・`\x73` のような書き方は、そこで消えている）。構文を読んで探すので、コメントと文字の中は当たらない
+ *      書いてあるところで止める。Vite と同じく、JavaScript にした後のコードを、書いたままの文字で見る
+ *      （`as string`・括弧・コメント・`\x73` のような書き方は、そこで消えている）。読む場所も Vite と同じ手順で
+ *      決める。`./`・`../` で始まらない書き方は、同じに決められないので止める（使わない）。構文を読んで探すので、
+ *      コメントと文字の中は当たらない
  *
  * tests/ の下かは、本当のパスで比べる（大文字と小文字・シンボリックリンク・Windows のドライブ文字の書き方に
- * よらない）。本当のパスが無いもの（仮のモジュールなど）は、根からのパスの文字で比べる。
+ * よらない。無いパスは、いちばん近くにある上のフォルダーの本当のパスで）。本当のパスが無いもの（仮のモジュール
+ * など）は、根からのパスの文字で比べる。
  * Worker は別にビルドするので、`worker.plugins` にも入れる。テスト（vitest.config.ts）は、この設定を使わない。
  */
 export function forbidTestFiles(root: string = ROOT_DIR): Plugin[] {
@@ -140,10 +213,13 @@ export function forbidTestFiles(root: string = ROOT_DIR): Plugin[] {
   // tests/ の本当のパス（無ければ undefined。そのときは、文字で比べるだけ）。
   const testsDir = realPathOf(join(root, 'tests'));
   const testsReal = testsDir === undefined ? undefined : toSlash(testsDir).replace(/\/$/, '');
-  /** `id` が tests/ の下か（根からのパスと、根を起点にした相対のパスのどちらでも。`?raw` などは除いて見る）。 */
+  /**
+   * `id` が tests/ の下か（根からのパスと、根を起点にした相対のパスのどちらでも。`?raw` などは除いて見る）。
+   * 無いパスは、いちばん近くにある上のフォルダーの本当のパスで見る。
+   */
   const isTestFile = (id: string): boolean => {
     const file = id.replace(/[?#][\s\S]*$/, '');
-    const real = testsReal === undefined || file === '' ? undefined : realPathOf(resolve(root, file));
+    const real = testsReal === undefined || file === '' ? undefined : realPathOrParent(resolve(root, file));
     if (real !== undefined && testsReal !== undefined) {
       const realPath = toSlash(real);
       if (realPath === testsReal || realPath.startsWith(`${testsReal}/`)) {
@@ -157,23 +233,37 @@ export function forbidTestFiles(root: string = ROOT_DIR): Plugin[] {
   };
   const message = (found: string): string => `tests/ の下のファイルは、ビルドに入れない: ${found}`;
   /**
-   * `importer` の中の `new URL('…', import.meta.url)` のうち、tests/ の下を指すものの 1 つ目。
-   * `/` で始まるものは、根から読む。`?`・`#` が付いても、前の部分で行き先が決まる。`${}` を含むものは、
-   * Vite が `import.meta.glob` の読み込みに直すので、load で止まる。
+   * `importer` の中の `new URL('…', import.meta.url)` のうち、止めるものの 1 つ目について、止める理由。
+   *
+   * Vite と同じ手順で、読むファイルを決める。`.` で始まるものは、Vite と同じく、読み込み元の id（`?` から
+   * 後ろも含む）のフォルダーから `path.resolve` し、`\` を `/` に替えたもの（Windows でなくても）。
+   * それ以外の書き方（`/`・`/@fs/`・ファイルシステムの絶対パス・`tests/…`・`https:` など）は、Vite が別名・
+   * public・node_modules まで使って読む場所を決めるので、ここでは同じに決められない。使わないことにして、
+   * 止める（`data:` は、Vite がアセットとして読まないので、そのまま）。
    */
-  const findTestUrl = (code: string, importer: string): string | undefined => {
-    let urls: string[];
+  const findProblem = (code: string, importer: string): string | undefined => {
+    let raws: string[];
     try {
-      urls = newUrlArguments(parseAst(code));
+      raws = newUrlArguments(parseAst(code), code);
     } catch {
       // 構文を読めなければ、Vite と同じ正規表現で探す（コメントの中も当たる。止める側）。
-      urls = [...code.matchAll(NEW_URL_PATTERN)].map((match) => (match[1] ?? '').slice(1, -1));
+      raws = [...code.matchAll(NEW_URL_PATTERN)].map((match) => match[1] ?? '');
     }
-    // 読み込み元の `?` から後ろ（`?worker_file` など）は、場所に関係しない。
-    const from = dirname(toSlash(importer).replace(/[?#].*$/, ''));
-    return urls
-      .filter((url) => isTestFile(url.startsWith('/') ? resolve(root, `.${url}`) : resolve(from, url)))
-      .map((url) => `new URL(${JSON.stringify(url)}, import.meta.url)`)[0];
+    for (const raw of raws) {
+      const url = assetUrlOf(raw);
+      // 空の URL は、Vite の正規表現に当たらない（アセットにしない）。
+      if (url === undefined || url === '' || DATA_URL.test(url)) {
+        continue;
+      }
+      const shown = `new URL(${JSON.stringify(url)}, import.meta.url)`;
+      if (!url.startsWith('.')) {
+        return `new URL の 1 つ目の引数は、./ か ../ で始める（ほかの書き方は、Vite が読む場所を確かめられないので使わない）: ${shown}`;
+      }
+      if (isTestFile(toSlash(resolve(dirname(importer), url)))) {
+        return message(shown);
+      }
+    }
+    return undefined;
   };
   const files: Plugin = {
     name: 'z80-lens:forbid-test-files',
@@ -214,9 +304,9 @@ export function forbidTestFiles(root: string = ROOT_DIR): Plugin[] {
       if (!code.includes('import.meta')) {
         return null;
       }
-      const found = findTestUrl(code, id);
-      if (found !== undefined) {
-        this.error(`${message(found)}（${id}）`);
+      const problem = findProblem(code, id);
+      if (problem !== undefined) {
+        this.error(`${problem}（${id}）`);
       }
       return null;
     },

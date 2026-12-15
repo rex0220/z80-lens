@@ -487,7 +487,7 @@ describe('index.html を、頭から終わりまで読む', () => {
     expect(result.stderr).toContain(NO_MODULE);
   });
 
-  it.each(['xmp', 'iframe', 'noembed', 'noframes', 'noscript', 'plaintext', 'NoScript'])(
+  it.each(['xmp', 'iframe', 'noembed', 'noframes', 'noscript', 'plaintext', 'NoScript', 'frameset'])(
     '中の読み方が変わる要素は 1（中のモジュールは数えない）: %s',
     (name) => {
       const result = checkHead(`<${name}>${MODULE}</${name}>${STYLE}`);
@@ -563,6 +563,11 @@ describe('index.html を、頭から終わりまで読む', () => {
     expect(result).toMatchObject({ status: 0, stderr: '' });
   });
 
+  it('type の前後の HTML の空白（タブ・改行・FF・CR・空白）は、どれも除く', () => {
+    const result = checkHead(`<script type="\t\n\f\r module\t\n\f\r " src="/z80-lens/assets/index-abc.js"></script>${STYLE}`);
+    expect(result).toMatchObject({ status: 0, stderr: '' });
+  });
+
   it('type の前後の NBSP は除かない（モジュールではない）', () => {
     const result = checkHead(`<script type="\u00A0module" src="/z80-lens/assets/index-abc.js"></script>${STYLE}`);
     expect(result.status).toBe(1);
@@ -611,6 +616,62 @@ describe('index.html を、頭から終わりまで読む', () => {
     });
     expect(result.status).toBe(1);
     expect(result.stderr).toContain('index.html: /z80-lens/assets/lib/a.js が dist の中に無い');
+  });
+});
+
+// Codex の第 3 回の再レビュー（S1-14）。動かないモジュールを数えない。
+describe('index.html の、動くモジュールだけを数える', () => {
+  const START = '<script type="module" crossorigin src="/z80-lens/assets/index-abc.js">';
+  const NO_END = 'index.html: <script> の終わりのタグが無い（';
+
+  /** index.html の全体を `html` にした dist を、`/z80-lens/` で確かめる。 */
+  function checkIndex(html: string) {
+    return run(distWithHead('', { 'index.html': html }), '--base', '/z80-lens/');
+  }
+
+  it.each([
+    ['開始タグだけで終わる', `<!doctype html>${STYLE}${START}`],
+    ['終わりのタグが > の前で終わる', `<!doctype html>${STYLE}${START}</script`],
+    ['終わりのタグの名前の途中で終わる', `<!doctype html>${STYLE}${START}</scri`],
+    ['閉じないまま本文が続く', `<!doctype html><html><head>${STYLE}${START}</head><body><div id="root"></div></body></html>`],
+  ])('終わりのタグが無い script は 1（ブラウザは動かさない）: %s', (_label, html) => {
+    const result = checkIndex(html);
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain(NO_END);
+  });
+
+  it('終わりのタグの直後で終わる index.html はよい', () => {
+    expect(checkIndex(`<!doctype html>${STYLE}${MODULE}`)).toMatchObject({ status: 0, stderr: '' });
+  });
+
+  it.each(['title', 'textarea', 'style'])('終わりのタグが無い %s の後ろのモジュールは、数えない（中身として読む）', (name) => {
+    const result = checkIndex(`<!doctype html>${STYLE}<${name}>${MODULE}`);
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain('最初に読むモジュールのスクリプト（<script type="module" src>）が無い');
+    expect(result.stderr).not.toContain(NO_END);
+  });
+
+  it('frameset の中のモジュールは数えない（ブラウザは中の script を無視する）', () => {
+    const result = checkIndex(
+      ['<!doctype html>', '<html>', `<head>${STYLE}</head>`, '<frameset>', MODULE, '</frameset>', '</html>'].join('\n'),
+    );
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain('index.html: <frameset> がある（');
+  });
+
+  it.each([
+    ['src の後ろ', `${STYLE}<script type="module" src="/z80-lens/assets/index-abc.js\u0000"></script>`],
+    ['本文', `${MODULE}${STYLE}<p>\u0000</p>`],
+  ])('NUL があれば 1（ブラウザは別の文字に置き換えて読む）: %s', (_label, head) => {
+    const result = checkHead(head);
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain('index.html: NUL 文字がある（');
+  });
+
+  it('type の中の空白がとても長くても終わる（前後の空白を除く手間が、長さに比例する）', () => {
+    const result = checkHead(`<script type="a${' '.repeat(300_000)}b" src="/z80-lens/assets/index-abc.js"></script>${STYLE}`);
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain('最初に読むモジュールのスクリプト（<script type="module" src>）が無い');
   });
 });
 
