@@ -110,6 +110,12 @@ export function createSourceEditorView(
   return new SourceEditorController(view, callbacks, options);
 }
 
+/**
+ * 何もしない測り。測り直しの書き込みの段でこれを頼むと、CodeMirror は同じ測り直しを
+ * もう一度回し、そのときのスクロール位置で描く行の範囲を決め直す。
+ */
+const REMEASURE = { read: (): void => undefined };
+
 /** React から見たエディタ。値と印を渡すと、変わったところだけを反映する。 */
 export class SourceEditorController {
   constructor(
@@ -171,6 +177,9 @@ export class SourceEditorController {
       write: (delta, view) => {
         if (delta !== undefined && delta !== 0) {
           view.scrollDOM.scrollTop += delta;
+          // CodeMirror は、この測り直しの始めのスクロール位置で、描く行の範囲を決め終えている。
+          // 動かした位置で決め直させる（同じ測り直しの中で、もう一度測らせる）。
+          view.requestMeasure(REMEASURE);
         }
       },
     });
