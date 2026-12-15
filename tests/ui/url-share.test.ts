@@ -10,6 +10,7 @@ import {
   buildShareUrl,
   decodeSharedSource,
   encodeSharedSource,
+  planHashChange,
   planStartup,
   readLimited,
   readShareParams,
@@ -540,5 +541,72 @@ describe('buildShareUrl', () => {
     const throwing = (): Promise<never> => Promise.reject(new Error('must not be called'));
     const result = await buildShareUrl(BASE, PRESET_PROGRAMS[1]!.source, PRESET_PROGRAMS, throwing);
     expect(result.ok && result.kind).toBe('sample');
+  });
+});
+
+// ---------------------------------------------------------------------------
+// 開いた後に `#` の後ろが変わったとき
+// ---------------------------------------------------------------------------
+
+describe('planHashChange', () => {
+  const BASE = 'https://example.test/z80-lens/';
+  const SAMPLES = [
+    { id: 'a', source: '; A\nNOP\n' },
+    { id: 'b', source: '; B\nHALT\n' },
+  ];
+  const plan = async (hash: string, current: string) =>
+    planHashChange(`${BASE}${hash}`, () => current, SAMPLES);
+
+  it.each([
+    ['# が無い', ''],
+    ['# にほかの名前だけ', '#top'],
+    ['? の code は見ない（? が変わればページを読み直す）', '?code=1.AwA'],
+  ])('%s → 何もしない', async (_name, hash) => {
+    expect(await plan(hash, 'edited')).toEqual({ kind: 'none' });
+  });
+
+  it('今のソースと同じなら、何もしない', async () => {
+    const code = await encodeOk('edited');
+    expect(await plan(`#code=${code}`, 'edited')).toEqual({ kind: 'none' });
+  });
+
+  it.each([
+    ['空', ''],
+    ['手を加えていないサンプル', '; B\nHALT\n'],
+    ['空白と改行だけ', '  \n\n'],
+  ])('今のソースが%sなら、そのまま開く', async (_name, current) => {
+    const code = await encodeOk('; shared\nNOP\n');
+    expect(await plan(`#code=${code}`, current)).toEqual({ kind: 'open', source: '; shared\nNOP\n' });
+  });
+
+  it('手を加えたソースなら、開く前に確かめる', async () => {
+    const code = await encodeOk('; shared\nNOP\n');
+    expect(await plan(`#x=1&code=${code}`, '; A\nNOP\nNOP\n')).toEqual({ kind: 'confirm', source: '; shared\nNOP\n' });
+  });
+
+  it.each<[string, string]>([
+    ['1.%%%', 'codeInvalid'],
+    ['2.AwA', 'codeUnsupportedVersion'],
+    ['', 'codeInvalid'],
+  ])('読めない code（%j）は警告（今のソースはそのまま）', async (code, warning) => {
+    expect(await plan(`#code=${code}`, 'edited')).toEqual({ kind: 'warning', warning });
+  });
+
+  it('今のソースは、ほどいた後に読む', async () => {
+    const log: string[] = [];
+    const result = await planHashChange(
+      `${BASE}#code=x`,
+      () => {
+        log.push('source');
+        return 'edited';
+      },
+      SAMPLES,
+      async () => {
+        log.push('decode');
+        return { ok: true, source: 'shared' };
+      },
+    );
+    expect(log).toEqual(['decode', 'source']);
+    expect(result).toEqual({ kind: 'confirm', source: 'shared' });
   });
 });

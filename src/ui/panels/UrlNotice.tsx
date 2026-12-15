@@ -1,13 +1,13 @@
 import { useLang } from '../hooks/use-lang';
-import type { StartupNotice } from '../url-share';
+import type { ShareNotice } from '../url-share';
 
 interface UrlNoticeProps {
-  readonly notice: StartupNotice;
+  readonly notice: ShareNotice;
   readonly onDismiss: () => void;
 }
 
 /**
- * URL から受け取ったものを開けなかったときの、閉じられる警告の帯（docs/architecture.md S1-4 (b)）。
+ * URL から受け取ったものを開けなかったときの、閉じられる警告の帯（docs/architecture.md S1-4 (b)(g)）。
  * ヘッダーの下に置く。文は、描くたびに今の言語の辞書から作る（言語を切り替えると、帯の文も変わる）。
  */
 export function UrlNotice({ notice, onDismiss }: UrlNoticeProps) {
@@ -28,6 +28,7 @@ export function UrlNotice({ notice, onDismiss }: UrlNoticeProps) {
         {notice.fallbackTitle === undefined ? null : (
           <p className="m-0 text-ink">{t.urlNotice.opened(notice.fallbackTitle[lang])}</p>
         )}
+        {notice.keptCurrent === true ? <p className="m-0 text-ink">{t.urlNotice.keptCurrent}</p> : null}
       </div>
       <button
         type="button"

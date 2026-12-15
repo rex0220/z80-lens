@@ -260,7 +260,12 @@ export const ja: Messages = {
     codeInvalid: 'この URL のコードを読めませんでした。壊れているか、途中で切れている可能性があります。',
     unknownSample: 'この URL が指定したサンプルはありません。',
     opened: (title) => `代わりに「${title}」を開きました。`,
+    keptCurrent: 'エディタの内容は、そのままです。',
     dismiss: '閉じる',
+    confirmLabel: 'URL のソースを開く前の確認',
+    willLose: 'URL のソースを開くと、エディタの内容は失われます。',
+    open: '開く',
+    cancel: 'やめる',
   },
 
   share: {

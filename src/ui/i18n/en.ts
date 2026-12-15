@@ -333,7 +333,14 @@ export const en = {
     unknownSample: 'The sample named in this URL does not exist.',
     /** 代わりに開いたプログラム。 */
     opened: (title: string) => `Opened "${title}" instead.`,
+    /** 開かずに、エディタの内容をそのままにした（開いた後に URL の `#` の後ろが変わったとき）。 */
+    keptCurrent: 'The editor was left unchanged.',
     dismiss: 'Dismiss',
+    /** 開いた後に URL のソースが届き、読み込むと手を加えた内容が失われるとき。 */
+    confirmLabel: 'Confirm opening the source in the URL',
+    willLose: 'Opening the source in the URL will discard the editor contents.',
+    open: 'Open',
+    cancel: 'Cancel',
   },
 
   /** ソースのパネルの、共有のボタン（docs/architecture.md S1-4 (e)）。 */

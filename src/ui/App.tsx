@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { rememberLang } from './browser-lang';
+import { useHashShare } from './hooks/use-hash-share';
 import { LangContext } from './hooks/use-lang';
 import type { LangState } from './hooks/use-lang';
 import { useWorkbench } from './hooks/use-workbench';
@@ -20,15 +21,16 @@ import { SevenSegmentPanel } from './panels/SevenSegmentPanel';
 import { SourcePanel } from './panels/SourcePanel';
 import { StackPanel } from './panels/StackPanel';
 import { TerminalPanel } from './panels/TerminalPanel';
+import { UrlConfirm } from './panels/UrlConfirm';
 import { UrlNotice } from './panels/UrlNotice';
-import type { StartupNotice } from './url-share';
+import type { ShareNotice } from './url-share';
 
 interface AppProps {
   readonly workbench: Workbench;
   /** 最初の言語。main.tsx が、URL・覚えた言語・ブラウザの言語から決める（docs/architecture.md S1-3 (c)）。 */
   readonly initialLang: Lang;
   /** URL から受け取ったものを開けなかったときの警告（docs/architecture.md S1-4 (b)）。無ければ帯を出さない。 */
-  readonly startupNotice?: StartupNotice | undefined;
+  readonly startupNotice?: ShareNotice | undefined;
 }
 
 /** 画面全体のレイアウト。画面の言語を持ち、切り替えるとボードの状態はそのままで文だけが変わる。 */
@@ -37,6 +39,8 @@ export function App({ workbench, initialLang, startupNotice }: AppProps) {
   const inPast = isInPast(snapshot.history);
   const [lang, setLang] = useState(initialLang);
   const [notice, setNotice] = useState(startupNotice);
+  // 開いた後に URL の `#` の後ろが変わったら、`#code=` のソースを開く（docs/architecture.md S1-4 (g)）。
+  const hashShare = useHashShare(workbench, setNotice);
   const langState = useMemo<LangState>(
     () => ({
       lang,
@@ -72,6 +76,9 @@ export function App({ workbench, initialLang, startupNotice }: AppProps) {
         </header>
 
         {notice === undefined ? null : <UrlNotice notice={notice} onDismiss={() => setNotice(undefined)} />}
+        {hashShare.pendingSource === undefined ? null : (
+          <UrlConfirm onOpen={hashShare.openPending} onCancel={hashShare.cancelPending} />
+        )}
 
         <main className="flex flex-col gap-3">
           {/*

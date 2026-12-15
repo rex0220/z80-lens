@@ -4,7 +4,7 @@ import { createAsm80Adapter } from '../../../src/assembler';
 import { App } from '../../../src/ui/App';
 import type { Lang } from '../../../src/ui/i18n';
 import { Workbench } from '../../../src/ui/model/workbench';
-import type { ShareWarning, StartupNotice } from '../../../src/ui/url-share';
+import type { ShareWarning, ShareNotice } from '../../../src/ui/url-share';
 import { FakeClock } from '../../helpers/fake-clock';
 
 // URL から受け取ったものを開けなかったときの、警告の帯（docs/architecture.md S1-4 (b)）。
@@ -28,7 +28,7 @@ afterEach(() => {
   document.documentElement.lang = '';
 });
 
-async function renderApp(initialLang: Lang, startupNotice?: StartupNotice): Promise<Workbench> {
+async function renderApp(initialLang: Lang, startupNotice?: ShareNotice): Promise<Workbench> {
   const workbench = new Workbench({ clock: new FakeClock(), assembler: createAsm80Adapter() });
   expect((await workbench.loadSource(PROGRAM)).status).toBe('loaded');
   render(<App workbench={workbench} initialLang={initialLang} startupNotice={startupNotice} />);
