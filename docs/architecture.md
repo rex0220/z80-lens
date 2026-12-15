@@ -1,6 +1,6 @@
 # Z80 Lens 詳細設計書
 
-要件の正本は `docs/requirements.md`。この文書はそれを実装へ落とすための設計を Phase ごとに記録し、コードと同期させる。
+要件の正本は `docs/requirements.md`。この文書はそれを実装へ落とすための設計を Phase・Stage ごとに記録し、コードと同期させる。
 
 | Phase | 状態 |
 | :--- | :--- |
@@ -8,6 +8,7 @@
 | Phase 2: 周辺 I/O・アセンブラ統合・基本 UI | **実装完了**（P2-11 節の全ステップが完了。Codex レビュー済み。指摘への対応は P2-13 節。決定事項と、実装の中で設計から変えた点は P2-12 節） |
 | Phase 3: タイムトラベルデバッグ & 可視化強化 | **実装完了**（P3-10 節の全ステップが完了。Codex レビューの指摘への対応は P3-12 節。決定事項と、実装の中で設計から変えた点は P3-11 節） |
 | Phase 4: 命令セット完全化・品質検証・Z80 BASIC ROM 搭載 | **実装完了**（P4-11 節の全ステップが完了。命令の表はすべて埋まり、`ZEXDOC` は 67 件すべて通過。割り込みと待ちの表示、割り込みのサンプル、BASIC（Palo Alto Tiny BASIC 2.0）も入った。Codex レビュー済み。指摘への対応は P4-13 節。計画と決定事項は P4-11 節、実装の記録は P4-12 節） |
+| Stage 1: v1.0.0 の公開準備 | **設計は合意済み・実装中**（Stage 1 の節。確認事項への答えは S1-9 節、ステップの一覧は S1-8 節） |
 
 ---
 
@@ -3314,3 +3315,304 @@ P4-14 の「残ること」を直した（2026-12-15）。連続実行中、エ�
 * 直した後のビルドで、編集しないで実行しているあいだは、エディタと逆アセンブルの表のどちらも、120 フレームすべてで実行中の行が枠の中に見えている（P4-15 の動きは変わらない）。
 
 **確かめたこと**: 型検査・lint・ビルド: 問題なし（ビルドの JS は 853.81 kB、gzip 260.64 kB）。テスト: 114 ファイル・5,041 件が通る。
+
+---
+
+## Stage 1: v1.0.0 の公開準備
+
+**状況: 設計は合意済み（2026-12-15）。実装中。** 仕様は Gemini のロードマップ（2026-12-15。利用者から受け取った）と、S1-9 の確認事項への Gemini の答え（同日）。`requirements.md` への反映は Gemini が別に行い、それまではこの設計を正とする。S1-8 のステップ 0 から実装する。1 ステップを 1 コミットにし、Stage の最後に Codex のレビューを受ける。
+
+### S1-1. 範囲
+
+| # | 作るもの | 完了の条件 |
+| :--- | :--- | :--- |
+| 1 | 日英の切り替え（`src/ui/i18n/`） | 画面の文（S1-3 (e) の「切り替える」もの）が、日本語と英語で切り替わる。辞書のキーの抜けは `npm run typecheck` で見つかる |
+| 2 | URL での受け渡しと、共有のボタン | `lang`・`sample`・`code` で、開く画面が決まる。壊れた URL でも落ちず、警告を出して既定のサンプルを開く。共有のボタンで、今のソースの URL をコピーできる |
+| 3 | README・LICENSE・ビルドの整理 | README が日英の 2 つ。`LICENSE`（MIT）。第三者のもののライセンスを書き分ける。ビルドの 500 kB の警告が消える |
+| 4 | GitHub Pages への自動の公開 | `main` への push で検査とビルドが走り、`/z80-lens/` に公開される。`ZEXDOC` は手動のワークフロー |
+
+Stage 1 で作らないもの:
+
+* ロードマップの Stage 2a〜3 のもの。
+* `autorun`（無限ループの共有を避ける）。
+* `src/core/` の変更（要らない）。
+* BASIC の遅延読み込み（S1-5 (d)）。
+* 日英のほかの言語（辞書は、増やせる形にしておく）。
+
+### S1-2. 今の状態（設計の前に調べたこと）
+
+* **画面の文**: 日本語の文は、`src/ui/model/` の 7 ファイル（約 50 行）と、`src/ui/panels/` の 14 ファイル（約 120 行）にある。
+  * model: 状態の文、停止の理由、履歴の位置、レジスタとフラグの説明、デバイスの表示、メモリとスタックの説明、速度の「最高速」。
+  * panels: 見出し、ラベル、`aria-label`、`title`、案内。
+  * `src/core/` と `src/assembler/` には、画面に出る日本語は無い（アセンブルのエラーは ASM80 の英語の文）。
+* **サンプルと BASIC**: 表示名と説明は、`src/roms/` の `SampleProgram`（`title`・`description`）に、日本語で 1 つずつある。
+  * ソースのコメントは、サンプル 9 本で約 170 行、BASIC で約 80 行（冒頭の説明と、`[Z80 Lens: ...]` の 27 行）が日本語。BASIC の元のソース（tiny2.a80）のコメントは英語のまま。
+  * テストが確かめていること: ソースの 1 行目が `; <表示名>` であること。`arithmetic-flags` のコメントの `S=1` などが、実際に立つフラグと一致すること。BASIC の `[Z80 Lens: ...]` の文の一部。
+* **ソースの大きさ**:
+  * BASIC: 72,769 バイト（UTF-8）。deflate-raw で 19,993 バイト、Base64URL で 26,658 文字。
+  * サンプル: 766〜3,011 バイト。Base64URL で 596〜1,712 文字。
+* **ビルド**: JS が 1 ファイル 853.81 kB（gzip 260.64 kB）で、Vite の 500 kB の警告が出る。
+  * グループに分けて試しにビルドすると、codemirror 284.94 kB、react 218.19 kB、アプリ 148.80 kB、asm80 128.09 kB、tiny-basic 73.09 kB になり、警告は消える（合計は変わらない）。
+  * `dist/` に `ZEXDOC` のものは入っていない。
+* **Vite 8**: `build.rollupOptions` は `build.rolldownOptions` の古い名前。`output.manualChunks` は非推奨で、代わりは `output.codeSplitting.groups`。同梱したライブラリのライセンスをまとめたファイルを出す `build.license` がある。
+* **Node.js 24**: `CompressionStream` / `DecompressionStream`（`deflate-raw`）はある。`Uint8Array.prototype.toBase64` は無い。
+* **リポジトリ**: リモートは無い。`README`・`LICENSE`・`.github/` も無い。同梱するライブラリ（React、CodeMirror とその依存、`@asm80/core`）は、すべて MIT。
+
+### S1-3. 日英の切り替え（`src/ui/i18n/`）
+
+**(a) 置き場所と境界**
+
+| 置き場所 | 中身 | 依存してよいもの |
+| :--- | :--- | :--- |
+| `src/ui/i18n/en.ts` | 英語の辞書。型の基準（`Messages = typeof en`） | なし（純粋なデータと、文を組み立てる関数） |
+| `src/ui/i18n/ja.ts` | 日本語の辞書（`const ja: Messages`） | `en.ts` の型 |
+| `src/ui/i18n/index.ts` | `Lang`（`'en' \| 'ja'`）、`MESSAGES`、`resolveLang`（言語を決める純粋な関数） | `src/ui/i18n/` の中 |
+| `src/ui/hooks/use-lang.ts` | React の文脈（`LangContext`、`useLang`、`useMessages`） | React、`src/ui/i18n/` |
+| `src/ui/browser-lang.ts` | ブラウザとの間の薄い層: URL・`localStorage`・`navigator` から最初の言語を決める、選んだ言語を覚える（`browser-clock.ts` と同じ置き方） | `src/ui/i18n/` |
+
+* `src/ui/i18n/` は、DOM も React も使わない。ルートの `tsconfig.json` の `include` に足し、`src/ui/model/` と同じく DOM の型なしで検査する。
+* `src/ui/model/` から `src/ui/i18n/` を import することを許す（境界のテストに規則を足す）。`src/ui/i18n/` は、自分の中だけを import する。
+
+**(b) 辞書の形**
+
+```ts
+// en.ts（`as const` を付けない。値の型が string になり、ja に違う文を入れられる）
+export const en = {
+  status: {
+    running: 'Running',
+    breakpoint: (address: string) => `Stopped at breakpoint (${address})`,
+  },
+  // ...
+};
+export type Messages = typeof en;
+
+// ja.ts（キーの抜けや余り、関数の引数の違いは、型の誤りになる）
+export const ja: Messages = {
+  status: {
+    running: '実行中',
+    breakpoint: (address) => `ブレークポイントで停止（${address}）`,
+  },
+  // ...
+};
+```
+
+* 文の中に値を入れるものは、関数にする（語順が言語で違うため）。数の書式（`formatCount`）は、言語で変えない。
+* `src/ui/model/` の、文を返す関数は、辞書（またはその一部）を引数で受け取る。例: `describeStatus(snapshot, t.status)`。model のテストは `ja` を渡し、今の期待値をそのまま使う。
+
+**(c) 言語の決め方**
+
+1. URL の `lang`（`en` / `ja`）
+2. `localStorage` の `z80-lens.lang`
+3. `navigator.language`（`ja` で始まれば日本語、ほかは英語）
+
+* `resolveLang(queryLang, storedLang, navigatorLanguage)` は純粋な関数。どれも無いか、読めないときは英語。`localStorage` が使えない（例外を出す）ときは、値が無いものとして扱う。
+* 切り替えのボタンを押したら、`localStorage` に書く。URL に `lang` があれば、`history.replaceState` で書き換える（再読み込みで元の言語に戻らないように）。
+* `<html lang>` を、今の言語に合わせる。`index.html` の初期値は `en` にする。
+
+**(d) 画面**
+
+* ヘッダーの右に、`JA / EN` の切り替えを置く（2 つのボタン。今の言語のほうに `aria-pressed`）。表示は、言語によらず `JA` / `EN`。
+* 切り替えても、ボードと実行の状態は変わらない（変わるのは文だけ）。
+
+**(e) 訳す範囲**
+
+| 英語のまま | 切り替える |
+| :--- | :--- |
+| レジスタ名、フラグ名、ニーモニック、16 進の値 | パネルの見出しの補足、ラベル、`title`（ツールチップ）、`aria-label` |
+| デバイスの略称（`UART`、`LED`、`DIP`、`7-SEG`） | 状態の文、停止の理由、警告、確かめるダイアログ |
+| 主な実行のボタン（`Run`、`Pause`、`Step`、`Step Back`、`Reset`、`Assemble`） | サンプルと BASIC の表示名と説明 |
+| アプリ名と標語（`Z80 Lens`、`See inside every instruction.`）、速度の値（`4 MHz` など） | 操作の案内（ソースのパネルの下にある、ブレークポイントと Assemble のキーの案内など、今ある案内の文） |
+| アセンブルのエラーの本文（ASM80 の英語） | 速度の「最高速」（`Max`）、エラーの見出し（「アセンブルエラー: n 件」） |
+
+* `aria-label` も切り替える（読み上げも、画面の言語に合わせる）。
+* 「操作ガイド」は、今ある案内の文のこととした。新しい操作ガイドの画面は作らない。
+* TypeScript のコードのコメントは、今のとおり日本語（開発の文書と揃える）。変えるのは、画面に出る文と、Z80 のソース（データ）だけ。
+
+**(f) サンプルと BASIC**
+
+* `SampleProgram` の `title` と `description` を、`LocalizedText`（`{ readonly en: string; readonly ja: string }`。`src/roms/samples/types.ts`）にする。
+  * サンプルの文は、サンプルのファイルに置いたままにする（サンプルを 1 本足すときに、1 つのファイルで済む）。片方の言語が無ければ、型の誤りになる。
+* ソースは 1 つのままにし、コメントを英語（ASCII）にする。
+  * 1 行目は `; <英語の表示名>`。テストは `title.en` と比べる。
+  * フラグのコメント（`S=1 H=1` など）の書き方は変えない（テストがそのまま効く）。
+  * BASIC は、冒頭の説明（使い方・出どころ・変えたところ・ライセンス）と `[Z80 Lens: ...]` を英語にする。MIT の表記と、元のソースの行とコメントは変えない。機械語（1,897 バイト）が変わらないことは、テストが確かめる。
+  * 行の数は、なるべく変えない（設計書やテストが行で指しているところが動かないように）。変わるときは、テストと設計書を合わせて直す。
+* 設計書の中で、サンプルの日本語のコメントを引いているところは、英語に合わせて直す。
+
+**(g) テスト**
+
+* `App` は、最初の言語を props（`initialLang`）で受け取る。`main.tsx` が (c) の順で決めて渡す。今の画面のテストは `initialLang="ja"` で描く（期待値の日本語は、そのまま）。
+* パネルを単独で描くテストは、言語の文脈で包む（テストの道具に `renderWithLang` を足す）。`useMessages` は、文脈が無ければ例外を出す（黙ってどちらかの言語にならないように）。
+* 足すテストは S1-7。
+
+### S1-4. URL での受け渡しと共有
+
+**(a) 受け取るもの**
+
+| 名前 | 値 | 意味 |
+| :--- | :--- | :--- |
+| `lang` | `en` / `ja` | 言語（S1-3 (c) の 1 番目） |
+| `sample` | サンプルの `id`（`led-counter`、`tiny-basic` など） | そのサンプルを開く。勧める速度があれば、その速度にする（一覧から選んだときと同じ） |
+| `code` | `1.<Base64URL>` | そのソースを開く。`sample` より優先する。共有のボタンは `#code=`（URL の `#` の後ろ）に置く。読むときは `?code=` も受け付け、両方あれば `#` のほうを使う（S1-9 の 2） |
+
+* `autorun` は作らない。ほかの名前は無視する（警告も出さない）。
+* 開いた後に、URL は書き換えない（`lang` の切り替えを除く）。再読み込みすると、同じ画面に戻る。
+
+**(b) 開く順序と、うまくいかないとき**
+
+1. `code` があれば、ほどいて開く。ほどけなければ警告を出し、2 へ。
+2. `sample` があれば、その `id` のサンプルを開く。無い `id` なら警告を出し、3 へ。
+3. 既定のサンプル（一覧の最初）を開く（今の起動と同じ）。
+
+* 警告は、ヘッダーの下に、閉じられる帯で出す（言語で切り替わる）。例外は投げない。
+* `lang` の値が違うときは、警告を出さずに、次の優先順位へ進む。
+* ほどいたソースがアセンブルできないときは、今のとおり、アセンブルのエラーを出す（ソースはエディタに入る）。
+
+**(c) `code` の形**
+
+* `1.` + Base64URL（`=` なし）。中身は、UTF-8 のソースを deflate-raw で圧縮したもの。`1` は形の版で、違う版なら「この版の URL は読めない」の警告を出す。
+* 圧縮は `CompressionStream('deflate-raw')`、展開は `DecompressionStream('deflate-raw')`。Base64URL は、`btoa` / `atob` と文字の置き換えで書く（Node.js 24 に `Uint8Array.toBase64` が無いため）。外部のライブラリは使わない。
+
+**(d) 上限と安全**
+
+* 展開した後の大きさの上限は、256 KiB（262,144 バイト。S1-9 の 3）。展開は少しずつ読み、上限を越えたら、そこでやめる（小さな URL から大きなデータが出てくるのを防ぐ）。
+* 符号化した文字列の長さにも上限を置き、展開の前に断る。UTF-8 として読めないもの（`TextDecoder` の `fatal: true`）も断る。
+
+**(e) 共有のボタン**
+
+* ソースのパネルの見出しの右に置く（「URL をコピー」/「Copy URL」）。押すと、今のエディタのソースから URL を作り、`navigator.clipboard.writeText` でコピーする。2 秒ほど「コピーしました」/「Copied」を出す。
+* 手を加えていないサンプル（BASIC を含む）なら `?sample=<id>`、ほかは `#code=`。`lang` は付けない（受け取った人の言語で開く）。
+* 上限を越えるソースでは、URL を作らずに、その旨を出す。コピーに失敗したら（権限が無いなど）、URL を選んだ状態の入力欄で出し、手でコピーできるようにする。
+* URL は `location.origin + location.pathname` から作る（`/z80-lens/` の下でも、そのまま動く）。
+
+**(f) 置き場所**
+
+* `src/ui/url-share.ts`: 符号化と復号、開くものを決める関数（`URLSearchParams` などを受け取る純粋な関数）。`location` と `clipboard` には触れない（呼ぶ側が渡す）。テストは Node.js の環境で走らせる。
+* 起動のときの読み取りは `main.tsx`、共有のボタンは `src/ui/panels/ShareButton.tsx`。
+
+### S1-5. リポジトリとビルド
+
+**(a) README**
+
+* `README.md`（英語）と `README.ja.md`（日本語）。冒頭に `[English](./README.md) | [日本語](./README.ja.md)` を置く。
+* 見出しは、日英で同じ並びにする: 概要とデモの URL、特徴、キーボードの操作（F9、Ctrl / ⌘ + Enter、ターミナルの Ctrl+C など）、ローカルでの開発（`npm ci`・`dev`・`typecheck`・`lint`・`test`・`test:zexdoc`・`build`）、ライセンス。
+
+**(b) LICENSE と、ライセンスの書き分け**
+
+* ルートに `LICENSE`（MIT）を置く。著作権者の名前と年は、ステップ 7 までに Gemini から受け取る（S1-9 の 4）。それまでは仮の表記で進める。
+* README のライセンスの節で、次の 3 つを書き分ける。
+  * アプリ本体: MIT（`LICENSE`）。
+  * 同梱の Palo Alto Tiny BASIC 2.0（`src/roms/basic/`）: 元のソースの表記は「@COPYLEFT ALL WRONGS RESERVED」。もとにした tiny2.a80 を含むリポジトリ（maly/arduino8080basic）は MIT（Copyright (c) 2017 Martin Malý）。この表記はソースの冒頭に残してあり、ビルドしたものにも入る。
+  * テストだけで使う `tests/fixtures/zexdoc/`: GPL v2。`dist/` には入らない（S1-6 (c) で確かめる）。
+* 同梱したライブラリ（React、CodeMirror、`@asm80/core` など。すべて MIT）の表記は、`build.license` で、`dist/` にライセンスのファイル（`third-party-licenses.md`）として出す（S1-9 の 5）。
+
+**(c) `package.json`**
+
+* `version` を `1.0.0`（ステップ 9）、`license` を `MIT` にし、`description` を英語にする。`private: true` は残す（npm には出さない）。
+
+**(d) チャンクの分け方**
+
+* `build.rolldownOptions.output.codeSplitting.groups` で、次の 4 つに分ける（Vite 8 では `manualChunks` が非推奨のため）。
+  * `react`（react・react-dom・scheduler）
+  * `codemirror`（`@codemirror/*`・`@lezer/*` と、その依存）
+  * `asm80`
+  * `tiny-basic`（`src/roms/basic/`）
+* どれも最初に読み込むので、最初に読む量は変わらない。変わるのは、500 kB の警告が消えることと、ライブラリを変えないかぎりブラウザのキャッシュが効くこと。
+* BASIC を選ぶまで読み込まない（動的な import）ようにすれば、最初に読む量は 73 kB ほど減る。ただ、一覧と「手を加えていないサンプルか」の判定がソースを使うので、`src/roms/` の形を変えることになる。Stage 1 ではしない。
+
+### S1-6. GitHub Pages への公開と v1.0.0
+
+**(a) `base`**
+
+* `vite.config.ts` の `base` を `process.env.VITE_BASE_PATH ?? '/'` にする。手元の `dev`・`preview` は `/`、GitHub Actions のビルドだけ `/z80-lens/`。
+* アプリは、絶対パスで資源を読んでいない（エントリは Vite が書き換える）。共有の URL は、S1-4 (e) のとおり、ページの場所から作る。
+
+**(b) `.github/workflows/deploy.yml`**
+
+* きっかけ: `main` への push と、手動（`workflow_dispatch`）。
+* ビルドのジョブ:
+  1. `actions/checkout`
+  2. `actions/setup-node`（Node.js 24、npm のキャッシュ）
+  3. `npm ci`
+  4. `npm run typecheck` → `npm run lint` → `npm run test`
+  5. `VITE_BASE_PATH=/z80-lens/ npm run build`
+  6. (c) の確かめ
+  7. `actions/upload-pages-artifact`
+* 公開のジョブ: `actions/deploy-pages`。権限は `pages: write`・`id-token: write`・`contents: read`。同時には走らせない（`concurrency`）。
+* アクションの版は、実装のときに公式の最新の版を確かめて、メジャーの版で固定する。
+* リポジトリの設定（Settings → Pages の Source を「GitHub Actions」にする）は、利用者が行う。
+
+**(c) `dist/` に GPL のものが入らないことの確かめ**
+
+* ビルドの後に、`dist/` に `ZEXDOC` のもの（`zexdoc` の文字と、`zexdoc.com` の先頭のバイト列）が無いことを、小さなスクリプト（`scripts/check-dist.mjs`）で確かめる。あれば、ワークフローを失敗させる。
+* `src/` から `tests/` を import しないことは、今の境界のテストが確かめている。
+
+**(d) `.github/workflows/zexdoc.yml`**
+
+* 手動（`workflow_dispatch`）だけ。`npm ci` → `npm run test:zexdoc`。手元では 242 秒なので、`timeout-minutes` は 30 にする。
+
+**(e) v1.0.0**
+
+* ステップ 9 で、`version` を `1.0.0` にする。
+* リモートへの push、Pages の設定、タグ（`v1.0.0`）は、Codex のレビューの後に、利用者が決めてから行う。
+
+### S1-7. テスト方針
+
+* 今のテスト（5,041 件。ロードマップの 4,984 件の後、P4-16 で 57 件増えた）と、`ZEXDOC`（67 件）が通ること。
+* 足すテスト:
+  * 辞書: 日英のキーと、関数の引数の数が同じ（型に加えて、実行時にも比べる）。`ja` のキーが欠けると型の誤りになる（`@ts-expect-error`）。`resolveLang` の優先順位と、壊れた値。
+  * 画面: 切り替えで、文・`<html lang>`・`localStorage` が変わる。英語で、主な文が英語になる。切り替えても、実行の状態は変わらない。
+  * URL:
+    * 符号化と復号の往復（日本語、空、BASIC の大きさ、上限ちょうどと 1 バイト越え）
+    * 壊れた入力（Base64URL でない、版が違う、deflate でない、UTF-8 でない、長すぎる、展開すると上限を越える）
+    * 優先順位（`code` > `sample` > 既定）と、警告の表示
+  * 共有のボタン: 作る URL（サンプルなら `sample`、編集したら `code`）、コピーの成功と失敗、上限を越えるソース。
+  * サンプル: 英語のコメントで、今の検査（1 行目、フラグのコメント、未実装の命令に当たらない）が通る。
+  * ビルド: `check-dist.mjs` が、`ZEXDOC` の文字を入れた偽の `dist` で失敗する（確かめのスクリプトが空振りしないことの確認）。
+* 各ステップで、変異チェック（直した箇所をわざと壊し、テストが気づくか）を行う。
+
+### S1-8. 実装計画
+
+| ステップ | 内容 | 主なファイル |
+| :--- | :--- | :--- |
+| 0 | 切り替えの土台: 辞書の型、`resolveLang`、文脈、ヘッダーの `JA / EN`、`<html lang>`、境界の規則（文の移し替えは 1・2） | `src/ui/i18n/`、`src/ui/hooks/`、`App.tsx`、`main.tsx`、`tsconfig.json`、境界のテスト |
+| 1 | model の文を辞書へ（状態・停止の理由・履歴・レジスタとフラグ・デバイス・メモリ・スタック・速度） | `src/ui/model/` の 7 ファイルと、そのテスト |
+| 2 | パネルの文を辞書へ（見出し・ラベル・`title`・`aria-label`・案内） | `src/ui/panels/`、画面のテスト |
+| 3 | サンプルと BASIC: 表示名と説明を日英に、ソースのコメントを英語に | `src/roms/`、`tests/roms/`、設計書 |
+| 4 | URL の読み取りと警告（`lang`・`sample`・`code`） | `src/ui/url-share.ts`、`main.tsx`、警告の帯 |
+| 5 | 共有のボタン | `ShareButton.tsx`、`SourcePanel.tsx` |
+| 6 | ビルド: `base`、チャンク、ライセンスのファイル、`check-dist.mjs` | `vite.config.ts`、`scripts/` |
+| 7 | README（日英）、`LICENSE`、`package.json` | ルート |
+| 8 | GitHub Actions（`deploy.yml`・`zexdoc.yml`） | `.github/workflows/` |
+| 9 | 仕上げ: ブラウザでの確かめ（日英・URL・共有・4MHz の速度）、設計書とコードの突き合わせ、`version` を `1.0.0` に | — |
+
+* 各ステップで `npm run typecheck`・`npm run lint`・`npm run test` を走らせる。core を変えないので、`ZEXDOC` は最後に 1 回だけ走らせる。
+* 4MHz の速度は、ステップ 2 と 9 でブラウザで測り、今（P4-15 の測定）と比べる。
+* Stage の最後に、Codex のレビューを受ける。
+
+### S1-9. 確認事項と答え
+
+設計を提示したときの確認事項。答えは、2026-12-15 に Gemini から受け取った（**答え** の行）。
+
+1. **要件の正本**: Stage 1〜3 は、`requirements.md` に書かれていない。CLAUDE.md は、`requirements.md` を正本としている。
+   * 案: Gemini に、`requirements.md` へ Stage 1 の節を書き足してもらう。それまでは、このロードマップを正とする。Stage 2c のローカルの MCP サーバーは、`requirements.md` 2.2 の「外部バックエンドサーバー（対象外）」との関係を、Stage 2c の前に決めておく必要がある。
+   * **答え**: Stage 1 は、この設計の合意を正とする。`requirements.md` への反映は Gemini が別に行う。Stage 2 以降の要件（MCP と 2.2、SDCC の CI での検査、VRAM・ポート `0x20`・CP/M）は、各 Stage の前に Gemini が整理する。
+2. **`code` を URL のどこに置くか**:
+   * 案: `#code=...`（URL の `#` の後ろ）。`lang` と `sample` は `?` のまま。読むときは、`?code=` も受け付ける。
+   * 理由 1: BASIC に少し手を加えて共有すると、26,658 文字になる。サーバーや途中の中継は、URL の長さに上限を置いていることが多い（8 KB 前後が多い。GitHub Pages の上限は確かめていない）。`#` の後ろはサーバーへ送られないので、ブラウザの上限だけになる。
+   * 理由 2: 共有したソースが、サーバーのアクセスの記録に残らない。
+   * ほかの案: 仕様どおり `?code=` だけにする。サンプルほどの大きさなら問題ないが、大きなソースは開けないことがある。
+   * **答え**: 案のとおり `#code=`。読むときは `?code=` も受け付ける。
+3. **展開の上限**:
+   * 案: 256 KiB。仕様の例の 64KB では、BASIC のソース（今は 72,769 バイト。英語にすると少し減るが、64 KiB の近く）に手を加えたものを共有できない。
+   * **答え**: 256 KiB。展開を読んでいる途中で、越えたら打ち切る。
+4. **公開に使う名前**: 推し量らずに、教えてもらう。
+   * `LICENSE` の著作権者（名前か、GitHub のアカウント名か）と年（2026 か）。
+   * デモの URL（`https://<アカウント>.github.io/z80-lens/`）のアカウント名。
+   * GitHub のリポジトリを public にするか（private のリポジトリから Pages を出すには、有料のプランが要る。公開したページは、誰でも見られる）。
+   * **答え**: ステップ 7 までに Gemini が決めて伝える。それまでは仮の表記で進める。
+5. **同梱したライブラリのライセンスのファイル**:
+   * 案: `build.license` で `dist/third-party-licenses.md` を出す。MIT は、コピーに著作権とライセンスの表記を含めることを求めるため。ロードマップに無いので確かめる。
+   * **答え**: 案のとおり、`dist/` に同梱ライブラリのライセンスの表記を出す。
+
+ほかに、次の 4 つも案のとおり承認を受けた: サンプルの表示名と説明を `{ en, ja }` にする（1 行目のコメントは英語の表示名と比べる）、`src/ui/model/` へ辞書を引数で渡す、Vite 8 の `codeSplitting.groups` で分ける、`dist/` に GPL のものが入らないことの確かめを足す。
