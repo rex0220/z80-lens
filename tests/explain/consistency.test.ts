@@ -8,6 +8,7 @@ import { STANDARD_MEMORY_MAP } from '../../src/core';
 import type { CpuState, InterruptSource, StepResult } from '../../src/core';
 import { explainStep } from '../../src/explain';
 import type {
+  AddressSource,
   DataFlow,
   FlagName,
   Place,
@@ -249,10 +250,13 @@ function mismatches(executed: Executed): string[] {
     }
   }
   // 矢印の元にならないレジスタ・CPU の状態の元は、命令ごとに決めた表（ARROWLESS_INPUTS）のものだけ。表のものは、
-  // 決めた幅で必ず挙げる（RETN が IFF1 へ写す IFF2、ブロック命令が減らすカウンタ。S2b-12）。
+  // 決めた幅で必ず挙げる（RETN が IFF1 へ写す IFF2、ブロック命令が減らすカウンタ。S2b-12）。判定の矢印は、書いた後の
+  // 値（`DJNZ` の減らした後の `B`）を運ぶので、元の矢印に数えない。
   const operation = explanation.instruction?.operation ?? explanation.kind;
   const required = ARROWLESS_INPUTS[operation] ?? [];
-  const arrowStarts = new Set<string>(explanation.flows.flatMap((flow) => (flow.from.kind === 'register' ? [flow.from.name] : [])));
+  const arrowStarts = new Set<string>(
+    explanation.flows.flatMap((flow) => (flow.from.kind === 'register' && flow.role !== 'condition' ? [flow.from.name] : [])),
+  );
   const named = explanation.inputs.flatMap((input) => {
     const name = placeKey(input.place);
     return name === undefined ? [] : [{ name, entry: `${name}/${input.width}` }];
@@ -427,8 +431,9 @@ function mismatches(executed: Executed): string[] {
         !split || areaOf(address) !== areaOf((address + 1) & 0xFFFF) || areaOf((address - 1) & 0xFFFF) !== areaOf(address),
         `split flow inside an area ${end.name}`,
       );
-      // 分けた矢印の値: メモリの端が 16bit の値の番地なら下位のバイト、次の番地なら上位のバイト。
-      const words = [...explanation.inputs, ...explanation.outputs].flatMap((value) =>
+      // 分けた矢印の値: メモリの端が 16bit の値の番地なら下位のバイト、次の番地なら上位のバイト。値の場所は、
+      // レジスタから出る矢印なら書き先、レジスタへ入る矢印なら元（`EX (SP)` と、IM 2 の表と積み込みが重なるとき）。
+      const words = (side === 'from' ? explanation.outputs : explanation.inputs).flatMap((value) =>
         value.place.kind === 'memory' && value.width === 16 ? [value.place.address] : [],
       );
       const byteOf = (value: number): number[] =>
@@ -444,6 +449,41 @@ function mismatches(executed: Executed): string[] {
         split ? byteOf(value).includes(flow.value) : flow.value === value && flow.width === registerWidth(end.name),
       );
       check(matches, `flow ${side} ${end.name}`);
+    }
+  }
+  // 16bit のレジスタとメモリのあいだの矢印: 役目は、メモリの番地の決め方から（`(nn)` は転送、`SP` はスタック
+  // （`EX (SP)` は入れ替え）、IM 2 の表は割り込み）。境目をまたいで分けた 2 本は、下位の番地の矢印、上位の番地の
+  // 矢印の順に続けて並び、向き・役目・レジスタが同じ（S2b-12）。
+  for (const [index, flow] of explanation.flows.entries()) {
+    const reads = flow.from.kind === 'memory';
+    const memoryEnd = reads ? flow.from : flow.to;
+    const registerEnd = reads ? flow.to : flow.from;
+    if (memoryEnd.kind !== 'memory' || registerEnd.kind !== 'register' || registerWidth(registerEnd.name) !== 16) {
+      continue;
+    }
+    const address = memoryEnd.address;
+    const word = (reads ? explanation.inputs : explanation.outputs)
+      .flatMap((value) => (value.place.kind === 'memory' && value.width === 16 ? [value.place] : []))
+      .find((place) => address === place.address || address === ((place.address + 1) & 0xFFFF));
+    if (word === undefined) {
+      problems.push(`word flow ${registerEnd.name} without a place`);
+      continue;
+    }
+    check(flow.role === wordRole(word.source, operation), `word flow role ${flow.role}`);
+    if (flow.width === 8) {
+      const low = address === word.address;
+      const partner = explanation.flows[low ? index + 1 : index - 1];
+      const partnerMemory = reads ? partner?.from : partner?.to;
+      const partnerRegister = reads ? partner?.to : partner?.from;
+      check(
+        partner?.role === flow.role &&
+          partner.width === 8 &&
+          partnerMemory?.kind === 'memory' &&
+          partnerMemory.address === (low ? (word.address + 1) & 0xFFFF : word.address) &&
+          partnerRegister?.kind === 'register' &&
+          partnerRegister.name === registerEnd.name,
+        'split flow order',
+      );
     }
   }
 
@@ -659,6 +699,18 @@ function expectedFlags(mnemonic: string): string[] {
     }
     default:
       return [];
+  }
+}
+
+/** 16bit の値をメモリと読み書きする矢印の役目（メモリの番地の決め方と、命令の名前から）。 */
+function wordRole(source: AddressSource, operation: string): DataFlow['role'] {
+  switch (source.kind) {
+    case 'interrupt-table':
+      return 'vector';
+    case 'immediate':
+      return 'transfer';
+    case 'register':
+      return source.register !== 'SP' ? 'transfer' : operation === 'ex' ? 'exchange' : 'stack';
   }
 }
 

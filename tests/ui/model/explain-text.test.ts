@@ -5,7 +5,7 @@
 // すべて使われる（抜けも使い残しも無い）ことを確かめる。
 
 import { describe, expect, it } from 'vitest';
-import { STANDARD_MEMORY_MAP } from '../../../src/core';
+import { Board, STANDARD_MEMORY_MAP, runBatch } from '../../../src/core';
 import type { CpuState, InterruptSource, MemoryRegion, StepResult } from '../../../src/core';
 import { explainStep } from '../../../src/explain';
 import type { FlagReason, Operation, StepExplanation } from '../../../src/explain';
@@ -18,7 +18,7 @@ import {
   describeExplanation,
   explainsWhileRunning,
 } from '../../../src/ui/model/explain-text';
-import type { ExplainLines } from '../../../src/ui/model/explain-text';
+import type { ExplainBand, ExplainLines } from '../../../src/ui/model/explain-text';
 import { SPEED_OPTIONS } from '../../../src/ui/model/run-scheduler';
 import { boundarySteps } from '../../helpers/explain-boundaries';
 import { sweepTable } from '../../helpers/explain-sweep';
@@ -991,6 +991,32 @@ describe('帯に出すもの（buildExplainBand）', () => {
     expect(SPEED_OPTIONS.map((option) => kind(false, option.id))).toEqual(SPEED_OPTIONS.map(() => 'explained'));
     expect(EXPLAIN_WHILE_RUNNING_MAX_RATE).toBe(10);
     expect(explainsWhileRunning('unknown')).toBe(false);
+  });
+
+  it('低速の Run の始め: 履歴の最新の位置の HALT では進まず、止まった位置の説明のまま。過去の位置では、止まっていても記録を再生して進み、そのステップの説明（S2b-12）', () => {
+    const board = new Board();
+    board.memory.load(0x0000, [0xFB, 0x76]); // EI・HALT（割り込みは来ない）
+    board.cpu.setState({ PC: 0x0000 });
+    board.history.clear();
+    board.step();
+    board.step();
+    board.step(); // 停止中の 1 サイクル
+    const band = (): ExplainBand =>
+      buildExplainBand({ running: true, speedId: '1', lastStep: board.lastStep, cpu: board.cpu.getState() }, ja.explain);
+    const kindOf = (): string | undefined => {
+      const shown = band();
+      return shown.kind === 'explained' ? (shown.explanation.instruction?.operation ?? shown.explanation.kind) : shown.kind;
+    };
+    expect(kindOf()).toBe('halted');
+    expect(runBatch(board, { maxSteps: 1 }).steps).toBe(0);
+    expect(kindOf()).toBe('halted');
+
+    // HALT を実行した直後（過去の位置）へ戻る。割り込みは来ていないが、停止中の 1 サイクルの記録を再生する。
+    expect(board.history.stepBack()).toBe(true);
+    expect(board.history.isAtLatest).toBe(false);
+    expect(kindOf()).toBe('halt');
+    expect(runBatch(board, { maxSteps: 1 }).steps).toBe(1);
+    expect(kindOf()).toBe('halted');
   });
 
   it('ステップと状態が組でなければ、例外を出さずに「説明できない」', () => {
