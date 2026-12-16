@@ -1,7 +1,7 @@
 // 代表の命令を、決めた値で確かめる（docs/architecture.md S2b-8 の「explain の値」）。
 
 import { describe, expect, it } from 'vitest';
-import { STANDARD_MEMORY_MAP } from '../../src/core';
+import { Board, STANDARD_MEMORY_MAP } from '../../src/core';
 import type { CpuState, InterruptSource } from '../../src/core';
 import { explainStep } from '../../src/explain';
 import type { StepExplanation } from '../../src/explain';
@@ -695,5 +695,89 @@ describe('返す説明と、ポートの向き（S2b-12）', () => {
       device: 'uart-control',
       source: 'immediate',
     });
+  });
+});
+
+describe('ROM と RAM の境目をまたぐ 16bit の値（S2b-12）', () => {
+  const memory = (address: number) => ({ kind: 'memory', address, area: address < 0x4000 ? 'rom' : 'ram' });
+  const pc = { kind: 'register', name: 'PC' };
+
+  it('RETN・RETI: 積んであった戻り先が境目をまたぐと、スタックの矢印はバイトごと（IFF2 は RETN の元）', () => {
+    for (const opcode of [0x45, 0x4D]) {
+      for (const SP of [0x3FFF, 0xFFFF]) {
+        const result = explain({
+          program: [0xED, opcode],
+          state: { SP, IFF1: false, IFF2: true },
+          memory: [
+            [SP, [0xCD]],
+            [(SP + 1) & 0xFFFF, [0xAB]],
+          ],
+        });
+        expect(dataFlows(result)).toEqual([
+          { from: memory(SP), to: pc, value: 0xCD, width: 8, role: 'stack' },
+          { from: memory((SP + 1) & 0xFFFF), to: pc, value: 0xAB, width: 8, role: 'stack' },
+        ]);
+        expect(result.inputs.some((input) => input.place.kind === 'cpu-state' && input.place.name === 'IFF2')).toBe(
+          opcode === 0x45,
+        );
+      }
+    }
+  });
+
+  it('IM 2: 戻り先を積んだ番地と表の番地が重なると、表の書けたバイトは積んだ値、書けなかった ROM のバイトは元の値', () => {
+    for (const [I, SP, table, target] of [
+      [0x3F, 0x4001, 0x3FFF, 0x8234],
+      [0xFF, 0x0001, 0xFFFF, 0x1210],
+    ] as const) {
+      const next = (table + 1) & 0xFFFF;
+      const result = explain({
+        program: [0x00],
+        origin: 0x8210,
+        state: { IFF1: true, IFF2: true, IM: 2, I, SP },
+        memory: [
+          [table, [0x34]],
+          [next, [0x12]],
+        ],
+        interrupts: { intRequested: true, busValue: 0xFF },
+      });
+      expect(result.interrupt).toMatchObject({ mode: 2, returnAddress: 0x8210, target, busValue: 0xFF });
+      expect(dataFlows(result).slice(1)).toEqual([
+        { from: pc, to: memory(table), value: 0x10, width: 8, role: 'stack' },
+        { from: pc, to: memory(next), value: 0x82, width: 8, role: 'stack' },
+        { from: memory(table), to: pc, value: target & 0xFF, width: 8, role: 'vector' },
+        { from: memory(next), to: pc, value: target >> 8, width: 8, role: 'vector' },
+      ]);
+      expect(result.outputs.find((output) => output.place.kind === 'memory')?.bytes).toEqual(
+        [
+          [table, 0x34, 0x10],
+          [next, 0x12, 0x82],
+        ].map(([address = 0, oldValue, newValue]) => ({
+          address,
+          area: address < 0x4000 ? 'rom' : 'ram',
+          oldValue,
+          newValue,
+          status: address < 0x4000 ? 'rom-protected' : 'written',
+        })),
+      );
+    }
+  });
+
+  it('履歴を戻した位置でも、一部だけ書けた書き込みの説明は、実行した直後と同じ', () => {
+    const board = new Board({ historyCapacity: 8 });
+    board.memory.load(0x8000, [0xDD, 0xE3, 0x37]); // EX (SP),IX・SCF
+    board.memory.load(0x3FFF, [0xCD, 0xAB]);
+    board.cpu.setState({ PC: 0x8000, SP: 0x3FFF, IX: 0x1234 });
+    board.history.clear();
+    const first = board.step();
+    const original = explainStep(first, board.cpu.getState());
+    expect(original.outputs.find((output) => output.place.kind === 'memory')?.writeStatus).toBe('rom-protected');
+    board.step();
+    expect(board.history.stepBack()).toBe(true);
+    const step = board.lastStep;
+    expect(step).toBeDefined();
+    if (step !== undefined) {
+      expect(explainStep(step, board.cpu.getState())).toEqual(original);
+    }
+    expect([board.cpu.getState().IX, board.memory.peek(0x3FFF), board.memory.peek(0x4000)]).toEqual([0xABCD, 0xCD, 0x12]);
   });
 });

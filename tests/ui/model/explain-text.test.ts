@@ -20,6 +20,7 @@ import {
 } from '../../../src/ui/model/explain-text';
 import type { ExplainLines } from '../../../src/ui/model/explain-text';
 import { SPEED_OPTIONS } from '../../../src/ui/model/run-scheduler';
+import { boundarySteps } from '../../helpers/explain-boundaries';
 import { sweepTable } from '../../helpers/explain-sweep';
 import { createTestMachine } from '../../helpers/machine';
 
@@ -487,6 +488,39 @@ describe('命令以外のステップ（日本語）', () => {
     });
   });
 
+  it('IM 2 で、戻り先の積み込みと表が ROM と RAM の境目をまたぐ: 書けた RAM のバイトと、書けなかった ROM のバイト（S2b-12）', () => {
+    const result = lines({
+      program: [0x00],
+      state: { IFF1: true, IFF2: true, IM: 2, I: 0x3F, SP: 0x4001 },
+      memory: [[0x3FFF, [0x78]]],
+      interrupts: { intRequested: true, busValue: 0xFF },
+    });
+    expect(result.meaning).toBe(
+      'INT を受け付ける（IM 2）: 戻り先 0x8000 を積み、表の番地 0x3FFF（I = 0x3F、データバス 0xFF）から読んだ 0x8078 へ飛ぶ',
+    );
+    expect(result.values).toEqual([
+      '(0x3FFF) = 0x8000 ← PC（一部だけ書けた: (0x4000) = 0x80。(0x3FFF) は書けなかった: ROM は書き換えられない）',
+      'PC = 0x8078 ← (0x3FFF)',
+      'SP: 0x4001 → 0x3FFF',
+      'IFF1: 1 → 0',
+      'IFF2: 1 → 0',
+    ]);
+    // SP = 0x0001・I = 0xFF: 上位が ROM の 0x0000。表の上位は、書けなかった 0x0000 の元の値。
+    const high = lines(
+      {
+        program: [0x00],
+        state: { IFF1: true, IFF2: true, IM: 2, I: 0xFF, SP: 0x0001 },
+        memory: [[0x0000, [0x56]]],
+        interrupts: { intRequested: true, busValue: 0xFF },
+      },
+      en,
+    );
+    expect(high.values.slice(0, 2)).toEqual([
+      '(0xFFFF) = 0x8000 ← PC (partly written: (0xFFFF) = 0x00; (0x0000) not written: ROM cannot be changed)',
+      'PC = 0x5600 ← (0xFFFF)',
+    ]);
+  });
+
   it('IM 1・IM 0・NMI: 飛び先。HALT で止まっていたら、止まりを解いたことも書く', () => {
     const im1 = lines({
       program: [0x00],
@@ -739,7 +773,9 @@ function mentionsOutput(values: string, name: string): boolean {
 }
 
 describe('表のすべての並び', () => {
-  const explanations = sweepTable(TRIALS).map((swept) => swept.explanation);
+  // でたらめな状態の全並びに、番地の境目と割り込みの決めた入力を足す（S2b-12）。
+  const boundaries = boundarySteps();
+  const explanations = [...sweepTable(TRIALS), ...boundaries].map((swept) => swept.explanation);
 
   it('日英とも、例外を出さずに行を作る。英語に日本語は残らず、数は 2 桁か 4 桁の大文字の 16 進', () => {
     const problems: string[] = [];
@@ -764,7 +800,7 @@ describe('表のすべての並び', () => {
       }
     }
     expect(problems.slice(0, 20)).toEqual([]);
-    expect(explanations.length).toBe(850 * TRIALS);
+    expect(explanations.length).toBe(850 * TRIALS + boundaries.length);
   });
 
   it('書き先は、どれも値の行に出る（分岐の文が示す PC を除く）。フラグの行は、命令が決めたフラグの数だけ', () => {

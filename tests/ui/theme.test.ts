@@ -11,12 +11,27 @@ import { describe, expect, it } from 'vitest';
 const UI = fileURLToPath(new URL('../../src/ui/', import.meta.url));
 /** Tailwind の色のユーティリティが、テーマより先に使う言葉。 */
 const KEYWORDS = ['inherit', 'current', 'transparent', 'black', 'white'];
-const COLOR_UTILITIES = 'bg|text|fill|stroke|border|ring|outline|decoration|shadow|accent|caret|divide';
+/** 色を取るユーティリティ（辺ごとの枠線、グラデーションの端、影の種類も）。 */
+const COLOR_UTILITIES = [
+  'bg', 'text', 'fill', 'stroke', 'border', 'border-[xytrblse]', 'ring', 'ring-offset', 'inset-ring', 'outline',
+  'decoration', 'shadow', 'inset-shadow', 'text-shadow', 'drop-shadow', 'accent', 'caret', 'divide', 'placeholder',
+  'from', 'via', 'to',
+].join('|');
+/** 前の色の名前（S2b-12 で `here` に変えた）。このファイルにそのまま書かないよう、組み立てる。 */
+const OLD_NAME = ['cur', 'rent'].join('');
 
+/** 画面のソース（.ts・.tsx・.css）。 */
 function sourceFiles(directory: string): string[] {
   return readdirSync(directory, { withFileTypes: true, recursive: true })
-    .filter((entry) => entry.isFile() && /\.tsx?$/.test(entry.name))
+    .filter((entry) => entry.isFile() && /\.(tsx?|css)$/.test(entry.name))
     .map((entry) => `${entry.parentPath}/${entry.name}`);
+}
+
+/** ファイルの中で、`pattern` に合うところ（`ファイル: 合った文字列`）。 */
+function findAll(pattern: RegExp): string[] {
+  return sourceFiles(UI).flatMap((file) =>
+    [...readFileSync(file, 'utf8').matchAll(pattern)].map((match) => `${file.slice(UI.length)}: ${match[0]}`),
+  );
 }
 
 describe('theme.css の色の名前', () => {
@@ -33,10 +48,23 @@ describe('theme.css の色の名前', () => {
   });
 
   it('画面のクラスは、currentColor の色（文字・塗りなどの current）を使わない（テーマの色のつもりで書きやすいため）', () => {
-    const pattern = new RegExp(`\\b(?:${COLOR_UTILITIES})-current\\b`, 'g');
-    const found = sourceFiles(UI).flatMap((file) =>
-      [...readFileSync(file, 'utf8').matchAll(pattern)].map((match) => `${file.slice(UI.length)}: ${match[0]}`),
-    );
-    expect(found).toEqual([]);
+    expect(sourceFiles(UI).some((file) => file.endsWith('.css'))).toBe(true);
+    expect(findAll(new RegExp(`\\b(?:${COLOR_UTILITIES})-${OLD_NAME}\\b`, 'g'))).toEqual([]);
+  });
+
+  it('CSS の変数で使う色（var(--color-…)・エディターの tint）は、theme.css にある名前だけ。前の名前は残っていない（S2b-12）', () => {
+    const used = findAll(/--color-([\w-]+)/g);
+    expect(used.length).toBeGreaterThan(names.length);
+    expect(used.filter((entry) => !names.includes(entry.replace(/^.*--color-/, '')))).toEqual([]);
+    expect(findAll(new RegExp(`--color-${OLD_NAME}\\b`, 'g'))).toEqual([]);
+    // エディターの実行中の行（CodeMirror のテーマは、Tailwind のクラスでなく CSS の変数で色を取る）。
+    const editor = readFileSync(`${UI}editor/theme.ts`, 'utf8');
+    expect(editor).toContain("tint('--color-here', 16)");
+    expect(editor).toContain('var(--color-here)');
+  });
+
+  it('色のクラスは、文字列をつないで組み立てない（上の 2 つの検査と Tailwind が、クラスの名前を見つけられないため）', () => {
+    expect(findAll(new RegExp(`\\b(?:${COLOR_UTILITIES})-\\$\\{`, 'g'))).toEqual([]);
+    expect(findAll(new RegExp(`['"\`](?:${COLOR_UTILITIES})-['"\`]\\s*\\+`, 'g'))).toEqual([]);
   });
 });

@@ -74,7 +74,10 @@ export interface ExplainSource {
 export type ExplainBand =
   /** 対象のステップが無い（Reset・配置の直後、履歴の位置 0）。 */
   | { readonly kind: 'guide'; readonly text: string }
-  /** 連続実行中（毎秒 10 命令以下の速度を除く）。解説は作らない。 */
+  /**
+   * 高速の連続実行中（毎秒 10 命令を越える速度）、または低速の連続実行中で着いたステップが無いとき（Reset・配置の
+   * 直後に Run したとき）の案内。解説は作らない。
+   */
   | { readonly kind: 'running'; readonly text: string }
   /** 説明を作れなかった（ステップと状態が組でないなど。ふつうは起きない）。 */
   | { readonly kind: 'failed'; readonly text: string }
@@ -87,10 +90,11 @@ export type ExplainBand =
  * 連続実行中は、解説を作らずに固定の案内を出す。ただし、毎秒 10 命令以下の速度では、そのフレームの
  * 最後のステップを説明する。説明を作る途中の例外は受け止め、`failed` にする（画面を止めない）。
  *
- * 低速の連続実行を始めてから最初のフレームまでは、今の状態へ着いたステップ（Step などで着いた前の位置）の
- * 説明のまま（CPU はまだ動いていないので、今の状態の説明として正しい）。最初のフレームで 1 命令進むので、
- * 1 フレームのあいだだけ。案内に替えると、帯の高さが 1 フレームだけ縮み、下の画面が跳ねる（S2b-12）。
- * 着いたステップが無ければ（Reset・配置の直後に Run したとき）、連続実行中の案内。
+ * 低速の連続実行を始めてから CPU が次のステップを実行するまでは、今の状態へ着いたステップ（Step などで
+ * 着いた前の位置）の説明のまま（CPU はまだ動いていないので、今の状態の説明として正しい）。ふつうは最初の
+ * フレームで 1 命令進むが、HALT で止まったまま割り込みが来ないときは進まない（そのあいだも、止まった位置の
+ * 説明のまま）。案内に替えると、帯の高さが縮み、下の画面が跳ねる（S2b-12）。着いたステップが無ければ
+ * （Reset・配置の直後に Run したとき）、連続実行中の案内。
  */
 export function buildExplainBand(source: ExplainSource, t: ExplainMessages): ExplainBand {
   const { running, speedId, lastStep, cpu } = source;

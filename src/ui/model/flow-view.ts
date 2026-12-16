@@ -612,6 +612,8 @@ interface Route {
   readonly labelBounds?: Rect;
   /** 札で隠さない点: 線の両端のあたり（隠すと、短い矢印では、どこからどこへの矢印か読めなくなる）。 */
   readonly keepClear: readonly Point[];
+  /** `labelCandidates` のどれにも置けないときの候補（よい順。省けば無し）。 */
+  readonly fallbackCandidates?: readonly LabelAnchor[];
 }
 
 function routeOf(group: ArrowGroup, groups: readonly ArrowGroup[], rank: number): Route {
@@ -768,8 +770,28 @@ function boxCurve(fromBox: FlowBoxId, toBox: FlowBoxId, reverse: boolean): Route
     path: curvePath(curve),
     labelCandidates: nearby(middleOf(curve), LABEL_STEP_X, LABEL_STEP_Y, LABEL_REACH),
     keepClear: curveEnds(curve),
+    fallbackCandidates: alongCurve(curve),
   };
 }
+
+/**
+ * 線の真ん中のまわりに札を置けないとき（矢印が多く、狭いところを通るとき。IM 2 で、戻り先の積み込みと表の
+ * 読み出しが ROM と RAM の 2 本ずつになる場合など）の候補: 線の上の点（真ん中に近い順）のまわりの、細かい格子。
+ * 札は、線のそばのまま（S2b-12）。
+ */
+function alongCurve(curve: Curve): LabelAnchor[] {
+  const steps = Array.from({ length: ALONG_STEPS - 1 }, (_, index) => (index + 1) / ALONG_STEPS).sort(
+    (p, q) => Math.abs(p - 0.5) - Math.abs(q - 0.5),
+  );
+  return steps.flatMap((t) => nearby(pointOn(curve, t), ALONG_STEP_X, ALONG_STEP_Y, ALONG_REACH));
+}
+
+/** 線を何等分した点から探すか。 */
+const ALONG_STEPS = 20;
+/** 線の上の点のまわりの、細かい格子（横 6 × 4、縦 5 × 4）。 */
+const ALONG_STEP_X = 6;
+const ALONG_STEP_Y = 5;
+const ALONG_REACH = 4;
 
 /**
  * 線の長さの真ん中の点。曲げる点が線の上の片側に寄ったまっすぐな線では、`t = 0.5` の点が真ん中からずれる
@@ -817,48 +839,145 @@ const routeCache = new Map<string, Curve>();
 
 /**
  * `fromBox` から `toBox` への道筋。ほかの箱をまたがず、図の中に収まる、いちばん短い線を選ぶ（まっすぐが通れば
- * まっすぐ）。逆向きの矢印もあるとき（`reverse`）は、2 つの箱を決まった順（`FLOW_BOX_IDS`）に見て、順向きは
- * 右の側、逆向きは左の側から選び、2 本が重ならないようにする。箱の組ごとに 1 度だけ探す。
+ * まっすぐ）。逆向きの矢印もあるとき（`reverse`）は、2 本をいっしょに決める（`routePair`）。箱の組ごとに 1 度だけ
+ * 探す。
  */
 function routeCurve(fromBox: FlowBoxId, toBox: FlowBoxId, reverse: boolean): Curve {
-  const key = `${fromBox}>${toBox}${reverse ? '*' : ''}`;
+  const key = routeKey(fromBox, toBox, reverse);
   const cached = routeCache.get(key);
   if (cached !== undefined) {
     return cached;
   }
-  const forward = FLOW_BOX_IDS.indexOf(fromBox) < FLOW_BOX_IDS.indexOf(toBox);
-  const a = centerOf(FLOW_BOXES[forward ? fromBox : toBox]);
-  const b = centerOf(FLOW_BOXES[forward ? toBox : fromBox]);
+  if (reverse) {
+    const forward = FLOW_BOX_IDS.indexOf(fromBox) < FLOW_BOX_IDS.indexOf(toBox);
+    const [low, high] = forward ? [fromBox, toBox] : [toBox, fromBox];
+    const pair = routePair(low, high);
+    routeCache.set(routeKey(low, high, true), pair.forward);
+    routeCache.set(routeKey(high, low, true), pair.backward);
+    return forward ? pair.forward : pair.backward;
+  }
+  const grid = routeGrid(fromBox, toBox);
+  const best = cheapest([grid.middle, ...grid.points].map((control) => routeOption(fromBox, toBox, control)));
+  const curve = best?.curve ?? { start: grid.a, control: grid.middle, end: grid.b };
+  routeCache.set(key, curve);
+  return curve;
+}
+
+function routeKey(fromBox: FlowBoxId, toBox: FlowBoxId, reverse: boolean): string {
+  return `${fromBox}>${toBox}${reverse ? '*' : ''}`;
+}
+
+/** 道筋の候補: 曲げる点と、その線と、重さ（またいだ箱の数 × `HIT_COST` + 線の長さ）。 */
+interface RouteOption {
+  readonly control: Point;
+  readonly curve: Curve;
+  readonly hits: number;
+  readonly cost: number;
+}
+
+function routeOption(fromBox: FlowBoxId, toBox: FlowBoxId, control: Point): RouteOption {
+  const curve: Curve = {
+    start: borderPoint(FLOW_BOXES[fromBox], control),
+    control,
+    end: pullBack(borderPoint(FLOW_BOXES[toBox], control), control, 3),
+  };
+  const obstacles = FLOW_BOX_IDS.filter((id) => id !== fromBox && id !== toBox).map((id) => FLOW_BOXES[id]);
+  const hits = countHits(curve, obstacles);
+  return { control, curve, hits, cost: hits * HIT_COST + curveLength(curve) };
+}
+
+/** 重さのいちばん小さい候補（同じなら先のもの）。 */
+function cheapest(options: readonly RouteOption[]): RouteOption | undefined {
+  let best: RouteOption | undefined;
+  for (const option of options) {
+    if (best === undefined || option.cost < best.cost) {
+      best = option;
+    }
+  }
+  return best;
+}
+
+/**
+ * 曲げる点の格子。2 つの箱を決まった順（`FLOW_BOX_IDS`）に見た真ん中と、2 つの真ん中を結ぶ線の法線、
+ * 格子の点ごとの、その線からの距離（`offset`。法線の向きが正）。
+ */
+function routeGrid(boxA: FlowBoxId, boxB: FlowBoxId): {
+  a: Point;
+  b: Point;
+  middle: Point;
+  points: Point[];
+  offsetOf: (point: Point) => number;
+} {
+  const forward = FLOW_BOX_IDS.indexOf(boxA) < FLOW_BOX_IDS.indexOf(boxB);
+  const a = centerOf(FLOW_BOXES[forward ? boxA : boxB]);
+  const b = centerOf(FLOW_BOXES[forward ? boxB : boxA]);
   const length = Math.hypot(b.x - a.x, b.y - a.y);
   const normal = { x: -(b.y - a.y) / length, y: (b.x - a.x) / length };
   const middle = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
-  const side = !reverse ? 0 : forward ? 1 : -1;
-  const obstacles = FLOW_BOX_IDS.filter((id) => id !== fromBox && id !== toBox).map((id) => FLOW_BOXES[id]);
-
-  const controls: Point[] = side === 0 ? [middle] : [];
+  const points: Point[] = [];
   for (let x = 0; x <= FLOW_VIEW_BOX.width; x += ROUTE_GRID) {
     for (let y = 0; y <= FLOW_VIEW_BOX.height; y += ROUTE_GRID) {
-      const offset = (x - middle.x) * normal.x + (y - middle.y) * normal.y;
-      if (side === 0 || offset * side >= PAIR_SEPARATION) {
-        controls.push({ x, y });
+      points.push({ x, y });
+    }
+  }
+  return {
+    a,
+    b,
+    middle,
+    points,
+    offsetOf: (point) => (point.x - middle.x) * normal.x + (point.y - middle.y) * normal.y,
+  };
+}
+
+/**
+ * 逆向きの 2 本（`low` → `high` と `high` → `low`。`low` は `FLOW_BOX_IDS` で先の箱）。2 本が重ならないように、
+ * 曲げる点を、2 つの箱の真ん中を結ぶ線から離す。
+ *
+ * 1. まず、順向きは線の右の側（`offset` が `PAIR_SEPARATION` 以上）、逆向きは左の側（`-PAIR_SEPARATION` 以下）
+ *    から、それぞれいちばん短い線を選ぶ。
+ * 2. どちらかがほかの箱をまたぐときは（片側が箱でふさがれているとき。IM 2 の `PC` と `RAM` のあいだは、上の側を
+ *    制御部がふさぐ）、2 本の曲げる点の距離が `PAIR_SEPARATION` の 2 倍以上という決まりだけを残し、同じ側も
+ *    含めて、2 本の重さの和がいちばん小さい組を選ぶ（S2b-12）。1. で通るときは 1. の答え（今までの図を変えない）。
+ */
+function routePair(low: FlowBoxId, high: FlowBoxId): { forward: Curve; backward: Curve } {
+  const grid = routeGrid(low, high);
+  const options = grid.points.map((control) => ({
+    offset: grid.offsetOf(control),
+    forward: routeOption(low, high, control),
+    backward: routeOption(high, low, control),
+  }));
+  const forward = cheapest(options.filter((option) => option.offset >= PAIR_SEPARATION).map((option) => option.forward));
+  const backward = cheapest(options.filter((option) => option.offset <= -PAIR_SEPARATION).map((option) => option.backward));
+  if (forward !== undefined && backward !== undefined && forward.hits === 0 && backward.hits === 0) {
+    return { forward: forward.curve, backward: backward.curve };
+  }
+  // 2. 曲げる点の距離の決まりだけを残して、2 本をいっしょに選ぶ（逆向きの候補を `offset` の順に並べ、
+  //    `offset` が順向きより `2 × PAIR_SEPARATION` 以上小さいものの中で、いちばん軽いものを使う）。
+  const byOffset = [...options].sort((p, q) => p.offset - q.offset);
+  const lightest: (typeof byOffset)[number][] = [];
+  for (const option of byOffset) {
+    const previous = lightest.at(-1);
+    lightest.push(previous !== undefined && previous.backward.cost <= option.backward.cost ? previous : option);
+  }
+  let best: { forward: RouteOption; backward: RouteOption; cost: number } | undefined;
+  let below = 0;
+  for (const option of byOffset) {
+    while (below < byOffset.length && (byOffset[below]?.offset ?? Infinity) <= option.offset - PAIR_SEPARATION * 2) {
+      below += 1;
+    }
+    const partner = lightest[below - 1];
+    if (partner !== undefined) {
+      const cost = option.forward.cost + partner.backward.cost;
+      if (best === undefined || cost < best.cost) {
+        best = { forward: option.forward, backward: partner.backward, cost };
       }
     }
   }
-  let best: { curve: Curve; cost: number } | undefined;
-  for (const control of controls) {
-    const curve: Curve = {
-      start: borderPoint(FLOW_BOXES[fromBox], control),
-      control,
-      end: pullBack(borderPoint(FLOW_BOXES[toBox], control), control, 3),
-    };
-    const cost = countHits(curve, obstacles) * HIT_COST + curveLength(curve);
-    if (best === undefined || cost < best.cost) {
-      best = { curve, cost };
-    }
-  }
-  const curve = best?.curve ?? { start: a, control: middle, end: b };
-  routeCache.set(key, curve);
-  return curve;
+  const fallback = { start: grid.a, control: grid.middle, end: grid.b };
+  return {
+    forward: best?.forward.curve ?? forward?.curve ?? fallback,
+    backward: best?.backward.curve ?? backward?.curve ?? fallback,
+  };
 }
 
 function curveLength(curve: Curve): number {
@@ -934,23 +1053,24 @@ function pullBack(point: Point, toward: Point, distance: number): Point {
 
 /**
  * 札を置く: 候補のうち、範囲に収まり、箱・枠・先に置いた札と重ならず、自分の矢印の両端を隠さない最初の場所。
- * 無ければ最初の候補。
+ * 無ければ、控えの候補（`fallbackCandidates`）から同じように探す。それも無ければ最初の候補（全並びと、境目・
+ * 割り込みの決めた入力のテストで、起きないことを確かめる）。
  */
 function placeLabel(route: Route, size: { width: number; height: number }, placed: readonly Rect[]): Rect {
   const bounds = route.labelBounds ?? FLOW_VIEW_BOX;
-  const rects = route.labelCandidates.map((point) => ({
+  const rectOf = (point: LabelAnchor): Rect => ({
     x: point.anchorRight === true ? point.x - size.width : point.x - size.width / 2,
     y: point.anchorTop === true ? point.y : point.y - size.height / 2,
     width: size.width,
     height: size.height,
-  }));
-  const free = rects.find(
-    (rect) =>
-      inside(bounds, rect) &&
-      !LABEL_OBSTACLES.some((box) => overlaps(box, rect)) &&
-      !placed.some((other) => overlaps(other, rect)) &&
-      !route.keepClear.some((point) => contains(inflate(rect, KEEP_CLEAR_MARGIN), point)),
-  );
+  });
+  const isFree = (rect: Rect): boolean =>
+    inside(bounds, rect) &&
+    !LABEL_OBSTACLES.some((box) => overlaps(box, rect)) &&
+    !placed.some((other) => overlaps(other, rect)) &&
+    !route.keepClear.some((point) => contains(inflate(rect, KEEP_CLEAR_MARGIN), point));
+  const rects = route.labelCandidates.map(rectOf);
+  const free = rects.find(isFree) ?? route.fallbackCandidates?.map(rectOf).find(isFree);
   const chosen = free ?? rects[0] ?? { x: 0, y: 0, ...size };
   return { x: n(chosen.x), y: n(chosen.y), width: chosen.width, height: chosen.height };
 }

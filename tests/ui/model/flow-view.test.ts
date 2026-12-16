@@ -21,6 +21,7 @@ import {
   slotsOf,
 } from '../../../src/ui/model/flow-view';
 import type { FlowArrow, FlowBoxId, FlowView, Point, Rect, SlotId } from '../../../src/ui/model/flow-view';
+import { boundarySteps } from '../../helpers/explain-boundaries';
 import { sweepTable } from '../../helpers/explain-sweep';
 import { createTestMachine } from '../../helpers/machine';
 
@@ -373,6 +374,65 @@ describe('メモリの領域と、書けなかった書き込み', () => {
     expect([push.boxes.rom, push.boxes.ram, push.spDelta]).toEqual(['used', 'written', '−2']);
   });
 
+  it('IM 2 で、戻り先の積み込みと表の読み出しが同じ境目をまたぐ: 書けなかった ROM のバイトは元の値を読む（S2b-12）', () => {
+    const interrupts = { intRequested: true, busValue: 0xFF };
+    const state = { IFF1: true, IFF2: true, IM: 2 } as const;
+    // SP = 0x4001・I = 0x3F: 戻り先 0x8000 の下位は ROM の 0x3FFF（書けない）、上位は RAM の 0x4000。表も 0x3FFF。
+    const low = view({ program: [0x00], state: { ...state, I: 0x3F, SP: 0x4001 }, memory: [[0x3FFF, [0x78]]], interrupts });
+    expect(arrows(low)).toEqual([
+      ['interrupt>control', ['0xFF']],
+      ['pc>rom', ['(0x3FFF) 0x00 ✕']],
+      ['pc>ram', ['(0x4000) 0x80']],
+      ['rom>pc', ['(0x3FFF) 0x78']],
+      ['ram>pc', ['(0x4000) 0x80']],
+    ]);
+    expect([arrow(low, 'pc>rom').blocked, arrow(low, 'rom>pc').blocked, arrow(low, 'pc>ram').blocked]).toEqual([
+      true,
+      false,
+      false,
+    ]);
+    expect([low.pc, low.spDelta, low.boxes.rom, low.boxes.ram]).toEqual(['0x8078', '−2', 'used', 'written']);
+
+    // SP = 0x0001・I = 0xFF: 下位は RAM の 0xFFFF、上位は ROM の 0x0000（書けない）。表も 0xFFFF。
+    const high = view({ program: [0x00], state: { ...state, I: 0xFF, SP: 0x0001 }, memory: [[0x0000, [0x56]]], interrupts });
+    expect(arrows(high).slice(1)).toEqual([
+      ['pc>ram', ['(0xFFFF) 0x00']],
+      ['pc>rom', ['(0x0000) 0x80 ✕']],
+      ['ram>pc', ['(0xFFFF) 0x00']],
+      ['rom>pc', ['(0x0000) 0x56']],
+    ]);
+    expect([high.pc, high.boxes.rom, high.boxes.ram]).toEqual(['0x5600', 'used', 'written']);
+  });
+
+  it('EX (SP),HL が境目をまたぐ: バイトごとの両向きの 2 本。読んだ値を残し、ROM 側だけ ✕（S2b-12）', () => {
+    for (const [SP, rom, ram] of [
+      [0x3FFF, '(0x3FFF) 0x78 ⇄ HL 0x34 ✕', '(0x4000) 0x56 ⇄ HL 0x12'],
+      [0xFFFF, '(0x0000) 0x56 ⇄ HL 0x12 ✕', '(0xFFFF) 0x78 ⇄ HL 0x34'],
+    ] as const) {
+      const result = view({
+        program: [0xE3],
+        state: { SP, H: 0x12, L: 0x34 },
+        memory: [
+          [SP, [0x78]],
+          [(SP + 1) & 0xFFFF, [0x56]],
+        ],
+      });
+      expect(result.arrows.map((item) => [item.key, [...item.labels], item.both, item.blocked])).toEqual([
+        ['ram>control', ['(0x8000) E3'], false, false],
+        ...(SP === 0x3FFF
+          ? [
+              ['registers<>rom', [rom], true, true],
+              ['ram<>registers', [ram], true, false],
+            ]
+          : [
+              ['ram<>registers', [ram], true, false],
+              ['registers<>rom', [rom], true, true],
+            ]),
+      ]);
+      expect([result.spDelta, result.boxes.rom, result.boxes.ram]).toEqual([undefined, 'used', 'written']);
+    }
+  });
+
   it('割り当ての無い番地は RAM の箱（今のボードでは起きない）', () => {
     const regions: MemoryRegion[] = [{ start: 0x8000, size: 0x8000, kind: 'ram' }];
     const result = view({ program: [0x32, 0x00, 0x40], state: { A: 0x01 }, regions });
@@ -633,11 +693,33 @@ const REGISTER_LANE: Rect = {
 };
 
 describe('表のすべての並び', () => {
-  const views = sweepTable(16).map(({ explanation, after }) => ({
-    name: explanation.instruction?.text ?? explanation.kind,
-    explanation,
-    result: buildFlowView(explanation, after),
-  }));
+  // でたらめな状態の全並びに、番地の境目と割り込みの決めた入力を足す（でたらめな状態では、16bit の値が ROM と
+  // RAM の境目をまたぐことも、割り込みも、まず起きない。S2b-12）。
+  const boundaries = boundarySteps();
+  const views = [
+    ...sweepTable(16).map(({ explanation, after }) => ({
+      name: explanation.instruction?.text ?? explanation.kind,
+      explanation,
+      result: buildFlowView(explanation, after),
+    })),
+    ...boundaries.map(({ name, explanation, after }) => ({ name, explanation, result: buildFlowView(explanation, after) })),
+  ];
+
+  it('決めた入力は、境目をまたぐ 16bit の読み書きと、4 種類の割り込みの受け付けを通る（S2b-12）', () => {
+    const crossing = boundaries.filter((item) => item.crossing);
+    const kinds = new Set(
+      boundaries.flatMap(({ explanation }) =>
+        explanation.interrupt === undefined ? [] : [`${explanation.interrupt.interrupt}${explanation.interrupt.mode ?? ''}`],
+      ),
+    );
+    expect(crossing.length).toBeGreaterThan(100);
+    expect([...kinds].sort()).toEqual(['INT0', 'INT1', 'INT2', 'NMI']);
+    // またぐものは、ROM と RAM の両方の箱へ、バイトごとの矢印がある。
+    for (const { name, explanation, after } of crossing) {
+      const keys = buildFlowView(explanation, after).arrows.map((item) => arrowBoxes(item.key));
+      expect(keys.some((ends) => ends.includes('rom')) && keys.some((ends) => ends.includes('ram')), name).toBe(true);
+    }
+  });
 
   it('矢印は、両端のほかの箱をまたがず、図の中に収まる。逆向きの 2 本は重ならない', () => {
     const problems = new Set<string>();
@@ -740,13 +822,26 @@ describe('表のすべての並び', () => {
             problems.add(`${name}: ${write.place.name} is not lit as written`);
           }
         }
-        // メモリはバイトごと（16bit の値が ROM と RAM の境目をまたぐと、片方だけが書ける。S2b-12）。
-        for (const byte of write.bytes ?? []) {
+      }
+      // メモリの箱は、書けたバイトが 1 つでもあれば書き先、書けなかったバイトだけなら used（16bit の値が ROM と
+      // RAM の境目をまたぐと、片方だけが書ける。S2b-12）。
+      const memoryBoxes = new Map<FlowBoxId, 'written' | 'used'>();
+      for (const write of explanation.outputs) {
+        if (write.place.kind !== 'memory') {
+          continue;
+        }
+        const bytes = write.bytes ?? [];
+        if (bytes.length !== write.width / 8) {
+          problems.add(`${name}: ${bytes.length} bytes for a ${write.width}-bit write`);
+        }
+        for (const byte of bytes) {
           const box = boxOf({ kind: 'memory', address: byte.address, area: byte.area });
-          const expected = byte.status === 'written' ? 'written' : 'used';
-          if (result.boxes[box] !== expected && !(expected === 'used' && result.boxes[box] === 'written')) {
-            problems.add(`${name}: memory ${box} is ${result.boxes[box]}`);
-          }
+          memoryBoxes.set(box, byte.status === 'written' || memoryBoxes.get(box) === 'written' ? 'written' : 'used');
+        }
+      }
+      for (const [box, expected] of memoryBoxes) {
+        if (result.boxes[box] !== expected) {
+          problems.add(`${name}: memory ${box} is ${result.boxes[box]}, not ${expected}`);
         }
       }
       // ポートの番号を出した C の枠も光る（S2b-12）。

@@ -15,6 +15,7 @@ import type {
   StepExplanation,
   ValueWrite,
 } from '../../src/explain';
+import { boundarySteps } from '../helpers/explain-boundaries';
 import { SEQUENCE_PREFIXES, tableSequences } from '../helpers/instruction-table';
 import type { TableSequence } from '../helpers/instruction-table';
 import { createTestMachine } from '../helpers/machine';
@@ -244,7 +245,23 @@ function mismatches(executed: Executed): string[] {
       check(input.width === registerWidth(place.name), `input width ${place.name}`);
     } else if (place.kind === 'cpu-state') {
       check(input.value === cpuStateValue(before, place.name), `input ${place.name}`);
+      check(input.width === 8, `input width ${place.name}`);
     }
+  }
+  // 矢印の元にならないレジスタ・CPU の状態の元は、命令ごとに決めた表（ARROWLESS_INPUTS）のものだけ。表のものは、
+  // 決めた幅で必ず挙げる（RETN が IFF1 へ写す IFF2、ブロック命令が減らすカウンタ。S2b-12）。
+  const operation = explanation.instruction?.operation ?? explanation.kind;
+  const required = ARROWLESS_INPUTS[operation] ?? [];
+  const arrowStarts = new Set<string>(explanation.flows.flatMap((flow) => (flow.from.kind === 'register' ? [flow.from.name] : [])));
+  const named = explanation.inputs.flatMap((input) => {
+    const name = placeKey(input.place);
+    return name === undefined ? [] : [{ name, entry: `${name}/${input.width}` }];
+  });
+  for (const entry of required) {
+    check(named.some((input) => input.entry === entry), `required input ${entry}`);
+  }
+  for (const input of named) {
+    check(arrowStarts.has(input.name) || required.includes(input.entry), `input ${input.entry} without an arrow`);
   }
   // 即値の元: 命令の表の `n`・`nn`・`e` の数だけ、命令の終わりのバイトの値（S2b-12）。
   if (explanation.instruction !== undefined) {
@@ -402,7 +419,20 @@ function mismatches(executed: Executed): string[] {
         continue;
       }
       const split = flow.width === 8 && registerWidth(end.name) === 16;
-      check(!split || flow.from.kind === 'memory' || flow.to.kind === 'memory', `flow width ${end.name}`);
+      const memoryEnd = flow.from.kind === 'memory' ? flow.from : flow.to.kind === 'memory' ? flow.to : undefined;
+      check(!split || memoryEnd !== undefined, `flow width ${end.name}`);
+      // 分けるのは、メモリの端の番地と隣の番地が別の領域のときだけ（同じ領域の中で分けない）。
+      const address = memoryEnd?.address ?? 0;
+      check(
+        !split || areaOf(address) !== areaOf((address + 1) & 0xFFFF) || areaOf((address - 1) & 0xFFFF) !== areaOf(address),
+        `split flow inside an area ${end.name}`,
+      );
+      // 分けた矢印の値: メモリの端が 16bit の値の番地なら下位のバイト、次の番地なら上位のバイト。
+      const words = [...explanation.inputs, ...explanation.outputs].flatMap((value) =>
+        value.place.kind === 'memory' && value.width === 16 ? [value.place.address] : [],
+      );
+      const byteOf = (value: number): number[] =>
+        words.flatMap((word) => (address === word ? [value & 0xFF] : address === ((word + 1) & 0xFFFF) ? [value >> 8] : []));
       const values =
         side === 'from' && flow.role !== 'condition'
           ? explanation.inputs.flatMap((input) => (placeKey(input.place) === end.name ? [input.value] : []))
@@ -411,7 +441,7 @@ function mismatches(executed: Executed): string[] {
         continue; // ブロック命令が先頭へ戻す PC は、書き先に挙げない（下の 4.）。
       }
       const matches = values.some((value) =>
-        split ? flow.value === (value & 0xFF) || flow.value === (value >> 8) : flow.value === value && flow.width === registerWidth(end.name),
+        split ? byteOf(value).includes(flow.value) : flow.value === value && flow.width === registerWidth(end.name),
       );
       check(matches, `flow ${side} ${end.name}`);
     }
@@ -458,6 +488,17 @@ function mismatches(executed: Executed): string[] {
   }
   return problems;
 }
+
+/**
+ * 矢印の元にならない元（レジスタ・CPU の状態。`名前/幅`）。命令の名前（`operation`）か、命令以外のステップの種類
+ * ごと。RETN は IFF2 を IFF1 へ写す（矢印は無い）。ブロック命令は、カウンタ（BC か B）を 1 減らす（くり返す形は、
+ * 減らした後の値を判定の矢印に出すが、元は減らす前の値）。S2b-12。
+ */
+const ARROWLESS_INPUTS: Readonly<Record<string, readonly string[]>> = {
+  retn: ['IFF2/8'],
+  ...Object.fromEntries(['ldi', 'ldd', 'ldir', 'lddr', 'cpi', 'cpd', 'cpir', 'cpdr'].map((name) => [name, ['BC/16']])),
+  ...Object.fromEntries(['ini', 'ind', 'inir', 'indr', 'outi', 'outd', 'otir', 'otdr'].map((name) => [name, ['B/8']])),
+};
 
 /** 矢印の役目ごとの、両端の箱の組（S2b-3 (d)。ほかの組は誤り）。 */
 const ROLE_ENDS: Readonly<Record<DataFlow['role'], readonly string[]>> = {
@@ -782,6 +823,30 @@ describe('番地の境目での突き合わせ（S2b-12）', () => {
     expect(failures.slice(0, 20)).toEqual([]);
     // 0xFFFF からは 2 バイト以上の並び、0xFFFE からは 3 バイト以上の並びが、0x0000 へまたがる。
     expect(wrapped).toBeGreaterThan(1500);
+  });
+
+  it('16bit の値をメモリと読み書きする命令と割り込みの受け付け: 境目をまたぐときだけ、バイトごとの矢印に分ける', () => {
+    // `(nn)`・スタック・`EX (SP)`・割り込みを、境目をまたぐ番地・またがない番地で（tests/helpers/explain-boundaries.ts）。
+    const failures: string[] = [];
+    const steps = boundarySteps();
+    for (const { name, crossing, ...executed } of steps) {
+      for (const problem of mismatches(executed)) {
+        failures.push(`${name}: ${problem}`);
+      }
+      const split = executed.explanation.flows.some(
+        (flow) =>
+          flow.role !== 'fetch' &&
+          flow.width === 8 &&
+          (flow.from.kind === 'memory' || flow.to.kind === 'memory') &&
+          [flow.from, flow.to].some((end) => end.kind === 'register' && registerWidth(end.name) === 16),
+      );
+      if (split !== crossing) {
+        failures.push(`${name}: ${split ? 'split' : 'not split'}`);
+      }
+    }
+    expect(failures.slice(0, 20)).toEqual([]);
+    expect(steps.filter((item) => item.crossing).length).toBeGreaterThan(100);
+    expect(steps.filter((item) => !item.crossing).length).toBeGreaterThan(200);
   });
 });
 
