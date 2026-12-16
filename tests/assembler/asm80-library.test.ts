@@ -68,8 +68,11 @@ function emitted(result: CompileResult): [number | undefined, number | undefined
 }
 
 function readJson(relativePath: string): Record<string, unknown> {
-  const path = fileURLToPath(new URL(relativePath, import.meta.url));
-  return JSON.parse(readFileSync(path, 'utf8')) as Record<string, unknown>;
+  return JSON.parse(readText(relativePath)) as Record<string, unknown>;
+}
+
+function readText(relativePath: string): string {
+  return readFileSync(fileURLToPath(new URL(relativePath, import.meta.url)), 'utf8');
 }
 
 describe('@asm80/core: 版の固定', () => {
@@ -416,6 +419,13 @@ const withDup = (read: unknown[][]) => read.filter(([, , paramstring]) => typeof
 
 describe('@asm80/core: CPU の parseOpcode（アダプタが、ライブラリが行を読むその場で DUP を見るために包む）', () => {
   const B = 'M1 .MACRO\nBIT %%1,%%2\n.ENDM';
+
+  it('DUP を展開する式は parseLine.js の /([0-9]+)\\s*DUP\\s*\\((.*)\\)/i（アダプタは、数字を 1 桁にした、当たる文の同じ式を使う）', () => {
+    // 式が変わったら、アダプタの DUP_PATTERN と、stage2a-rereview7-adapter.test.ts の比べ方を見直す（S2a-12 (r)）。
+    const source = readText('../../node_modules/@asm80/core/parseLine.js');
+    expect(source.split('/([0-9]+)\\s*DUP\\s*\\((.*)\\)/i')).toHaveLength(2);
+    expect(source.match(/DUP/g)).toHaveLength(1);
+  });
 
   it('パッケージの入口の asm.cpus に Z80 があり、包んだものを渡しても、名前で渡したときと同じ結果になる', async () => {
     const source = ' LD A,5\n DB 2 DUP (1,2)\n JR $\n';
