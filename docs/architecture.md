@@ -5295,4 +5295,17 @@ Codex が UI のテストに「アセンブルに失敗するソース」とし�
 
 **ブラウザでの確かめ**（Chrome、組み立てたもの（`vite preview`））: URL で渡したソースの 3 行目を書き換えてアセンブルすると、`BIT 0,(BC)` は「行 3 Operands not understood (the assembler produced SRL A)」、`BIT 0x07,A` は「Bit number must be a decimal number 0-7」、`LD A,(IX+)` は「Operands not understood (the assembler produced 0xDD 0x7E, which is not exactly one instruction)」、`JP (0x1234)` は「Operands not understood (the assembler produced JP 0x1234)」。どれも、その行に印が付き、ボードのプログラムは変わらない。`IN F,(C)` は今までどおり載り、逆アセンブルは `DB 0xED,0x70`（未実装）。`RST 38h` は `FF`（`RST 0x38`）。コンソールにエラーは無い。後片付け: 作ったタブを閉じ、`vite preview` を止めた（`localStorage` は空のまま）。
 
+**(l) 再レビュー（2 回目）: UI のテスト**
+
+Codex の判定では、(i) の m-1 は直っていて、UI に Critical・Major は無い。指摘は Minor 1 件で、コードは変えない。
+
+| 指摘 | 重要度 | 対応 | 節 |
+| :--- | :--- | :--- | :--- |
+| 単位 2 の m-1: (i) のテストのうち「記録の切り替えで同じ位置・長さ・命令の数に戻っても『見つかりませんでした』が戻らない」は、途中で Reset を挟む。Reset でも知らせは消えるので、記録の切り替えで消えなくなっても気づかない | Minor → Minor | Reset を挟まずに、記録を切った時点で知らせが消え、入れ直しても戻らないことを確かめるテストを足した | — |
+
+テスト（UI）:
+
+* `tests/ui/panels/stage2a-rereview2.test.tsx`（新規。8 件）: Codex のテスト 8 件を、名前をこのリポジトリに合わせて入れた。書き換えたまま失敗・追い越しが起きても書き換えの理由が残ること、行番号 0 の理由が書き換えの往復とプリセットで残ること、StrictMode で閉じた欄の理由をプリセットで捨てること（React の警告が出ないこと）、Step・Step Back・Watchpoint・Reset・言語の変化で残ること、Run の各フレームで残り再描画が 1 フレーム 1 回のこと、条件の種類の往復で前の理由が戻らないこと、記録の切り替え（上）。
+* 8 件とも `4b8f9f3` で通る（(i) の直し方を押さえるもの）。`004a79d`（(i) の前）では 1 件が失敗する。知らせが履歴のスナップショットを見なくなる変異に、新しいテストが気づいた。テスト: 152 ファイル・6,405 件が通る（8 件増えた）。
+
 **(m) 要件との関係**: アセンブラが受け付ける書き方が狭まった（ビット番号は 10 進だけ、命令の被演算子の `DUP` は使えない、全体を括弧で囲んだ即値は使えない）。`requirements.md` は、既存のライブラリをアダプタで包むことだけを決めていて、書き方は決めていないので、要件の文を変える必要は無い（Gemini に伝えることは無い）。
