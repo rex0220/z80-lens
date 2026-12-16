@@ -1,4 +1,4 @@
-// 代表の命令を、決めた値で確かめる（docs/architecture.md S2b-8 の「explain の値」。ステップ 1 のグループの分）。
+// 代表の命令を、決めた値で確かめる（docs/architecture.md S2b-8 の「explain の値」）。
 
 import { describe, expect, it } from 'vitest';
 import { STANDARD_MEMORY_MAP } from '../../src/core';
@@ -283,6 +283,251 @@ describe('入出力と制御', () => {
     const result = explain({ program: [0x76] });
     expect(result.outputs.map((output) => [output.place, output.newValue])).toEqual([
       [{ kind: 'cpu-state', name: 'halted' }, 1],
+    ]);
+  });
+});
+
+/** フラグを `[名前, 値, 役目, 理由]` の並びにする。 */
+function flagsOf(explanation: StepExplanation): [string, number, string, string][] {
+  return explanation.flags.map((flag) => [flag.flag, flag.value, flag.role, flag.reason]);
+}
+
+describe('演算', () => {
+  it('ADD A,B: ハーフキャリーとオーバーフロー', () => {
+    const result = explain({ program: [0x80], state: { A: 0x7F, B: 0x01, F: 0x00 } });
+    expect(result.instruction?.group).toBe('alu8');
+    expect(result.inputs.map((input) => [input.place, input.value])).toEqual([
+      [{ kind: 'register', name: 'A' }, 0x7F],
+      [{ kind: 'register', name: 'B' }, 0x01],
+    ]);
+    expect(result.outputs.map((output) => [output.place, output.oldValue, output.newValue])).toEqual([
+      [{ kind: 'register', name: 'A' }, 0x7F, 0x80],
+    ]);
+    expect(flagsOf(result)).toEqual([
+      ['S', 1, 'set', 'sign'],
+      ['Z', 0, 'set', 'zero'],
+      ['H', 1, 'set', 'half-carry'],
+      ['PV', 1, 'set', 'overflow'],
+      ['N', 0, 'set', 'fixed-reset'],
+      ['C', 0, 'set', 'carry'],
+    ]);
+    expect(dataFlows(result).map((flow) => [flow.from.kind, flow.to.kind, flow.value, flow.role])).toEqual([
+      ['register', 'alu', 0x7F, 'operand'],
+      ['register', 'alu', 0x01, 'operand'],
+      ['alu', 'register', 0x80, 'result'],
+      ['alu', 'flags', 0x94, 'result'],
+    ]);
+  });
+
+  it('CP n: A は変えず、フラグだけを決める', () => {
+    const result = explain({ program: [0xFE, 0x10], state: { A: 0x10 } });
+    expect(result.outputs).toEqual([]);
+    expect(result.flags.find((flag) => flag.flag === 'Z')).toMatchObject({ value: 1, reason: 'zero' });
+    expect(result.flags.find((flag) => flag.flag === 'N')).toMatchObject({ value: 1, reason: 'fixed-set' });
+  });
+
+  it('SBC HL,DE: C を演算に使い、12 ビット目からの桁借りを H にする', () => {
+    const result = explain({ program: [0xED, 0x52], state: { H: 0x10, L: 0x00, D: 0x00, E: 0x01, F: 0x01 } });
+    expect(result.outputs.map((output) => [output.place, output.newValue])).toEqual([
+      [{ kind: 'register', name: 'HL' }, 0x0FFE],
+    ]);
+    expect(flagsOf(result)).toEqual([
+      ['C', 1, 'used', 'operand'],
+      ['S', 0, 'set', 'sign'],
+      ['Z', 0, 'set', 'zero'],
+      ['H', 1, 'set', 'half-borrow'],
+      ['PV', 0, 'set', 'overflow'],
+      ['N', 1, 'set', 'fixed-set'],
+      ['C', 0, 'set', 'borrow'],
+    ]);
+  });
+
+  it('ADD HL,BC: S・Z・P/V は変えない', () => {
+    const result = explain({ program: [0x09], state: { H: 0x0F, L: 0xFF, B: 0x00, C: 0x01 } });
+    expect(flagsOf(result)).toEqual([
+      ['H', 1, 'set', 'half-carry'],
+      ['N', 0, 'set', 'fixed-reset'],
+      ['C', 0, 'set', 'carry'],
+    ]);
+  });
+
+  it('INC (HL): ROM の番地へは書けない', () => {
+    const result = explain({ program: [0x34], state: { H: 0x10, L: 0x00 }, memory: [[0x1000, [0x0F]]] });
+    expect(result.outputs).toEqual([
+      {
+        place: {
+          kind: 'memory',
+          address: 0x1000,
+          area: 'rom',
+          source: { kind: 'register', register: 'HL', base: 0x1000, displacement: undefined },
+        },
+        oldValue: 0x0F,
+        newValue: 0x10,
+        width: 8,
+        writeStatus: 'rom-protected',
+      },
+    ]);
+    expect(result.flags.find((flag) => flag.flag === 'H')).toMatchObject({ value: 1, reason: 'half-carry' });
+  });
+
+  it('DAA: 足し算の後の下の桁を補正する（N・H・C を判断に使う）', () => {
+    const result = explain({ program: [0x27], state: { A: 0x3C, F: 0x00 } });
+    expect(result.outputs.map((output) => output.newValue)).toEqual([0x42]);
+    expect(flagsOf(result)).toEqual([
+      ['N', 0, 'used', 'operand'],
+      ['H', 0, 'used', 'operand'],
+      ['C', 0, 'used', 'operand'],
+      ['S', 0, 'set', 'sign'],
+      ['Z', 0, 'set', 'zero'],
+      ['H', 1, 'set', 'daa-adjust'],
+      ['PV', 1, 'set', 'parity'],
+      ['C', 0, 'set', 'daa-adjust'],
+    ]);
+    expect(dataFlows(result).map((flow) => [flow.from.kind, flow.to.kind, flow.value])).toEqual([
+      ['register', 'alu', 0x3C],
+      ['flags', 'alu', 0],
+      ['flags', 'alu', 0],
+      ['flags', 'alu', 0],
+      ['alu', 'register', 0x42],
+      ['alu', 'flags', 0x14],
+    ]);
+  });
+
+  it('CCF: C を反転し、前の C を H に写す', () => {
+    const result = explain({ program: [0x3F], state: { F: 0x01 } });
+    expect(flagsOf(result)).toEqual([
+      ['C', 1, 'used', 'operand'],
+      ['H', 1, 'set', 'copied-carry'],
+      ['N', 0, 'set', 'fixed-reset'],
+      ['C', 0, 'set', 'complemented'],
+    ]);
+  });
+
+  it('NEG: 0 - A', () => {
+    const result = explain({ program: [0xED, 0x44], state: { A: 0x80 } });
+    expect(result.outputs.map((output) => output.newValue)).toEqual([0x80]);
+    expect(result.flags.find((flag) => flag.flag === 'PV')).toMatchObject({ value: 1, reason: 'overflow' });
+    expect(result.flags.find((flag) => flag.flag === 'C')).toMatchObject({ value: 1, reason: 'borrow' });
+  });
+});
+
+describe('ローテート・シフトとビット', () => {
+  it('RL C: 実行前の C を bit 0 へ入れ、押し出した bit 7 を C にする', () => {
+    const result = explain({ program: [0xCB, 0x11], state: { C: 0x80, F: 0x01 } });
+    expect(result.outputs.map((output) => [output.place, output.newValue])).toEqual([
+      [{ kind: 'register', name: 'C' }, 0x01],
+    ]);
+    expect(flagsOf(result)[0]).toEqual(['C', 1, 'used', 'operand']);
+    expect(result.flags.at(-1)).toMatchObject({ flag: 'C', value: 1, role: 'set', reason: 'shifted-out' });
+  });
+
+  it('RLCA: S・Z・P/V は変えない', () => {
+    const result = explain({ program: [0x07], state: { A: 0x81 } });
+    expect(flagsOf(result)).toEqual([
+      ['H', 0, 'set', 'fixed-reset'],
+      ['N', 0, 'set', 'fixed-reset'],
+      ['C', 1, 'set', 'shifted-out'],
+    ]);
+  });
+
+  it('RLD: A の下の桁と (HL) の 2 桁を左へ 1 桁回す', () => {
+    const result = explain({ program: [0xED, 0x6F], state: { A: 0x12, H: 0x90, L: 0x00 }, memory: [[0x9000, [0x34]]] });
+    expect(result.outputs.map((output) => [output.place.kind, output.newValue])).toEqual([
+      ['register', 0x13],
+      ['memory', 0x42],
+    ]);
+  });
+
+  it('BIT 7,(IX+d): S と P/V は、マニュアルが決めていない（この CPU の値）', () => {
+    const result = explain({ program: [0xDD, 0xCB, 0x05, 0x7E], state: { IX: 0x9000 }, memory: [[0x9005, [0x80]]] });
+    expect(result.instruction?.text).toBe('BIT 7,(IX+0x05)');
+    expect(result.outputs).toEqual([]);
+    expect(flagsOf(result)).toEqual([
+      ['S', 1, 'set', 'unspecified'],
+      ['Z', 0, 'set', 'bit-zero'],
+      ['H', 1, 'set', 'fixed-set'],
+      ['PV', 0, 'set', 'unspecified'],
+      ['N', 0, 'set', 'fixed-reset'],
+    ]);
+  });
+
+  it('SET 3,B: フラグは変えない', () => {
+    const result = explain({ program: [0xCB, 0xD8], state: { B: 0x00 } });
+    expect(result.outputs.map((output) => output.newValue)).toEqual([0x08]);
+    expect(result.flags).toEqual([]);
+  });
+});
+
+describe('ブロック', () => {
+  it('LDIR: BC が 0 でなければ、PC を命令の先頭へ戻して続ける', () => {
+    const result = explain({
+      program: [0xED, 0xB0],
+      state: { H: 0x90, L: 0x00, D: 0xA0, E: 0x00, B: 0x00, C: 0x02 },
+      memory: [[0x9000, [0x5A]]],
+    });
+    expect(result.instruction?.branch).toEqual({
+      kind: 'repeat',
+      counterRegister: 'BC',
+      counter: 0x0001,
+      found: undefined,
+      repeats: true,
+      repeating: true,
+    });
+    expect(result.tStates).toBe(21);
+    expect(result.outputs.map((output) => [output.place.kind, output.newValue])).toEqual([
+      ['memory', 0x5A],
+      ['register', 0x9001],
+      ['register', 0xA001],
+      ['register', 0x0001],
+    ]);
+    expect(dataFlows(result).map((flow) => [flow.from.kind, flow.to.kind, flow.value, flow.role])).toEqual([
+      ['memory', 'memory', 0x5A, 'transfer'],
+      ['register', 'control', 0x0001, 'condition'],
+      ['control', 'register', 0x8000, 'jump'],
+    ]);
+    expect(result.flags.find((flag) => flag.flag === 'PV')).toMatchObject({ value: 1, reason: 'counter-not-zero' });
+  });
+
+  it('LDIR: BC が 0 になったら終わる', () => {
+    const result = explain({ program: [0xED, 0xB0], state: { H: 0x90, L: 0x00, D: 0xA0, E: 0x00, B: 0x00, C: 0x01 } });
+    expect(result.instruction?.branch).toMatchObject({ counter: 0, repeating: false });
+    expect(result.tStates).toBe(16);
+    expect(result.flags.find((flag) => flag.flag === 'PV')).toMatchObject({ value: 0, reason: 'counter-not-zero' });
+  });
+
+  it('CPIR: 見つかったら、BC が残っていても終わる', () => {
+    const result = explain({
+      program: [0xED, 0xB1],
+      state: { A: 0x42, H: 0x90, L: 0x00, B: 0x00, C: 0x05 },
+      memory: [[0x9000, [0x42]]],
+    });
+    expect(result.instruction?.branch).toEqual({
+      kind: 'repeat',
+      counterRegister: 'BC',
+      counter: 0x0004,
+      found: true,
+      repeats: true,
+      repeating: false,
+    });
+    expect(result.flags.find((flag) => flag.flag === 'Z')).toMatchObject({ value: 1, reason: 'zero' });
+  });
+
+  it('OTIR: (HL) をポート (C) へ出し、B が 0 になったら終わる（Z は B から）', () => {
+    const result = explain({
+      program: [0xED, 0xB3],
+      state: { B: 0x01, C: 0x10, H: 0x90, L: 0x00 },
+      memory: [[0x9000, [0x33]]],
+    });
+    expect(result.instruction?.branch).toMatchObject({ counterRegister: 'B', counter: 0, repeating: false });
+    expect(result.outputs.map((output) => output.place)).toContainEqual({
+      kind: 'io',
+      port: 0x10,
+      device: 'led',
+      source: 'C',
+    });
+    expect(flagsOf(result)).toEqual([
+      ['Z', 1, 'set', 'counter-zero'],
+      ['N', 1, 'set', 'fixed-set'],
     ]);
   });
 });

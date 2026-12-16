@@ -9,7 +9,6 @@ import type { CpuState, InterruptSource, StepResult } from '../../src/core';
 import { explainStep } from '../../src/explain';
 import type {
   FlagName,
-  InstructionGroup,
   Place,
   RegisterName,
   StepExplanation,
@@ -20,22 +19,8 @@ import type { TableSequence } from '../helpers/instruction-table';
 import { createTestMachine } from '../helpers/machine';
 import type { TestMachine } from '../helpers/machine';
 
-/** 意味を入れたグループ（S2b-9 のステップ 1）。ステップ 2 で、残りのグループを足す。 */
-const CHECKED_GROUPS: ReadonlySet<InstructionGroup> = new Set<InstructionGroup>([
-  'load8',
-  'load16',
-  'load-special',
-  'stack',
-  'exchange',
-  'jump',
-  'djnz',
-  'call-return',
-  'io',
-  'control',
-]);
-
-/** 1 つの並びを試す回数。0 回目と 1 回目は、条件とくり返しの両側を必ず通るように決める（`trialState`）。 */
-const TRIALS = 6;
+/** 1 つの並びを試す回数。0〜2 回目は、条件とくり返しの両側と、比較で見つかる場合を必ず通るように決める（`trialState`）。 */
+const TRIALS = 16;
 
 const FLAG_BITS: Readonly<Record<FlagName, number>> = { S: 0x80, Z: 0x40, H: 0x10, PV: 0x04, N: 0x02, C: 0x01 };
 /** 条件が調べるフラグ（S・Z・P/V・C）。 */
@@ -152,16 +137,20 @@ function randomState(random: (limit: number) => number): Partial<CpuState> {
 }
 
 /**
- * 試す回ごとの状態。0 回目は条件の 4 つのフラグがすべて 0 で `B` = 1（`DJNZ` が終わる）、
- * 1 回目はすべて 1 で `BC` = 1（`LDIR` などが終わる。`DJNZ` は続く）。2 回目からは、でたらめ。
+ * 試す回ごとの状態。0 回目は条件の 4 つのフラグがすべて 0 で `B` = 1（`DJNZ`・`INIR` などが終わり、`LDIR` などは続く）、
+ * 1 回目はすべて 1 で `BC` = 1（`LDIR` などが終わり、`DJNZ`・`INIR` などは続く）、2 回目は A を `(HL)` の値にする
+ * （`CPIR` などが見つかる）。3 回目からは、でたらめ。
  */
-function trialState(trial: number, random: (limit: number) => number): Partial<CpuState> {
+function trialState(trial: number, random: (limit: number) => number, machine: TestMachine): Partial<CpuState> {
   const state = randomState(random);
   if (trial === 0) {
     return { ...state, F: (state.F ?? 0) & ~CONDITION_BITS & 0xFF, B: 0x01 };
   }
   if (trial === 1) {
     return { ...state, F: (state.F ?? 0) | CONDITION_BITS, B: 0x00, C: 0x01 };
+  }
+  if (trial === 2) {
+    return { ...state, A: machine.memory.peek(((state.H ?? 0) << 8) | (state.L ?? 0)) };
   }
   return state;
 }
@@ -358,6 +347,11 @@ function mismatches(executed: Executed): string[] {
   ];
   check(sorted(placeIo).join() === sorted(recordedIo).join(), 'I/O (places)');
 
+  // 判定・演算に使ったフラグは、フラグの箱から出る矢印（→ 制御部・ALU）と、順と値が同じ。
+  const usedValues = explanation.flags.filter((flag) => flag.role === 'used').map((flag) => flag.value);
+  const flagFlows = explanation.flows.filter((flow) => flow.from.kind === 'flags').map((flow) => flow.value);
+  check(usedValues.join() === flagFlows.join(), 'used flag flows');
+
   // 4. 分岐と T ステート。
   check(explanation.tStates === step.tStates, 'T-states');
   check(explanation.address === step.pc && explanation.bytes.join() === step.bytes.join(), 'address and bytes');
@@ -375,6 +369,19 @@ function mismatches(executed: Executed): string[] {
       if (branch.kind === 'djnz') {
         check(branch.counter === after.B, 'DJNZ counter');
       }
+    } else {
+      // ブロック命令: 続けるなら PC を命令の先頭へ戻す。
+      // PC は実行の前と同じか、次の命令へ進むだけなので、書き先には挙げない。
+      check(after.PC === (branch.repeating ? step.pc : next), 'repeat PC');
+      check(!outputsPc, 'PC output');
+      const backFlows = explanation.flows.filter((flow) => flow.role === 'jump');
+      check(backFlows.length === (branch.repeating ? 1 : 0) && backFlows.every((flow) => flow.value === step.pc), 'repeat flow');
+      const counter = branch.counterRegister === 'BC' ? (after.B << 8) | after.C : after.B;
+      check(branch.counter === counter, 'repeat counter');
+      const operation = explanation.instruction?.operation ?? '';
+      const compares = ['cpi', 'cpd', 'cpir', 'cpdr'].includes(operation);
+      check(branch.found === (compares ? (after.F & FLAG_BITS.Z) !== 0 : undefined), 'found');
+      check(branch.repeats === operation.endsWith('r'), 'repeats');
     }
   }
   return problems;
@@ -431,7 +438,7 @@ describe('explainStep と実際の実行の突き合わせ（S2b-3 (e)）', () =
     }
   });
 
-  it('意味を入れたグループの並びは、書き先・フラグ・メモリ・I/O・分岐が記録と合う', () => {
+  it('すべての並びで、書き先・フラグ・メモリ・I/O・分岐が記録と合う', () => {
     const random = createRandom(0x2B02);
     const machine = createMachine(random);
     const failures: string[] = [];
@@ -444,9 +451,10 @@ describe('explainStep と実際の実行の突き合わせ（S2b-3 (e)）', () =
       for (let trial = 0; trial < TRIALS; trial++) {
         const origin = random(0x10000 - sequence.bytes.length);
         machine.memory.load(origin, randomBytes(sequence, random));
-        const executed = run(machine, { ...trialState(trial, random), PC: origin });
+        const executed = run(machine, { ...trialState(trial, random, machine), PC: origin });
         const instruction = executed.explanation.instruction;
-        if (instruction === undefined || !CHECKED_GROUPS.has(instruction.group)) {
+        if (instruction === undefined) {
+          failures.push(`[${executed.step.bytes.join(' ')}]: not an instruction`);
           break;
         }
         checked++;
@@ -462,30 +470,108 @@ describe('explainStep と実際の実行の突き合わせ（S2b-3 (e)）', () =
         }
         changedOutputs.set(instruction.mnemonic, outputs);
         const branch = instruction.branch;
-        if (branch !== undefined && (branch.kind === 'jump' || branch.kind === 'djnz')) {
-          const seen = outcomes.get(instruction.mnemonic) ?? new Set<string>();
+        const seen = outcomes.get(instruction.mnemonic) ?? new Set<string>();
+        if (branch?.kind === 'jump' || branch?.kind === 'djnz') {
           seen.add(branch.taken ? 'taken' : 'not taken');
-          outcomes.set(instruction.mnemonic, seen);
+        } else if (branch?.kind === 'repeat' && branch.repeats) {
+          seen.add(branch.repeating ? 'repeating' : 'ended');
+          if (branch.found === true) {
+            seen.add('found');
+          }
         }
+        outcomes.set(instruction.mnemonic, seen);
       }
     }
 
     expect(failures.slice(0, 20)).toEqual([]);
-    expect(checked).toBeGreaterThan(0);
+    expect(checked).toBe(sequences.length * TRIALS);
 
-    // 5. 書き先が広すぎない: 挙げたレジスタ・状態は、どれかの回で実際に変わる（同じレジスタへの転送を除く）。
+    // 5. 書き先が広すぎない: 挙げたレジスタ・状態は、どれかの回で実際に変わる
+    //    （同じ値を書き戻す形を除く: 同じレジスタへの転送 11 形と、`AND A`・`OR A`）。
     const neverChanged = [...changedOutputs].flatMap(([mnemonic, outputs]) =>
       [...outputs].filter(([, changed]) => !changed).map(([key]) => `${mnemonic}: ${key}`),
     );
-    const selfLoads = neverChanged.filter((entry) => /^LD (\w+),\1: \1$/.test(entry));
-    expect(neverChanged).toEqual(selfLoads);
-    expect(selfLoads.length).toBe(11);
+    const sameValue = neverChanged.filter((entry) => /^LD (\w+),\1: \1$|^(AND|OR) A: A$/.test(entry));
+    expect(neverChanged).toEqual(sameValue);
+    expect(sameValue.length).toBe(13);
 
-    // 条件つきの命令は、成立と不成立の両方を通った。
-    const oneSided = [...outcomes]
-      .filter(([mnemonic, seen]) => / (NZ|Z|NC|C|PO|PE|P|M),|^RET (NZ|Z|NC|C|PO|PE|P|M)$|^DJNZ/.test(mnemonic) && seen.size < 2)
-      .map(([mnemonic]) => mnemonic);
-    expect(oneSided).toEqual([]);
+    // 条件つきの命令は成立と不成立の両方を、くり返す形は続ける場合と終わる場合の両方を通った。
+    // 比較のくり返し（CPIR・CPDR）は、見つかる場合も通った。
+    const missing = [...outcomes].flatMap(([mnemonic, seen]) => {
+      const expected = /^(JP|JR|CALL) (NZ|Z|NC|C|PO|PE|P|M),|^RET (NZ|Z|NC|C|PO|PE|P|M)$|^DJNZ/.test(mnemonic)
+        ? ['taken', 'not taken']
+        : /^(LDIR|LDDR|INIR|INDR|OTIR|OTDR)$/.test(mnemonic)
+          ? ['repeating', 'ended']
+          : /^(CPIR|CPDR)$/.test(mnemonic)
+            ? ['repeating', 'ended', 'found']
+            : [];
+      return expected.filter((outcome) => !seen.has(outcome)).map((outcome) => `${mnemonic}: ${outcome}`);
+    });
+    expect(missing).toEqual([]);
+    expect([...outcomes.keys()].filter((mnemonic) => /^(LDIR|CPDR|OTDR|DJNZ e|JR NZ,e|RET PE)$/.test(mnemonic))).toHaveLength(6);
+  });
+});
+
+describe('境目の値での突き合わせ', () => {
+  /** `program` を、決めた状態で 1 命令実行して突き合わせる。 */
+  function expectMatches(machine: TestMachine, program: readonly number[], state: Partial<CpuState>): void {
+    machine.memory.load(0x8000, program);
+    const executed = run(machine, { ...state, PC: 0x8000 });
+    expect(mismatches(executed), `${program.join(' ')} ${JSON.stringify(state)}`).toEqual([]);
+  }
+
+  const BYTES = [0x00, 0x01, 0x0F, 0x10, 0x7F, 0x80, 0x81, 0xFE, 0xFF];
+  const WORDS = [0x0000, 0x0001, 0x0FFF, 0x1000, 0x7FFF, 0x8000, 0xFFFE, 0xFFFF];
+
+  it('INC B・DEC B: 256 のすべての値', () => {
+    const random = createRandom(0x2B50);
+    const machine = createMachine(random);
+    for (let value = 0; value < 0x100; value++) {
+      for (const program of [[0x04], [0x05]]) {
+        expectMatches(machine, program, { ...randomState(random), B: value });
+      }
+    }
+  });
+
+  it('DAA: A と N・H・C のすべての組', () => {
+    const random = createRandom(0x2B51);
+    const machine = createMachine(random);
+    for (let a = 0; a < 0x100; a++) {
+      for (let flags = 0; flags < 8; flags++) {
+        // N（0x02）・H（0x10）・C（0x01）。
+        const f = (flags & 1 ? 0x02 : 0) | (flags & 2 ? 0x10 : 0) | (flags & 4 ? 0x01 : 0);
+        expectMatches(machine, [0x27], { ...randomState(random), A: a, F: f });
+      }
+    }
+  });
+
+  it('8bit の算術（ADD・ADC・SUB・SBC・CP A,B）: 境目の値の組と、C の両方', () => {
+    const random = createRandom(0x2B52);
+    const machine = createMachine(random);
+    for (const a of BYTES) {
+      for (const b of BYTES) {
+        for (const carry of [0x00, 0x01]) {
+          for (const opcode of [0x80, 0x88, 0x90, 0x98, 0xB8]) {
+            expectMatches(machine, [opcode], { ...randomState(random), A: a, B: b, F: carry });
+          }
+        }
+      }
+    }
+  });
+
+  it('16bit の算術（ADD・ADC・SBC HL,BC）: 境目の値の組と、C の両方', () => {
+    const random = createRandom(0x2B53);
+    const machine = createMachine(random);
+    for (const hl of WORDS) {
+      for (const bc of WORDS) {
+        for (const carry of [0x00, 0x01]) {
+          for (const program of [[0x09], [0xED, 0x4A], [0xED, 0x42]]) {
+            const state = { H: hl >> 8, L: hl & 0xFF, B: bc >> 8, C: bc & 0xFF, F: carry };
+            expectMatches(machine, program, { ...randomState(random), ...state });
+          }
+        }
+      }
+    }
   });
 });
 

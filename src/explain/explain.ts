@@ -3,20 +3,26 @@
 import { disassemble } from '../assembler';
 import { decodeInstruction } from '../core';
 import type { CpuState, StepResult } from '../core';
+import { explainAccumulator, explainAlu8, explainAlu16, explainIncDec8, explainIncDec16 } from './arithmetic';
+import { explainBlock } from './block';
 import { explainCallReturn, explainDjnz, explainJump } from './branch';
 import { Explainer, hex } from './explainer';
 import { explainControl, explainIo } from './io-control';
 import { parseMnemonic } from './mnemonic';
 import type { ParsedMnemonic } from './mnemonic';
 import { explainHaltCycle, explainInterrupt } from './other-steps';
+import {
+  explainBitChange,
+  explainBitTest,
+  explainRotateA,
+  explainRotateDigit,
+  explainRotateShift,
+} from './rotate-bit';
 import { stateBefore } from './state';
 import { explainExchange, explainLoad8, explainLoad16, explainLoadSpecial, explainStack } from './transfer';
 import type { InstructionGroup, StepExplanation } from './types';
 
 type GroupExplainer = (x: Explainer) => void;
-
-/** 演算のグループ（ステップ 2 で入れる）。それまでは、取り出しの矢印だけを返す。 */
-const pending: GroupExplainer = () => undefined;
 
 const GROUP_EXPLAINERS: Readonly<Record<InstructionGroup, GroupExplainer>> = {
   load8: explainLoad8,
@@ -24,21 +30,21 @@ const GROUP_EXPLAINERS: Readonly<Record<InstructionGroup, GroupExplainer>> = {
   'load-special': explainLoadSpecial,
   stack: explainStack,
   exchange: explainExchange,
-  alu8: pending,
-  incdec8: pending,
-  alu16: pending,
-  incdec16: pending,
-  accumulator: pending,
-  'rotate-a': pending,
-  'rotate-shift': pending,
-  'rotate-digit': pending,
-  'bit-test': pending,
-  'bit-change': pending,
+  alu8: explainAlu8,
+  incdec8: explainIncDec8,
+  alu16: explainAlu16,
+  incdec16: explainIncDec16,
+  accumulator: explainAccumulator,
+  'rotate-a': explainRotateA,
+  'rotate-shift': explainRotateShift,
+  'rotate-digit': explainRotateDigit,
+  'bit-test': explainBitTest,
+  'bit-change': explainBitChange,
   jump: explainJump,
   djnz: explainDjnz,
   'call-return': explainCallReturn,
   io: explainIo,
-  block: pending,
+  block: explainBlock,
   control: explainControl,
 };
 

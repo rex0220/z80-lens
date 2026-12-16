@@ -19,3 +19,25 @@ export function evenParity(value: number): boolean {
   bits ^= bits >> 1;
   return (bits & 1) === 0;
 }
+
+/** ビット 3 から（16bit はビット 11 から）桁上がりするか（`a + b + carry`）。 */
+export function halfCarry(a: number, b: number, carry: number, width: 8 | 16): boolean {
+  const low = width === 8 ? 0x0F : 0x0FFF;
+  return (a & low) + (b & low) + carry > low;
+}
+
+/** ビット 4 から（16bit はビット 12 から）桁借りするか（`a - b - borrow`）。 */
+export function halfBorrow(a: number, b: number, borrow: number, width: 8 | 16): boolean {
+  const low = width === 8 ? 0x0F : 0x0FFF;
+  return (a & low) < (b & low) + borrow;
+}
+
+/** 足し算で、符号つきの範囲を越えたか（2 つの元の符号が同じで、結果の符号が違う）。 */
+export function addOverflow(a: number, b: number, result: number, width: 8 | 16): boolean {
+  return signBit(~(a ^ b) & (a ^ result), width);
+}
+
+/** 引き算で、符号つきの範囲を越えたか（2 つの元の符号が違い、結果の符号が引かれる数と違う）。 */
+export function subOverflow(a: number, b: number, result: number, width: 8 | 16): boolean {
+  return signBit((a ^ b) & (a ^ result), width);
+}

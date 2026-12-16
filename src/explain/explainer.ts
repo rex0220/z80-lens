@@ -19,6 +19,7 @@ import type {
   FlagReason,
   FlowNode,
   FlowRole,
+  Operation,
   Place,
   RegisterName,
   ValueRead,
@@ -55,6 +56,14 @@ export class Explainer {
   ) {}
 
   // ---- 命令の中の値 ----
+
+  /** 命令の名前。 */
+  get operation(): Operation {
+    if (this.parsed === undefined) {
+      throw new Error('The step is not an instruction');
+    }
+    return this.parsed.operation;
+  }
 
   /** `index` 番目の被演算子。 */
   operand(index: number): OperandSpec {
@@ -346,6 +355,36 @@ export class Explainer {
     this.flow(read.place, write.place, read.value, read.width, role);
   }
 
+  /** 演算の入力の矢印（元 → ALU）。 */
+  toAlu(...reads: readonly ValueRead[]): void {
+    for (const read of reads) {
+      this.flow(read.place, ALU, read.value, read.width, 'operand');
+    }
+  }
+
+  /** 演算の結果の矢印（ALU → 書き先）と、フラグを決めたときは ALU → フラグ（値は実行後の `F`）。 */
+  fromAlu(...writes: readonly ValueWrite[]): void {
+    for (const write of writes) {
+      this.flow(ALU, write.place, write.newValue, write.width, 'result');
+    }
+    if (this.flags.some((flag) => flag.role === 'set')) {
+      this.flow(ALU, FLAGS, this.after.F & 0xFF, 8, 'result');
+    }
+  }
+
+  /**
+   * 意味から求めた結果が、書き先の新しい値（実行後の状態・書き込みの記録）と合うことを確かめる。
+   *
+   * @throws 合わない場合（意味の表の誤り。突き合わせのテストが見つける）。
+   */
+  expectResult(write: ValueWrite, computed: number): void {
+    if (write.newValue !== computed) {
+      throw new Error(
+        `The result of "${this.info?.mnemonic ?? ''}" (${hex(computed, 4)}) does not match the record (${hex(write.newValue, 4)})`,
+      );
+    }
+  }
+
   /** 命令の取り出し（記録の `'fetch'` の読み出し 1 回ごとに、メモリ → 制御部）。 */
   fetchFlows(): void {
     for (const read of this.step.memoryReads) {
@@ -364,6 +403,13 @@ export class Explainer {
   setFlag(flag: FlagName, value: boolean | 0 | 1, reason: FlagReason): void {
     const bit: 0 | 1 = value === true || value === 1 ? 1 : 0;
     this.flags.push({ flag, value: bit, changed: bit !== this.flagBefore(flag), role: 'set', reason });
+  }
+
+  /** 演算の入力として使ったフラグ（`ADC` の `C` など）。フラグ → ALU の矢印も足す。値は実行前のもの。 */
+  useOperandFlag(flag: FlagName): 0 | 1 {
+    const value = this.useFlag(flag, 'operand');
+    this.flow(FLAGS, ALU, value, 8, 'operand');
+    return value;
   }
 
   /** 判定・演算に使ったフラグ（`role: 'used'`）。値は実行前のもの。 */
