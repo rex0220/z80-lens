@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { Board, WatchSet, runBatch } from '../../../src/core';
 import type { HistoryQuery, ProgramImage, WatchTarget } from '../../../src/core';
 
-// Stage 2a の境界（Codex のレビュー 1 回目で足した。docs/architecture.md S2a-11）。
+// Stage 2a の境界（Codex のレビュー 1 回目で足した。docs/architecture.md S2a-12 (b)）。
 // 1 つの命令の中で、いくつもの決まりが同時に成り立つ場合と、公開 API の入力の境界。
 
 const HALT = 0x76;
@@ -251,14 +251,29 @@ describe('Stage 2a: 公開 API の入力の境界', () => {
     expect(counter.reads).toBe(1);
   });
 
-  it('WatchSet: 条件が 255 件を越えたら、256 件目で止めて、その先は読まない', () => {
+  it('WatchSet: 条件が 255 件を越えたら、256 件目を受け取ったところで止める（中身も 257 件目も読まない）', () => {
     const targets = Array.from({ length: 400 }, (_, index) => memory('write', 0x4000 + index));
-    Object.defineProperty(targets, 300, {
+    const reads = { item256: 0, kind256: 0, item257: 0 };
+    Object.defineProperty(targets, 255, {
       get() {
-        throw new Error('read past the limit');
+        reads.item256++;
+        return {
+          get kind() {
+            reads.kind256++;
+            return 'interrupt';
+          },
+          interrupt: 'NMI',
+        };
+      },
+    });
+    Object.defineProperty(targets, 256, {
+      get() {
+        reads.item257++;
+        return memory('write', 0xFFFF);
       },
     });
     expect(() => new WatchSet(targets)).toThrow(new RangeError('A WatchSet holds at most 255 targets'));
+    expect(reads).toEqual({ item256: 1, kind256: 0, item257: 0 });
   });
 
   it.each([
