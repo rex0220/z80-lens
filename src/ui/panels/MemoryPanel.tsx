@@ -27,8 +27,8 @@ import {
   visibleRowWindow,
 } from '../model/memory-view';
 import type { MemoryCellKind, MemoryRow } from '../model/memory-view';
-import { MAX_WATCHPOINTS } from '../model/watchpoints';
-import type { AddWatchpointResult } from '../model/watchpoints';
+import { MAX_WATCHPOINTS, sameWatchTarget } from '../model/watchpoints';
+import type { AddWatchpointResult, Watchpoint } from '../model/watchpoints';
 import type { Workbench, WorkbenchSnapshot } from '../model/workbench';
 import { Panel } from './Panel';
 import { accessClass } from './access-style';
@@ -148,8 +148,15 @@ export function MemoryPanel({ workbench, snapshot }: MemoryPanelProps) {
   const [follow, setFollow] = useState(true);
   /** 縁取りの動きが終わった演出の番号（`pendingEffect`）。 */
   const [finishedEffect, setFinishedEffect] = useState<number>();
-  /** 「書き込みを監視」の結果（文は描くときに、今の言語で作る）。 */
-  const [watchResult, setWatchResult] = useState<{ result: AddWatchpointResult; address: number }>();
+  /**
+   * 「書き込みを監視」の結果（文は描くときに、今の言語で作る）。`'disabled'` は、同じ条件が一覧に
+   * あるが無効のとき。結果は一覧で決まるので、そのときの一覧と、今の一覧が同じあいだだけ出す。
+   */
+  const [watchResult, setWatchResult] = useState<{
+    result: AddWatchpointResult | 'disabled';
+    address: number;
+    watchpoints: readonly Watchpoint[];
+  }>();
 
   const { memory } = workbench.board;
   const { lastStep, cpu, running } = snapshot;
@@ -233,20 +240,31 @@ export function MemoryPanel({ workbench, snapshot }: MemoryPanelProps) {
       setWatchResult(undefined);
       return;
     }
-    const result = workbench.addWatchpoint({ kind: 'memory', access: 'write', start: address, end: address });
-    setWatchResult({ result, address });
+    const watchTarget = { kind: 'memory', access: 'write', start: address, end: address } as const;
+    const result = workbench.addWatchpoint(watchTarget);
+    // 足した後の一覧（足せなければ、今の一覧のまま）。
+    const { watchpoints } = workbench.getSnapshot();
+    // 同じ条件が無効になっていれば、「もう監視しています」とは言わない（その書き込みでは止まらない）。
+    const disabled =
+      result === 'duplicate' &&
+      watchpoints.some((watchpoint) => !watchpoint.enabled && sameWatchTarget(watchpoint.target, watchTarget));
+    setWatchResult({ result: disabled ? 'disabled' : result, address, watchpoints });
   };
 
+  // 一覧が変わったら（消す・切り替える・ほかから足す・プリセットで空になる）、前の結果は出さない。
+  const shownWatchResult = watchResult?.watchpoints === snapshot.watchpoints ? watchResult : undefined;
   const watchNotice = (() => {
-    if (watchResult === undefined) {
+    if (shownWatchResult === undefined) {
       return undefined;
     }
-    const address = `0x${hex16(watchResult.address)}`;
-    switch (watchResult.result) {
+    const address = `0x${hex16(shownWatchResult.address)}`;
+    switch (shownWatchResult.result) {
       case 'added':
         return t.memoryPanel.watchAdded(address);
       case 'duplicate':
         return t.memoryPanel.watchDuplicate(address);
+      case 'disabled':
+        return t.memoryPanel.watchDisabled(address);
       case 'full':
         return t.watchpointList.full(formatCount(MAX_WATCHPOINTS));
     }
@@ -342,11 +360,11 @@ export function MemoryPanel({ workbench, snapshot }: MemoryPanelProps) {
         */}
         <p
           aria-live="polite"
-          data-memory-watch={watchResult?.result}
+          data-memory-watch={shownWatchResult?.result}
           className={
             watchNotice === undefined
               ? 'sr-only'
-              : `m-0 text-sm ${watchResult?.result === 'added' ? 'text-ok' : 'text-changed'}`
+              : `m-0 text-sm ${shownWatchResult?.result === 'added' ? 'text-ok' : 'text-changed'}`
           }
         >
           {watchNotice ?? ''}

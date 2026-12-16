@@ -273,6 +273,7 @@ export const ja: Messages = {
     watchWritesTitle: 'この番地（空なら表示の先頭の番地）への書き込みのウォッチポイントを足す',
     watchAdded: (address) => `${address} への書き込みを監視します。`,
     watchDuplicate: (address) => `${address} への書き込みは、もう監視しています。`,
+    watchDisabled: (address) => `${address} への書き込みのウォッチポイントは一覧にありますが、無効になっています。`,
     invalidAddress: '番地は 16 進数（0000〜FFFF）で入力してください。',
     contents: 'メモリの内容',
     columns: {

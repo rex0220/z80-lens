@@ -3,7 +3,7 @@ import type { FormEvent } from 'react';
 import { useMessages } from '../hooks/use-lang';
 import { formatCount } from '../model/format';
 import { MAX_WATCHPOINTS, describeWatchTarget, parseWatchDraft } from '../model/watchpoints';
-import type { WatchDraft } from '../model/watchpoints';
+import type { WatchDraft, WatchDraftError, Watchpoint } from '../model/watchpoints';
 import type { Workbench, WorkbenchSnapshot } from '../model/workbench';
 
 interface WatchpointListProps {
@@ -32,6 +32,26 @@ const SMALL_BUTTON =
   'rounded border border-line px-2 py-0.5 text-sm font-semibold text-ink hover:bg-raised';
 
 /**
+ * 足せなかった理由。読めない入力は、入力を変えるまで出す。同じもの・上限は一覧で決まるので、
+ * そのときの一覧と、今の一覧が同じあいだだけ出す。文は描くときに、今の言語で作る。
+ */
+type AddFailure =
+  | { readonly reason: WatchDraftError }
+  | { readonly reason: 'duplicate' | 'full'; readonly watchpoints: readonly Watchpoint[] };
+
+type AddFailureReason = AddFailure['reason'];
+
+/** 足せなかった理由ごとの、誤りのある欄（同じもの・上限は、欄の誤りではない）。 */
+const INVALID_FIELDS: Readonly<Record<AddFailureReason, readonly ('start' | 'end' | 'port')[]>> = {
+  start: ['start'],
+  end: ['end'],
+  order: ['start', 'end'],
+  port: ['port'],
+  duplicate: [],
+  full: [],
+};
+
+/**
  * Watchpoint の一覧（docs/architecture.md S2a-6 (b)）: 開閉のボタン、1 件 1 行の一覧（有効と無効、
  * 条件の文、消す）、足すための 1 行。当たって止まった行には印を付ける。
  */
@@ -40,33 +60,59 @@ export function WatchpointList({ workbench, snapshot }: WatchpointListProps) {
   const text = t.watchpointList;
   const [open, setOpen] = useState(false);
   const [draft, setDraft] = useState<WatchDraft>(EMPTY_DRAFT);
-  const [error, setError] = useState<string>();
+  const [failure, setFailure] = useState<AddFailure>();
   const id = useId();
   const listId = `${id}-list`;
   const errorId = `${id}-error`;
   const { watchpoints } = snapshot;
   const hitId = snapshot.stop?.watch?.id;
+  const error: AddFailureReason | undefined =
+    failure === undefined || ('watchpoints' in failure && failure.watchpoints !== watchpoints)
+      ? undefined
+      : failure.reason;
+  const errorText = (() => {
+    switch (error) {
+      case undefined:
+        return undefined;
+      case 'duplicate':
+        return text.duplicate;
+      case 'full':
+        return text.full(formatCount(MAX_WATCHPOINTS));
+      default:
+        return t.watchpoints.draftErrors[error];
+    }
+  })();
 
   const update = (patch: Partial<WatchDraft>): void => {
     setDraft((current) => ({ ...current, ...patch }));
-    setError(undefined);
+    setFailure(undefined);
   };
 
   const submit = (event: FormEvent): void => {
     event.preventDefault();
     const parsed = parseWatchDraft(draft);
     if (!parsed.ok) {
-      setError(t.watchpoints.draftErrors[parsed.error]);
+      setFailure({ reason: parsed.error });
       return;
     }
     const result = workbench.addWatchpoint(parsed.target);
     if (result === 'added') {
       // 種類と選んだものは残し、番地とポートだけ空にする（続けて別の番地を足しやすいように）。
       setDraft((current) => ({ ...current, start: '', end: '', port: '' }));
-      setError(undefined);
+      setFailure(undefined);
     } else {
-      setError(result === 'full' ? text.full(formatCount(MAX_WATCHPOINTS)) : text.duplicate);
+      // 足せなければ一覧は変わらないので、今の一覧を控える。
+      setFailure({ reason: result, watchpoints: workbench.getSnapshot().watchpoints });
     }
+  };
+
+  /** 欄の誤りの印（`aria-invalid` と、理由の文への `aria-describedby`）。 */
+  const invalidProps = (field: 'start' | 'end' | 'port') => {
+    const invalid = error !== undefined && INVALID_FIELDS[error].includes(field);
+    return {
+      'aria-invalid': invalid,
+      'aria-describedby': invalid ? errorId : undefined,
+    };
   };
 
   return (
@@ -174,8 +220,7 @@ export function WatchpointList({ workbench, snapshot }: WatchpointListProps) {
                     maxLength={6}
                     spellCheck={false}
                     autoComplete="off"
-                    aria-invalid={error !== undefined}
-                    aria-describedby={error === undefined ? undefined : errorId}
+                    {...invalidProps('start')}
                     className={HEX_FIELD}
                   />
                 </label>
@@ -188,7 +233,7 @@ export function WatchpointList({ workbench, snapshot }: WatchpointListProps) {
                     maxLength={6}
                     spellCheck={false}
                     autoComplete="off"
-                    aria-describedby={error === undefined ? undefined : errorId}
+                    {...invalidProps('end')}
                     className={HEX_FIELD}
                   />
                 </label>
@@ -221,8 +266,7 @@ export function WatchpointList({ workbench, snapshot }: WatchpointListProps) {
                     maxLength={4}
                     spellCheck={false}
                     autoComplete="off"
-                    aria-invalid={error !== undefined}
-                    aria-describedby={error === undefined ? undefined : errorId}
+                    {...invalidProps('port')}
                     className={HEX_FIELD}
                   />
                 </label>
@@ -251,9 +295,9 @@ export function WatchpointList({ workbench, snapshot }: WatchpointListProps) {
             </button>
           </form>
 
-          {error === undefined ? null : (
+          {errorText === undefined ? null : (
             <p id={errorId} role="alert" className="m-0 text-sm text-error">
-              {error}
+              {errorText}
             </p>
           )}
         </div>

@@ -45,6 +45,26 @@ const HEX_FIELD = `${FIELD} w-20 font-mono`;
 const BUTTON =
   'rounded border border-line px-3 py-1 text-sm font-semibold text-ink enabled:hover:bg-raised disabled:cursor-not-allowed disabled:text-faint';
 
+/**
+ * 当たらなかったときの履歴の写しと、それまでの命令の数。今のものが両方とも同じあいだだけ、知らせを出す
+ * （履歴がいっぱいのまま走ると、写しは同じオブジェクトのままで、中身だけが入れ替わるため）。
+ */
+interface SearchMiss {
+  readonly history: HistorySnapshot;
+  readonly totalSteps: number;
+}
+
+/**
+ * 読めなかった理由と、そのときのプログラムと書き換えの有無。行で探すときの理由（`lineDirty`・
+ * `lineNoCode`）は入力だけでは決まらないので、プログラムか書き換えの有無が変わったら出さない。
+ * ほかの理由は、入力を変えるまで出す。
+ */
+interface DraftFailure {
+  readonly error: SearchDraftError;
+  readonly program: WorkbenchSnapshot['program'];
+  readonly dirty: boolean;
+}
+
 /** 読めなかった理由ごとの、誤りのある欄。 */
 const INVALID_FIELDS: Readonly<Record<SearchDraftError, readonly (keyof SearchDraft)[]>> = {
   address: ['address'],
@@ -60,15 +80,14 @@ const INVALID_FIELDS: Readonly<Record<SearchDraftError, readonly (keyof SearchDr
 /**
  * 履歴の検索の欄（docs/architecture.md S2a-6 (a)）: 条件の種類 → 種類ごとの入力 →
  * 「◀ 前を探す」「次を探す ▶」。欄の中で Enter を押すと「前を探す」。
- * 当たらなければ、位置を動かさずに知らせる（履歴の位置・長さ・記録の切り替えが変わるまで）。
+ * 当たらなければ、位置を動かさずに知らせる（履歴の位置・長さ・記録の切り替え・命令の数が変わるまで）。
  */
 export function HistorySearchBar({ workbench, snapshot, open, id }: HistorySearchBarProps) {
   const t = useMessages();
   const text = t.historySearch;
   const [draft, setDraft] = useState<SearchDraft>(EMPTY_DRAFT);
-  const [error, setError] = useState<SearchDraftError>();
-  /** 当たらなかったときの履歴の状態。スナップショットの履歴がこれと同じあいだだけ、知らせを出す。 */
-  const [notFoundAt, setNotFoundAt] = useState<HistorySnapshot>();
+  const [failure, setFailure] = useState<DraftFailure>();
+  const [notFoundAt, setNotFoundAt] = useState<SearchMiss>();
   const baseId = useId();
   if (!open) {
     return null;
@@ -78,13 +97,22 @@ export function HistorySearchBar({ workbench, snapshot, open, id }: HistorySearc
   const backwardReasonId = `${baseId}-backward`;
   const forwardReasonId = `${baseId}-forward`;
   const controls = buildSearchControls(snapshot.history, snapshot.running, text.unavailable);
-  const notFound = notFoundAt !== undefined && notFoundAt === snapshot.history;
+  const notFound =
+    notFoundAt !== undefined &&
+    notFoundAt.history === snapshot.history &&
+    notFoundAt.totalSteps === snapshot.totalSteps;
+  const error =
+    failure !== undefined &&
+    ((failure.error !== 'lineDirty' && failure.error !== 'lineNoCode') ||
+      (failure.program === snapshot.program && failure.dirty === snapshot.dirty))
+      ? failure.error
+      : undefined;
   // 2 つの理由が同じなら、1 つだけ出して、両方のボタンから指す。
   const forwardReasonShared = controls.forward !== undefined && controls.forward === controls.backward;
 
   const update = (patch: Partial<SearchDraft>): void => {
     setDraft((current) => ({ ...current, ...patch }));
-    setError(undefined);
+    setFailure(undefined);
     setNotFoundAt(undefined);
   };
 
@@ -97,13 +125,16 @@ export function HistorySearchBar({ workbench, snapshot, open, id }: HistorySearc
       dirty: snapshot.dirty,
     });
     if (!parsed.ok) {
-      setError(parsed.error);
+      setFailure({ error: parsed.error, program: snapshot.program, dirty: snapshot.dirty });
       setNotFoundAt(undefined);
       return;
     }
-    setError(undefined);
+    setFailure(undefined);
     const result = workbench.searchHistory(parsed.query, direction);
-    setNotFoundAt(result === 'notFound' ? snapshot.history : undefined);
+    // 当たらなければ何も変えないので、今のスナップショットのものを控える。
+    setNotFoundAt(
+      result === 'notFound' ? { history: snapshot.history, totalSteps: snapshot.totalSteps } : undefined,
+    );
   };
 
   const submit = (event: FormEvent): void => {

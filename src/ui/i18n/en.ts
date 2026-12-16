@@ -363,6 +363,9 @@ export const en = {
     watchWritesTitle: 'Add a watchpoint for writes to this address (the top row if empty)',
     watchAdded: (address: string) => `Watching writes to ${address}.`,
     watchDuplicate: (address: string) => `Already watching writes to ${address}.`,
+    /** 同じ条件が一覧にあるが、無効になっているとき。 */
+    watchDisabled: (address: string) =>
+      `A watchpoint for writes to ${address} is already in the list, but it is disabled.`,
     /** ダンプの枠の名前（読み上げ）。 */
     contents: 'Memory contents',
     columns: {
