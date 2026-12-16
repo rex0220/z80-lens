@@ -445,17 +445,18 @@ describe('@asm80/core: CPU の parseOpcode（アダプタが、ライブラリ�
     expect(result.dump.some((row) => typeof row.lens !== 'undefined')).toBe(true);
   });
 
-  it('データの行（DB・DW・DS・ORG・.IF・.ERROR）は parseOpcode を通らない（2 パス目の読み直しにも渡らない）', async () => {
+  it('データの行（DB・DW・DS・ORG・.IF・.ERROR）は parseOpcode を通らない（1 パス目の繰り返しにも渡らない）', async () => {
     const { read } = await readLines(
       ' ORG 5\n DB 5,2 DUP (3)\n DW 2 DUP (1),7\n DS 2 DUP (3)\n .IF 0\n .ERROR "1 DUP (2)"\n .ENDIF\n NOP\n',
     );
-    // 名前のある行は NOP だけ（2 パス目に、命令の行をもう一度読む。名前の無い行は、行の区切りなど）。
+    // 名前のある行は NOP だけ（命令の行は、1 パス目（pass1）の繰り返しで何度も読む。名前の無い行は、行の区切りなど）。
     expect(new Set(read.map(([, opcode]) => opcode).filter((opcode) => typeof opcode === 'string'))).toEqual(new Set(['NOP']));
     expect(withDup(read)).toEqual([]);
   });
 
-  it('2 パス目にもう一度読む命令の行にも、行番号と、DUP を置き換える前の paramstring が付いている', async () => {
+  it('命令の行は、1 パス目（pass1）の繰り返しで何度も渡り、そのたびに行番号と DUP を置き換える前の paramstring が付いている', async () => {
     const { read } = await readLines(' NOP\n BIT 7,1 DUP (2,A)\n');
+    // 同じ誤りを何度も見る（今の版では 5 回）。アダプタは、行番号を貯めずに覚える（S2a-12 (q)）。
     expect(withDup(read).length).toBeGreaterThan(1);
     expect(new Set(withDup(read).map((item) => JSON.stringify(item)))).toEqual(new Set([JSON.stringify([2, 'BIT', '7,1 DUP (2,A)'])]));
   });

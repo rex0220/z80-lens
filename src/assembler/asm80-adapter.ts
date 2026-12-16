@@ -16,7 +16,6 @@ import { checkInstruction } from './instruction-check';
 import type { AssembleError, AssembleResult, AssemblerAdapter } from './types';
 import { isZ80Mnemonic } from './z80-mnemonics';
 
-const CPU_NAME = 'z80';
 const SOURCE_NAME = 'source.z80';
 
 /** ライブラリが、本当の理由を失ったときに返す汎用のメッセージの先頭。 */
@@ -61,6 +60,16 @@ const ERROR_DIRECTIVE = '.ERROR';
 interface Asm80Cpu {
   readonly cpu: string;
   parseOpcode(statement: unknown, ...rest: unknown[]): unknown;
+}
+
+/**
+ * 見つけた `DUP` の誤り。命令の行は、ライブラリが何度も `parseOpcode` に渡す（読んだ後も、1 パス目（`pass1`）の
+ * 繰り返しで。今の版では 1 行につき 5 回）ので、同じ誤りを何度も見る。行番号は貯めず、見つけたかと、いちばん
+ * 小さい行番号だけを覚える（`.REPT 30000` の本体の誤りでも、覚えるものは増えない）。
+ */
+interface DupFinding {
+  found: boolean;
+  line: number | undefined;
 }
 
 /** ビット番号を取る命令。ライブラリは、ビット番号を 10 進の数字としてだけ読み、0〜7 かを確かめない。 */
@@ -128,7 +137,8 @@ function findInclusionLine(source: string, fileName: string): number | undefined
 }
 
 /**
- * 誤りを集めるモード（`relaxed`）でもう一度アセンブルし、最初の誤りを返す。
+ * 誤りを集めるモード（`relaxed`）でもう一度アセンブルし、最初の誤りを返す。`cpu` は、通常のモードで使ったのと
+ * 同じ Z80 の CPU（包まない。ここでは `DUP` を見ない）。
  *
  * 通常のモードは、2 パス目の一部の誤り（届かない相対ジャンプ、範囲外のインデックス変位）で
  * 本当の理由と行番号を失い、汎用のメッセージと最後の行の番号を返す。`relaxed` では
@@ -137,10 +147,10 @@ function findInclusionLine(source: string, fileName: string): number | undefined
  * `relaxed` はライブラリの文書に無く、ラベルの二重定義を見逃すなど通常のモードと結果が
  * 違う場合があるので、成功・失敗の判定には使わない。
  */
-async function diagnoseRelaxed(source: string): Promise<AssembleError | undefined> {
+async function diagnoseRelaxed(source: string, cpu: Asm80Cpu): Promise<AssembleError | undefined> {
   let thrown: unknown;
   try {
-    await compile(source, createFileSystem([]), { assembler: CPU_NAME, relaxed: true }, SOURCE_NAME);
+    await compile(source, createFileSystem([]), { assembler: cpu, relaxed: true }, SOURCE_NAME);
     return undefined;
   } catch (caught) {
     thrown = caught;
@@ -160,11 +170,12 @@ async function diagnoseRelaxed(source: string): Promise<AssembleError | undefine
   return undefined;
 }
 
-/** ライブラリが投げたものを、1 件のエラーにそろえる。 */
+/** ライブラリが投げたものを、1 件のエラーにそろえる。`cpu` は、通常のモードで使った Z80 の CPU。 */
 async function diagnose(
   thrown: unknown,
   source: string,
   requestedFiles: readonly string[],
+  cpu: Asm80Cpu,
 ): Promise<AssembleError> {
   const error = isRecord(thrown) && isRecord(thrown['error']) ? thrown['error'] : undefined;
   if (error === undefined || typeof error['msg'] !== 'string') {
@@ -180,7 +191,7 @@ async function diagnose(
   }
 
   if (message.startsWith(GENERIC_MESSAGE_PREFIX)) {
-    const precise = await diagnoseRelaxed(source);
+    const precise = await diagnoseRelaxed(source, cpu);
     if (precise !== undefined) {
       return precise;
     }
@@ -292,18 +303,23 @@ function misusesDup(opcode: string, paramstring: unknown): boolean {
   );
 }
 
-/** ライブラリの CPU の一覧（`asm.cpus`）から、Z80 を探す。前提と違えば undefined。 */
+/**
+ * ライブラリの CPU の一覧（`asm.cpus`）から、使える Z80（名前が大文字・小文字を問わず `Z80` で、`parseOpcode` の
+ * ある最初のもの）を探す。名前が同じでも `parseOpcode` の無いものは飛ばす。無ければ undefined。
+ */
 function findZ80(): Asm80Cpu | undefined {
   const cpus: unknown = isRecord(asm) ? asm['cpus'] : undefined;
   if (!Array.isArray(cpus)) {
     return undefined;
   }
   const found: unknown = (cpus as unknown[]).find(
-    (cpu) => isRecord(cpu) && typeof cpu['cpu'] === 'string' && cpu['cpu'].toUpperCase() === 'Z80',
+    (cpu) =>
+      isRecord(cpu) &&
+      typeof cpu['cpu'] === 'string' &&
+      cpu['cpu'].toUpperCase() === 'Z80' &&
+      typeof cpu['parseOpcode'] === 'function',
   );
-  return isRecord(found) && typeof found['cpu'] === 'string' && typeof found['parseOpcode'] === 'function'
-    ? (found as unknown as Asm80Cpu)
-    : undefined;
+  return isRecord(found) ? (found as unknown as Asm80Cpu) : undefined;
 }
 
 /**
@@ -314,17 +330,17 @@ function findZ80(): Asm80Cpu | undefined {
  * 置き換える前の被演算子の文（`paramstring`）がある。マクロの引数を本体に入れた行、入れ子の呼び出し、
  * `.IF` で飛ばす行も、同じく読む（マクロの引数の `DUP` は、展開した本体には残らない。コロンの無いラベルの行は、
  * 置き換えた後で `L: …` と読み直すので、出力からは見分けられない）。ここで当たった行の番号（ライブラリが
- * その文を読んだ行）を `found` に足す。データの行（`DB` など）は `parseOpcode` を通らないので、出力の行で見る。
+ * その文を読んだ行）を `finding` に覚える。データの行（`DB` など）は `parseOpcode` を通らないので、出力の行で見る。
  * それ以外は、そのまま本物の CPU に任せる。
  */
-function watchDup(cpu: Asm80Cpu, found: (number | undefined)[]): Asm80Cpu {
+function watchDup(cpu: Asm80Cpu, finding: DupFinding): Asm80Cpu {
   return Object.create(cpu, {
     parseOpcode: {
       value: (statement: unknown, ...rest: unknown[]): unknown => {
         if (isRecord(statement)) {
           const opcode = typeof statement['opcode'] === 'string' ? statement['opcode'] : '';
           if (misusesDup(opcode, statement['paramstring'])) {
-            found.push(lineOf(statement));
+            recordDup(finding, lineOf(statement));
           }
         }
         return cpu.parseOpcode(statement, ...rest);
@@ -333,10 +349,12 @@ function watchDup(cpu: Asm80Cpu, found: (number | undefined)[]): Asm80Cpu {
   }) as Asm80Cpu;
 }
 
-/** `DUP` の誤り。見つけた行のうち、行番号のいちばん小さいもの（どれも行番号が無ければ、行不明）。 */
-function dupError(found: readonly (number | undefined)[]): AssembleResult {
-  const lines = found.filter((line): line is number => line !== undefined);
-  return { ok: false, errors: [{ line: lines.length > 0 ? Math.min(...lines) : undefined, message: DUP_MESSAGE }] };
+/** `DUP` の誤りを 1 つ覚える。行番号は、いちばん小さいものを残す（行番号が無ければ、見つけたことだけ）。 */
+function recordDup(finding: DupFinding, line: number | undefined): void {
+  finding.found = true;
+  if (line !== undefined && (finding.line === undefined || line < finding.line)) {
+    finding.line = line;
+  }
 }
 
 /** `BIT` / `SET` / `RES` のビット番号として、ライブラリが正しく読める書き方（10 進の 0〜7）か。 */
@@ -387,11 +405,11 @@ function isByteValue(value: number): boolean {
 /**
  * ライブラリの結果を確かめ、プログラムを組み立てる。
  *
- * `dupLines` は、ライブラリが行を読むその場で見つけた `DUP` の行（`watchDup`）。`DUP` の行では、ライブラリの
+ * `dupFinding` は、ライブラリが行を読むその場で見つけた `DUP` の誤り（`watchDup`）。`DUP` の行では、ライブラリの
  * 出力そのもの（どの値が消えたか、どの引数が渡ったか）が信用できないので、出力の行で見つけたものと合わせて、
- * ほかの誤りより先に返す。
+ * ほかの誤りより先に返す（行番号のいちばん小さい行。どれにも行番号が無ければ、行不明）。
  */
-function readCompileResult(result: unknown, dupLines: readonly (number | undefined)[]): AssembleResult {
+function readCompileResult(result: unknown, dupFinding: Readonly<DupFinding>): AssembleResult {
   if (!isRecord(result) || !Array.isArray(result['dump'])) {
     return unexpectedOutput('no dump');
   }
@@ -399,18 +417,18 @@ function readCompileResult(result: unknown, dupLines: readonly (number | undefin
   const rows = result['dump'] as unknown[];
   // データの行（`DB`・`DW`・`DS`・`ORG`・`EQU`・`.IF` など）は `parseOpcode` を通らないので、出力の行の
   // `paramstring`（`DUP` を置き換える前の文が残る）で見る。マクロの引数を入れた本体の行と、`.IF` で飛ばす行も。
-  const found = [
-    ...dupLines,
-    ...rows
-      .filter(isRecord)
-      .filter((row) => {
-        const opcode = typeof row['opcode'] === 'string' ? row['opcode'] : '';
-        return opcode !== ERROR_DIRECTIVE && misusesDup(opcode, row['paramstring']);
-      })
-      .map(lineOf),
-  ];
-  if (found.length > 0) {
-    return dupError(found);
+  const finding: DupFinding = { ...dupFinding };
+  for (const row of rows) {
+    if (!isRecord(row)) {
+      continue;
+    }
+    const opcode = typeof row['opcode'] === 'string' ? row['opcode'] : '';
+    if (opcode !== ERROR_DIRECTIVE && misusesDup(opcode, row['paramstring'])) {
+      recordDup(finding, lineOf(row));
+    }
+  }
+  if (finding.found) {
+    return { ok: false, errors: [{ line: finding.line, message: DUP_MESSAGE }] };
   }
 
   const lines: (EmittedLine | OriginLine | RejectedLine)[] = [];
@@ -512,7 +530,8 @@ function readCompileResult(result: unknown, dupLines: readonly (number | undefin
  * `@asm80/core` を使うアセンブラ。
  *
  * - 改行は LF にそろえてから渡す（行番号は変わらない）。
- * - `compile` には、CPU の名前の代わりに、ライブラリの Z80 の CPU を包んだもの（`watchDup`）を渡す。
+ * - `compile` には、CPU の名前の代わりに、ライブラリの Z80 の CPU を包んだもの（`watchDup`）を渡す。誤りを
+ *   集めるモードで理由を調べ直すときも、同じ Z80 の CPU（包まない）を使う。
  * - エラーは 1 回に 1 件（ライブラリが最初の誤りで止まるため）。順序: ライブラリが投げた誤り →
  *   `DUP` を正しく展開しない行（行番号のいちばん小さいもの）→ ほかの誤り（出力の順で最初の 1 件）。
  * - `.INCLUDE` / `.INCBIN` は使えない（エラーになる）。
@@ -530,19 +549,19 @@ export function createAsm80Adapter(): AssemblerAdapter {
         return unexpectedOutput('the library has no Z80 CPU');
       }
       const requestedFiles: string[] = [];
-      const dupLines: (number | undefined)[] = [];
+      const dupFinding: DupFinding = { found: false, line: undefined };
       let result: unknown;
       try {
         result = await compile(
           normalized,
           createFileSystem(requestedFiles),
-          { assembler: watchDup(z80, dupLines) },
+          { assembler: watchDup(z80, dupFinding) },
           SOURCE_NAME,
         );
       } catch (thrown) {
-        return { ok: false, errors: [await diagnose(thrown, normalized, requestedFiles)] };
+        return { ok: false, errors: [await diagnose(thrown, normalized, requestedFiles, z80)] };
       }
-      return readCompileResult(result, dupLines);
+      return readCompileResult(result, dupFinding);
     },
   };
 }

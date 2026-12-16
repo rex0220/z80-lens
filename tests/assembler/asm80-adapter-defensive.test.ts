@@ -141,6 +141,14 @@ describe('Asm80Adapter: ライブラリの呼び出し方', () => {
     expect((await assembler.assemble('')).ok).toBe(true);
     expect(Object.getPrototypeOf((compile.mock.calls[0]![2] as CallOptions).assembler)).toBe(lower);
   });
+
+  it('使える Z80 が 2 つあれば、最初のものを使う（ライブラリが名前で引くときと同じ）', async () => {
+    const second = { cpu: 'Z80', parseOpcode: () => null };
+    library.asm.cpus = [{ cpu: 'Z80' }, library.z80, second];
+    compile.mockResolvedValue(output([]));
+    expect((await assembler.assemble('')).ok).toBe(true);
+    expect(Object.getPrototypeOf((compile.mock.calls[0]![2] as CallOptions).assembler)).toBe(library.z80);
+  });
 });
 
 describe('Asm80Adapter: 前提と違う出力', () => {
@@ -598,12 +606,21 @@ describe('Asm80Adapter: 命令の行の検査（S2a-12 (j)）', () => {
       expect(await errorOf()).toEqual({ line: 3, message: DUP_MESSAGE });
     });
 
-    it('行番号の無い行（2 パス目に読み直す行）は、ほかに行番号のある DUP の行が無いときだけ、行不明にする', async () => {
+    it('行番号の無い行は、ほかに行番号のある DUP の行が無いときだけ、行不明にする', async () => {
       readThen([call(undefined, 'M1', '1 DUP (2)'), call(6, 'M1', '1 DUP (2)')], output([]));
       expect(await errorOf()).toEqual({ line: 6, message: DUP_MESSAGE });
 
       readThen([call(0, 'M1', '1 DUP (2)')], output([]));
       expect(await errorOf()).toEqual({ line: undefined, message: DUP_MESSAGE });
+
+      // 行番号のある行の後に、行番号の無い行を見ても、覚えた行番号は消えない（S2a-12 (q)）。
+      readThen([call(6, 'M1', '1 DUP (2)'), call(undefined, 'M1', '1 DUP (2)')], output([]));
+      expect(await errorOf()).toEqual({ line: 6, message: DUP_MESSAGE });
+      readThen(
+        [call(6, 'M1', '1 DUP (2)')],
+        output([{ ...row(undefined, 0, [0x03], 'DB', ['3']), paramstring: '5,1 DUP (3)' }]),
+      );
+      expect(await errorOf()).toEqual({ line: 6, message: DUP_MESSAGE });
     });
 
     it('DUP の誤りは、出力の前の行のほかの誤りより先に返す（読んだ行も、出力の行も）', async () => {
@@ -817,7 +834,19 @@ describe('Asm80Adapter: 汎用のメッセージの取り直し', () => {
     expect(compile).toHaveBeenCalledTimes(2);
     // 2 回目も、改行をそろえた同じソースを渡している
     expect(compile.mock.calls[1]![0]).toBe(' JR FAR\n');
-    expect(compile.mock.calls[1]![2]).toEqual({ assembler: 'z80', relaxed: true });
+    // 2 回目は、1 回目と同じ Z80 の CPU を、包まずに渡す（ここでは DUP を見ない。S2a-12 (q)）
+    const relaxedOptions = compile.mock.calls[1]![2] as CallOptions;
+    expect(relaxedOptions).toEqual({ assembler: library.z80, relaxed: true });
+    expect(relaxedOptions.assembler).toBe(library.z80);
+    expect(Object.getPrototypeOf(compile.mock.calls[0]![2].assembler)).toBe(relaxedOptions.assembler);
+  });
+
+  it('Z80 の名前の CPU が 2 つあれば、parseOpcode のある方を、取り直しにも同じく使う', async () => {
+    library.asm.cpus = [{ cpu: 'z80' }, { cpu: 'Z80', parseOpcode: 'not a function' }, library.z80];
+    failWith(() => Promise.reject({ errors: [{ msg: 'parse', s: { numline: 2 } }] }));
+    expect(await errorOf()).toEqual({ line: 2, message: 'parse' });
+    expect(Object.getPrototypeOf(compile.mock.calls[0]![2].assembler)).toBe(library.z80);
+    expect(compile.mock.calls[1]![2].assembler).toBe(library.z80);
   });
 
   it('relaxed の誤りに wline が無ければ、s の行番号を使う', async () => {
