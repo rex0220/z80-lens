@@ -35,13 +35,14 @@ export interface LoadableSample extends SampleEntry {
 /**
  * サンプルを読み込む。勧める速度があれば、読み込む前にその速度にする。
  * 一覧から選んだときと、URL の `sample` で開いたとき（docs/architecture.md S1-4 (a)）に使う。
+ * プリセットの切り替えなので、載せられたら Watchpoint は消える（`Workbench.loadPreset`。S2a-5 (b)）。
  */
 export function loadSample(
-  workbench: Pick<Workbench, 'setSpeed' | 'loadSource'>,
+  workbench: Pick<Workbench, 'setSpeed' | 'loadPreset'>,
   sample: LoadableSample,
 ): Promise<LoadOutcome> {
   if (sample.recommendedSpeedId !== undefined) {
     workbench.setSpeed(sample.recommendedSpeedId);
   }
-  return workbench.loadSource(sample.source);
+  return workbench.loadPreset(sample.source);
 }

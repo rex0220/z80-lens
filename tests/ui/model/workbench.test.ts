@@ -120,6 +120,7 @@ describe('最初の状態', () => {
       speedId: '100',
       measuredSpeed: undefined,
       breakpoints: new Set(),
+      watchpoints: [],
       program: undefined,
       source: '',
       dirty: false,

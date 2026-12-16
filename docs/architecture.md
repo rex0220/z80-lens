@@ -1089,6 +1089,7 @@ interface WorkbenchSnapshot {
   readonly terminalSettings: TerminalSettings; // { enterKey, newline, localEcho }
   // Phase 3 で足したもの（effect、history）と、lastStep・累計の過去の位置での値は P3-8 (a)
   // Phase 4 で足したもの（interruptRequested。INT の線）は P4-9
+  // Stage 2a で足したもの（watchpoints。stop.watch）は S2a-5
 }
 ```
 
@@ -1116,7 +1117,7 @@ interface WorkbenchSnapshot {
 
 Phase 3 で、履歴の操作（`stepBack` / `seekHistory` / `goToLatest` / `setHistoryRecording`）を足し、上の操作のうち `step` / `run` / `reset` / `loadSource` / `toggleDipSwitch` / `typeText` / `sendBreak` に、履歴の過去の位置での動きを決めた（P3-8 (a)）。
 
-止まった理由（`StopNotice.cause`）は `'paused'` / `'breakpoint'` / `'halted'` / `'unimplemented'` の 4 つ。Step の後と Reset の後は、知らせる理由が無いので `undefined` になる。
+止まった理由（`StopNotice.cause`）は `'paused'` / `'breakpoint'` / `'halted'` / `'unimplemented'` の 4 つ。Step の後と Reset の後は、知らせる理由が無いので `undefined` になる（Stage 2a で `'watchpoint'` を足して 5 つになった。Watchpoint の操作と `loadPreset` も足した。S2a-5）。
 
 #### P2-8.3 実行ループと速度
 
@@ -5040,3 +5041,17 @@ export interface Watchpoint {
 * テスト: `tests/core/history/find.test.ts`（58 件。5,890 件 → 5,948 件）。条件ごと（PC は命令の途中の番地・停止中のサイクル・割り込みの受け付けに当たらない、`LDIR` の各回、書けなかった書き込み、取り出しを除くこと、範囲の端、I/O の向き、INT・NMI・両方、受け付けで積む書き込み、レジスタ 19 種）・向きごと、今の位置を飛ばすこと、位置 0 と最新、記録を切っている・空、容量を越えた後、最後の記録、記録のあいだの NMI の控え、位置とボードを動かさないこと、条件の検査 16 通りと向き。でたらめなプログラム（400 件の記録、INT・NMI を含む）で、25 の位置 × 70 ほどの条件 × 両向きを、`resultAt` の結果から 1 件ずつ調べた答えと比べる。
 * 変異: 26 通りすべてで、テストが気づいた。
 * 速さ（S2a-4 (d)）はステップ 6 で測る。
+
+**ステップ 3: model**（2026-12-16）
+
+* `src/ui/model/watchpoints.ts`（新規）: `MAX_WATCHPOINTS`（16）・`Watchpoint`・`AddWatchpointResult`。入力の読み取りは `parseWatchDraft`（画面の欄のそのままの文字列と選択 `WatchDraft` から、条件か、読めない理由 `'start'` / `'end'` / `'order'` / `'port'`）と `parsePortInput`（2 桁までの 16 進。番地と同じ前置き・後置き）。`sameWatchTarget`、`compileWatchpoints`（有効なものだけの `WatchSet` と、並びの場所から `id` と条件を引く表。有効なものが無ければ undefined）、`describeWatchTarget`（一覧の 1 行の文）。
+* `Workbench`: `addWatchpoint` / `removeWatchpoint` / `setWatchpointEnabled`、`loadPreset`、スナップショットの `watchpoints`。`addWatchpoint` は、条件の写しを作ってから検査する（不正なら RangeError）。同じ条件は、無効のものと同じでも `'duplicate'`。いっぱいでも同じ条件なら `'duplicate'` を返す（先に見る）。`loadSource` と `loadPreset` は、中で同じ処理（`load`）を通り、`loadPreset` だけが、載せられたときに一覧を空にする（番号は続きから）。
+* 止まった理由: `StopNotice` に `watch`（`WatchStop`: 当たった Watchpoint の `id`・条件・`WatchHit`・当たったステップの実行前の `PC` とバイト列・割り込みの受け付けならその種類）を足した。`id` と条件は、そのフレームが `runBatch` に渡した表から引く（フレームの合間に一覧が変わっても、当たったものを取り違えない）。止まった後の位置を動かす・Step・Run で、今までの止まった理由と同じに消える（一覧の行の印は、ステップ 4 でこれを見る）。
+* 文（`messages.ts` の `describeWatchStop`、辞書は `runState`）: 何をしたか（番地・ポートと値）と、それをしたもの（「0x0005 の LD (HL),A」か「INT の受け付け」）。書けなかった書き込みは理由を添える。割り込みの条件は「INT を受け付け（戻り先 0x000B）」。命令の文は、記録したバイト列を逆アセンブルして作る。
+* `FrameReport.watch`: `stopReason` が `'watchpoint'` のときだけ、`RunSummary.watch` を渡す。
+* `sample-choice.ts` の `loadSample`（一覧から選ぶときと、URL の `?sample=` で開くとき）は `loadPreset` を使う。`url-share.ts` の `openStartup` が受け取る `Workbench` の操作も、それに合わせた。
+* 設計から変えたこと・足したこと:
+  1. 辞書に「INT」「NMI」は置かない（日英で同じ文になり、訳し忘れを見つけるテストに当たる。名前はそのまま出す）。両方を指す「INT・NMI」／「INT/NMI」だけを辞書に置いた。
+  2. 一覧の見出し・ボタン・足した結果の知らせなど、画面の文は、画面と同じステップ 4 で足す。`searchHistory` はステップ 5（計画のとおり）。
+* テスト: 65 件を足した（5,948 件 → 6,013 件）。`tests/ui/model/watchpoints.test.ts`（入力の読み取り・同じ条件・照合に渡す形・条件の文の日英）、`tests/ui/model/workbench-watchpoints.test.ts`（足す・断る・消す・切り替え、写しを持つこと、本物のボードで止まる場所と文の日英（書き込み・読み出し・出力・ROM・INT・受け付けで積む書き込み）、無効なもの、`id` の引き方、実行中に足す・消す、Step では止まらない、知らせが消えること、過去の位置からの Run、Assemble・Reset・`loadSource` では残り、プリセット・`loadSample` では消え、失敗・追い越しでは消えない）、`messages.test.ts`（読み出し・入力・割り当ての無い番地・NMI・受け付けで積む書き込み・相対ジャンプの文）、`run-scheduler.test.ts`（報告の `watch`）。
+* 変異: 27 通りすべてで、テストが気づいた。

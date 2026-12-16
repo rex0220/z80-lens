@@ -18,6 +18,19 @@ export const ja: Messages = {
     pausedHalted: (address) => `Pause で停止（PC = ${address}。HALT で割り込み待ち）`,
     breakpoint: (address) => `ブレークポイントで停止（${address}）`,
     watchpoint: (address) => `ウォッチポイントで停止（PC = ${address}）`,
+    watchStop: (detail, source) => `ウォッチポイントで停止: ${detail}（${source}）`,
+    watchStopNotWritten: (detail, reason, source) => `ウォッチポイントで停止: ${detail}（${reason}。${source}）`,
+    watchAccepted: (kind, returnAddress) => `ウォッチポイントで停止: ${kind} を受け付け（戻り先 ${returnAddress}）`,
+    watchRead: (value, address) => `${address} から ${value} を読み出し`,
+    watchWrite: (value, address) => `${address} に ${value} を書き込み`,
+    watchIn: (value, port) => `ポート ${port} から ${value} を入力`,
+    watchOut: (value, port) => `ポート ${port} へ ${value} を出力`,
+    watchInstruction: (address, text) => `${address} の ${text}`,
+    watchInterrupt: (kind) => `${kind} の受け付け`,
+    watchNotWritten: {
+      'rom-protected': 'ROM なので書けなかった',
+      unmapped: '割り当ての無い番地なので書けなかった',
+    },
     halted: 'HALT で停止（Reset で最初から実行できます）',
     unimplemented: (address) => `未実装の命令で停止（${address}）`,
     unimplementedBytes: (bytes, address) => `未実装の命令 ${bytes} で停止（${address}）`,
@@ -46,6 +59,21 @@ export const ja: Messages = {
     empty: '履歴 0 / 0（まだ記録がありません）',
     latest: (position, length) => `履歴 ${position} / ${length}（最新）`,
     behind: (position, length, back) => `履歴 ${position} / ${length}（最新の ${back} 命令前）`,
+  },
+
+  watchpoints: {
+    access: { read: '読み出し', write: '書き込み', readwrite: '読み書き' },
+    direction: { in: '入力', out: '出力', both: '入出力' },
+    interruptBoth: 'INT・NMI',
+    memoryTarget: (access, range) => `${access} ${range}`,
+    ioTarget: (direction, port) => `${direction} ポート ${port}`,
+    interruptTarget: (kind) => `割り込み ${kind}`,
+    draftErrors: {
+      start: '始めの番地を 16 進で入れてください（0000–FFFF）。',
+      end: '終わりの番地を 16 進で入れるか、空にしてください（0000–FFFF）。',
+      order: '始めの番地が、終わりの番地より後です。',
+      port: 'ポートを 16 進で入れてください（00–FF）。',
+    },
   },
 
   devices: {

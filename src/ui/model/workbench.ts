@@ -7,8 +7,8 @@
 // React にも DOM にも依存しない。時計とフレームの予約は FrameClock として外から受け取る。
 
 import type { AssembleError, AssembledProgram, AssemblerAdapter } from '../../assembler';
-import { Board, runBatch } from '../../core';
-import type { CpuState, StepResult } from '../../core';
+import { Board, WatchSet, runBatch } from '../../core';
+import type { CpuState, InterruptKind, StepResult, WatchHit, WatchTarget } from '../../core';
 import { breakpointAddressOfLine, breakpointsOnLine, clampErrorLines } from './code-view';
 import { readDevices } from './device-view';
 import type { DeviceSnapshot } from './device-view';
@@ -30,6 +30,8 @@ import {
   encodeInput,
 } from './terminal';
 import type { TerminalScreen, TerminalSettings } from './terminal';
+import { MAX_WATCHPOINTS, compileWatchpoints, sameWatchTarget } from './watchpoints';
+import type { AddWatchpointResult, CompiledWatchpoints, Watchpoint } from './watchpoints';
 
 /**
  * 実行が止まっている理由。
@@ -52,6 +54,23 @@ export interface StopNotice {
    * それ以外では undefined。
    */
   readonly bytes: readonly number[] | undefined;
+  /** `'watchpoint'` のときの、当たったもの。それ以外では undefined。 */
+  readonly watch?: WatchStop | undefined;
+}
+
+/** Watchpoint で止まったときの、当たったもの（docs/architecture.md S2a-5 (b)）。 */
+export interface WatchStop {
+  /** 当たった Watchpoint の `id`（一覧の行に印を付ける）。 */
+  readonly id: number;
+  /** 当たった条件。 */
+  readonly target: WatchTarget;
+  readonly hit: WatchHit;
+  /** 当たったステップの、実行前の `PC`（命令の番地。割り込みの受け付けなら、積んだ戻り先）。 */
+  readonly pc: number;
+  /** 当たったステップの命令のバイト列（記録したもの）。割り込みの受け付けなら空。 */
+  readonly bytes: readonly number[];
+  /** 割り込みの受け付けで当たったなら、その種類。命令なら undefined。 */
+  readonly interrupt: InterruptKind | undefined;
 }
 
 /** ボードに載っているプログラム。 */
@@ -99,6 +118,8 @@ export interface WorkbenchSnapshot {
   readonly measuredSpeed: MeasuredSpeed | undefined;
   /** ブレークポイントのアドレス。 */
   readonly breakpoints: ReadonlySet<number>;
+  /** Watchpoint の一覧（足した順）。変わっていなければ、前のスナップショットと同じ配列になる。 */
+  readonly watchpoints: readonly Watchpoint[];
   /** ボードに載っているプログラム。まだ何も載せていなければ undefined。 */
   readonly program: LoadedProgram | undefined;
   /** エディタに表示しているソース。 */
@@ -173,6 +194,13 @@ export class Workbench {
   private stop: StopNotice | undefined;
   private speedId = DEFAULT_SPEED_ID;
   private breakpoints: ReadonlySet<number> = new Set<number>();
+  private watchpoints: readonly Watchpoint[] = NO_WATCHPOINTS;
+  /** 次に足す Watchpoint の `id`。 */
+  private nextWatchpointId = 1;
+  /** 連続実行に渡す形。一覧を変えるたびに作り直す（有効なものが無ければ undefined）。 */
+  private compiledWatchpoints: CompiledWatchpoints | undefined;
+  /** 直前のフレームが使った `compiledWatchpoints`（当たった並びの場所から、`id` を引く）。 */
+  private frameWatchpoints: CompiledWatchpoints | undefined;
   private program: LoadedProgram | undefined;
   private source = '';
   private assembleErrors: readonly AssembleError[] = NO_ERRORS;
@@ -233,16 +261,30 @@ export class Workbench {
   }
 
   /**
-   * `source` をエディタに入れ、アセンブルして、ボードに載せる（サンプルの読み込みに使う）。
+   * `source` をエディタに入れ、アセンブルして、ボードに載せる。
    *
    * 成功したら、連続実行を止め、メモリを置き換え、CPU とデバイスを Reset し、
    * 命令数などの累計を 0 に戻す。履歴も消える。ブレークポイントはすべて外す（アドレスの意味が
-   * 変わるため）。ターミナルの画面も消す（前のプログラムの出力を残さない）。
+   * 変わるため）。Watchpoint は残す（要件の「再アセンブルでは保持」。プリセットは `loadPreset`）。
+   * ターミナルの画面も消す（前のプログラムの出力を残さない）。
    * 履歴の過去の位置を表示中なら、最新へ戻してから載せる（`reset` と同じ理由）。
    * エラーがあれば、ボードも実行状態も変えず、エラーを `assembleErrors` に残す。
    * どちらの場合も、エディタのソースは `source` になる。
    */
-  async loadSource(source: string): Promise<LoadOutcome> {
+  loadSource(source: string): Promise<LoadOutcome> {
+    return this.load(source, false);
+  }
+
+  /**
+   * プリセット（サンプル。BASIC を含む）を開く。`loadSource` と同じに載せ、載せられたら
+   * Watchpoint をすべて消す（要件の「プリセット切替時にすべて解除」）。失敗・`'superseded'` では
+   * 消さない。
+   */
+  loadPreset(source: string): Promise<LoadOutcome> {
+    return this.load(source, true);
+  }
+
+  private async load(source: string, preset: boolean): Promise<LoadOutcome> {
     const generation = ++this.loadGeneration;
     if (source !== this.source) {
       // アセンブルを待たずに、エディタの表示を先に切り替える。
@@ -280,6 +322,9 @@ export class Workbench {
     this.program = program;
     this.assembleErrors = NO_ERRORS;
     this.breakpoints = new Set<number>();
+    if (preset) {
+      this.setWatchpoints(NO_WATCHPOINTS);
+    }
     this.terminal.clear();
     this.clearExecutionRecord();
     this.publish();
@@ -508,6 +553,56 @@ export class Workbench {
   }
 
   // -------------------------------------------------------------------------
+  // Watchpoint
+  // -------------------------------------------------------------------------
+
+  /**
+   * Watchpoint を一覧の最後に足す（有効にして）。実行中も足せる（次のフレームから効く）。
+   *
+   * @returns `'added'`。一覧が `MAX_WATCHPOINTS` 件（有効と無効の合計）なら `'full'`、同じ条件が
+   *          あれば `'duplicate'` で、どちらも何も変えない。
+   * @throws 条件が不正な場合（番地・ポートが範囲外など。RangeError。一覧は変わらない）。
+   */
+  addWatchpoint(target: WatchTarget): AddWatchpointResult {
+    // 写しを作ってから、照合に渡せるかを確かめる（渡したオブジェクトを後で書き換えられても困らない）。
+    const copy = copyWatchTarget(target);
+    new WatchSet([copy]);
+    if (this.watchpoints.some((watchpoint) => sameWatchTarget(watchpoint.target, copy))) {
+      return 'duplicate';
+    }
+    if (this.watchpoints.length >= MAX_WATCHPOINTS) {
+      return 'full';
+    }
+    const added: Watchpoint = Object.freeze({ id: this.nextWatchpointId++, target: copy, enabled: true });
+    this.setWatchpoints([...this.watchpoints, added]);
+    this.publish();
+    return 'added';
+  }
+
+  /** Watchpoint を消す。実行中もできる。無い `id` なら何もしない。 */
+  removeWatchpoint(id: number): void {
+    const next = this.watchpoints.filter((watchpoint) => watchpoint.id !== id);
+    if (next.length === this.watchpoints.length) {
+      return;
+    }
+    this.setWatchpoints(next);
+    this.publish();
+  }
+
+  /** Watchpoint の有効と無効を切り替える。実行中もできる。無い `id`・同じ値なら何もしない。 */
+  setWatchpointEnabled(id: number, enabled: boolean): void {
+    const index = this.watchpoints.findIndex((watchpoint) => watchpoint.id === id);
+    const current = this.watchpoints[index];
+    if (current === undefined || current.enabled === enabled) {
+      return;
+    }
+    const next = this.watchpoints.slice();
+    next[index] = Object.freeze({ ...current, enabled });
+    this.setWatchpoints(next);
+    this.publish();
+  }
+
+  // -------------------------------------------------------------------------
   // デバイス
   // -------------------------------------------------------------------------
 
@@ -616,8 +711,16 @@ export class Workbench {
   // -------------------------------------------------------------------------
 
   /** スケジューラから呼ばれる: 言われた量だけボードを進める。画面には知らせない。 */
-  private readonly executeFrame = (limits: FrameLimits) =>
-    runBatch(this.board, { ...limits, breakpoints: this.breakpoints });
+  private readonly executeFrame = (limits: FrameLimits) => {
+    // 実行中の runBatch が持っている WatchSet は書き換えない（一覧を変えたら、作り直したものを次に渡す）。
+    const watchpoints = this.compiledWatchpoints;
+    this.frameWatchpoints = watchpoints;
+    return runBatch(this.board, {
+      ...limits,
+      breakpoints: this.breakpoints,
+      watchpoints: watchpoints?.set,
+    });
+  };
 
   /** スケジューラから 1 フレームに 1 回呼ばれる: 結果を記録して、画面に知らせる。 */
   private readonly handleFrame = (report: FrameReport): void => {
@@ -632,6 +735,7 @@ export class Workbench {
         cause: report.stopReason,
         address: this.board.cpu.pc,
         bytes: report.stopReason === 'unimplemented' ? last?.bytes : undefined,
+        watch: report.stopReason === 'watchpoint' ? this.watchStopOf(report.watch, last) : undefined,
       };
     } else if (report.steps === 0 && !measured) {
       // 遅い速度では、1 命令も実行しないフレームが続く。何も変わっていないので知らせない。
@@ -639,6 +743,31 @@ export class Workbench {
     }
     this.publish();
   };
+
+  /** フレームの報告から、Watchpoint で止まったときの知らせを作る。分からなければ undefined。 */
+  private watchStopOf(hit: WatchHit | undefined, last: StepResult | undefined): WatchStop | undefined {
+    const compiled = this.frameWatchpoints;
+    const id = hit === undefined ? undefined : compiled?.ids[hit.index];
+    const target = hit === undefined ? undefined : compiled?.targets[hit.index];
+    if (hit === undefined || last === undefined || id === undefined || target === undefined) {
+      return undefined;
+    }
+    const interrupt = last.status === 'interrupt' ? (last.interrupt ?? 'INT') : undefined;
+    return Object.freeze({
+      id,
+      target,
+      hit,
+      pc: last.pc,
+      bytes: interrupt === undefined ? Object.freeze(last.bytes.slice()) : NO_BYTES,
+      interrupt,
+    });
+  }
+
+  /** Watchpoint の一覧を入れ替え、連続実行に渡す形を作り直す（知らせるのは呼んだ側）。 */
+  private setWatchpoints(next: readonly Watchpoint[]): void {
+    this.watchpoints = next.length === 0 ? NO_WATCHPOINTS : Object.freeze(next.slice());
+    this.compiledWatchpoints = compileWatchpoints(this.watchpoints);
+  }
 
   /**
    * 実行の記録（直前の命令、止まった理由、実測の速度）を消す。
@@ -713,6 +842,7 @@ export class Workbench {
       speedId: this.speedId,
       measuredSpeed: this.meter.value,
       breakpoints: this.breakpoints,
+      watchpoints: this.watchpoints,
       program: this.program,
       source: this.source,
       dirty: this.isDirty(),
@@ -749,6 +879,20 @@ export class Workbench {
 }
 
 const NO_ERRORS: readonly AssembleError[] = Object.freeze([]);
+const NO_WATCHPOINTS: readonly Watchpoint[] = Object.freeze([]);
+const NO_BYTES: readonly number[] = Object.freeze([]);
+
+/** 条件の写し（作った後は変わらない）。 */
+function copyWatchTarget(target: WatchTarget): WatchTarget {
+  switch (target.kind) {
+    case 'memory':
+      return Object.freeze({ kind: 'memory', access: target.access, start: target.start, end: target.end });
+    case 'io':
+      return Object.freeze({ kind: 'io', direction: target.direction, port: target.port });
+    case 'interrupt':
+      return Object.freeze({ kind: 'interrupt', interrupt: target.interrupt });
+  }
+}
 
 function speedSettingOf(id: string) {
   const option = findSpeedOption(id);

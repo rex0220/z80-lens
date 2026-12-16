@@ -28,8 +28,34 @@ export const en = {
     paused: (address: string) => `Paused (PC = ${address})`,
     pausedHalted: (address: string) => `Paused (PC = ${address}; waiting for an interrupt in HALT)`,
     breakpoint: (address: string) => `Stopped at a breakpoint (${address})`,
-    /** `address` は止まった後の `PC`（当たった命令の次）。 */
+    /**
+     * Watchpoint で止まったが、当たったものが分からない（ふつうは起きない）。`address` は止まった後の
+     * `PC`（当たった命令の次）。
+     */
     watchpoint: (address: string) => `Stopped at a watchpoint (PC = ${address})`,
+    /**
+     * Watchpoint で止まった。`detail` は `watchRead` などの文、`source` はアクセスしたもの
+     * （`watchInstruction` か `watchInterrupt`）。
+     */
+    watchStop: (detail: string, source: string) => `Stopped at a watchpoint: ${detail} (${source})`,
+    /** 書けなかった書き込みで止まった。`reason` は `watchNotWritten` の文。 */
+    watchStopNotWritten: (detail: string, reason: string, source: string) =>
+      `Stopped at a watchpoint: ${detail} (${reason}; ${source})`,
+    /** 割り込みの条件で止まった。`kind` は INT か NMI、`returnAddress` は積んだ戻り先。 */
+    watchAccepted: (kind: string, returnAddress: string) =>
+      `Stopped at a watchpoint: accepted ${kind} (return address ${returnAddress})`,
+    watchRead: (value: string, address: string) => `read ${value} from ${address}`,
+    watchWrite: (value: string, address: string) => `wrote ${value} to ${address}`,
+    watchIn: (value: string, port: string) => `input ${value} from port ${port}`,
+    watchOut: (value: string, port: string) => `output ${value} to port ${port}`,
+    /** アクセスした命令。`text` は逆アセンブルした文（`LD (HL),A`）。 */
+    watchInstruction: (address: string, text: string) => `${text} at ${address}`,
+    /** 割り込みの受け付け（戻り先を積む書き込み・`IM 2` の表の読み出し）でアクセスした。 */
+    watchInterrupt: (kind: string) => `while accepting ${kind}`,
+    watchNotWritten: {
+      'rom-protected': 'not written: ROM',
+      unmapped: 'not written: nothing at that address',
+    },
     halted: 'Stopped by HALT (press Reset to run from the start)',
     unimplemented: (address: string) => `Stopped at an unimplemented instruction (${address})`,
     /** `bytes` は CPU が見たバイト（`0xED 0x00`）。 */
@@ -68,6 +94,24 @@ export const en = {
     latest: (position: string, length: string) => `History ${position} / ${length} (latest)`,
     behind: (position: string, length: string, back: string) =>
       `History ${position} / ${length} (${back} ${plural(back, 'step', 'steps')} back)`,
+  },
+
+  /** Watchpoint の条件の文と、入力を読めなかった理由（docs/architecture.md S2a-5）。 */
+  watchpoints: {
+    access: { read: 'Read', write: 'Write', readwrite: 'Read/write' },
+    direction: { in: 'In', out: 'Out', both: 'In/out' },
+    /** INT と NMI の両方（INT・NMI だけの条件は、その名前をそのまま出す）。 */
+    interruptBoth: 'INT/NMI',
+    /** メモリの条件。`range` は `0x8000` か `0x8000–0x80FF`。 */
+    memoryTarget: (access: string, range: string) => `${access} ${range}`,
+    ioTarget: (direction: string, port: string) => `${direction} port ${port}`,
+    interruptTarget: (kind: string) => `Interrupt ${kind}`,
+    draftErrors: {
+      start: 'Enter the start address in hexadecimal (0000–FFFF).',
+      end: 'Enter the end address in hexadecimal (0000–FFFF), or leave it empty.',
+      order: 'The start address is after the end address.',
+      port: 'Enter the port in hexadecimal (00–FF).',
+    },
   },
 
   /** デバイス（7 セグ、UART）。 */

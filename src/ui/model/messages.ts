@@ -1,11 +1,12 @@
 // 画面に出す文の組み立て。React にも DOM にも依存しない。
 // 文そのものは、画面の言語の辞書（src/ui/i18n/）から受け取る（docs/architecture.md S1-3 (b)）。
 
+import { disassemble } from '../../assembler';
 import type { CpuState, StepResult } from '../../core';
 import type { Messages } from '../i18n';
 import { formatCount, formatRate, hex16, hex8 } from './format';
 import type { MeasuredSpeed } from './run-scheduler';
-import type { StopNotice } from './workbench';
+import type { StopNotice, WatchStop } from './workbench';
 
 /** 実行の状態の文を作るのに使う、スナップショットの一部。 */
 export interface RunStateSource {
@@ -42,7 +43,7 @@ export function describeRunState(source: RunStateSource, t: Messages['runState']
     case 'breakpoint':
       return t.breakpoint(address);
     case 'watchpoint':
-      return t.watchpoint(address);
+      return stop.watch === undefined ? t.watchpoint(address) : describeWatchStop(stop.watch, t);
     case 'halted':
       return t.halted;
     case 'unimplemented':
@@ -51,6 +52,47 @@ export function describeRunState(source: RunStateSource, t: Messages['runState']
         ? t.unimplemented(address)
         : t.unimplementedBytes(stop.bytes.map((byte) => `0x${hex8(byte)}`).join(' '), address);
   }
+}
+
+/**
+ * Watchpoint で止まった理由（docs/architecture.md S2a-5 (c)）。
+ *
+ * 何をしたか（番地・ポートと値）と、それをしたもの（命令の番地と文、または割り込みの受け付け）を出す。
+ * 命令の文は、記録したバイト列から逆アセンブルする（メモリは、その後で書き換わっていることがある）。
+ */
+export function describeWatchStop(watch: WatchStop, t: Messages['runState']): string {
+  const { hit } = watch;
+  const value = `0x${hex8(hit.value ?? 0)}`;
+  let detail: string;
+  switch (hit.access) {
+    case 'INT':
+    case 'NMI':
+      return t.watchAccepted(hit.access, `0x${hex16(watch.pc)}`);
+    case 'read':
+      detail = t.watchRead(value, `0x${hex16(hit.address ?? 0)}`);
+      break;
+    case 'write':
+      detail = t.watchWrite(value, `0x${hex16(hit.address ?? 0)}`);
+      break;
+    case 'in':
+      detail = t.watchIn(value, `0x${hex8(hit.address ?? 0)}`);
+      break;
+    case 'out':
+      detail = t.watchOut(value, `0x${hex8(hit.address ?? 0)}`);
+      break;
+  }
+  const source =
+    watch.interrupt === undefined
+      ? t.watchInstruction(`0x${hex16(watch.pc)}`, instructionText(watch.pc, watch.bytes))
+      : t.watchInterrupt(watch.interrupt);
+  return hit.writeStatus === undefined || hit.writeStatus === 'written'
+    ? t.watchStop(detail, source)
+    : t.watchStopNotWritten(detail, t.watchNotWritten[hit.writeStatus], source);
+}
+
+/** 記録したバイト列の命令の文（`LD (HL),A`）。 */
+function instructionText(address: number, bytes: readonly number[]): string {
+  return disassemble((at) => bytes[(at - address) & 0xFFFF] ?? 0x00, address).text;
 }
 
 /** 実測の速度。単位が 2 種類あるので、両方を単位つきで出す。 */

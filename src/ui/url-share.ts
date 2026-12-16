@@ -340,7 +340,7 @@ export interface StartupResult {
  * ソースはすぐにエディタに入る（アセンブルを待たない）ので、戻ったらすぐに画面を描いてよい。
  */
 export async function openStartup<T extends StartupPreset>(
-  workbench: Pick<Workbench, 'setSpeed' | 'loadSource' | 'setSource'>,
+  workbench: Pick<Workbench, 'setSpeed' | 'loadPreset' | 'setSource'>,
   href: string,
   presets: readonly T[],
 ): Promise<StartupResult> {

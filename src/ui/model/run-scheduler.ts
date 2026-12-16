@@ -109,6 +109,8 @@ export interface FrameReport {
   readonly stopReason: Exclude<StopReason, 'limit' | 'waiting'> | undefined;
   /** 最後に実行した命令の結果。このフレームで 1 命令も実行しなかったなら undefined。 */
   readonly last: RunSummary['last'];
+  /** `stopReason` が `'watchpoint'` のときの、当たったもの（`RunSummary.watch`）。ほかでは undefined。 */
+  readonly watch: RunSummary['watch'];
 }
 
 /**
@@ -219,6 +221,7 @@ export class RunScheduler {
       elapsedMs,
       stopReason,
       last: summary.last,
+      watch: stopReason === 'watchpoint' ? summary.watch : undefined,
     });
   };
 

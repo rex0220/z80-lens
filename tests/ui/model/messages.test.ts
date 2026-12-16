@@ -8,7 +8,7 @@ import {
   describeTotals,
 } from '../../../src/ui/model/messages';
 import type { RunStateSource } from '../../../src/ui/model/messages';
-import type { StopNotice } from '../../../src/ui/model/workbench';
+import type { StopNotice, WatchStop } from '../../../src/ui/model/workbench';
 
 /** 実行の状態の文の入力。CPU は停止しておらず、直前のステップは命令（または無し）。 */
 function source(
@@ -80,7 +80,82 @@ describe('describeRunState', () => {
     );
   });
 
-  it('ウォッチポイント（止まった後の PC を出す）', () => {
+  it('ウォッチポイント: 読み出し・入力・割り当ての無い番地・NMI（日英）', () => {
+    const notice = (watch: WatchStop): StopNotice => ({ cause: 'watchpoint', address: 0x0000, bytes: undefined, watch });
+    const base = { id: 1, target: { kind: 'interrupt', interrupt: 'both' }, interrupt: undefined } as const;
+    const cases: { watch: WatchStop; japanese: string; english: string }[] = [
+      {
+        watch: {
+          ...base,
+          hit: { index: 0, access: 'read', address: 0x1234, value: 0x05, writeStatus: undefined },
+          pc: 0x0200,
+          bytes: [0x3A, 0x34, 0x12],
+        },
+        japanese: 'ウォッチポイントで停止: 0x1234 から 0x05 を読み出し（0x0200 の LD A,(0x1234)）',
+        english: 'Stopped at a watchpoint: read 0x05 from 0x1234 (LD A,(0x1234) at 0x0200)',
+      },
+      {
+        watch: {
+          ...base,
+          hit: { index: 0, access: 'in', address: 0x01, value: 0x02, writeStatus: undefined },
+          pc: 0x0010,
+          bytes: [0xDB, 0x01],
+        },
+        japanese: 'ウォッチポイントで停止: ポート 0x01 から 0x02 を入力（0x0010 の IN A,(0x01)）',
+        english: 'Stopped at a watchpoint: input 0x02 from port 0x01 (IN A,(0x01) at 0x0010)',
+      },
+      {
+        watch: {
+          ...base,
+          hit: { index: 0, access: 'write', address: 0x2000, value: 0xFF, writeStatus: 'unmapped' },
+          pc: 0x0000,
+          bytes: [0x77],
+        },
+        japanese:
+          'ウォッチポイントで停止: 0x2000 に 0xFF を書き込み（割り当ての無い番地なので書けなかった。0x0000 の LD (HL),A）',
+        english: 'Stopped at a watchpoint: wrote 0xFF to 0x2000 (not written: nothing at that address; LD (HL),A at 0x0000)',
+      },
+      {
+        watch: {
+          ...base,
+          hit: { index: 0, access: 'NMI', address: undefined, value: undefined, writeStatus: undefined },
+          pc: 0x0123,
+          bytes: [],
+          interrupt: 'NMI',
+        },
+        japanese: 'ウォッチポイントで停止: NMI を受け付け（戻り先 0x0123）',
+        english: 'Stopped at a watchpoint: accepted NMI (return address 0x0123)',
+      },
+      {
+        watch: {
+          ...base,
+          hit: { index: 0, access: 'write', address: 0xEFFE, value: 0x23, writeStatus: 'written' },
+          pc: 0x0123,
+          bytes: [],
+          interrupt: 'NMI',
+        },
+        japanese: 'ウォッチポイントで停止: 0xEFFE に 0x23 を書き込み（NMI の受け付け）',
+        english: 'Stopped at a watchpoint: wrote 0x23 to 0xEFFE (while accepting NMI)',
+      },
+      {
+        // 相対ジャンプの飛び先は、命令の番地から求める。
+        watch: {
+          ...base,
+          hit: { index: 0, access: 'out', address: 0x10, value: 0x00, writeStatus: undefined },
+          pc: 0x0100,
+          bytes: [0x18, 0xFE],
+        },
+        japanese: 'ウォッチポイントで停止: ポート 0x10 へ 0x00 を出力（0x0100 の JR 0x0100）',
+        english: 'Stopped at a watchpoint: output 0x00 to port 0x10 (JR 0x0100 at 0x0100)',
+      },
+    ];
+    for (const { watch, japanese, english } of cases) {
+      expect(describeRunState(source(false, notice(watch)), ja.runState)).toBe(japanese);
+      expect(describeRunState(source(false, notice(watch)), en.runState)).toBe(english);
+    }
+  });
+
+  it('ウォッチポイント: 当たったものが分からなければ、止まった後の PC を出す', () => {
     const stop = { cause: 'watchpoint', address: 0x0124, bytes: undefined } as const;
     expect(describeRunState(source(false, stop), ja.runState)).toBe('ウォッチポイントで停止（PC = 0x0124）');
     expect(describeRunState(source(false, stop), en.runState)).toBe('Stopped at a watchpoint (PC = 0x0124)');

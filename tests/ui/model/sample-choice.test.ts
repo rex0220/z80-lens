@@ -69,24 +69,24 @@ describe('loadSample', () => {
         setSpeed: (id: string) => {
           calls.push(`setSpeed ${id}`);
         },
-        loadSource: (source: string) => {
-          calls.push(`loadSource ${source}`);
+        loadPreset: (source: string) => {
+          calls.push(`loadPreset ${source}`);
           return promise;
         },
       },
     };
   }
 
-  it('勧める速度があれば、読み込む前にその速度にする', () => {
+  it('勧める速度があれば、読み込む前にその速度にする。プリセットとして載せる（Watchpoint が消える）', () => {
     const fake = fakeWorkbench();
     const result = loadSample(fake.workbench, { id: 'b', source: 'HALT', recommendedSpeedId: '4mhz' });
-    expect(fake.calls).toEqual(['setSpeed 4mhz', 'loadSource HALT']);
+    expect(fake.calls).toEqual(['setSpeed 4mhz', 'loadPreset HALT']);
     expect(result).toBe(fake.promise);
   });
 
   it('勧める速度が無ければ、速度は変えない', () => {
     const fake = fakeWorkbench();
     void loadSample(fake.workbench, { id: 'a', source: 'NOP' });
-    expect(fake.calls).toEqual(['loadSource NOP']);
+    expect(fake.calls).toEqual(['loadPreset NOP']);
   });
 });

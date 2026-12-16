@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { RunSummary, StopReason } from '../../../src/core';
+import type { RunSummary, StopReason, WatchHit } from '../../../src/core';
 import {
   CHUNK_STEPS,
   DEFAULT_SPEED_ID,
@@ -531,6 +531,33 @@ describe('T ステート / 秒: 1 フレームの時間の上限', () => {
       stopReason: 'halted',
     });
     expect(harness.scheduler.running).toBe(false);
+  });
+
+  it('Watchpoint で止まったら、当たったものを報告に渡す', () => {
+    const hit: WatchHit = { index: 2, access: 'write', address: 0x8000, value: 0x2A, writeStatus: 'written' };
+    const harness = started();
+    harness.respondWith({});
+    harness.respondWith({ steps: 3, tStates: 12, stopReason: 'watchpoint', watch: hit });
+    harness.clock.frame(16);
+    expect(harness.reports[0]).toMatchObject({ steps: CHUNK_STEPS + 3, stopReason: 'watchpoint' });
+    expect(harness.reports[0]?.watch).toBe(hit);
+    expect(harness.scheduler.running).toBe(false);
+
+    // 命令数で数える速度（1 フレームに 1 回だけ実行役を呼ぶ）でも同じ。
+    const slow = createHarness(perSecond(1000));
+    slow.scheduler.start();
+    slow.respondWith({ steps: 1, tStates: 4, stopReason: 'watchpoint', watch: hit });
+    slow.clock.frame();
+    expect(slow.reports[0]?.watch).toBe(hit);
+  });
+
+  it('Watchpoint 以外では、報告の watch は undefined', () => {
+    const hit: WatchHit = { index: 0, access: 'INT', address: undefined, value: undefined, writeStatus: undefined };
+    const harness = started();
+    harness.respondWith({ steps: 3, tStates: 12, stopReason: 'breakpoint', watch: hit });
+    harness.clock.frame(16);
+    expect(harness.reports[0]?.stopReason).toBe('breakpoint');
+    expect(harness.reports[0]?.watch).toBeUndefined();
   });
 
   it('ブレークポイントを無視するのは、開始して最初のまとまりだけ', () => {
