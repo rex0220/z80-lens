@@ -155,8 +155,8 @@ describe('LICENSE と package.json', () => {
     expect(PACKAGE.repository).toEqual({ type: 'git', url: 'git+https://github.com/rex0220/z80-lens.git' });
   });
 
-  it('版は 1.0.0（S1-6 (e)）', () => {
-    expect(PACKAGE.version).toBe('1.0.0');
+  it('版は 1.1.0（S2a-14。1.0.0 は S1-6 (e)）', () => {
+    expect(PACKAGE.version).toBe('1.1.0');
   });
 
   it('package-lock.json のルートも MIT で、版が同じ', () => {
