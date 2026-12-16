@@ -5543,3 +5543,12 @@ Codex の判定では、(i) の m-1 は直っていて、UI に Critical・Major
 **ブラウザでの確かめ**（Chrome、組み立てたもの（`vite preview`））: URL で渡した、先頭に 0 を 16,000 個付けた `BIT 0…01,A` をアセンブルすると、0.3 秒ほど（Assemble を押してから逆アセンブルの表に出るまで）で `CB 4F`（`BIT 1,A`。行 1）が載る。`.IF 0`・`INC 1 DUP (A)`・`.ENDIF`・`NOP` は、「行 2 DUP is supported only as the entire operand list of DB or DW」になり（飛ばす行に印が付く）、ボードのプログラムは変わらない。コンソールにエラーは無い。後片付け: 作ったタブを閉じ、`vite preview` を止めた（`localStorage` は空のまま）。
 
 **要件との関係**: (m) と同じく、要件の文を変える必要は無い（Gemini に伝えることは無い）。
+
+### S2a-13. 要件書への反映（Gemini の答え）
+
+引き継ぎ（`docs/gemini-handoff-stage2b.md`）への Gemini の答え（2026-12-16）を受けて、次のことをした。
+
+* **要件書の文と実装の違い（引き継ぎの 2 節、2 件）**: Gemini の答えの文のまま、`requirements.md` に入れた（Gemini が「反映した」とした文が、届いたファイルには入っていなかったため。S2a-10 の 1 と同じ）。
+  * 3.1 の `src/assembler/`: アダプタが出力のバイト列を CPU の命令の表で読み直してソースと照合し、黙って違うバイト列になる誤った書き方をエラーにすること（受け付けない書き方の一覧は、この設計書の P2-5.1・P2-5.3 と S2a-12）。
+  * Stage 2a の前文: 変えない範囲は `src/core/cpu/` だけとし、`src/core/describe-value.ts` などの例外の文の守りと、`src/assembler/` の照合の強化を含める。
+* **設計で決めた細部（引き継ぎの 3 節、11 件）**: Gemini がすべて承認した。要件書には書かず、この節（S2a-10・S2a-11）を正とする。
