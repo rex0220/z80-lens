@@ -371,9 +371,17 @@ export const ja: Messages = {
     close: '閉じる',
   },
 
+  explainPanel: {
+    title: '命令の解説',
+    values: '実際の値',
+    flags: 'フラグ',
+    changed: '（変化）',
+  },
+
   explain: {
     guide: 'Step を押すと、実行した命令をここで説明します',
     running: '連続実行中。止めると、最後に実行した命令を説明します',
+    failed: 'このステップは説明できませんでした',
 
     titles: {
       instruction: (text, address) => `${address} の ${text}`,

@@ -5666,7 +5666,7 @@ export interface FlagExplanation {
 * 書いた値: I/O のポートへの出力は、旧値が無い（`oldValue` は undefined）。16bit のメモリへの書き込みの `writeStatus` は、2 バイトとも書けたときだけ `'written'` で、そうでなければ、書けなかった最初のバイト（下位から）の理由（`0x3FFF`・`0x4000` にまたがる場合や、`0xFFFF` の次の `0x0000` が ROM の場合）。
 * 割り込みのデータバスの値（`busValue`）: IM 2 は、表の番地の下位バイト（読み出しの記録から）。IM 0 は、実行した `RST` の命令のバイト（この CPU は `RST` だけを受け付け、ほかの値は `RST 38H` として扱う。ボードは常に `0xFF`）。IM 1 と NMI は undefined。
 * 番地の領域の `'unmapped'` は、`STANDARD_MEMORY_MAP` の外（今のボードでは起きない）。
-* `explainStep` は、`step` と `after` が組でないとき（意味の表が求めた読み書きが記録に無いとき）に例外を出す。画面から呼ぶところ（ステップ 4）で受け止める。
+* `explainStep` は、`step` と `after` が組でないとき（意味の表が求めた読み書きが記録に無いとき）に例外を出す。画面の model（`buildExplainBand`。S2b-5 (a)）で受け止める。
 * 値は数のまま持ち、自然言語の文は持たない（要件）。
 * 番地の領域（ROM か RAM）は core の `STANDARD_MEMORY_MAP` から、ポートの機器（UART のデータ・状態と制御、LED、DIP スイッチ、7 セグメント LED の何桁目か、つながっていない）は core のポートの定数から決める。
 
@@ -5774,7 +5774,12 @@ export interface FlagExplanation {
 * 辞書（`src/ui/i18n/` の `explain`）は、型の文を、数や名前を受け取る関数として持つ（今の `runState` と同じ）。辞書は `src/explain/` の型を import できないので、文のキーは辞書の側の名前にする（意味は `rotateLeft` のように、`RLCA` と `RLC` が同じ文を使う。理由は値ごとに `zeroSet`・`zeroClear`）。model が `Record<Operation, …>`（68）と `Record<SetReason, …>`（理由から、判定・演算に使った `condition`・`operand` を除いた 21）の表に当て、抜けが無いことを型検査で確かめる。命令が決めたフラグに `condition`・`operand` の理由が来たら例外。
 * 数は、今の画面と同じ書き方（`0x` と大文字の 16 進。8bit は 2 桁、16bit は 4 桁）。CPU の状態（`IFF1`・`IM` など）とビットの番号は 10 進。
 * 日本語の辞書では、全角の括弧で終わる条件の文の後に空白を入れない（「NZ（Z = 0）なら」）。
-* 案内の文は辞書の `explain.guide`（`lastStep` が無いとき。Reset・配置の直後、位置 0）と `explain.running`（連続実行中。S2b-7）。画面（ステップ 4）が使う。
+* 帯に出すもの（`buildExplainBand(source, t.explain)`）: スナップショットの `running`・`speedId`・`lastStep`・`cpu` から、次の 4 つのどれかを決める（`ExplainBand`）。
+  * `running`（`explain.running` の案内）: 連続実行中で、速度が毎秒 10 命令より速いとき（`explainsWhileRunning(speedId)` が偽。S2b-7）。毎秒 10 命令以下でも、まだ 1 つも実行していないとき。
+  * `guide`（`explain.guide` の案内）: `lastStep` が無いとき（Reset・配置の直後、履歴の位置 0）。
+  * `explained`: `explainStep(lastStep, cpu)` と `describeExplanation` の結果。説明（`explanation`）も持つ（図がステップ 5 で使う）。
+  * `failed`（`explain.failed`。「このステップは説明できませんでした」）: `explainStep` などが例外を出したとき（S2b-3 (d)）。画面を止めない。
+* 連続実行中も解説を作る速さは、`explainsWhileRunning`: 速度の選択肢（`findSpeedOption`）が命令の数の設定で、毎秒の命令数が `EXPLAIN_WHILE_RUNNING_MAX_RATE`（10）以下（選択肢の `1` と `10`）。
 
 **(b) 図の組み立て（`flow-view.ts`、新規）**
 
@@ -5790,7 +5795,9 @@ export interface FlagExplanation {
 
 ### S2b-6. 画面（`src/ui/panels/`）
 
-* `ExplainPanel.tsx`（新規）: `<main>` の先頭（実行コントロールの下、ソースと逆アセンブルの上）に、横いっぱいの帯。見出しの行に、帯の開閉のボタンと、図の開閉のボタン（どちらも `aria-expanded`。開いているときだけ `aria-controls`）。文は 1〜4 行で、幅の狭い画面では折り返す。
+* `ExplainPanel.tsx`（新規）: `<main>` の先頭（実行コントロールの下、ソースと逆アセンブルの上）に、横いっぱいの帯（`<section>`。名前は「命令の解説」）。見出しの行に、帯の開閉のボタンと、図の開閉のボタン（ステップ 5 で足す。どちらも `aria-expanded`。開いているときだけ `aria-controls`）。閉じているあいだは、帯に出すものを作らない。
+  * 説明（`explained`）: 1 行目に見出し（等幅・太字）と意味。2 行目に実際の値の並び（等幅。名前「実際の値」の `<ul>`）、3 行目にフラグの並び（名前「フラグ」の `<ul>`。変わったものは `--color-changed` の色と、読み上げだけの「（変化）」。変わらないものは淡い色）、4 行目に T ステート。値・フラグ・T ステートが無ければ、その行を出さない。どの行も、幅の狭い画面では折り返す。
+  * 案内（`guide`・`running`）は淡い色、説明できない（`failed`）は `--color-error` の色の 1 行。
 * `FlowDiagram.tsx`（新規）: 図を開くと、帯の中の文の下に SVG を描く。`viewBox` を決めておき、幅に合わせて縮める。`role="img"` と、意味の 1 文の `aria-label`（同じことは帯の文にあるので、図は補いとする）。色は `theme.css` の変数を、今の色分けと同じ意味で使う（読み出しは `--color-mem-read`、書き込みは `--color-mem-write`、変わった値は `--color-changed`、ROM は `--color-rom`）。
 * 動き: `snapshot.effect` が新しい番号になったときだけ、矢印に 1 回だけの CSS の動き（線を引く・札を光らせる。0.4 秒ほど）。`theme.css` の `prefers-reduced-motion` の決まりに足して止める（印と文はそのまま出る）。連続実行から止まったとき（`effect` が undefined）は動かさない。
 * 読み上げ: 帯は `aria-live` にしない（Step のたびに読み上げると、ほかの知らせとぶつかるため。レジスタのパネルと同じ扱い）。
@@ -5936,3 +5943,24 @@ export interface FlagExplanation {
 * 速さ: 全並びのテストで、850 × 16 の説明を日英の文にして調べるのに約 70 ミリ秒（1 回あたり数マイクロ秒。作るのは止まったときと遅い速度のときだけ。S2b-7）。
 * 結果: 型の検査・lint が通る。テストは 169 ファイル、6,988 件が通る（ほかに 1 件を飛ばす。ステップ 2 の 6,872 件に、model の 116 件を足した）。
 * 変異チェック: model と辞書をわざと壊した 39 通り（`SUB` の書き先、`JP (IX)` の読み分け、`IN` のポートの読み分け、条件の文、`ADC` の演算子、`CP` の結果、`INC`・`DEC` の演算子、`RL` の `C`、`BIT` のビット、`JP (HL)` の転送、`DAA` の補正、`CALL` の積む先、`RETN` の `IFF1`、不成立の次の番地、見つかったら終わる、くり返しで戻す番地、T ステートの成立と不成立・くり返しと終わり、IM 2 の `I` とデータバスの値、`PC` の行を除く条件、残りの書き先の書き方、書けなかった理由、10 進と 16 進、変わったフラグを先に、`P/V` の呼び名、bit 15、下の 12 ビット、16bit の範囲、押し出すビット、`SLL` の向き、16bit の幅、`BIT` の不定の `S`・`P/V`、`DAA` の `H`・`C`、日本語の意味、英語の単数・複数、日本語の停止中の文、被演算子の分け方、`EXX` の組、カウンタの桁）のうち、はじめは 34 通りを検出した。見逃した 5 通り（`JP (IX)`、`PO` の条件の文、`DEC` の演算子、`SLL` の押し出すビット、日本語の `INC` の意味）はどれもテストの不足で、命令の名前ごとの意味の表、条件の文と判定の食い違いの見方、押し出されたビットと元の値を比べる見方、`DEC` の式を足して、すべて検出するようにした。
+
+**ステップ 4: 命令解説バー**（2026-12-16）
+
+| ファイル | 中身 |
+| :--- | :--- |
+| `src/ui/model/explain-text.ts` | `buildExplainBand`（帯に出すもの: 案内・連続実行中・説明・説明できない）と `explainsWhileRunning`（毎秒 10 命令以下か）を足した（S2b-5 (a)） |
+| `src/ui/panels/ExplainPanel.tsx`（新規） | 解説の帯（S2b-6）。既定で開き、見出しのボタンで開閉する（覚えない）。`aria-live` にしない |
+| `src/ui/App.tsx` | 帯を `<main>` の先頭に置いた |
+| `src/ui/i18n/en.ts`・`ja.ts` | `explainPanel` の節（帯の名前・値とフラグの並びの名前・「（変化）」）と、`explain.failed` を足した |
+
+* 決めたこと:
+  * 説明できないとき（`explainStep` の例外。ステップと状態が組でないとき）は、帯に「このステップは説明できませんでした」を出し、画面を止めない（S2b-3 (d)）。ふつうは起きない。
+  * 毎秒 10 命令以下の速度でも、連続実行を始めてまだ 1 つも実行していないあいだは、連続実行中の案内にする（前の位置の解説を出し続けない）。
+  * 見出しと意味のあいだに空白の文字を入れた（見た目の間は余白で空けるが、読み上げとコピーで 2 つがつながらないように）。
+* テスト:
+  * `tests/ui/panels/explain-panel.test.tsx`（新規。15 件）: 帯の場所（`<main>` の先頭、ソースと逆アセンブルの前）と開閉（`aria-expanded`、開いているときだけの `aria-controls`、`localStorage` に書かないこと、閉じたあいだに Step しても開けば今の解説）、`aria-live` が無いこと、案内と Step の後の行、フラグの並び（変わったものが先、色、読み上げの「（変化）」、並びの名前）、未実装の並び、連続実行中（速度 100 では案内で、止めると説明。速度 10 ではフレームごとに説明。連続実行中に速度を変えたとき）、過去の位置（Step Back・スライダーの位置 0 と 1・検索）、英語の画面と言語の切り替え、説明できないとき。
+  * `tests/ui/model/explain-text.test.ts`（116 件 → 119 件）: `buildExplainBand` の案内と説明、速度ごとの連続実行中（`1`・`10` だけが説明する。実行前は案内）、説明できないとき（記録のバイトが 1 命令でない、書き込みの記録が無い）。辞書の使い残しの見方に `buildExplainBand` も通し、読まれない葉が無いことを確かめるようにした（ステップ 3 では、案内の 2 つを除いていた）。
+  * `tests/ui/panels/lang-toggle.test.tsx`: 画面の区画の名前の一覧の先頭に、帯を足した。
+* ブラウザ（Chrome、開発サーバー）で確かめたこと: 帯が実行コントロールの下・ソースの上にあること、Step での行（`LD SP`、`XOR A` のフラグの並び、`OUT (0x10),A`）、速度 100 の連続実行中の案内、速度 10 の連続実行中の説明（`RET`・`DJNZ`）、Pause の後の説明、英語の画面、開閉、`aria-live` が無いこと、エラーの出力が無いこと。確かめた後、言語の選択（`localStorage` の `z80-lens.lang`）を消した。
+* 結果: 型の検査・lint が通る。テストは 170 ファイル、7,006 件が通る（ほかに 1 件を飛ばす。ステップ 3 の 6,988 件に、model の 3 件と画面の 15 件を足した）。
+* 変異チェック: model・画面・App をわざと壊した 17 通り（連続実行中に説明する速さの境目と設定の種類、実行前の案内、連続実行中の扱い、説明できないときの案内、既定の開閉、`aria-controls`、閉じたときに作らないこと、`useMemo` の依存の `lastStep` と `speedId`、読み上げの「（変化）」、変わったフラグの色、`data-changed`、値の並びの名前、説明できないときの色、`aria-live`、帯を置かない）のうち、15 通りを検出した。見逃した 2 通り（`useMemo` の依存から `lastStep` または `speedId` を外す）は結果の変わらない書き換えだった（スナップショットは出すたびに `cpu` を新しく作るので、`lastStep` や速度が変わるときは `cpu` も必ず変わる）。

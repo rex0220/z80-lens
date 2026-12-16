@@ -7,7 +7,8 @@
 // 数は、今の画面と同じ書き方（`0x` と大文字の 16 進。8bit は 2 桁、16bit は 4 桁）。
 
 import { REGISTER_LABELS } from '../../core';
-import type { Condition } from '../../core';
+import type { Condition, CpuState, StepResult } from '../../core';
+import { explainStep } from '../../explain';
 import type {
   BranchOutcome,
   FlagExplanation,
@@ -23,6 +24,7 @@ import type {
 } from '../../explain';
 import type { Messages } from '../i18n';
 import { formatBinary, formatCount, hex16, hex8 } from './format';
+import { findSpeedOption } from './run-scheduler';
 
 type ExplainMessages = Messages['explain'];
 type MeaningMessages = ExplainMessages['meanings'];
@@ -47,6 +49,59 @@ export interface ExplainLines {
   readonly flags: readonly ExplainFlagLine[];
   /** 4. T ステート。未実装の並び（何も実行していない）では undefined。 */
   readonly tStates: string | undefined;
+}
+
+/** 連続実行中も解説を作る速さの上限（毎秒の命令数。選択肢の `1` と `10`。S2b-7、S2b-10 の 1）。 */
+export const EXPLAIN_WHILE_RUNNING_MAX_RATE = 10;
+
+/** 連続実行中も、フレームごとに解説を作る速さか（毎秒 10 命令以下）。 */
+export function explainsWhileRunning(speedId: string): boolean {
+  const setting = findSpeedOption(speedId)?.setting;
+  return setting?.kind === 'instructions' && setting.perSecond <= EXPLAIN_WHILE_RUNNING_MAX_RATE;
+}
+
+/** 解説の帯に出すものを決める材料（スナップショットの一部）。 */
+export interface ExplainSource {
+  readonly running: boolean;
+  readonly speedId: string;
+  /** 今の状態へ着いたステップ。Reset・配置の直後と、履歴の位置 0 では undefined。 */
+  readonly lastStep: StepResult | undefined;
+  /** `lastStep` の直後の状態。 */
+  readonly cpu: Readonly<CpuState>;
+}
+
+/** 解説の帯に出すもの。 */
+export type ExplainBand =
+  /** 対象のステップが無い（Reset・配置の直後、履歴の位置 0）。 */
+  | { readonly kind: 'guide'; readonly text: string }
+  /** 連続実行中（毎秒 10 命令以下の速度を除く）。解説は作らない。 */
+  | { readonly kind: 'running'; readonly text: string }
+  /** 説明を作れなかった（ステップと状態が組でないなど。ふつうは起きない）。 */
+  | { readonly kind: 'failed'; readonly text: string }
+  /** 説明。`explanation` は図（ステップ 5）も使う。 */
+  | { readonly kind: 'explained'; readonly explanation: StepExplanation; readonly lines: ExplainLines };
+
+/**
+ * 解説の帯に出すものを決める（S2b-5 (a)、S2b-7）。
+ *
+ * 連続実行中は、解説を作らずに固定の案内を出す。ただし、毎秒 10 命令以下の速度では、そのフレームの
+ * 最後のステップを説明する（最初のステップの前は案内）。説明を作る途中の例外は受け止め、`failed` にする
+ * （画面を止めない）。
+ */
+export function buildExplainBand(source: ExplainSource, t: ExplainMessages): ExplainBand {
+  const { running, speedId, lastStep, cpu } = source;
+  if (running && (lastStep === undefined || !explainsWhileRunning(speedId))) {
+    return { kind: 'running', text: t.running };
+  }
+  if (lastStep === undefined) {
+    return { kind: 'guide', text: t.guide };
+  }
+  try {
+    const explanation = explainStep(lastStep, cpu);
+    return { kind: 'explained', explanation, lines: describeExplanation(explanation, t) };
+  } catch {
+    return { kind: 'failed', text: t.failed };
+  }
 }
 
 /**

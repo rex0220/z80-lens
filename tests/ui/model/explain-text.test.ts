@@ -6,14 +6,20 @@
 
 import { describe, expect, it } from 'vitest';
 import { STANDARD_MEMORY_MAP } from '../../../src/core';
-import type { CpuState, InterruptSource, MemoryRegion } from '../../../src/core';
+import type { CpuState, InterruptSource, MemoryRegion, StepResult } from '../../../src/core';
 import { explainStep } from '../../../src/explain';
 import type { FlagReason, Operation, StepExplanation } from '../../../src/explain';
 import type { Messages } from '../../../src/ui/i18n';
 import { en } from '../../../src/ui/i18n/en';
 import { ja } from '../../../src/ui/i18n/ja';
-import { describeExplanation } from '../../../src/ui/model/explain-text';
+import {
+  EXPLAIN_WHILE_RUNNING_MAX_RATE,
+  buildExplainBand,
+  describeExplanation,
+  explainsWhileRunning,
+} from '../../../src/ui/model/explain-text';
 import type { ExplainLines } from '../../../src/ui/model/explain-text';
+import { SPEED_OPTIONS } from '../../../src/ui/model/run-scheduler';
 import { tableSequences } from '../../helpers/instruction-table';
 import type { TableSequence } from '../../helpers/instruction-table';
 import { createTestMachine } from '../../helpers/machine';
@@ -904,7 +910,7 @@ describe('表のすべての並び', () => {
     expect([...reasons].sort()).toEqual([...expected].sort());
   });
 
-  it('辞書の解説の文は、すべて使われる（案内の 2 つは画面が使う）', () => {
+  it('辞書の解説の文は、すべて使われる（抜けも使い残しも無い）', () => {
     const used = new Set<string>();
     const t = recording(en.explain, used);
     for (const explanation of explanations) {
@@ -928,10 +934,80 @@ describe('表のすべての並び', () => {
     for (const setup of extra) {
       describeExplanation(explain(setup), t);
     }
+    // 帯の案内（対象が無い・連続実行中・説明を作れなかった）。
+    const { step, cpu } = executed([0x00]);
+    const kinds = [
+      buildExplainBand({ running: false, speedId: '100', lastStep: undefined, cpu }, t),
+      buildExplainBand({ running: true, speedId: '100', lastStep: step, cpu }, t),
+      buildExplainBand({ running: false, speedId: '100', lastStep: { ...step, bytes: [0xED] }, cpu }, t),
+    ].map((band) => band.kind);
+    expect(kinds).toEqual(['guide', 'running', 'failed']);
     const unused = leafPaths(en.explain).filter((path) => !used.has(path));
-    expect(unused).toEqual(['guide', 'running']);
+    expect(unused).toEqual([]);
   });
 });
+
+describe('帯に出すもの（buildExplainBand）', () => {
+  const { step, cpu } = executed([0x80], { A: 0x01, B: 0x02 });
+
+  it('対象のステップが無ければ案内、あれば説明（`explanation` と行）', () => {
+    expect(buildExplainBand({ running: false, speedId: '100', lastStep: undefined, cpu }, ja.explain)).toEqual({
+      kind: 'guide',
+      text: 'Step を押すと、実行した命令をここで説明します',
+    });
+    const band = buildExplainBand({ running: false, speedId: '100', lastStep: step, cpu }, ja.explain);
+    expect(band.kind).toBe('explained');
+    if (band.kind === 'explained') {
+      expect(band.explanation.instruction?.text).toBe('ADD A,B');
+      expect(band.lines.values).toEqual(['A(0x01) + B(0x02) → A = 0x03']);
+    }
+  });
+
+  it('連続実行中は解説を作らない。ただし毎秒 10 命令以下の速度では作る（最初のステップの前は案内）', () => {
+    const kind = (running: boolean, speedId: string): string =>
+      buildExplainBand({ running, speedId, lastStep: step, cpu }, ja.explain).kind;
+    expect(SPEED_OPTIONS.map((option) => [option.id, kind(true, option.id)])).toEqual([
+      ['1', 'explained'],
+      ['10', 'explained'],
+      ['100', 'running'],
+      ['1k', 'running'],
+      ['10k', 'running'],
+      ['4mhz', 'running'],
+      ['max', 'running'],
+    ]);
+    expect(buildExplainBand({ running: true, speedId: '1', lastStep: undefined, cpu }, ja.explain).kind).toBe('running');
+    expect(buildExplainBand({ running: true, speedId: 'max', lastStep: step, cpu }, ja.explain)).toEqual({
+      kind: 'running',
+      text: '連続実行中。止めると、最後に実行した命令を説明します',
+    });
+    // 止まっていれば、どの速度でも説明する。
+    expect(SPEED_OPTIONS.map((option) => kind(false, option.id))).toEqual(SPEED_OPTIONS.map(() => 'explained'));
+    expect(EXPLAIN_WHILE_RUNNING_MAX_RATE).toBe(10);
+    expect(explainsWhileRunning('unknown')).toBe(false);
+  });
+
+  it('ステップと状態が組でなければ、例外を出さずに「説明できない」', () => {
+    // 記録のバイトが 1 命令でない。
+    expect(
+      buildExplainBand({ running: false, speedId: '100', lastStep: { ...step, bytes: [0xDD] }, cpu }, ja.explain),
+    ).toEqual({ kind: 'failed', text: 'このステップは説明できませんでした' });
+    // 記録に無い書き込みを、意味の表が求める（LD (HL),A なのに書き込みの記録が無い）。
+    const store = executed([0x77], { H: 0x90, L: 0x00, A: 0x01 });
+    expect(
+      buildExplainBand(
+        { running: false, speedId: '100', lastStep: { ...store.step, memoryWrites: [] }, cpu: store.cpu },
+        en.explain,
+      ),
+    ).toEqual({ kind: 'failed', text: 'This step could not be explained' });
+  });
+});
+
+/** `program` を 0x8000 から 1 命令実行した記録と、その直後の状態。 */
+function executed(program: number[], state: Partial<CpuState> = {}): { step: StepResult; cpu: CpuState } {
+  const machine = createTestMachine({ regions: STANDARD_MEMORY_MAP, program, origin: 0x8000, state });
+  const step = machine.step();
+  return { step, cpu: machine.state() };
+}
 
 /** 辞書の葉のパス（`meanings.load` など）。 */
 function leafPaths(value: object, path = ''): string[] {

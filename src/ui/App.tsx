@@ -11,6 +11,7 @@ import type { Workbench } from './model/workbench';
 import { ControlPanel } from './panels/ControlPanel';
 import { DipSwitchPanel } from './panels/DipSwitchPanel';
 import { DisassemblyPanel } from './panels/DisassemblyPanel';
+import { ExplainPanel } from './panels/ExplainPanel';
 import { FlagPanel } from './panels/FlagPanel';
 import { LangToggle } from './panels/LangToggle';
 import { LedPanel } from './panels/LedPanel';
@@ -108,6 +109,9 @@ export function App({ workbench, initialLang, startupNotice, startupHref }: AppP
         )}
 
         <main className="flex flex-col gap-3">
+          {/* 命令の解説の帯。実行コントロールの下、ソースと逆アセンブルの上に、横いっぱいに置く（S2b-6）。 */}
+          <ExplainPanel snapshot={snapshot} />
+
           {/*
             コードとレジスタ。幅に応じた並べ方（なるべく 1 画面に収まるようにする）:
             - 2xl 以上: ソース | 逆アセンブル | フラグとレジスタ

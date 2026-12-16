@@ -485,6 +485,17 @@ export const en = {
     close: 'Close',
   },
 
+  /** 命令の解説の帯の、画面の文（docs/architecture.md S2b-6）。 */
+  explainPanel: {
+    /** 帯の名前。見出しの開閉のボタンの文でもある。 */
+    title: 'Instruction explanation',
+    /** 値の行とフラグの行の名前（読み上げ）。 */
+    values: 'Values',
+    flags: 'Flags',
+    /** 直前の命令で変わったフラグに添える（読み上げ）。 */
+    changed: '(changed)',
+  },
+
   /**
    * 命令の解説の帯（docs/architecture.md S2b-5 (a)）。行の組み立ては src/ui/model/explain-text.ts。
    * 値は書式を整えた文字列（`0x2A`、`(0x8000)`、`B(0x01)`）で受け取る。ニーモニック・レジスタ名・フラグ名は英語のまま。
@@ -495,6 +506,8 @@ export const en = {
     guide: 'Press Step to see the executed instruction explained here',
     /** 連続実行中（毎秒 10 命令以下の速度を除く）。 */
     running: 'Running. Pause to see the last executed instruction explained',
+    /** 説明を作れなかった（ステップと状態が組でないなど。ふつうは起きない）。 */
+    failed: 'This step could not be explained',
 
     /** 見出し。 */
     titles: {
