@@ -20,8 +20,10 @@ Everything runs in the browser. There is no server.
   - Registers in hex, decimal and binary, with the ones that changed highlighted. Flags `S Z H P/V N C`.
   - Memory dump that follows memory accesses. Stack view. Disassembly linked to the lines of your source.
   - Breakpoints.
+  - Watchpoints (up to 16): stop right after an instruction reads or writes memory (an address or a range), uses an I/O port, or when an interrupt is accepted. The status line says what was accessed and by which instruction. **Watch writes** in the memory dump adds one in a click.
 - **Time travel**
   - Step Back, and a slider to jump to any point in the history (up to 10,000 instructions).
+  - **Search** the history: jump to the previous or next step where the PC reaches an address or source line, memory is read or written, an I/O port is used, an interrupt is accepted, or a register or flag changes.
 - **Virtual board**
 
   | Part | Address / port |
@@ -48,6 +50,7 @@ Everything runs in the browser. There is no server.
 | UART terminal | <kbd>Ctrl</kbd>+<kbd>C</kbd> | Send a Break |
 | UART terminal | <kbd>Enter</kbd> | Send CR, LF or CR+LF (the **Enter key** setting) |
 | UART terminal | <kbd>Backspace</kbd> | Send BS (`0x08`) |
+| History search | <kbd>Enter</kbd> | Find previous |
 | Copy URL result | <kbd>Escape</kbd> | Close ("Copied" goes away by itself) |
 
 ## URL parameters

@@ -300,8 +300,11 @@ export function HistorySearchBar({ workbench, snapshot, open, id }: HistorySearc
           {text.forward}
           <span aria-hidden="true"> ▶</span>
         </button>
-        {/* 知らせの枠は、いつも置いておく（中身が変わったときに読み上げられるように）。 */}
-        <span role="status" data-history="search-notice" className="text-changed">
+        {/*
+          知らせの枠は、いつも置いておく（中身が変わったときに読み上げられるように）。
+          role="status" は実行の状態の表示が使っているので、aria-live で（ShareButton と同じ）。
+        */}
+        <span aria-live="polite" data-history="search-notice" className="text-changed">
           {notFound ? text.notFound : ''}
         </span>
       </div>

@@ -335,15 +335,22 @@ export function MemoryPanel({ workbench, snapshot }: MemoryPanelProps) {
             {t.memoryPanel.invalidAddress}
           </p>
         ) : null}
-        {watchNotice === undefined ? null : (
-          <p
-            role="status"
-            data-memory-watch={watchResult?.result}
-            className={`m-0 text-sm ${watchResult?.result === 'added' ? 'text-ok' : 'text-changed'}`}
-          >
-            {watchNotice}
-          </p>
-        )}
+        {/*
+          「書き込みを監視」の結果。知らせの枠はいつも置き、中身だけを変える（中身が変わったときに
+          読み上げられるように）。空のあいだは見えなくして、場所も取らない。
+          role="status" は実行の状態の表示が使っているので、aria-live で（ShareButton と同じ）。
+        */}
+        <p
+          aria-live="polite"
+          data-memory-watch={watchResult?.result}
+          className={
+            watchNotice === undefined
+              ? 'sr-only'
+              : `m-0 text-sm ${watchResult?.result === 'added' ? 'text-ok' : 'text-changed'}`
+          }
+        >
+          {watchNotice ?? ''}
+        </p>
 
         <div
           ref={scrollRef}

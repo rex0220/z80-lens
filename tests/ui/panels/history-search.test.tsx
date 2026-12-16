@@ -87,8 +87,12 @@ function position(): string {
   return screen.getByRole<HTMLInputElement>('slider').value;
 }
 
-function notice(): string {
-  return form().querySelector('[data-history="search-notice"]')?.textContent ?? '';
+/** 当たらなかったときの知らせ。枠はいつもあり、`aria-live` で読み上げる（role="status" は実行の状態の表示だけ）。 */
+function notice(searchForm: HTMLElement = form()): string {
+  const region = searchForm.querySelector('[data-history="search-notice"]');
+  expect(region?.getAttribute('aria-live')).toBe('polite');
+  expect(within(searchForm).queryByRole('status')).toBeNull();
+  return region?.textContent ?? '';
 }
 
 function alertText(): string | undefined {
@@ -158,7 +162,7 @@ describe('履歴の検索の欄: 探す', () => {
     expect(position()).toBe('2');
     fireEvent.click(backwardButton());
     expect(position()).toBe('2');
-    expect(within(form()).getByRole('status').textContent).toBe('見つかりませんでした（位置は変えていません）。');
+    expect(notice()).toBe('見つかりませんでした（位置は変えていません）。');
 
     fireEvent.click(screen.getByRole('button', { name: 'Step' }));
     expect(position()).toBe('3');
@@ -335,7 +339,7 @@ describe('履歴の検索の欄: 英語の画面', () => {
     );
     fireEvent.change(within(searchForm).getByRole('textbox', { name: 'Address' }), { target: { value: '1234' } });
     fireEvent.click(within(searchForm).getByRole('button', { name: 'Find previous' }));
-    expect(within(searchForm).getByRole('status').textContent).toBe('Not found (position unchanged).');
+    expect(notice(searchForm)).toBe('Not found (position unchanged).');
   });
 
   it('どの種類の欄にも、読めない入力の理由にも、日本語が残らない', async () => {

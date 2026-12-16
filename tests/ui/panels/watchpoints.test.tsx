@@ -96,6 +96,18 @@ function memoryNotice(): string | undefined {
   return memoryPanel().querySelector('[data-memory-watch]')?.textContent ?? undefined;
 }
 
+/** 知らせの枠（いつも置いておく。空のあいだは見えない。role="status" は実行の状態の表示だけが使う）。 */
+function memoryNoticeRegion(): HTMLElement {
+  const regions = memoryPanel().querySelectorAll<HTMLElement>('[aria-live="polite"]');
+  expect(regions).toHaveLength(1);
+  expect(within(memoryPanel()).queryByRole('status')).toBeNull();
+  const region = regions[0];
+  if (region === undefined) {
+    throw new Error('no notice region');
+  }
+  return region;
+}
+
 function runToStop({ clock }: Screen): void {
   fireEvent.click(screen.getByRole('button', { name: '▶ Run' }));
   act(() => {
@@ -262,8 +274,14 @@ describe('Watchpoint の一覧: 切り替え・消す・当たった印', () => 
 describe('メモリのパネルの「書き込みを監視」', () => {
   it('番地の欄の番地に、書き込みの Watchpoint を足して知らせる。同じものは断る', async () => {
     const { workbench } = await renderApp();
+    // 知らせの枠は、知らせる前からある（同じ要素の中身が変わる）。空のあいだは見えない。
+    const region = memoryNoticeRegion();
+    expect(region.textContent).toBe('');
+    expect(region.className).toBe('sr-only');
     fireEvent.change(memoryAddress(), { target: { value: '0x8000' } });
     watchWrites();
+    expect(memoryNoticeRegion()).toBe(region);
+    expect(region.className).not.toContain('sr-only');
     expect(memoryNotice()).toBe('0x8000 への書き込みを監視します。');
     expect(workbench.getSnapshot().watchpoints.map(({ target }) => target)).toEqual([
       { kind: 'memory', access: 'write', start: 0x8000, end: 0x8000 },
@@ -276,6 +294,8 @@ describe('メモリのパネルの「書き込みを監視」', () => {
     // 番地を打ち直すと、知らせは消える。
     fireEvent.change(memoryAddress(), { target: { value: '9000' } });
     expect(memoryNotice()).toBeUndefined();
+    expect(memoryNoticeRegion()).toBe(region);
+    expect(region.textContent).toBe('');
   });
 
   it('欄が空なら、表示の先頭の番地', async () => {
