@@ -555,7 +555,7 @@ export function labelSize(labels: readonly string[]): { width: number; height: n
   };
 }
 
-/** 矢印の道筋と札の場所を決める。札は、箱・枠・先に置いた札と重ならない場所を探す。 */
+/** 矢印の道筋と札の場所を決める。札は、箱・枠・先に置いた札と重ならず、自分の矢印の両端を隠さない場所を探す。 */
 function layoutArrows(groups: readonly ArrowGroup[]): FlowArrow[] {
   const placed: Rect[] = [];
   const internalRank = rankInternal(groups);
@@ -567,7 +567,7 @@ function layoutArrows(groups: readonly ArrowGroup[]): FlowArrow[] {
     );
     const size = labelSize(labels);
     const route = routeOf(group, groups, internalRank.get(group.key) ?? 0);
-    const labelBox = placeLabel(route.labelCandidates, size, placed, route.labelBounds ?? FLOW_VIEW_BOX);
+    const labelBox = placeLabel(route, size, placed);
     placed.push(labelBox);
     return {
       key: group.key,
@@ -593,6 +593,8 @@ interface Route {
   readonly labelCandidates: readonly LabelAnchor[];
   /** 札を収める範囲（省けば図の全体）。 */
   readonly labelBounds?: Rect;
+  /** 札で隠さない点: 線の両端のあたり（隠すと、短い矢印では、どこからどこへの矢印か読めなくなる）。 */
+  readonly keepClear: readonly Point[];
 }
 
 function routeOf(group: ArrowGroup, groups: readonly ArrowGroup[], rank: number): Route {
@@ -643,10 +645,27 @@ function registerArc(from: RegisterName, to: RegisterName, rank: number): Route 
   if (Math.abs(end - start) < 1) {
     // 同じ枠へ（`LD A,A` など）: 枠の下の小さな輪。
     const path = `M ${n(start - 6)} ${SLOT_BOTTOM} C ${n(start - 16)} ${n(bottom + 6)} ${n(start + 16)} ${n(bottom + 6)} ${n(start + 6)} ${SLOT_BOTTOM}`;
-    return { path, labelCandidates: arcLabelCandidates(middle, bottom + 6), labelBounds: ARC_LABEL_BOUNDS };
+    return {
+      path,
+      labelCandidates: arcLabelCandidates(middle, bottom + 6),
+      labelBounds: ARC_LABEL_BOUNDS,
+      keepClear: [
+        { x: start - 6, y: SLOT_BOTTOM },
+        { x: start + 6, y: SLOT_BOTTOM },
+      ],
+    };
   }
-  const path = `M ${n(start)} ${SLOT_BOTTOM} Q ${n(middle)} ${n(SLOT_BOTTOM + depth * 2)} ${n(end)} ${SLOT_BOTTOM}`;
-  return { path, labelCandidates: arcLabelCandidates(middle, bottom), labelBounds: ARC_LABEL_BOUNDS };
+  const curve: Curve = {
+    start: { x: start, y: SLOT_BOTTOM },
+    control: { x: middle, y: SLOT_BOTTOM + depth * 2 },
+    end: { x: end, y: SLOT_BOTTOM },
+  };
+  return {
+    path: curvePath(curve),
+    labelCandidates: arcLabelCandidates(middle, bottom),
+    labelBounds: ARC_LABEL_BOUNDS,
+    keepClear: curveEnds(curve),
+  };
 }
 
 /**
@@ -663,7 +682,6 @@ const ARC_LABEL_BOUNDS: Rect = {
   width: FLOW_BOXES.registers.width - 4,
   height: FLOW_BOXES.registers.y + FLOW_BOXES.registers.height - 2 - SLOT_BOTTOM,
 };
-
 
 /**
  * `center` のまわりの格子の点（近い順）。札を置ける場所を探す候補。
@@ -693,6 +711,10 @@ function selfLoop(rect: Rect): Route {
   return {
     path,
     labelCandidates: nearby({ x: x - 36, y }, 0, 12, 4).map((point) => ({ ...point, anchorRight: true })),
+    keepClear: [
+      { x, y: y - 10 },
+      { x, y: y + 10 },
+    ],
   };
 }
 
@@ -713,6 +735,7 @@ function sideCurve(from: Rect, to: Rect): Route {
       ...point,
       anchorRight: true,
     })),
+    keepClear: curveEnds(curve),
   };
 }
 
@@ -726,8 +749,44 @@ function boxCurve(fromBox: FlowBoxId, toBox: FlowBoxId, reverse: boolean): Route
   const curve = routeCurve(fromBox, toBox, reverse);
   return {
     path: curvePath(curve),
-    labelCandidates: nearby(pointOn(curve, 0.5), LABEL_STEP_X, LABEL_STEP_Y, LABEL_REACH),
+    labelCandidates: nearby(middleOf(curve), LABEL_STEP_X, LABEL_STEP_Y, LABEL_REACH),
+    keepClear: curveEnds(curve),
   };
+}
+
+/**
+ * 線の長さの真ん中の点。曲げる点が線の上の片側に寄ったまっすぐな線では、`t = 0.5` の点が真ん中からずれる
+ * （札の候補が片側へ寄り、短い線では札を置ける場所が無くなる）。
+ */
+function middleOf(curve: Curve): Point {
+  const samples = samplesOf(curve);
+  const half = (samples.at(-1)?.distance ?? 0) / 2;
+  return samples.find((sample) => sample.distance >= half)?.point ?? pointOn(curve, 0.5);
+}
+
+/** 線の両端から `END_CLEAR` までの点（終わりの側は矢じり。始まりの側は、矢印の出どころ）。 */
+function curveEnds(curve: Curve): Point[] {
+  const samples = samplesOf(curve);
+  const total = samples.at(-1)?.distance ?? 0;
+  return samples
+    .filter((sample) => sample.distance <= END_CLEAR || total - sample.distance <= END_CLEAR)
+    .map((sample) => sample.point);
+}
+
+/** 札で隠さない、線の両端からの長さ（矢じりの長さより少し長く）。 */
+const END_CLEAR = 10;
+
+/** 線の上の点を、ほぼ 1 ずつの間隔で並べる（始まりからの長さつき）。 */
+function samplesOf(curve: Curve): { point: Point; distance: number }[] {
+  const steps = Math.max(8, Math.ceil(curveLength(curve)));
+  const samples = [{ point: curve.start, distance: 0 }];
+  for (let step = 1; step <= steps; step++) {
+    const point = pointOn(curve, step / steps);
+    const previous = samples[samples.length - 1] ?? { point, distance: 0 };
+    const distance = previous.distance + Math.hypot(point.x - previous.point.x, point.y - previous.point.y);
+    samples.push({ point, distance });
+  }
+  return samples;
 }
 
 /** 道筋の探し方: 曲げる点（2 次のベジェの制御点）を、この間隔の格子から選ぶ。 */
@@ -856,14 +915,13 @@ function pullBack(point: Point, toward: Point, distance: number): Point {
   return length === 0 ? point : { x: point.x + (dx / length) * distance, y: point.y + (dy / length) * distance };
 }
 
-/** 札を置く: 候補のうち、範囲に収まり、箱・枠・先に置いた札と重ならない最初の場所。無ければ最初の候補。 */
-function placeLabel(
-  candidates: readonly LabelAnchor[],
-  size: { width: number; height: number },
-  placed: readonly Rect[],
-  bounds: Rect,
-): Rect {
-  const rects = candidates.map((point) => ({
+/**
+ * 札を置く: 候補のうち、範囲に収まり、箱・枠・先に置いた札と重ならず、自分の矢印の両端を隠さない最初の場所。
+ * 無ければ最初の候補。
+ */
+function placeLabel(route: Route, size: { width: number; height: number }, placed: readonly Rect[]): Rect {
+  const bounds = route.labelBounds ?? FLOW_VIEW_BOX;
+  const rects = route.labelCandidates.map((point) => ({
     x: point.anchorRight === true ? point.x - size.width : point.x - size.width / 2,
     y: point.anchorTop === true ? point.y : point.y - size.height / 2,
     width: size.width,
@@ -873,11 +931,15 @@ function placeLabel(
     (rect) =>
       inside(bounds, rect) &&
       !LABEL_OBSTACLES.some((box) => overlaps(box, rect)) &&
-      !placed.some((other) => overlaps(other, rect)),
+      !placed.some((other) => overlaps(other, rect)) &&
+      !route.keepClear.some((point) => contains(inflate(rect, KEEP_CLEAR_MARGIN), point)),
   );
   const chosen = free ?? rects[0] ?? { x: 0, y: 0, ...size };
   return { x: n(chosen.x), y: n(chosen.y), width: chosen.width, height: chosen.height };
 }
+
+/** 札と、隠さない点とのあいだ。 */
+const KEEP_CLEAR_MARGIN = 2;
 
 /** レジスタの箱の、名前と枠の行（裏レジスタの枠の下の端まで）。 */
 const REGISTER_HEADER: Rect = {

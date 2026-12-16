@@ -90,8 +90,10 @@ describe('転送と演算', () => {
     expect(arrow(result, 'ram>control').tone).toBe('fetch');
     expect(arrow(result, 'registers:B>registers:A').tone).toBe('internal');
     expect(arrow(result, 'registers:B>registers:A').path).toMatch(/^M [\d.]+ 264 Q [\d.]+ 292 /);
-    // 札は弧のいちばん下（264 + (292 - 264) / 2 = 278）より下に置き、弧を隠さない。
+    // 札は弧のいちばん下（264 + (292 - 264) / 2 = 278）より下に置き、弧を隠さない。長い弧でも同じ。
     expect(arrow(result, 'registers:B>registers:A').labelBox.y).toBeGreaterThanOrEqual(278);
+    const long = view({ program: [0x7D], state: { L: 0x34 } });
+    expect(arrow(long, 'registers:L>registers:A').labelBox.y).toBeGreaterThanOrEqual(278);
     expect(litBoxes(result)).toEqual({ control: 'used', registers: 'used', ram: 'used' });
     expect(litSlots(result)).toEqual({ A: 'written', B: 'used' });
     expect(result.instruction).toBe('LD A,B');
@@ -127,12 +129,16 @@ describe('転送と演算', () => {
       ['alu>registers', ['A 0x00']],
       ['alu>flags', ['F 0x51']],
     ]);
-    expect(arrow(result, 'registers>alu').path).not.toBe(arrow(result, 'alu>registers').path);
+    // 逆向きの 2 本は、線の真ん中で離れる（重ならない）。
+    expect(middleGap(arrow(result, 'registers>alu'), arrow(result, 'alu>registers'))).toBeGreaterThanOrEqual(20);
     expect(litSlots(result)).toEqual({ A: 'written', B: 'used' });
     // 中に枠を持つ箱は、書いても `used` まで。
     expect(result.boxes.registers).toBe('used');
     expect(result.boxes.flags).toBe('used');
     expect(flagStates(result)).toBe('S0w Z1w H1w P/V0w N0w C1w');
+    // 短い線（ALU → フラグ）の札も、線のすぐそばに置き、線の両端は隠さない。
+    expect(labelDistance(arrow(result, 'alu>flags'))).toBeLessThanOrEqual(8);
+    expect(hidesEnds(arrow(result, 'alu>flags'))).toBe(false);
   });
 
   it('ADC A,(IX+d)・DAA: 演算に使ったフラグの矢印には、フラグの名前（多いときは行を分けない）', () => {
@@ -466,6 +472,46 @@ function samplePath(path: string): Point[] {
   return points;
 }
 
+/** 2 本の矢印の、線の真ん中どうしの近さ。 */
+function middleGap(a: FlowArrow, b: FlowArrow): number {
+  const middle = (item: FlowArrow): Point => {
+    const points = samplePath(item.path);
+    return points[Math.floor(points.length / 2)] ?? { x: NaN, y: NaN };
+  };
+  const [p, q] = [middle(a), middle(b)];
+  return Math.hypot(p.x - q.x, p.y - q.y);
+}
+
+/** 札から、自分の矢印の線までの近さ。 */
+function labelDistance(item: FlowArrow): number {
+  const box = item.labelBox;
+  return Math.min(
+    ...[...pathEnds(item.path), ...samplePath(item.path)].map((point) =>
+      Math.hypot(
+        Math.max(box.x - point.x, 0, point.x - (box.x + box.width)),
+        Math.max(box.y - point.y, 0, point.y - (box.y + box.height)),
+      ),
+    ),
+  );
+}
+
+/** 札が、自分の矢印の両端のあたり（端から 8 まで。矢じりと、線の出どころ）を隠すか。 */
+function hidesEnds(item: FlowArrow): boolean {
+  const ends = pathEnds(item.path);
+  return [...ends, ...samplePath(item.path)]
+    .filter((point) => ends.some((end) => Math.hypot(point.x - end.x, point.y - end.y) <= 8))
+    .some((point) => strictlyInside(item.labelBox, point));
+}
+
+/** 線の始まりと終わりの点。 */
+function pathEnds(path: string): [Point, Point] {
+  const tokens = path.split(' ').map(Number);
+  return [
+    { x: tokens[1] ?? NaN, y: tokens[2] ?? NaN },
+    { x: tokens.at(-2) ?? NaN, y: tokens.at(-1) ?? NaN },
+  ];
+}
+
 function sample(at: (t: number) => Point): Point[] {
   return Array.from({ length: 39 }, (_, index) => at((index + 1) / 40));
 }
@@ -516,6 +562,9 @@ const LABEL_OBSTACLES: readonly Rect[] = [
   { ...FLOW_BOXES.registers, height: (REGISTER_SLOTS.A.y - FLOW_BOXES.registers.y) },
 ];
 
+/** 札と自分の矢印とのあいだの上限（狭いところで、ほかの箱を避けて離れる場合を含む）。 */
+const LABEL_REACH_LIMIT = 40;
+
 /** レジスタの箱の、枠より下。 */
 const REGISTER_LANE: Rect = {
   x: FLOW_BOXES.registers.x,
@@ -531,7 +580,7 @@ describe('表のすべての並び', () => {
     result: buildFlowView(explanation, after),
   }));
 
-  it('矢印は、両端のほかの箱をまたがず、図の中に収まる', () => {
+  it('矢印は、両端のほかの箱をまたがず、図の中に収まる。逆向きの 2 本は重ならない', () => {
     const problems = new Set<string>();
     for (const { result } of views) {
       for (const item of result.arrows) {
@@ -545,12 +594,17 @@ describe('表のすべての並び', () => {
         if (points.some((point) => !strictlyInside(FLOW_VIEW_BOX, point))) {
           problems.add(`${item.key} leaves the view`);
         }
+        const [from, to] = item.key.split('>');
+        const back = result.arrows.find((other) => other !== item && other.key === `${to}>${from}`);
+        if (back !== undefined && !item.key.startsWith('registers:') && middleGap(item, back) < 20) {
+          problems.add(`${item.key} lies on ${back.key}`);
+        }
       }
     }
     expect([...problems]).toEqual([]);
   });
 
-  it('札は図の中に収まり、箱・枠・ほかの札と重ならない', () => {
+  it('札は図の中に収まり、箱・枠・ほかの札と重ならず、自分の矢印の両端を隠さない', () => {
     const problems = new Set<string>();
     for (const { name, result } of views) {
       result.arrows.forEach((item, index) => {
@@ -563,6 +617,13 @@ describe('表のすべての並び', () => {
         // レジスタどうしの弧の札は、レジスタの箱の中（枠より下）。
         if (item.key.startsWith('registers:') && !inside(REGISTER_LANE, item.labelBox)) {
           problems.add(`${name}: label of ${item.key} leaves the registers`);
+        }
+        // 短い矢印でも、どこからどこへの矢印か読めるように。札は、自分の矢印のそばに。
+        if (hidesEnds(item)) {
+          problems.add(`${name}: label of ${item.key} hides an end of its arrow`);
+        }
+        if (labelDistance(item) > LABEL_REACH_LIMIT) {
+          problems.add(`${name}: label of ${item.key} is far from its arrow`);
         }
         for (const other of result.arrows.slice(0, index)) {
           if (overlap(other.labelBox, item.labelBox)) {

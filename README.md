@@ -21,6 +21,8 @@ Everything runs in the browser. There is no server.
   - Memory dump that follows memory accesses. Stack view. Disassembly linked to the lines of your source.
   - Breakpoints.
   - Watchpoints (up to 16): stop right after an instruction reads or writes memory (an address or a range), uses an I/O port, or when an interrupt is accepted. The status line says what was accessed and by which instruction. **Watch writes** in the memory dump adds one in a click.
+  - **Instruction explanation**: after each Step (and after Step Back, the slider or a search), a band explains the instruction that ran: what it does, the actual values (`A(0xFF) + B(0x01) → A = 0x00`), why each flag was set, and the T-states.
+  - **Data flow diagram** (open it from the band): the parts of the CPU (registers, ALU, flags, PC, SP, control unit) next to ROM, RAM and the I/O ports, with arrows for the values that moved. While the program runs fast, the band waits until you stop it; at 10 instructions per second or slower, it explains as it runs.
 - **Time travel**
   - Step Back, and a slider to jump to any point in the history (up to 10,000 instructions).
   - **Search** the history: jump to the previous or next step where the PC reaches an address or source line, memory is read or written, an I/O port is used, an interrupt is accepted, or a register or flag changes.
