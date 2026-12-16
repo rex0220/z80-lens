@@ -376,6 +376,14 @@ export const ja: Messages = {
     values: '実際の値',
     flags: 'フラグ',
     changed: '（変化）',
+    diagram: 'データの流れの図',
+    diagramLabel: (meaning) => `データの流れの図: ${meaning}`,
+    boxes: {
+      registers: 'レジスタ',
+      flags: 'フラグ',
+      control: '制御部',
+      io: 'I/O ポート',
+    },
   },
 
   explain: {

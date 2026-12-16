@@ -1,10 +1,19 @@
 import { useId, useMemo, useState } from 'react';
+import { readFlowOpen, rememberFlowOpen } from '../browser-flow';
 import { useMessages } from '../hooks/use-lang';
 import { buildExplainBand } from '../model/explain-text';
 import type { ExplainSource } from '../model/explain-text';
+import { buildFlowView } from '../model/flow-view';
+import { FlowDiagram } from './FlowDiagram';
+
+/** 帯が使う、スナップショットの部分。 */
+export interface ExplainPanelSnapshot extends ExplainSource {
+  /** 演出の合図。図の動きに使う。 */
+  readonly effect: number | undefined;
+}
 
 interface ExplainPanelProps {
-  readonly snapshot: ExplainSource;
+  readonly snapshot: ExplainPanelSnapshot;
 }
 
 /**
@@ -14,16 +23,30 @@ interface ExplainPanelProps {
  * - 既定で開く。開閉は覚えない（見出しのボタン。`aria-expanded`、開いているときだけ `aria-controls`）
  * - 閉じているあいだは、説明を作らない
  * - 読み上げの知らせ（`aria-live`）にはしない（Step のたびに読み上げると、ほかの知らせとぶつかるため）
+ * - 帯が開いているとき、見出しの行に図の開閉のボタン。図は既定で閉じ、開閉を localStorage に覚える
+ *   （S2b-5 (c)）。図は、説明があるときだけ、文の下に描く
  */
 export function ExplainPanel({ snapshot }: ExplainPanelProps) {
   const t = useMessages();
   const [open, setOpen] = useState(true);
+  const [flowOpen, setFlowOpen] = useState(() => readFlowOpen());
   const bodyId = useId();
-  const { running, speedId, lastStep, cpu } = snapshot;
+  const diagramId = useId();
+  const { running, speedId, lastStep, cpu, effect } = snapshot;
   const band = useMemo(
     () => (open ? buildExplainBand({ running, speedId, lastStep, cpu }, t.explain) : undefined),
     [open, running, speedId, lastStep, cpu, t],
   );
+  const flow = useMemo(
+    () => (flowOpen && band?.kind === 'explained' ? buildFlowView(band.explanation, cpu) : undefined),
+    [flowOpen, band, cpu],
+  );
+
+  const toggleFlow = (): void => {
+    const next = !flowOpen;
+    setFlowOpen(next);
+    rememberFlowOpen(next);
+  };
 
   return (
     <section aria-label={t.explainPanel.title} className="rounded-lg border border-line bg-panel">
@@ -40,6 +63,18 @@ export function ExplainPanel({ snapshot }: ExplainPanelProps) {
             {t.explainPanel.title}
           </button>
         </h2>
+        {open ? (
+          <button
+            type="button"
+            aria-expanded={flowOpen}
+            aria-controls={flowOpen ? diagramId : undefined}
+            onClick={toggleFlow}
+            className="rounded px-1 text-xs text-muted hover:bg-raised hover:text-ink"
+          >
+            <span aria-hidden="true">{flowOpen ? '▾ ' : '▸ '}</span>
+            {t.explainPanel.diagram}
+          </button>
+        ) : null}
       </header>
       {band === undefined ? null : (
         <div id={bodyId} data-explain-state={band.kind} className="flex flex-col gap-1 px-3 py-2 text-sm">
@@ -92,6 +127,13 @@ export function ExplainPanel({ snapshot }: ExplainPanelProps) {
               {band.text}
             </p>
           )}
+          {flowOpen ? (
+            <div id={diagramId} className="overflow-x-auto pt-1">
+              {flow === undefined || band.kind !== 'explained' ? null : (
+                <FlowDiagram view={flow} label={t.explainPanel.diagramLabel(band.lines.meaning)} effect={effect} />
+              )}
+            </div>
+          ) : null}
         </div>
       )}
     </section>

@@ -1,9 +1,13 @@
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import {
   EFFECT_FLASH_CLASS,
   EFFECT_RING_CLASS,
   EFFECT_SWAP_FROM_LEFT_CLASS,
   EFFECT_SWAP_FROM_RIGHT_CLASS,
+  FLOW_DRAW_CLASS,
+  FLOW_FADE_CLASS,
   effectClass,
   effectKey,
   pendingEffect,
@@ -17,6 +21,24 @@ describe('クラスの名前', () => {
     expect(EFFECT_RING_CLASS).toBe('effect-ring');
     expect(EFFECT_SWAP_FROM_RIGHT_CLASS).toBe('effect-swap-from-right');
     expect(EFFECT_SWAP_FROM_LEFT_CLASS).toBe('effect-swap-from-left');
+    expect(FLOW_DRAW_CLASS).toBe('flow-draw');
+    expect(FLOW_FADE_CLASS).toBe('flow-fade');
+  });
+
+  it('theme.css に動きがあり、動きを減らす設定では、どれも止める', () => {
+    const css = readFileSync(fileURLToPath(new URL('../../../src/ui/theme.css', import.meta.url)), 'utf8');
+    const reduced = /@media \(prefers-reduced-motion: reduce\) \{([^}]*)\{\s*animation: none;/.exec(css)?.[1] ?? '';
+    for (const name of [
+      EFFECT_FLASH_CLASS,
+      EFFECT_RING_CLASS,
+      EFFECT_SWAP_FROM_RIGHT_CLASS,
+      EFFECT_SWAP_FROM_LEFT_CLASS,
+      FLOW_DRAW_CLASS,
+      FLOW_FADE_CLASS,
+    ]) {
+      expect(css).toContain(`.${name} {`);
+      expect(reduced).toContain(`.${name}`);
+    }
   });
 });
 

@@ -116,12 +116,42 @@ body {
     effect-flash 600ms ease-out;
 }
 
+/*
+ * 命令の流れの図の矢印（docs/architecture.md S2b-6）: 実線は、線を引くように出る（`pathLength="1"` の線を、
+ * 長さ 1 の破線として、ずらしを 1 から 0 へ）。点線（取り出し・判定・書けなかった書き込み）と札は、浮かび上がる。
+ */
+@keyframes flow-draw {
+  from {
+    stroke-dashoffset: 1;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+.flow-draw {
+  stroke-dasharray: 1;
+  animation: flow-draw 400ms ease-out;
+}
+
+@keyframes flow-fade {
+  from {
+    opacity: 0;
+  }
+}
+
+.flow-fade {
+  animation: flow-fade 400ms ease-out;
+}
+
 /* 動きを減らす設定では、動きを出さない（印と文はそのまま出る）。 */
 @media (prefers-reduced-motion: reduce) {
   .effect-flash,
   .effect-ring,
   .effect-swap-from-right,
-  .effect-swap-from-left {
+  .effect-swap-from-left,
+  .flow-draw,
+  .flow-fade {
     animation: none;
   }
 }

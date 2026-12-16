@@ -20,10 +20,8 @@ import {
 } from '../../../src/ui/model/explain-text';
 import type { ExplainLines } from '../../../src/ui/model/explain-text';
 import { SPEED_OPTIONS } from '../../../src/ui/model/run-scheduler';
-import { tableSequences } from '../../helpers/instruction-table';
-import type { TableSequence } from '../../helpers/instruction-table';
+import { sweepTable } from '../../helpers/explain-sweep';
 import { createTestMachine } from '../../helpers/machine';
-import type { TestMachine } from '../../helpers/machine';
 
 /** 日本語の文字（ひらがな・カタカナ・漢字・全角の記号）。 */
 const JAPANESE = /[぀-ヿ㐀-鿿＀-￯]/u;
@@ -685,74 +683,6 @@ describe('案内の文と用語', () => {
 
 // ---- 表のすべての並び ----
 
-function createRandom(seed: number): (limit: number) => number {
-  let state = seed >>> 0;
-  return (limit) => {
-    state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
-    return Math.floor((state / 0x100000000) * limit);
-  };
-}
-
-/** 条件のフラグ（S Z P/V C）。 */
-const CONDITION_BITS = 0x80 | 0x40 | 0x04 | 0x01;
-
-/**
- * 試す回ごとの状態（tests/explain/consistency.test.ts と同じ考え方）。0 回目は条件のフラグが 0 で `B` = 1、
- * 1 回目は 1 で `BC` = 1、2 回目は A を `(HL)` の値にする。3 回目からは、でたらめ。
- */
-function trialState(trial: number, random: (limit: number) => number, machine: TestMachine): Partial<CpuState> {
-  const byte = (): number => random(0x100);
-  const state: Partial<CpuState> = {
-    A: byte(), F: byte(), B: byte(), C: byte(), D: byte(), E: byte(), H: byte(), L: byte(),
-    A_: byte(), F_: byte(), B_: byte(), C_: byte(), D_: byte(), E_: byte(), H_: byte(), L_: byte(),
-    IX: random(0x10000), IY: random(0x10000), SP: random(0x10000), I: byte(), R: byte(),
-    IFF1: random(2) === 1, IFF2: random(2) === 1, IM: random(3) === 1 ? 1 : random(2) === 1 ? 2 : 0,
-    halted: false, eiDelay: false, nmiPending: false,
-  };
-  if (trial === 0) {
-    return { ...state, F: (state.F ?? 0) & ~CONDITION_BITS & 0xFF, B: 0x01 };
-  }
-  if (trial === 1) {
-    return { ...state, F: (state.F ?? 0) | CONDITION_BITS, B: 0x00, C: 0x01 };
-  }
-  if (trial === 2) {
-    return { ...state, A: machine.memory.peek(((state.H ?? 0) << 8) | (state.L ?? 0)) };
-  }
-  return state;
-}
-
-function randomBytes(sequence: TableSequence, random: (limit: number) => number): number[] {
-  const bytes = [...sequence.bytes];
-  for (const operand of sequence.info.operands) {
-    const size = operand.symbol === 'nn' ? 2 : 1;
-    for (let at = 0; at < size; at++) {
-      bytes[operand.offset + at] = random(0x100);
-    }
-  }
-  return bytes;
-}
-
-/** 表のすべての並びを、`TRIALS` 回ずつ、でたらめな状態で実行した説明。 */
-function sweep(trials: number): StepExplanation[] {
-  const random = createRandom(0x2B03);
-  const machine = createTestMachine({ regions: STANDARD_MEMORY_MAP });
-  machine.memory.load(0x0000, Array.from({ length: 0x10000 }, () => random(0x100)));
-  for (let port = 0; port < 0x100; port++) {
-    machine.ioDevice.setInput(port, random(0x100));
-  }
-  const explanations: StepExplanation[] = [];
-  for (const sequence of tableSequences()) {
-    for (let trial = 0; trial < trials; trial++) {
-      const origin = random(0x10000 - sequence.bytes.length);
-      machine.memory.load(origin, randomBytes(sequence, random));
-      machine.cpu.setState({ ...trialState(trial, random, machine), PC: origin });
-      const step = machine.step();
-      explanations.push(explainStep(step, machine.state()));
-    }
-  }
-  return explanations;
-}
-
 const TRIALS = 16;
 
 /** 2 桁か 4 桁の、大文字の 16 進でない `0x…`。 */
@@ -769,7 +699,7 @@ function mentionsOutput(values: string, name: string): boolean {
 }
 
 describe('表のすべての並び', () => {
-  const explanations = sweep(TRIALS);
+  const explanations = sweepTable(TRIALS).map((swept) => swept.explanation);
 
   it('日英とも、例外を出さずに行を作る。英語に日本語は残らず、数は 2 桁か 4 桁の大文字の 16 進', () => {
     const problems: string[] = [];

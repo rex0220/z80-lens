@@ -12,6 +12,10 @@ export const EFFECT_RING_CLASS = 'effect-ring';
 export const EFFECT_SWAP_FROM_RIGHT_CLASS = 'effect-swap-from-right';
 /** 主レジスタと入れ替わった裏レジスタの行（左から入ってくる）。 */
 export const EFFECT_SWAP_FROM_LEFT_CLASS = 'effect-swap-from-left';
+/** 命令の流れの図の実線の矢印: 線を引くように出る（`pathLength="1"` の線に付ける。S2b-6）。 */
+export const FLOW_DRAW_CLASS = 'flow-draw';
+/** 命令の流れの図の矢印と札: 浮かび上がる（点線の模様を上書きしないので、点線の矢印はこちらだけ）。 */
+export const FLOW_FADE_CLASS = 'flow-fade';
 
 /**
  * 演出の対象になる要素の key。

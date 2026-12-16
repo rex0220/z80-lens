@@ -494,6 +494,17 @@ export const en = {
     flags: 'Flags',
     /** 直前の命令で変わったフラグに添える（読み上げ）。 */
     changed: '(changed)',
+    /** 図の開閉のボタンの文。 */
+    diagram: 'Data flow diagram',
+    /** 図の読み上げ（`role="img"` の名前）。`meaning` は帯の意味の文。 */
+    diagramLabel: (meaning: string) => `Data flow diagram: ${meaning}`,
+    /** 図の箱の名前のうち、訳すもの（ALU・PC・SP・ROM・RAM・CPU は英語のまま）。 */
+    boxes: {
+      registers: 'Registers',
+      flags: 'Flags',
+      control: 'Control Unit',
+      io: 'I/O Ports',
+    },
   },
 
   /**

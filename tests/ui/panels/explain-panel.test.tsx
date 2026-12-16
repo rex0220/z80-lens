@@ -269,6 +269,157 @@ describe('英語の画面', () => {
   });
 });
 
+describe('図（S2b-5 (c)、S2b-6）', () => {
+  function diagramButton(name = '命令の解説', label = 'データの流れの図'): HTMLElement {
+    return within(band(name)).getByRole('button', { name: label });
+  }
+
+  function diagram(name = '命令の解説'): Element | null {
+    return band(name).querySelector('svg[role="img"]');
+  }
+
+  function arrowKeys(name?: string): string[] {
+    return Array.from(diagram(name)?.querySelectorAll('[data-arrow]') ?? [], (item) => item.getAttribute('data-arrow') ?? '');
+  }
+
+  it('既定で閉じる。開くと文の下に図を描き、開閉を localStorage に覚える', async () => {
+    await renderApp();
+    const button = diagramButton();
+    expect(button.getAttribute('aria-expanded')).toBe('false');
+    expect(button.hasAttribute('aria-controls')).toBe(false);
+    expect(diagram()).toBeNull();
+
+    fireEvent.click(button);
+    expect(button.getAttribute('aria-expanded')).toBe('true');
+    expect(localStorage.getItem('z80-lens.flow')).toBe('open');
+    const container = document.getElementById(button.getAttribute('aria-controls') ?? '');
+    expect(container).not.toBeNull();
+    // 対象のステップが無いあいだは、図を描かない。
+    expect(diagram()).toBeNull();
+
+    click('Step');
+    const svg = screen.getByRole('img', { name: 'データの流れの図: SP に 0x8000 を入れる' });
+    expect(container?.contains(svg)).toBe(true);
+    expect(arrowKeys()).toEqual(['rom>control', 'control>sp']);
+    expect(svg.querySelector('[data-box="sp"]')?.getAttribute('data-state')).toBe('written');
+    // 訳す箱の名前（ALU・PC・SP・ROM・RAM・CPU は英語のまま）。
+    expect(Array.from(svg.querySelectorAll('[data-box] > text:first-of-type'), (text) => text.textContent)).toEqual([
+      'SP',
+      'PC',
+      '制御部',
+      'ALU',
+      'フラグ',
+      'レジスタ',
+      'INT / NMI',
+      'ROM',
+      'RAM',
+      'I/O ポート',
+    ]);
+    // 図は文の後。
+    expect((band().querySelector('[data-explain="t-states"]')?.compareDocumentPosition(svg) ?? 0) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+
+    fireEvent.click(button);
+    expect(localStorage.getItem('z80-lens.flow')).toBe('closed');
+    expect(diagram()).toBeNull();
+    expect(button.hasAttribute('aria-controls')).toBe(false);
+  });
+
+  it('覚えた開閉で始まる。localStorage が読めなければ閉じている', async () => {
+    localStorage.setItem('z80-lens.flow', 'open');
+    await renderApp();
+    expect(diagramButton().getAttribute('aria-expanded')).toBe('true');
+    click('Step');
+    expect(diagram()).not.toBeNull();
+    cleanup();
+
+    // 覚えた値（`open`）は残したまま、localStorage に触れると例外を出す。
+    const denied = vi.spyOn(window, 'localStorage', 'get').mockImplementation(() => {
+      throw new Error('SecurityError: storage is disabled');
+    });
+    try {
+      await renderApp();
+      expect(diagramButton().getAttribute('aria-expanded')).toBe('false');
+      fireEvent.click(diagramButton());
+      expect(diagramButton().getAttribute('aria-expanded')).toBe('true');
+    } finally {
+      denied.mockRestore();
+    }
+  });
+
+  it('帯を閉じると、図のボタンも図も出さない（図の開閉は覚えたまま）', async () => {
+    localStorage.setItem('z80-lens.flow', 'open');
+    await renderApp();
+    click('Step');
+    fireEvent.click(toggle());
+    expect(within(band()).queryByRole('button', { name: 'データの流れの図' })).toBeNull();
+    expect(diagram()).toBeNull();
+    fireEvent.click(toggle());
+    expect(diagram()).not.toBeNull();
+    expect(localStorage.getItem('z80-lens.flow')).toBe('open');
+  });
+
+  it('Step のたびに、矢印を 1 回だけ動かす（実線は線を引く、点線と札は浮かび上がる）', async () => {
+    localStorage.setItem('z80-lens.flow', 'open');
+    await renderApp();
+    click('Step');
+    const fetch = diagram()?.querySelector('[data-arrow="rom>control"]');
+    const load = diagram()?.querySelector('[data-arrow="control>sp"]');
+    expect(fetch?.getAttribute('class')).toBe('flow-fade');
+    expect(fetch?.querySelector('path')?.getAttribute('class')).not.toContain('flow-draw');
+    expect(load?.querySelector('path')?.getAttribute('class')).toContain('flow-draw');
+    expect(load?.querySelector('path')?.getAttribute('pathLength')).toBe('1');
+    click('Step');
+    // 作り直すので、動きが最初から始まる。
+    expect(diagram()?.querySelector('[data-arrow="rom>control"]')).not.toBe(fetch);
+    expect(arrowKeys()).toEqual(['rom>control', 'control>registers']);
+  });
+
+  it('連続実行中は図を描かない（毎秒 10 命令以下を除く）。連続実行の後は動かさない', async () => {
+    localStorage.setItem('z80-lens.flow', 'open');
+    const { clock } = await renderApp();
+    click(/Run/);
+    act(() => {
+      clock.frame();
+    });
+    expect(diagram()).toBeNull();
+    click(/Pause/);
+    expect(arrowKeys()).toEqual(['rom>control', 'control>sp']);
+    expect(diagram()?.querySelector('[data-arrow]')?.getAttribute('class') ?? '').toBe('');
+
+    fireEvent.change(screen.getByRole('combobox', { name: '速度' }), { target: { value: '10' } });
+    click(/Run/);
+    act(() => {
+      clock.frame(100);
+    });
+    expect(diagram()).not.toBeNull();
+    expect(diagram()?.querySelector('.flow-fade, .flow-draw')).toBeNull();
+  });
+
+  it('過去の位置でも、その位置へ着いた命令の図', async () => {
+    localStorage.setItem('z80-lens.flow', 'open');
+    await renderApp();
+    click('Step', 3);
+    expect(arrowKeys()).toEqual(['rom>control', 'registers>alu', 'control>alu', 'alu>registers', 'alu>flags']);
+    click('Step Back');
+    expect(arrowKeys()).toEqual(['rom>control', 'control>registers']);
+    expect(diagram()?.querySelector('[data-slot="A"]')?.getAttribute('data-state')).toBe('written');
+    fireEvent.change(screen.getByRole('slider', { name: '履歴の位置' }), { target: { value: '0' } });
+    expect(diagram()).toBeNull();
+  });
+
+  it('英語の画面: 箱の名前と読み上げが英語（ALU・PC・SP・ROM・RAM は同じ）', async () => {
+    localStorage.setItem('z80-lens.flow', 'open');
+    await renderApp(PROGRAM, 'en');
+    const name = 'Instruction explanation';
+    expect(diagramButton(name, 'Data flow diagram').getAttribute('aria-expanded')).toBe('true');
+    click('Step');
+    const svg = screen.getByRole('img', { name: 'Data flow diagram: Load SP with 0x8000' });
+    const texts = Array.from(svg.querySelectorAll('[data-box] > text:first-of-type'), (text) => text.textContent);
+    expect(texts).toEqual(['SP', 'PC', 'Control Unit', 'ALU', 'Flags', 'Registers', 'INT / NMI', 'ROM', 'RAM', 'I/O Ports']);
+    expect(svg.textContent).not.toMatch(JAPANESE);
+  });
+});
+
 describe('説明できないとき', () => {
   it('ステップと状態が組でなくても、画面を止めずに「説明できない」を出す', () => {
     const step: StepResult = {
@@ -284,9 +435,12 @@ describe('説明できないとき', () => {
       memoryWrites: [],
       ioEvents: [],
     };
-    render(<ExplainPanel snapshot={{ running: false, speedId: '100', lastStep: step, cpu: createResetState() }} />, {
-      wrapper: langWrapper('ja'),
-    });
+    render(
+      <ExplainPanel
+        snapshot={{ running: false, speedId: '100', lastStep: step, cpu: createResetState(), effect: undefined }}
+      />,
+      { wrapper: langWrapper('ja') },
+    );
     expect(state()).toBe('failed');
     expect(part('notice')).toBe('このステップは説明できませんでした');
     expect(band().querySelector('[data-explain="notice"]')?.className).toContain('text-error');
