@@ -2,15 +2,14 @@
 // @asm80/core を包むアダプタ。
 //
 // このライブラリを import してよいのは、このファイルだけ（tests/assembler/boundaries.test.ts が検査する）。
-// パッケージの中のファイルは、`DUP` を探すための `parseLine.js` だけを使う。
+// パッケージの入口（`@asm80/core`）だけを使い、中のファイルは import しない。
 //
 // ライブラリの出力は型が無く、文書に無いフィールドも使うので、形を実行時に確かめてから使う。
 // 前提が崩れた場合（ライブラリの版が変わった場合など）は、黙って誤った結果を返さずに、
 // 「Unexpected assembler output」のエラーにする。
 
-import { compile } from '@asm80/core';
+import { asm, compile } from '@asm80/core';
 import type { Asm80FileSystem } from '@asm80/core';
-import { parseLine } from '@asm80/core/parseLine.js';
 import { buildProgram } from './program-builder';
 import type { EmittedLine, OriginLine, RejectedLine } from './program-builder';
 import { checkInstruction } from './instruction-check';
@@ -38,7 +37,8 @@ const ORIGIN_DIRECTIVE = '.ORG';
 /**
  * ライブラリが被演算子の `DUP` を展開する書き方（ライブラリの `parseLine.js` と同じ式）。
  * `paramstring` の文字・文字列の定数と `{…}` は記号に置き換えてあり、括弧を含まないので、当たるのは
- * それらの外だけ。ライブラリは、当たると被演算子の全体を `n` 回の繰り返しに置き換える。
+ * それらの外だけ。ライブラリは、当たると被演算子の全体を `n` 回の繰り返しに置き換える（`paramstring` は
+ * 置き換える前のまま残る）。
  */
 const DUP_PATTERN = /[0-9]+\s*DUP\s*\(.*\)/i;
 
@@ -52,16 +52,16 @@ const WHOLE_DUP_HEAD = /^\s*[0-9]+\s*DUP\s*\(/i;
 const DUP_MESSAGE = 'DUP is supported only as the entire operand list of DB or DW';
 
 /**
- * マクロを展開するときに、ライブラリが呼び出しの行の前に置く行（印の行）の `remark` の先頭。
- * 後ろに呼び出しの文が続く。印の行には、行番号・行の文・名前が無い。
+ * 被演算子の文（`paramstring`）を、`DUP` を見たときの文から書き換える疑似命令。ライブラリは、`.ERROR` の文だけ、
+ * 記号に置き換えた文字・文字列の定数を元に戻す（`.ERROR "1 DUP (2)"` の `DUP` は、ライブラリが展開しない）。
  */
-const MACRO_UNROLL_PREFIX = '*Macro unroll: ';
+const ERROR_DIRECTIVE = '.ERROR';
 
-/** `parseLine` に渡す CPU。命令を 1 つも知らない。 */
-const NO_INSTRUCTIONS = { parseOpcode: (): null => null };
-
-/** `parseLine` に渡すマクロの表。どの名前もマクロとして答えるので、ライブラリは名前を読んだところで返す。 */
-const ANY_NAME_IS_MACRO: unknown = new Proxy({}, { get: () => [[]] });
+/** ライブラリの CPU のうち、使う部分。 */
+interface Asm80Cpu {
+  readonly cpu: string;
+  parseOpcode(statement: unknown, ...rest: unknown[]): unknown;
+}
 
 /** ビット番号を取る命令。ライブラリは、ビット番号を 10 進の数字としてだけ読み、0〜7 かを確かめない。 */
 const BIT_INSTRUCTIONS: ReadonlySet<string> = new Set(['BIT', 'SET', 'RES']);
@@ -257,26 +257,6 @@ function hasUnbalancedParentheses(operand: string): boolean {
 }
 
 /**
- * 1 行を、ライブラリが最初に読むとおりに読み、名前（`opcode`）と被演算子の文（`paramstring`）を返す。
- *
- * ライブラリは、ラベルと名前を除き、`"…"`・`'…'`・`{…}` を記号に置き換え、`;` から後ろを除いたものを
- * `paramstring` にし、そこに `DUP_PATTERN` が当たれば被演算子を置き換える。読み方を写さず、ライブラリの
- * `parseLine` そのものに読ませる。命令を知らない CPU と、どの名前もマクロとして答える表を渡すので、
- * 命令やマクロを探さずに返る。`paramstring` は例外を投げうる処理より前に書き込まれるので、例外を投げても
- * 読める（アセンブルできたソースなので、ライブラリ自身はこの行を誤りにしていない）。
- */
-function readStatement(line: string, numline: number): { opcode: string; paramstring: unknown } {
-  const statement: UnknownRecord = { line, numline, addr: null };
-  try {
-    parseLine(statement, ANY_NAME_IS_MACRO, { assembler: NO_INSTRUCTIONS });
-  } catch {
-    // 上のとおり、被演算子の文は書き込まれている。
-  }
-  const opcode = statement['opcode'];
-  return { opcode: typeof opcode === 'string' ? opcode : '', paramstring: statement['paramstring'] };
-}
-
-/**
  * 被演算子の全体が `n DUP (…)` か（`(` に対応する `)` が最後にある。`DB 2 DUP ((1)+(2))` は全体で、
  * `DB 2 DUP (1)+(2)` は違う）。`paramstring` の定数と `{…}` は記号に置き換えてあるので、括弧はそれらの外だけ。
  */
@@ -312,52 +292,51 @@ function misusesDup(opcode: string, paramstring: unknown): boolean {
   );
 }
 
-/**
- * ソースの中で、`DUP` を正しく展開しない最初の行。無ければ undefined。
- *
- * マクロの呼び出しの引数（展開した本体の行には `DUP` が残らない）、コロンの無いラベルの行（ライブラリが
- * `DUP` を置き換えた後で `L: …` と読み直す）、`.IF` で飛ばす行（印の行が飛ばされても本体は有効になりうる）は、
- * 出力からは見分けられないので、ソースの全行を、ライブラリの読み方で読み直す。飛ばす行や使わないマクロの
- * 本体の行も断る。
- */
-function findDupMisuse(source: string): AssembleError | undefined {
-  const lines = source.split('\n');
-  for (const [index, line] of lines.entries()) {
-    const { opcode, paramstring } = readStatement(line, index + 1);
-    if (misusesDup(opcode, paramstring)) {
-      return { line: index + 1, message: DUP_MESSAGE };
-    }
-  }
-  return undefined;
-}
-
-/** 印の行（マクロを展開する前に置く行）なら、呼び出しの文。利用者のコメントの行には、行番号と行の文がある。 */
-function macroCallOf(row: UnknownRecord): string | undefined {
-  const remark = row['remark'];
-  if (
-    typeof remark !== 'string' ||
-    !remark.startsWith(MACRO_UNROLL_PREFIX) ||
-    row['numline'] !== undefined ||
-    row['line'] !== undefined ||
-    row['opcode'] !== undefined
-  ) {
+/** ライブラリの CPU の一覧（`asm.cpus`）から、Z80 を探す。前提と違えば undefined。 */
+function findZ80(): Asm80Cpu | undefined {
+  const cpus: unknown = isRecord(asm) ? asm['cpus'] : undefined;
+  if (!Array.isArray(cpus)) {
     return undefined;
   }
-  return remark.slice(MACRO_UNROLL_PREFIX.length);
+  const found: unknown = (cpus as unknown[]).find(
+    (cpu) => isRecord(cpu) && typeof cpu['cpu'] === 'string' && cpu['cpu'].toUpperCase() === 'Z80',
+  );
+  return isRecord(found) && typeof found['cpu'] === 'string' && typeof found['parseOpcode'] === 'function'
+    ? (found as unknown as Asm80Cpu)
+    : undefined;
 }
 
 /**
- * 印の行の後ろで、最初に行番号のある行が、展開した本体の行（`macro` を持つ）なら、その行番号。
- * マクロの本体が空なら、その行は展開した行ではないので undefined。
+ * Z80 の CPU を包み、ライブラリが行を読むその場で `DUP` を見る。
+ *
+ * ライブラリは、命令・マクロの呼び出し・コロンの無いラベルの行を読むたびに、命令を探すために CPU の
+ * `parseOpcode` を呼ぶ。マクロの表を探す前、コロンの無いラベルとして読み直す前で、渡す行には、`DUP` を
+ * 置き換える前の被演算子の文（`paramstring`）がある。マクロの引数を本体に入れた行、入れ子の呼び出し、
+ * `.IF` で飛ばす行も、同じく読む（マクロの引数の `DUP` は、展開した本体には残らない。コロンの無いラベルの行は、
+ * 置き換えた後で `L: …` と読み直すので、出力からは見分けられない）。ここで当たった行の番号（ライブラリが
+ * その文を読んだ行）を `found` に足す。データの行（`DB` など）は `parseOpcode` を通らないので、出力の行で見る。
+ * それ以外は、そのまま本物の CPU に任せる。
  */
-function expandedLineAfter(rows: readonly unknown[], index: number): number | undefined {
-  for (const row of rows.slice(index + 1)) {
-    const line = lineOf(row);
-    if (line !== undefined) {
-      return isRecord(row) && Object.hasOwn(row, 'macro') ? line : undefined;
-    }
-  }
-  return undefined;
+function watchDup(cpu: Asm80Cpu, found: (number | undefined)[]): Asm80Cpu {
+  return Object.create(cpu, {
+    parseOpcode: {
+      value: (statement: unknown, ...rest: unknown[]): unknown => {
+        if (isRecord(statement)) {
+          const opcode = typeof statement['opcode'] === 'string' ? statement['opcode'] : '';
+          if (misusesDup(opcode, statement['paramstring'])) {
+            found.push(lineOf(statement));
+          }
+        }
+        return cpu.parseOpcode(statement, ...rest);
+      },
+    },
+  }) as Asm80Cpu;
+}
+
+/** `DUP` の誤り。見つけた行のうち、行番号のいちばん小さいもの（どれも行番号が無ければ、行不明）。 */
+function dupError(found: readonly (number | undefined)[]): AssembleResult {
+  const lines = found.filter((line): line is number => line !== undefined);
+  return { ok: false, errors: [{ line: lines.length > 0 ? Math.min(...lines) : undefined, message: DUP_MESSAGE }] };
 }
 
 /** `BIT` / `SET` / `RES` のビット番号として、ライブラリが正しく読める書き方（10 進の 0〜7）か。 */
@@ -380,7 +359,7 @@ function readOperands(value: unknown): string[] | undefined {
  * 命令の行を、ライブラリが誤りにしなかった書き方で受け付けない理由。受け付けるなら undefined。
  * バイト列そのものを命令の表で見比べるのは、この後（`checkInstruction`）。
  *
- * （`DUP` は、この前に、命令でない行と合わせて `misusesDup` で断る。）
+ * （`DUP` は、この前に、命令でない行と合わせて断る。`readCompileResult`。）
  *
  * - 被演算子の括弧が釣り合っていない（`hasUnbalancedParentheses`）
  * - `BIT` / `SET` / `RES` のビット番号が 10 進の 0〜7 でない（`BIT 0x07,A` → `BIT 0,A`、
@@ -405,37 +384,43 @@ function isByteValue(value: number): boolean {
   return Number.isInteger(value) && value >= -128 && value <= 0xFF;
 }
 
-/** ライブラリの結果を確かめ、プログラムを組み立てる。 */
-function readCompileResult(result: unknown): AssembleResult {
+/**
+ * ライブラリの結果を確かめ、プログラムを組み立てる。
+ *
+ * `dupLines` は、ライブラリが行を読むその場で見つけた `DUP` の行（`watchDup`）。`DUP` の行では、ライブラリの
+ * 出力そのもの（どの値が消えたか、どの引数が渡ったか）が信用できないので、出力の行で見つけたものと合わせて、
+ * ほかの誤りより先に返す。
+ */
+function readCompileResult(result: unknown, dupLines: readonly (number | undefined)[]): AssembleResult {
   if (!isRecord(result) || !Array.isArray(result['dump'])) {
     return unexpectedOutput('no dump');
   }
 
+  const rows = result['dump'] as unknown[];
+  // データの行（`DB`・`DW`・`DS`・`ORG`・`EQU`・`.IF` など）は `parseOpcode` を通らないので、出力の行の
+  // `paramstring`（`DUP` を置き換える前の文が残る）で見る。マクロの引数を入れた本体の行と、`.IF` で飛ばす行も。
+  const found = [
+    ...dupLines,
+    ...rows
+      .filter(isRecord)
+      .filter((row) => {
+        const opcode = typeof row['opcode'] === 'string' ? row['opcode'] : '';
+        return opcode !== ERROR_DIRECTIVE && misusesDup(opcode, row['paramstring']);
+      })
+      .map(lineOf),
+  ];
+  if (found.length > 0) {
+    return dupError(found);
+  }
+
   const lines: (EmittedLine | OriginLine | RejectedLine)[] = [];
   let entryLine: number | undefined;
-  const rows = result['dump'] as unknown[];
-  for (const [index, row] of rows.entries()) {
+  for (const row of rows) {
     if (!isRecord(row)) {
       return unexpectedOutput('a dump row is not an object');
     }
-    // ソースに書いた行の `DUP` は、この前に `findDupMisuse` が断っている。ここで断るのは、マクロの引数を
-    // 本体に入れてはじめて現れる `DUP`（`{…}` で包んだ引数: `M1 {5,2 DUP (3)}` の本体 `DB %%1`、
-    // `M1 {1 DUP (2,A)}` の本体 `M2 %%1`）。飛ばす行（`.IF`）も、`findDupMisuse` と同じく断る。
-    const call = macroCallOf(row);
-    if (call !== undefined) {
-      // 入れ子の呼び出し。行番号は、展開した本体の最初の行（マクロの誤りの決まり。P2-5.3）。
-      const { opcode, paramstring } = readStatement(call, 0);
-      if (misusesDup(opcode, paramstring)) {
-        lines.push({ line: expandedLineAfter(rows, index), error: DUP_MESSAGE });
-      }
-      continue;
-    }
     const line = lineOf(row);
     const mnemonic = typeof row['opcode'] === 'string' ? row['opcode'] : '';
-    if (misusesDup(mnemonic, row['paramstring'])) {
-      lines.push({ line, error: DUP_MESSAGE });
-      continue;
-    }
     // 条件付きアセンブル（.IF）で飛ばした行にも、バイト列が付いている。
     if (row['ifskip'] === true) {
       continue;
@@ -527,8 +512,9 @@ function readCompileResult(result: unknown): AssembleResult {
  * `@asm80/core` を使うアセンブラ。
  *
  * - 改行は LF にそろえてから渡す（行番号は変わらない）。
+ * - `compile` には、CPU の名前の代わりに、ライブラリの Z80 の CPU を包んだもの（`watchDup`）を渡す。
  * - エラーは 1 回に 1 件（ライブラリが最初の誤りで止まるため）。順序: ライブラリが投げた誤り →
- *   `DUP` を正しく展開しない行（ソースの行の順で最初の 1 件）→ ほかの誤り（出力の順で最初の 1 件）。
+ *   `DUP` を正しく展開しない行（行番号のいちばん小さいもの）→ ほかの誤り（出力の順で最初の 1 件）。
  * - `.INCLUDE` / `.INCBIN` は使えない（エラーになる）。
  * - ライブラリが検査しない誤り（範囲外のアドレス、重なる出力、収まらない値）は
  *   `buildProgram` が見つける。`DW` の負の値は、その前に 1 バイトずつの値に直す。
@@ -539,25 +525,24 @@ export function createAsm80Adapter(): AssemblerAdapter {
 
     async assemble(source: string): Promise<AssembleResult> {
       const normalized = source.replace(/\r\n?/g, '\n');
+      const z80 = findZ80();
+      if (z80 === undefined) {
+        return unexpectedOutput('the library has no Z80 CPU');
+      }
       const requestedFiles: string[] = [];
+      const dupLines: (number | undefined)[] = [];
       let result: unknown;
       try {
         result = await compile(
           normalized,
           createFileSystem(requestedFiles),
-          { assembler: CPU_NAME },
+          { assembler: watchDup(z80, dupLines) },
           SOURCE_NAME,
         );
       } catch (thrown) {
         return { ok: false, errors: [await diagnose(thrown, normalized, requestedFiles)] };
       }
-      // `DUP` の行では、ライブラリの出力そのもの（どの値が消えたか、どのマクロの引数か）が信用できないので、
-      // 出力を読む前に断る。
-      const dupError = findDupMisuse(normalized);
-      if (dupError !== undefined) {
-        return { ok: false, errors: [dupError] };
-      }
-      return readCompileResult(result);
+      return readCompileResult(result, dupLines);
     },
   };
 }

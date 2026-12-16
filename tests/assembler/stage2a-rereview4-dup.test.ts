@@ -6,6 +6,8 @@ import { createAsm80Adapter } from '../../src/assembler';
 // （docs/architecture.md S2a-12 (o)）。本物のライブラリの出力と、アダプタの結果を両方確かめる。
 // エラーの文は 1 つにまとめたので、Codex の表の M・D・I の記号は、どれも DUP_MESSAGE にした。
 // 28 番は、Codex の表ではビット番号のエラー（行 1）だったが、`DUP` の誤りを先に返すと決めたので行 2。
+// 5 番（`.REPT` の中の呼び出し）は、S2a-12 (p) で、ライブラリが行を読むその場で見るようにしたので、
+// `.REPT` の本体の行の決まり（P2-5.1）どおり `.ENDM` の行（6）。
 
 const adapter = createAsm80Adapter();
 
@@ -37,7 +39,7 @@ const CASES: readonly { no: number; source: string; library: readonly number[]; 
   { no: 2, source: 'M1 .MACRO\n.IF 1\nBIT %%1,%%2\n.ENDIF\n.ENDM\nM1 7,1 DUP (2,A)', library: [0xCB, 0x57], expected: { line: 6, message: DUP_MESSAGE } },
   { no: 3, source: 'M2 .MACRO\nBIT %%1,%%2\n.ENDM\nM1 .MACRO\nM2 %%1,%%2\n.ENDM\nM1 7,1 DUP (2,A)', library: [0xCB, 0x57], expected: { line: 7, message: DUP_MESSAGE } },
   { no: 4, source: '.MACRO M1\nBIT %%1,%%2\n.ENDM\nM1 7,1 DUP (2,A)', library: [0xCB, 0x57], expected: { line: 4, message: DUP_MESSAGE } },
-  { no: 5, source: `${N}\n.REPT 2\n M1 1 DUP (2,A)\n.ENDM`, library: [0x00, 0x00], expected: { line: 5, message: DUP_MESSAGE } },
+  { no: 5, source: `${N}\n.REPT 2\n M1 1 DUP (2,A)\n.ENDM`, library: [0x00, 0x00], expected: { line: 6, message: DUP_MESSAGE } },
   { no: 6, source: `${B}\nM1 {;},1 DUP (2,A)`, library: [0xCB, 0x57], expected: { line: 4, message: DUP_MESSAGE } },
   { no: 7, source: `${N}\nM1 {1 DUP (2)}`, library: [0x00], expected: { bytes: [0x00] } },
   { no: 8, source: 'M1DUP .MACRO\nNOP\n.ENDM\nM1DUP (3)', library: [0x00], expected: { bytes: [0x00] } },

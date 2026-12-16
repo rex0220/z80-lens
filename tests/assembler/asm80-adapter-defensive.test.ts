@@ -5,7 +5,13 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 // 本物のライブラリを使ったテストは asm80-adapter.test.ts にある。
 
 const compile = vi.hoisted(() => vi.fn());
-vi.mock('@asm80/core', () => ({ compile }));
+/** ライブラリの CPU の一覧（`asm.cpus`）。アダプタは Z80 を探して包み、`compile` に渡す。 */
+const library = vi.hoisted(() => {
+  const z80 = { cpu: 'Z80', endian: false, parseOpcode: vi.fn((): unknown => null) };
+  const cpus: unknown[] = [{ cpu: 'I8080', parseOpcode: () => null }, z80];
+  return { z80, asm: { cpus } };
+});
+vi.mock('@asm80/core', () => ({ compile, asm: library.asm }));
 
 const { createAsm80Adapter } = await import('../../src/assembler');
 
@@ -15,8 +21,29 @@ const assembler = createAsm80Adapter();
 const DUP_MESSAGE = 'DUP is supported only as the entire operand list of DB or DW';
 
 interface CallOptions {
-  assembler: string;
+  assembler: string | { cpu: string; parseOpcode(statement: unknown, ...rest: unknown[]): unknown };
   relaxed?: boolean;
+}
+
+/** ライブラリが行を読むたびに、CPU の `parseOpcode` に渡す行（命令・マクロの呼び出し・コロンの無いラベル）。 */
+interface ReadStatement {
+  numline?: unknown;
+  opcode?: unknown;
+  paramstring?: unknown;
+}
+
+/** 差し替えた `compile` が、行を読むたびに、渡された CPU の `parseOpcode` を呼んでから、結果を返す。 */
+function readThen(statements: readonly unknown[], result: unknown) {
+  compile.mockImplementation(async (_source: string, _fileSystem: unknown, options: CallOptions) => {
+    const cpu = options.assembler;
+    if (typeof cpu === 'string') {
+      throw new Error('the adapter passed a CPU name');
+    }
+    for (const statement of statements) {
+      cpu.parseOpcode(statement, {}, null, options);
+    }
+    return result;
+  });
 }
 
 /** 本物のライブラリと同じく、行には分けた被演算子（`params`）が付いている。 */
@@ -48,10 +75,13 @@ async function errorOf(source = ' NOP\n') {
 
 beforeEach(() => {
   compile.mockReset();
+  library.z80.parseOpcode.mockReset();
+  library.z80.parseOpcode.mockReturnValue(null);
+  library.asm.cpus = [{ cpu: 'I8080', parseOpcode: () => null }, library.z80];
 });
 
 describe('Asm80Adapter: ライブラリの呼び出し方', () => {
-  it('Z80 を指定し、ファイルの読み出しを渡して 1 回だけ呼ぶ', async () => {
+  it('Z80 の CPU を包んだものと、ファイルの読み出しを渡して 1 回だけ呼ぶ', async () => {
     compile.mockResolvedValue(output([]));
 
     await assembler.assemble(' NOP\n');
@@ -63,7 +93,10 @@ describe('Asm80Adapter: ライブラリの呼び出し方', () => {
       CallOptions,
     ];
     expect(source).toBe(' NOP\n');
-    expect(options).toEqual({ assembler: 'z80' });
+    expect(Object.keys(options)).toEqual(['assembler']);
+    // 包んだもの。parseOpcode のほか（名前・エンディアンなど）は、本物の CPU のものが見える。
+    expect(Object.getPrototypeOf(options.assembler)).toBe(library.z80);
+    expect(options.assembler).toMatchObject({ cpu: 'Z80', endian: false });
     await expect(fileSystem.readFile('x.asm')).rejects.toEqual({
       msg: 'File inclusion is not supported (INCLUDE / INCBIN): x.asm',
       s: 'Unsupported',
@@ -82,6 +115,31 @@ describe('Asm80Adapter: ライブラリの呼び出し方', () => {
     await assembler.assemble('');
     expect(compile.mock.calls[0]![2]).not.toBe(compile.mock.calls[1]![2]);
     expect(compile.mock.calls[0]![1]).not.toBe(compile.mock.calls[1]![1]);
+    // 包んだ CPU も、呼び出しのたびに新しい（見つけた DUP の行を、前の呼び出しから引き継がない）。
+    const first = (compile.mock.calls[0]![2] as CallOptions).assembler;
+    expect(first).not.toBe((compile.mock.calls[1]![2] as CallOptions).assembler);
+  });
+
+  it.each<{ name: string; cpus: unknown }>([
+    { name: 'CPU の一覧が無い', cpus: undefined },
+    { name: 'Z80 が無い', cpus: [{ cpu: 'I8080', parseOpcode: () => null }] },
+    { name: 'Z80 に parseOpcode が無い', cpus: [{ cpu: 'z80' }] },
+    { name: 'CPU の名前が文字列でない', cpus: [{ cpu: 80, parseOpcode: () => null }] },
+  ])('$name なら、アセンブルせずに前提と違う出力にする', async ({ cpus }) => {
+    library.asm.cpus = cpus as unknown[];
+    expect(await errorOf()).toEqual({
+      line: undefined,
+      message: 'Unexpected assembler output: the library has no Z80 CPU',
+    });
+    expect(compile).not.toHaveBeenCalled();
+  });
+
+  it('名前が小文字の z80 でも見つける', async () => {
+    const lower = { cpu: 'z80', parseOpcode: () => null };
+    library.asm.cpus = [lower];
+    compile.mockResolvedValue(output([]));
+    expect((await assembler.assemble('')).ok).toBe(true);
+    expect(Object.getPrototypeOf((compile.mock.calls[0]![2] as CallOptions).assembler)).toBe(lower);
   });
 });
 
@@ -454,100 +512,128 @@ describe('Asm80Adapter: 命令の行の検査（S2a-12 (j)）', () => {
     ]);
   });
 
-  describe('マクロの引数を入れてはじめて現れる DUP（S2a-12 (o)）', () => {
-    // ソースに書いた行の `DUP` は、出力を読む前に `findDupMisuse` が断る（本物のライブラリのテストは
-    // asm80-adapter.test.ts と stage2a-rereview4-*.test.ts）。ここで渡すソース（' NOP\n'）には `DUP` が無いので、
-    // 出力の側の検査だけを見る。
-    /** ライブラリがマクロを展開するときに、呼び出しの前に置く行（印の行）。行番号・行の文・名前が無い。 */
-    const unroll = (call: string, extra: Record<string, unknown> = {}) => ({
-      remark: `*Macro unroll: ${call}`,
-      addr: 0,
-      bytes: 0,
-      ...extra,
-    });
-    /** マクロを展開した本体の行。本物のライブラリは、本体の最初の行だけに名前を入れ、2 行目からは null にする。 */
-    const expanded = (
-      line: number,
-      addr: number,
-      lens: number[],
-      opcode: string,
-      params: string[],
-      macro: string | null = 'M2',
-    ) => ({ ...row(line, addr, lens, opcode, params), macro });
+  describe('ライブラリが行を読むその場で見る DUP（S2a-12 (p)）', () => {
+    // 本物のライブラリは、命令・マクロの呼び出し・コロンの無いラベルの行を読むたびに、DUP を置き換える前の
+    // paramstring を持った行で CPU の parseOpcode を呼ぶ（asm80-library.test.ts の前提のテスト）。
+    const call = (numline: unknown, opcode: unknown, paramstring: unknown): ReadStatement => ({ numline, opcode, paramstring });
 
-    it.each([' M2 1 DUP (2,A)', 'LOOP: M2 1 dup(2,A) ; note', " M2 '(',2 DUP (A)", ' M2 7,{005} DUP (2,A)'])(
-      '入れ子の呼び出し（%s）は、展開した本体の最初の行のエラーにする',
-      async (call) => {
-        compile.mockResolvedValue(
-          output([row(1, 0, [0x00], 'NOP'), unroll(call), expanded(5, 1, [0xCB, 0x57], 'BIT', ['2', 'A'])]),
-        );
-        expect(await errorOf()).toEqual({ line: 5, message: DUP_MESSAGE });
-      },
-    );
-
-    it('本体の 2 行目からの行（macro が null）も、展開した行として行番号に使う', async () => {
-      compile.mockResolvedValue(output([unroll(' M2 1 DUP (2,A)'), expanded(6, 0, [0xCB, 0x57], 'BIT', ['2', 'A'], null)]));
-      expect(await errorOf()).toEqual({ line: 6, message: DUP_MESSAGE });
+    it('DUP のある行を読んだら、その行のエラーにする（出力には DUP が残らない）', async () => {
+      readThen([call(1, 'NOP', undefined), call(4, 'M1', '7,1 DUP (2,A)')], output([row(5, 0, [0xCB, 0x57], 'BIT', ['2', 'A'])]));
+      expect(await errorOf()).toEqual({ line: 4, message: DUP_MESSAGE });
     });
 
-    it('本体が空なら（次の行が展開した行でなければ）、行番号は無い', async () => {
-      compile.mockResolvedValue(output([unroll(' M2 1 DUP (3)'), row(7, 0, [0x00], 'NOP')]));
-      expect(await errorOf()).toEqual({ line: undefined, message: DUP_MESSAGE });
+    it('読んだ行は、そのまま本物の CPU に渡し、その答えを返す', async () => {
+      const statement = call(1, 'LD', 'A,1');
+      const answer = { opcode: 'LD', lens: [0x3E, 0x01] };
+      library.z80.parseOpcode.mockReturnValue(answer);
+      let returned: unknown;
+      compile.mockImplementation(async (_source: string, _fileSystem: unknown, options: CallOptions) => {
+        if (typeof options.assembler !== 'string') {
+          returned = options.assembler.parseOpcode(statement, { X: 1 }, 'parser', options);
+        }
+        return output([]);
+      });
+      await assembler.assemble('');
+      expect(returned).toBe(answer);
+      expect(library.z80.parseOpcode).toHaveBeenCalledTimes(1);
+      expect(library.z80.parseOpcode.mock.calls[0]).toEqual([statement, { X: 1 }, 'parser', expect.anything()]);
+      expect(library.z80.parseOpcode.mock.contexts[0]).toBe(library.z80);
     });
 
-    it('データだけの本体も、飛ばす印の行（ifskip）も断る', async () => {
-      compile.mockResolvedValue(output([unroll(' M2 2 DUP (3)'), expanded(2, 0, [0x03, 0x03], 'DB', ['3', '3'])]));
-      expect(await errorOf()).toEqual({ line: 2, message: DUP_MESSAGE });
-
-      compile.mockResolvedValue(
-        output([unroll(' M2 1 DUP (2,A)', { ifskip: true }), expanded(3, 0, [0xCB, 0x57], 'BIT', ['2', 'A'])]),
-      );
-      expect(await errorOf()).toEqual({ line: 3, message: DUP_MESSAGE });
+    it('DUP の行が本物の CPU で例外になっても、その例外を変えない（ライブラリが投げた誤りが先）', async () => {
+      library.z80.parseOpcode.mockImplementation(() => {
+        throw 'bad operand';
+      });
+      compile.mockImplementation(async (_source: string, _fileSystem: unknown, options: CallOptions) => {
+        if (typeof options.assembler !== 'string') {
+          try {
+            options.assembler.parseOpcode(call(2, 'LD', 'A,1 DUP (2)'));
+          } catch (caught) {
+            throw { error: { msg: String(caught), s: { numline: 2 } } };
+          }
+        }
+        return output([]);
+      });
+      expect(await errorOf()).toEqual({ line: 2, message: 'bad operand' });
     });
 
-    it('出力の行の DUP の誤りも、すぐには返さず、ほかの誤りと出力の順で比べる（前の行の誤りが先）', async () => {
-      const mismatch = row(1, 0, [0x7E], 'LD', ['A', 'B']);
-      const produced = 'Operands not understood (the assembler produced LD A,(HL))';
-      compile.mockResolvedValue(output([mismatch, unroll(' M2 1 DUP (2,A)'), expanded(2, 1, [0xCB, 0x57], 'BIT', ['2', 'A'])]));
-      expect(await errorOf()).toEqual({ line: 1, message: produced });
-
-      compile.mockResolvedValue(output([mismatch, { ...expanded(2, 1, [0x03, 0x03], 'DB', ['3', '3']), paramstring: '5,2 DUP (3)' }]));
-      expect(await errorOf()).toEqual({ line: 1, message: produced });
-    });
-
-    it('印の行の DUP の誤りは、展開した行の括弧の誤りより先に返す', async () => {
-      compile.mockResolvedValue(output([unroll(' M2 1 DUP (2,A)'), expanded(2, 0, [0xCB, 0x57], 'BIT', ['2', '(A'])]));
-      expect(await errorOf()).toEqual({ line: 2, message: DUP_MESSAGE });
+    it('ライブラリが投げた誤りは、読んだ行の DUP より先', async () => {
+      compile.mockImplementation(async (_source: string, _fileSystem: unknown, options: CallOptions) => {
+        if (typeof options.assembler !== 'string') {
+          options.assembler.parseOpcode(call(1, 'M1', '1 DUP (2)'));
+        }
+        throw { error: { msg: 'Unrecognized instruction BAD', s: { numline: 3 } } };
+      });
+      expect(await errorOf()).toEqual({ line: 3, message: 'Unrecognized instruction BAD' });
     });
 
     it.each([
-      ' M2 7,A ; 1 DUP (2,A)',
-      ' M2 "1 DUP (2)",A',
-      " M2 '1 DUP (2)',A",
-      ' M2 7,A,{1 DUP (2,A)}',
-      ' M2 "x" DUP (3)',
-      'M1DUP (3)',
-    ])('ライブラリが展開しない DUP（%s）は見ない', async (call) => {
-      compile.mockResolvedValue(output([unroll(call), expanded(2, 0, [0xCB, 0x7F], 'BIT', ['7', 'A'])]));
-      expect((await assembler.assemble(' NOP\n')).ok).toBe(true);
+      { paramstring: '7,A,00bbMSBEVVAgKDIsQSk=', note: '{…} の中（ライブラリが記号に置き換えた）' },
+      { paramstring: '00ssIngi! DUP (3)', note: '定数の後ろの DUP（回数が数字でない）' },
+      { paramstring: '(3)', note: 'M1DUP (3) の被演算子' },
+      { paramstring: 'A,DUP(4)', note: '回数の無い DUP' },
+      { paramstring: 42, note: '文字列でない' },
+    ])('ライブラリが展開しない paramstring（$note）は見ない', async ({ paramstring }) => {
+      readThen([call(2, 'M1', paramstring)], output([row(1, 0, [0x00], 'NOP')]));
+      expect((await assembler.assemble('')).ok).toBe(true);
     });
 
-    // 名前だけがある行は、命令でない名前（`EQU`）にする（命令の名前なら、命令の行として形を確かめるため）。
-    it.each([{ numline: 1 }, { line: ' NOP ;*Macro unroll: M2 1 DUP (2,A)' }, { opcode: 'EQU' }])(
-      '行番号・行の文・名前のどれかがある行（%o）は、印の行ではない（利用者のコメント）',
-      async (field) => {
-        compile.mockResolvedValue(output([unroll(' M2 1 DUP (2,A)', field), row(2, 0, [0x00], 'NOP')]));
-        expect((await assembler.assemble(' NOP\n')).ok).toBe(true);
-      },
-    );
+    it('行でないもの・名前の無い行も、本物の CPU に渡す（DUP は名前が無ければ命令でない行として見る）', async () => {
+      readThen([null, 'NOP', call(3, undefined, '5,1 DUP (3)')], output([]));
+      expect(await errorOf()).toEqual({ line: 3, message: DUP_MESSAGE });
+      expect(library.z80.parseOpcode).toHaveBeenCalledTimes(3);
+    });
 
+    it('DB・DW の全体の DUP は、読んだ行でも通す', async () => {
+      readThen([call(1, 'DB', '2 DUP (1,2)'), call(2, 'dw', '2dup(3)')], output([]));
+      expect((await assembler.assemble('')).ok).toBe(true);
+    });
+
+    it('DUP の誤りが複数あれば、行番号のいちばん小さいもの（読んだ行と出力の行を合わせて）', async () => {
+      const dataRow = { ...row(5, 0, [0x03, 0x03], 'DB', ['3', '3']), paramstring: '5,2 DUP (3)' };
+      readThen([call(9, 'M1', '1 DUP (2)'), call(7, 'M1', '1 DUP (2)')], output([dataRow]));
+      expect(await errorOf()).toEqual({ line: 5, message: DUP_MESSAGE });
+
+      readThen([call(9, 'M1', '1 DUP (2)'), call(3, 'M1', '1 DUP (2)')], output([dataRow]));
+      expect(await errorOf()).toEqual({ line: 3, message: DUP_MESSAGE });
+    });
+
+    it('行番号の無い行（2 パス目に読み直す行）は、ほかに行番号のある DUP の行が無いときだけ、行不明にする', async () => {
+      readThen([call(undefined, 'M1', '1 DUP (2)'), call(6, 'M1', '1 DUP (2)')], output([]));
+      expect(await errorOf()).toEqual({ line: 6, message: DUP_MESSAGE });
+
+      readThen([call(0, 'M1', '1 DUP (2)')], output([]));
+      expect(await errorOf()).toEqual({ line: undefined, message: DUP_MESSAGE });
+    });
+
+    it('DUP の誤りは、出力の前の行のほかの誤りより先に返す（読んだ行も、出力の行も）', async () => {
+      const mismatch = row(1, 0, [0x7E], 'LD', ['A', 'B']);
+      readThen([call(4, 'M2', '1 DUP (2,A)')], output([mismatch, row(5, 1, [0xCB, 0x57], 'BIT', ['2', 'A'])]));
+      expect(await errorOf()).toEqual({ line: 4, message: DUP_MESSAGE });
+
+      readThen([], output([mismatch, { ...row(3, 1, [0x03, 0x03], 'DB', ['3', '3']), paramstring: '5,2 DUP (3)' }]));
+      expect(await errorOf()).toEqual({ line: 3, message: DUP_MESSAGE });
+
+      readThen([call(2, 'BIT', '1 DUP (7,A)')], output([row(2, 0, [0xCB, 0x7F], 'BIT', ['7', '(A'])]));
+      expect(await errorOf()).toEqual({ line: 2, message: DUP_MESSAGE });
+    });
+
+    it('前の呼び出しで見つけた DUP の行を、次の呼び出しに引き継がない', async () => {
+      readThen([call(1, 'M1', '1 DUP (2)')], output([]));
+      expect(await errorOf()).toEqual({ line: 1, message: DUP_MESSAGE });
+      readThen([call(1, 'NOP', undefined)], output([row(1, 0, [0x00], 'NOP')]));
+      expect((await assembler.assemble('')).ok).toBe(true);
+    });
+  });
+
+  describe('出力の行の DUP（データの行は parseOpcode を通らない）', () => {
     it.each([
       { opcode: 'DB', paramstring: '5,2 DUP (3)', lens: [0x03, 0x03] },
       { opcode: 'DB', paramstring: '2 DUP (1)+(2)', lens: [0x03, 0x03] },
       { opcode: 'DS', paramstring: '2 DUP (3)', lens: [0x03, 0x03, 0x03] },
       { opcode: 'LD', paramstring: 'A,1 DUP (2)', lens: [0x3E, 0x02] },
-    ])('展開した本体の行の paramstring（$opcode $paramstring）も断る', async ({ opcode, paramstring, lens }) => {
-      compile.mockResolvedValue(output([{ ...expanded(2, 0, lens, opcode, ['3', '3']), paramstring }]));
+    ])('出力の行の paramstring（$opcode $paramstring）の DUP は、その行のエラーにする', async ({ opcode, paramstring, lens }) => {
+      compile.mockResolvedValue(output([{ ...row(2, 0, lens, opcode, ['3', '3']), paramstring }]));
       expect(await errorOf()).toEqual({ line: 2, message: DUP_MESSAGE });
     });
 
@@ -559,6 +645,16 @@ describe('Asm80Adapter: 命令の行の検査（S2a-12 (j)）', () => {
 
       compile.mockResolvedValue(output([{ ...row(4, 0, [0x03], 'DB', ['3']), paramstring: '5,1 DUP (3)', ifskip: true }]));
       expect(await errorOf()).toEqual({ line: 4, message: DUP_MESSAGE });
+    });
+
+    it('.ERROR の行は見ない（ライブラリが定数を元に戻した文で、DUP を見たときの文と違う）', async () => {
+      compile.mockResolvedValue(
+        output([
+          { numline: 2, opcode: '.ERROR', params: ['1 DUP (2)'], paramstring: '"1 DUP (2)"', ifskip: true },
+          row(4, 0, [0x00], 'NOP'),
+        ]),
+      );
+      expect((await assembler.assemble('')).ok).toBe(true);
     });
 
     it.each(['2 DUP (3)', '2 DUP ((1)+(2)) ', '2dup(3)'])(
@@ -573,6 +669,11 @@ describe('Asm80Adapter: 命令の行の検査（S2a-12 (j)）', () => {
         expect((await assembler.assemble(' NOP\n')).ok).toBe(true);
       },
     );
+
+    it('オブジェクトでない出力の行があっても、DUP の誤りが先', async () => {
+      compile.mockResolvedValue(output(['row', { ...row(2, 0, [0x03], 'DB', ['3']), paramstring: '5,1 DUP (3)' }]));
+      expect(await errorOf()).toEqual({ line: 2, message: DUP_MESSAGE });
+    });
   });
 
   it.each([undefined, 42, null])(
@@ -582,14 +683,6 @@ describe('Asm80Adapter: 命令の行の検査（S2a-12 (j)）', () => {
       expect(await errorOf()).toEqual({ line: 3, message: 'Unexpected assembler output: a data line has no operand text' });
     },
   );
-
-  it('ソースに書いた行の DUP は、出力のほかの誤りより先に返す。ライブラリが投げた誤りは、それより先', async () => {
-    compile.mockResolvedValue(output([row(1, 0, [0x7E], 'LD', ['A', 'B']), row(2, 1, [0x03, 0x03], 'DB', ['3', '3'])]));
-    expect(await errorOf(' LD A,B\n DB 5,2 DUP (3)\n')).toEqual({ line: 2, message: DUP_MESSAGE });
-
-    compile.mockRejectedValue({ error: { msg: 'Unrecognized instruction BAD', s: { numline: 3 } } });
-    expect(await errorOf(' DB 5,2 DUP (3)\n NOP\n BAD\n')).toEqual({ line: 3, message: 'Unrecognized instruction BAD' });
-  });
 
   it('出力した命令が書いた命令と違えば、その行のエラーにする（CPU の命令の表で見比べる）', async () => {
     compile.mockResolvedValue(output([row(1, 0, [0x00], 'NOP'), row(2, 1, [0x7E], 'LD', ['A', 'B'])]));

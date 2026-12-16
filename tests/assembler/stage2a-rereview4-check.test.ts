@@ -5,8 +5,9 @@ import { checkInstruction } from '../../src/assembler/instruction-check';
 import { decodeInstruction } from '../../src/core';
 
 // Stage 2a の再レビュー 4 回目で足した、照合とアダプタの回帰（docs/architecture.md S2a-12 (o)）。
-// Codex のテスト（単位 1）を入れたもの。マクロの引数の `DUP` は、選んだ直し方（ソースの行を読み直して、
-// 呼び出しの行のエラーにする）に合わせて、エラーの行と文を直した。
+// Codex のテスト（単位 1）を入れたもの。マクロの引数の `DUP` は、選んだ直し方（呼び出しの行のエラーにする）に
+// 合わせて、エラーの行と文を直した。見つけ方は、5 回目（S2a-12 (p)）で、ソースの読み直しから、ライブラリが
+// 行を読むその場で見るやり方に変えた（期待は変わらない）。
 
 const adapter = createAsm80Adapter();
 

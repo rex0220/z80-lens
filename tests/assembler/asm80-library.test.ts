@@ -1,8 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { compile } from '@asm80/core';
-import { parseLine } from '@asm80/core/parseLine.js';
+import { asm, compile } from '@asm80/core';
 import { Z80_MNEMONICS } from '../../src/assembler';
 
 // @asm80/core について、アダプタ（src/assembler/asm80-adapter.ts）が前提にしていることを確かめる。
@@ -348,15 +347,6 @@ describe('@asm80/core: ライブラリが検査しないこと（アダプタが
     ]);
   });
 
-  it('マクロの印の行には、行番号・行の文・名前が無い（.IF 0 の中では ifskip が付く）', async () => {
-    const result = await compileOk('M1: .MACRO\n NOP\n .ENDM\n M1\n .IF 0\n M1\n .ENDIF\n');
-    const markers = result.dump.filter((row) => typeof row.remark === 'string' && row.remark.startsWith('*Macro unroll: '));
-    expect(markers.map((row) => [row.numline, row.line, row.opcode, row.ifskip === true])).toEqual([
-      [undefined, undefined, undefined, false],
-      [undefined, undefined, undefined, true],
-    ]);
-  });
-
   it('コロンの無いラベルの行は、DUP を置き換えた後で「J: …」と読み直すので、出力に DUP が残らない', async () => {
     const result = await compileOk('J 1 DUP (DB 3),9\n');
     const row = result.dump.find((item) => item.opcode === 'DB');
@@ -387,44 +377,113 @@ describe('@asm80/core: ライブラリが検査しないこと（アダプタが
   });
 });
 
-describe('@asm80/core: parseLine（アダプタが、ライブラリと同じ読み方で DUP を探すために使う）', () => {
-  // アダプタと同じく、命令を知らない CPU と、どの名前もマクロとして答える表を渡す。
-  const noInstructions = { parseOpcode: (): null => null };
-  const anyNameIsMacro: unknown = new Proxy({}, { get: () => [[]] });
+/** ライブラリの CPU（`asm.cpus` の 1 つ）のうち、テストで使う部分。 */
+interface LibraryCpu {
+  cpu: string;
+  parseOpcode(statement: Record<string, unknown>, ...rest: unknown[]): unknown;
+}
 
-  function read(line: string): unknown[] {
-    const statement: Record<string, unknown> = { line, numline: 1, addr: null };
-    parseLine(statement, anyNameIsMacro, { assembler: noInstructions });
-    return [statement['opcode'], statement['paramstring'], statement['params']];
+function libraryZ80(): LibraryCpu {
+  const cpus = (asm as { cpus: LibraryCpu[] }).cpus;
+  const z80 = cpus.find((cpu) => cpu.cpu.toUpperCase() === 'Z80');
+  if (z80 === undefined) {
+    throw new Error('no Z80 CPU');
   }
+  return z80;
+}
 
-  it.each<[string, unknown, unknown, unknown]>([
-    // ラベルと名前を除いた被演算子。DUP があれば、被演算子の全体を繰り返しに置き換える（前後の値は消える）。
-    [' DB 5,2 DUP (3)', 'DB', '5,2 DUP (3)', ['3', '3']],
-    ['@L: M1 1 DUP (2,A)', 'M1', '1 DUP (2,A)', ['2', 'A']],
-    ['L 7,1 DUP (M1 2,A),9', 'L', '7,1 DUP (M1 2,A),9', ['M1 2', 'A']],
-    // {…} と "…" は記号に置き換えてから見る。{005} の記号は数字で終わるので、DUP の回数になる。
-    [' M1 7,{005} DUP (2,A)', 'M1', '7,00bbMDA1 DUP (2,A)', ['2', 'A']],
-    [' M1 7,A,{;},1 DUP (2,A)', 'M1', '7,A,00bbOw==,1 DUP (2,A)', ['2', 'A']],
-    [' M1 7,A,{1 DUP (2,A)}', 'M1', '7,A,00bbMSBEVVAgKDIsQSk=', ['7', 'A', '00bbMSBEVVAgKDIsQSk=']],
-    [' M1 "x" DUP (3)', 'M1', '00ssIngi! DUP (3)', ['"x" DUP (3)']],
-    ['M1DUP (3)', 'M1DUP', '(3)', ['(3)']],
-    // ; から後ろは被演算子に入らない。
-    [' DB 2 DUP (1,2) ; c', 'DB', '2 DUP (1,2) ', ['1', '2', '1', '2']],
-    [' NOP ; 1 DUP (2)', 'NOP', undefined, []],
-    [';*Macro unroll: M1 1 DUP (2,A)', undefined, undefined, []],
-    // 別名は、名前をそろえる（DEFM は DS になる）。
-    [' DEFB 2 DUP (3)', 'DB', '2 DUP (3)', ['3', '3']],
-    [' .WORD 2 DUP (3)', 'DW', '2 DUP (3)', ['3', '3']],
-    [' DEFM 2 DUP (3)', 'DS', '2 DUP (3)', ['3', '3']],
-  ])('%s', (line, opcode, paramstring, params) => {
-    expect(read(line)).toEqual([opcode, paramstring, params]);
+/**
+ * アダプタと同じく、Z80 の CPU を包んで `compile` に渡し、`parseOpcode` に渡された行の
+ * `[numline, opcode, paramstring]` を集める。
+ */
+async function readLines(source: string): Promise<{ read: unknown[][]; result: CompileResult }> {
+  const z80 = libraryZ80();
+  const read: unknown[][] = [];
+  const cpu = Object.create(z80, {
+    parseOpcode: {
+      value: (statement: Record<string, unknown>, ...rest: unknown[]) => {
+        read.push([statement['numline'], statement['opcode'], statement['paramstring']]);
+        return z80.parseOpcode(statement, ...rest);
+      },
+    },
+  }) as object;
+  const result = (await compile(source, fileSystem, { assembler: cpu })) as CompileResult;
+  return { read, result };
+}
+
+/** 集めた行のうち、DUP のあるもの。 */
+const withDup = (read: unknown[][]) => read.filter(([, , paramstring]) => typeof paramstring === 'string' && /DUP/i.test(paramstring));
+
+describe('@asm80/core: CPU の parseOpcode（アダプタが、ライブラリが行を読むその場で DUP を見るために包む）', () => {
+  const B = 'M1 .MACRO\nBIT %%1,%%2\n.ENDM';
+
+  it('パッケージの入口の asm.cpus に Z80 があり、包んだものを渡しても、名前で渡したときと同じ結果になる', async () => {
+    const source = ' LD A,5\n DB 2 DUP (1,2)\n JR $\n';
+    const { result } = await readLines(source);
+    const byName = await compileOk(source);
+    expect(result.dump.map((row) => row.lens ?? null)).toEqual(byName.dump.map((row) => row.lens ?? null));
+    expect(result.dump.map((row) => row.lens ?? null)).toEqual([[0x3E, 0x05], [0x01, 0x02, 0x01, 0x02], [0x18, 0xFE]]);
   });
 
-  it('名前が命令でもマクロでもなく例外を投げても、paramstring は先に書き込まれている', () => {
-    const statement: Record<string, unknown> = { line: ' FOO 1 DUP (2)', numline: 1, addr: null };
-    expect(() => parseLine(statement, {}, { assembler: noInstructions })).toThrow();
-    expect(statement['paramstring']).toBe('1 DUP (2)');
+  it.each<[string, string, unknown[]]>([
+    // 呼び出しの引数の DUP は、展開した本体には残らない（M1 には `7,1 DUP (2,A)` のまま渡る）。
+    ['マクロの呼び出し', `${B}\nM1 7,1 DUP (2,A)`, [4, 'M1', '7,1 DUP (2,A)']],
+    // 読み直す前の行（`L`）で呼ぶ。読み直した `L: DB 3` には DUP が無い。
+    ['コロンの無いラベルの行', 'L 1 DUP (DB 3),9', [1, 'L', '1 DUP (DB 3),9']],
+    ['マクロの引数を入れた後のコロンの無いラベルの行', 'M1 .MACRO\nL %%1\n.ENDM\nM1 {1 DUP (BIT 2,A),9}', [2, 'L', '1 DUP (BIT 2,A),9']],
+    ['読み直すと入れ子の呼び出しになる行', `${B.replace('M1', 'M2')}\nM1 .MACRO\nL %%1\n.ENDM\nM1 {7,1 DUP (M2 2,A),9}`, [5, 'L', '7,1 DUP (M2 2,A),9']],
+    ['本体が空の入れ子の呼び出し（外側の本体の行）', 'M2 .MACRO\n.ENDM\nM1 .MACRO\nM2 %%1\nNOP\n.ENDM\nM1 {1 DUP (3)}', [4, 'M2', '1 DUP (3)']],
+    ['.IF 0 で飛ばす呼び出し（本体の .ELSE から先は有効になる）', 'M1 .MACRO\n.ELSE\nBIT %%1,%%2\n.ENDM\n.IF 0\nM1 7,1 DUP (2,A)\n.ENDIF', [6, 'M1', '7,1 DUP (2,A)']],
+    // .REPT の本体の行は、.ENDM の行の番号になる（P2-5.1）。
+    ['.REPT の中の呼び出し', 'M1 .MACRO\nNOP\n.ENDM\n.REPT 2\n M1 1 DUP (2,A)\n.ENDM', [6, 'M1', '1 DUP (2,A)']],
+    // ライブラリは、行を読む前に `&lt;`・`&gt;` を `<`・`>` に置き換える（`;` をコメントにしない）。
+    ['&lt; を置き換えた後の行', 'L 5&lt;1,1 DUP (DB 3),9', [1, 'L', '5<1,1 DUP (DB 3),9']],
+  ])('%s は、DUP を置き換える前の paramstring で parseOpcode に渡る', async (_name, source, first) => {
+    const { read, result } = await readLines(source);
+    expect(withDup(read)[0]).toEqual(first);
+    // 出力には、DUP を置き換えた結果だけが残る（ライブラリはエラーにしない）。
+    expect(result.dump.some((row) => typeof row.lens !== 'undefined')).toBe(true);
+  });
+
+  it('データの行（DB・DW・DS・ORG・.IF・.ERROR）は parseOpcode を通らない（2 パス目の読み直しにも渡らない）', async () => {
+    const { read } = await readLines(
+      ' ORG 5\n DB 5,2 DUP (3)\n DW 2 DUP (1),7\n DS 2 DUP (3)\n .IF 0\n .ERROR "1 DUP (2)"\n .ENDIF\n NOP\n',
+    );
+    // 名前のある行は NOP だけ（2 パス目に、命令の行をもう一度読む。名前の無い行は、行の区切りなど）。
+    expect(new Set(read.map(([, opcode]) => opcode).filter((opcode) => typeof opcode === 'string'))).toEqual(new Set(['NOP']));
+    expect(withDup(read)).toEqual([]);
+  });
+
+  it('2 パス目にもう一度読む命令の行にも、行番号と、DUP を置き換える前の paramstring が付いている', async () => {
+    const { read } = await readLines(' NOP\n BIT 7,1 DUP (2,A)\n');
+    expect(withDup(read).length).toBeGreaterThan(1);
+    expect(new Set(withDup(read).map((item) => JSON.stringify(item)))).toEqual(new Set([JSON.stringify([2, 'BIT', '7,1 DUP (2,A)'])]));
+  });
+
+  it('データの行の出力には、DUP を置き換える前の paramstring が残る。.ERROR だけは、定数を元に戻した文になる', async () => {
+    const result = await compileOk(' DB 5,2 DUP (3)\n DS 2 DUP (3)\n ORG 5,1 DUP (3)\n .IF 0\n .ERROR "1 DUP (2)"\n .ENDIF\n');
+    expect(result.dump.filter((row) => row.paramstring !== undefined).map((row) => [row.numline, row.opcode, row.paramstring])).toEqual([
+      [1, 'DB', '5,2 DUP (3)'],
+      [2, 'DS', '2 DUP (3)'],
+      [3, '.ORG', '5,1 DUP (3)'],
+      [4, 'IF', '0'],
+      [5, '.ERROR', '"1 DUP (2)"'],
+    ]);
+  });
+
+  it('使わないマクロの本体の行は読まない（アセンブルされない）', async () => {
+    const { read, result } = await readLines('M1 .MACRO\nBIT 7,1 DUP (2,A)\nDB 5,2 DUP (3)\n.ENDM\nNOP\n');
+    expect(withDup(read)).toEqual([]);
+    expect(result.dump.filter((row) => row.paramstring !== undefined)).toEqual([]);
+    expect(result.dump.flatMap((row) => row.lens ?? [])).toEqual([0x00]);
+  });
+
+  it('{…} と定数の中、名前の一部の DUP は、parseOpcode に渡る paramstring でも DUP の式に当たらない', async () => {
+    const { read } = await readLines(
+      'M1 .MACRO\nNOP\n.ENDM\nM1 7,A,{1 DUP (2,A)}\nM1 "1 DUP (2)",\'1 DUP (2)\'\nM1 ; 1 DUP (2)\nM1DUP .MACRO\nNOP\n.ENDM\nM1DUP (3)',
+    );
+    const pattern = /[0-9]+\s*DUP\s*\(.*\)/i;
+    expect(read.filter(([, , paramstring]) => typeof paramstring === 'string' && pattern.test(paramstring))).toEqual([]);
   });
 });
 
