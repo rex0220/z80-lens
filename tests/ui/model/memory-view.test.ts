@@ -15,6 +15,7 @@ import {
   rowOfAddress,
   scrollTopOfRow,
   scrollTopToReveal,
+  topAddressOfScroll,
   visibleRowWindow,
 } from '../../../src/ui/model/memory-view';
 import type { MemoryCellKind } from '../../../src/ui/model/memory-view';
@@ -173,6 +174,22 @@ describe('buildMemoryRow', () => {
     it('ほかの行のアクセスでは変わらない', () => {
       expect(buildMemoryRow(peek, kindOf, new Map([[0x4010, 'write']]), 0x400).signature).toBe(base);
     });
+  });
+});
+
+describe('topAddressOfScroll', () => {
+  it('枠のいちばん上に見えている行の、先頭の番地', () => {
+    expect(topAddressOfScroll(0)).toBe(0x0000);
+    expect(topAddressOfScroll(MEMORY_ROW_HEIGHT - 1)).toBe(0x0000);
+    expect(topAddressOfScroll(MEMORY_ROW_HEIGHT)).toBe(0x0010);
+    expect(topAddressOfScroll(MEMORY_ROW_HEIGHT * 0x800 + 3)).toBe(0x8000);
+  });
+
+  it('端を越える値・数でない値は、端に寄せる', () => {
+    expect(topAddressOfScroll(-100)).toBe(0x0000);
+    expect(topAddressOfScroll(Number.NaN)).toBe(0x0000);
+    expect(topAddressOfScroll(MEMORY_ROW_HEIGHT * 0x2000)).toBe(0xFFF0);
+    expect(topAddressOfScroll(Number.POSITIVE_INFINITY)).toBe(0x0000);
   });
 });
 

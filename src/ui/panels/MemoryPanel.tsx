@@ -2,7 +2,7 @@ import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 import { useMessages } from '../hooks/use-lang';
 import { EFFECT_RING_CLASS, effectClass, effectKey, pendingEffect } from '../model/effects';
-import { hex16, hex8 } from '../model/format';
+import { formatCount, hex16, hex8 } from '../model/format';
 import { describeLastStep } from '../model/messages';
 import {
   buildAccessMap,
@@ -23,9 +23,12 @@ import {
   rowOfAddress,
   scrollTopOfRow,
   scrollTopToReveal,
+  topAddressOfScroll,
   visibleRowWindow,
 } from '../model/memory-view';
 import type { MemoryCellKind, MemoryRow } from '../model/memory-view';
+import { MAX_WATCHPOINTS } from '../model/watchpoints';
+import type { AddWatchpointResult } from '../model/watchpoints';
 import type { Workbench, WorkbenchSnapshot } from '../model/workbench';
 import { Panel } from './Panel';
 import { accessClass } from './access-style';
@@ -145,6 +148,8 @@ export function MemoryPanel({ workbench, snapshot }: MemoryPanelProps) {
   const [follow, setFollow] = useState(true);
   /** 縁取りの動きが終わった演出の番号（`pendingEffect`）。 */
   const [finishedEffect, setFinishedEffect] = useState<number>();
+  /** 「書き込みを監視」の結果（文は描くときに、今の言語で作る）。 */
+  const [watchResult, setWatchResult] = useState<{ result: AddWatchpointResult; address: number }>();
 
   const { memory } = workbench.board;
   const { lastStep, cpu, running } = snapshot;
@@ -216,6 +221,37 @@ export function MemoryPanel({ workbench, snapshot }: MemoryPanelProps) {
     }
   };
 
+  /**
+   * 番地の欄の番地（空なら、枠のいちばん上に見えている行の先頭の番地）への、書き込みの Watchpoint を
+   * 足す（docs/architecture.md S2a-6 (c)）。読み出しや範囲は、実行コントロールの一覧から足す。
+   */
+  const watchWrites = (): void => {
+    const top = topAddressOfScroll(scrollRef.current?.scrollTop ?? scrollTop);
+    const address = addressText.trim() === '' ? top : parseAddressInput(addressText);
+    setInvalid(address === undefined);
+    if (address === undefined) {
+      setWatchResult(undefined);
+      return;
+    }
+    const result = workbench.addWatchpoint({ kind: 'memory', access: 'write', start: address, end: address });
+    setWatchResult({ result, address });
+  };
+
+  const watchNotice = (() => {
+    if (watchResult === undefined) {
+      return undefined;
+    }
+    const address = `0x${hex16(watchResult.address)}`;
+    switch (watchResult.result) {
+      case 'added':
+        return t.memoryPanel.watchAdded(address);
+      case 'duplicate':
+        return t.memoryPanel.watchDuplicate(address);
+      case 'full':
+        return t.watchpointList.full(formatCount(MAX_WATCHPOINTS));
+    }
+  })();
+
   // メモリは実行で書き換わるので、スナップショットごとに、見えている行だけを読み直す。
   const rowWindow = visibleRowWindow(scrollTop, viewportHeight);
   const rows = Array.from({ length: rowWindow.count }, (_, index) =>
@@ -241,6 +277,7 @@ export function MemoryPanel({ workbench, snapshot }: MemoryPanelProps) {
                 onChange={(event) => {
                   setAddressText(event.target.value);
                   setInvalid(false);
+                  setWatchResult(undefined);
                 }}
                 placeholder="4000"
                 maxLength={6}
@@ -258,6 +295,14 @@ export function MemoryPanel({ workbench, snapshot }: MemoryPanelProps) {
               className="rounded border border-line px-3 py-1 text-sm font-semibold text-ink hover:bg-raised"
             >
               {t.memoryPanel.go}
+            </button>
+            <button
+              type="button"
+              onClick={watchWrites}
+              title={t.memoryPanel.watchWritesTitle}
+              className="rounded border border-line px-3 py-1 text-sm font-semibold text-ink hover:bg-raised"
+            >
+              {t.memoryPanel.watchWrites}
             </button>
           </form>
 
@@ -290,6 +335,15 @@ export function MemoryPanel({ workbench, snapshot }: MemoryPanelProps) {
             {t.memoryPanel.invalidAddress}
           </p>
         ) : null}
+        {watchNotice === undefined ? null : (
+          <p
+            role="status"
+            data-memory-watch={watchResult?.result}
+            className={`m-0 text-sm ${watchResult?.result === 'added' ? 'text-ok' : 'text-changed'}`}
+          >
+            {watchNotice}
+          </p>
+        )}
 
         <div
           ref={scrollRef}

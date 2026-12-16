@@ -4,6 +4,7 @@ import { buildHistoryControls } from '../model/history-view';
 import { describeMeasuredSpeed, describeRunState, describeTotals } from '../model/messages';
 import { SPEED_OPTIONS, speedLabel } from '../model/run-scheduler';
 import type { Workbench, WorkbenchSnapshot } from '../model/workbench';
+import { WatchpointList } from './WatchpointList';
 
 interface ControlPanelProps {
   readonly workbench: Workbench;
@@ -49,7 +50,8 @@ function Status({ label, children }: StatusProps) {
 }
 
 /**
- * 実行コントロール: Run / Pause / Step Back / Step / Reset、速度の選択、履歴の位置、実行の状態の表示。
+ * 実行コントロール: Run / Pause / Step Back / Step / Reset、速度の選択、履歴の位置、Watchpoint の一覧、
+ * 実行の状態の表示。
  */
 export function ControlPanel({ workbench, snapshot }: ControlPanelProps) {
   const { running, stop, history } = snapshot;
@@ -144,6 +146,8 @@ export function ControlPanel({ workbench, snapshot }: ControlPanelProps) {
           {t.controls.recordHistory}
         </label>
       </div>
+
+      <WatchpointList workbench={workbench} snapshot={snapshot} />
 
       <dl className="m-0 flex flex-wrap gap-x-6 gap-y-1">
         <Status label={t.controls.status}>

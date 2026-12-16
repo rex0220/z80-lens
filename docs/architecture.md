@@ -1020,7 +1020,8 @@ src/ui/
 │   ├── sample-choice.ts     # いまのソースがどのサンプルか、読み込むと編集が失われるか
 │   ├── scroll.ts            # 枠の中のスクロール量の計算
 │   ├── memory-access.ts     # 直前の命令が読み書きしたアドレスと、その種類（メモリダンプとスタックの強調に使う）。Phase 3 で、書き込みの前後の値
-│   ├── memory-view.ts       # メモリダンプの行の組み立て、描く行の範囲、スクロール位置、番地の入力の読み取り。Phase 3 で、短く縁取る対象の判定
+│   ├── memory-view.ts       # メモリダンプの行の組み立て、描く行の範囲、スクロール位置、番地の入力の読み取り。Phase 3 で、短く縁取る対象の判定。Stage 2a で、スクロール位置から表示の先頭の番地
+│   ├── watchpoints.ts       # Watchpoint の一覧の型、入力の読み取り、照合に渡す形、一覧の 1 行の文（Stage 2a。S2a-5 (a)）
 │   ├── stack-view.ts        # スタックの行の組み立てと、表示する番地の範囲の決め方。Phase 3 で、積んだ・取り出したの判定
 │   ├── device-view.ts       # デバイスの状態の写し、ビットの並び、7 セグの読み上げ用の言葉、UART の受信待ちと警告の文
 │   ├── messages.ts          # 画面に出す文（止まった理由、累計、実測の速度）
@@ -1040,6 +1041,7 @@ src/ui/
 └── panels/                  # パネルごとのコンポーネント
     ├── Panel.tsx            # パネルの枠
     ├── ControlPanel.tsx     # 実行コントロール
+    ├── WatchpointList.tsx   # Watchpoint の一覧と、足すための欄（ControlPanel の中。Stage 2a。S2a-6 (b)）
     ├── SampleSelect.tsx     # サンプルの選択
     ├── SourcePanel.tsx      # ソース（エディタ、Assemble、エラーの一覧）
     ├── DisassemblyPanel.tsx # 逆アセンブル
@@ -5055,3 +5057,14 @@ export interface Watchpoint {
   2. 一覧の見出し・ボタン・足した結果の知らせなど、画面の文は、画面と同じステップ 4 で足す。`searchHistory` はステップ 5（計画のとおり）。
 * テスト: 65 件を足した（5,948 件 → 6,013 件）。`tests/ui/model/watchpoints.test.ts`（入力の読み取り・同じ条件・照合に渡す形・条件の文の日英）、`tests/ui/model/workbench-watchpoints.test.ts`（足す・断る・消す・切り替え、写しを持つこと、本物のボードで止まる場所と文の日英（書き込み・読み出し・出力・ROM・INT・受け付けで積む書き込み）、無効なもの、`id` の引き方、実行中に足す・消す、Step では止まらない、知らせが消えること、過去の位置からの Run、Assemble・Reset・`loadSource` では残り、プリセット・`loadSample` では消え、失敗・追い越しでは消えない）、`messages.test.ts`（読み出し・入力・割り当ての無い番地・NMI・受け付けで積む書き込み・相対ジャンプの文）、`run-scheduler.test.ts`（報告の `watch`）。
 * 変異: 27 通りすべてで、テストが気づいた。
+
+**ステップ 4: 画面（Watchpoint の一覧と、メモリのダンプからの登録）**（2026-12-16）
+
+* `src/ui/panels/WatchpointList.tsx`（新規）: `ControlPanel` の状態の表示の上。開閉のボタン「ウォッチポイント（n / 16）」（`aria-expanded`。開いているときだけ `aria-controls`。▸ / ▾ は読み上げない）。一覧は `ul`（`aria-label`）の 1 件 1 行で、有効と無効のチェックボックス（`aria-label` に条件の文）、条件の文、当たった印、「消す」のボタン（`aria-label` に条件の文）。当たって止まった行は、スナップショットの `stop.watch.id` と同じ `id` の行（`data-hit`。止まった理由が消えると印も消える）。足すための欄は、種類（メモリ・I/O ポート・割り込み）→ 種類ごとの選択と欄 → 「追加」。読めない入力の理由と、足せなかった理由（16 件ある・同じものがある）は `role="alert"`。読めない欄には `aria-invalid` と `aria-describedby`。足せたら番地とポートの欄を空に戻す。欄を変えると理由は消える。
+* `src/ui/panels/MemoryPanel.tsx`: 番地の欄の「Go」の隣に「書き込みを監視」のボタン。番地は欄の番地、空なら今の表示の先頭の番地（`memory-view.ts` の `topAddressOfScroll`。スクロール位置から、いちばん上に見えている行の先頭の番地）。読めない番地なら足さず、Go と同じ番地の誤りを出す。結果（足した・同じものがある・16 件ある）は、欄の下に短く出す（`role="status"`。番地の欄を変えると消える）。
+* 辞書（日英）: `watchpointList`（一覧の見出し・ボタン・欄・足せなかった理由）と、`memoryPanel` の「書き込みを監視」のボタン・説明・結果の文。
+* 設計から変えたこと・足したこと:
+  1. メモリのパネルからの登録の結果は、一覧の欄（`role="alert"`）と違い、足せた場合もあるので `role="status"` にした。
+  2. 設計のツリー（UI の節）に、ステップ 3 の `watchpoints.ts` と、この `WatchpointList.tsx` を足した。
+* テスト: 15 件を足した（6,013 件 → 6,028 件）。`tests/ui/panels/watchpoints.test.tsx`（新規。13 件）: 開閉と `aria-expanded` / `aria-controls`、メモリ・I/O・割り込みを足す（足すと欄が空に戻る）、読めない入力の理由（欄を直すと消える）、同じもの・16 件、切り替えと消す、当たって止まった行の印と状態の欄の文（位置を動かすと消える）、英語の画面。メモリのパネルの「書き込みを監視」: 足して知らせる・同じものを断る、欄が空なら表示の先頭の番地、読めない番地（`Workbench` を呼ばない）、16 件、足した Watchpoint で Run が止まる。`tests/ui/model/memory-view.test.ts`: `topAddressOfScroll`（2 件）。
+* 変異: 16 通りすべてで、テストが気づいた（はじめは「読めない番地でも足そうとする」に気づかなかった。足そうとすると `addWatchpoint` が RangeError を投げ、一覧も知らせも変わらないため。`addWatchpoint` が呼ばれないことを確かめる形にした）。

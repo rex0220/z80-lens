@@ -125,6 +125,12 @@ export function visibleRowWindow(scrollTop: number, viewportHeight: number): Mem
   return { first, count: end - first };
 }
 
+/** スクロール位置で、枠のいちばん上に見えている行の、先頭の番地。 */
+export function topAddressOfScroll(scrollTop: number): number {
+  const top = Number.isFinite(scrollTop) ? Math.max(scrollTop, 0) : 0;
+  return Math.min(Math.floor(top / MEMORY_ROW_HEIGHT), MEMORY_ROW_COUNT - 1) * MEMORY_BYTES_PER_ROW;
+}
+
 /** アドレスが入っている行（0 始まり）。 */
 export function rowOfAddress(address: number): number {
   return (address & 0xFFFF) >> 4;

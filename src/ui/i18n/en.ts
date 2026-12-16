@@ -114,6 +114,35 @@ export const en = {
     },
   },
 
+  /** Watchpoint の一覧（実行コントロールの中。docs/architecture.md S2a-6 (b)）。 */
+  watchpointList: {
+    /** 開閉のボタン。閉じていても数が見える。 */
+    toggle: (count: string, max: string) => `Watchpoints (${count} / ${max})`,
+    /** 一覧の名前（読み上げ）。 */
+    listLabel: 'Watchpoints',
+    empty: 'No watchpoints yet. Add one below.',
+    /** 有効と無効のチェックボックスの名前（読み上げ）。 */
+    enable: (target: string) => `Enable ${target}`,
+    remove: 'Remove',
+    /** 消すボタンの名前（読み上げ）。 */
+    removeLabel: (target: string) => `Remove ${target}`,
+    /** 当たって止まった行の印。 */
+    hit: 'Hit',
+    /** 足すための行の名前（読み上げ）。 */
+    addLabel: 'Add a watchpoint',
+    kind: 'Kind',
+    kinds: { memory: 'Memory', io: 'I/O port', interrupt: 'Interrupt' },
+    access: 'Access',
+    direction: 'Direction',
+    interrupt: 'Interrupt',
+    start: 'Start',
+    end: 'End (optional)',
+    port: 'Port',
+    add: 'Add',
+    full: (max: string) => `Up to ${max} watchpoints. Remove one before adding another.`,
+    duplicate: 'The same watchpoint is already in the list.',
+  },
+
   /** デバイス（7 セグ、UART）。 */
   devices: {
     /** 7 セグの桁が何も点いていない。 */
@@ -286,6 +315,11 @@ export const en = {
     jumpTo: (address: string) => `Go to ${address}`,
     follow: 'Follow memory accesses',
     invalidAddress: 'Enter the address in hexadecimal (0000–FFFF).',
+    /** 番地（空なら表示の先頭の番地）への書き込みの Watchpoint を足すボタン。 */
+    watchWrites: 'Watch writes',
+    watchWritesTitle: 'Add a watchpoint for writes to this address (the top row if empty)',
+    watchAdded: (address: string) => `Watching writes to ${address}.`,
+    watchDuplicate: (address: string) => `Already watching writes to ${address}.`,
     /** ダンプの枠の名前（読み上げ）。 */
     contents: 'Memory contents',
     columns: {
