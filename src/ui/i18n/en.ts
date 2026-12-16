@@ -484,6 +484,229 @@ export const en = {
     urlLabel: 'URL to share',
     close: 'Close',
   },
+
+  /**
+   * 命令の解説の帯（docs/architecture.md S2b-5 (a)）。行の組み立ては src/ui/model/explain-text.ts。
+   * 値は書式を整えた文字列（`0x2A`、`(0x8000)`、`B(0x01)`）で受け取る。ニーモニック・レジスタ名・フラグ名は英語のまま。
+   * 命令の名前・フラグの理由の符号ごとの文は、ここでは文字列のキーで持ち、model が型（`Record<Operation, …>` など）に当てる。
+   */
+  explain: {
+    /** 対象のステップが無いとき（Reset・配置の直後、履歴の位置 0）。 */
+    guide: 'Press Step to see the executed instruction explained here',
+    /** 連続実行中（毎秒 10 命令以下の速度を除く）。 */
+    running: 'Running. Pause to see the last executed instruction explained',
+
+    /** 見出し。 */
+    titles: {
+      /** `text` は逆アセンブルした文（`ADD A,B`）。 */
+      instruction: (text: string, address: string) => `${text} at ${address}`,
+      int: (mode: string) => `Interrupt accepted (INT, IM ${mode})`,
+      nmi: 'Interrupt accepted (NMI)',
+      halted: (address: string) => `Waiting in HALT at ${address}`,
+      /** `bytes` は CPU が見たバイト（`0xED 0x00`）。 */
+      unimplemented: (bytes: string, address: string) => `Unimplemented instruction ${bytes} at ${address}`,
+    },
+
+    /** 1 行目: 命令の意味。被演算子は逆アセンブルした文のまま（`B`、`(HL)`、`(IX+0x05)`、`0x2A`）。 */
+    meanings: {
+      load: (destination: string, source: string) => `Load ${destination} with ${source}`,
+      push: (register: string) => `Push ${register} onto the stack`,
+      pop: (register: string) => `Pop the top of the stack into ${register}`,
+      exchange: (first: string, second: string) => `Swap the values of ${first} and ${second}`,
+      exx: "Swap BC, DE and HL with the shadow registers BC', DE' and HL'",
+      add: (destination: string, source: string) =>
+        `Add ${source} to ${destination} and put the result in ${destination}`,
+      adc: (destination: string, source: string) =>
+        `Add ${source} and the carry C to ${destination} and put the result in ${destination}`,
+      sub: (destination: string, source: string) =>
+        `Subtract ${source} from ${destination} and put the result in ${destination}`,
+      sbc: (destination: string, source: string) =>
+        `Subtract ${source} and the carry C from ${destination} and put the result in ${destination}`,
+      and: (source: string) => `AND each bit of A with ${source} and put the result in A`,
+      xor: (source: string) => `XOR each bit of A with ${source} and put the result in A`,
+      or: (source: string) => `OR each bit of A with ${source} and put the result in A`,
+      cp: (source: string) => `Compare A with ${source}: subtract only to set the flags, leaving A unchanged`,
+      inc: (target: string) => `Add 1 to ${target}`,
+      dec: (target: string) => `Subtract 1 from ${target}`,
+      daa: 'Adjust A to BCD (two decimal digits) after an addition or subtraction',
+      cpl: 'Invert every bit of A',
+      neg: 'Negate A (0 − A)',
+      scf: 'Set the carry C to 1',
+      ccf: 'Invert the carry C',
+      rotateLeft: (target: string) => `Rotate ${target} left by 1 bit (bit 7 goes to bit 0 and to the carry C)`,
+      rotateRight: (target: string) => `Rotate ${target} right by 1 bit (bit 0 goes to bit 7 and to the carry C)`,
+      rotateLeftCarry: (target: string) =>
+        `Rotate ${target} left by 1 bit through the carry C (C goes to bit 0, bit 7 goes to C)`,
+      rotateRightCarry: (target: string) =>
+        `Rotate ${target} right by 1 bit through the carry C (C goes to bit 7, bit 0 goes to C)`,
+      shiftLeft: (target: string) => `Shift ${target} left by 1 bit (bit 0 becomes 0, bit 7 goes to the carry C)`,
+      shiftRightArithmetic: (target: string) =>
+        `Shift ${target} right by 1 bit (bit 7, the sign, stays; bit 0 goes to the carry C)`,
+      shiftLeftSetting: (target: string) =>
+        `Shift ${target} left by 1 bit (bit 0 becomes 1, bit 7 goes to the carry C; an undocumented instruction)`,
+      shiftRightLogical: (target: string) =>
+        `Shift ${target} right by 1 bit (bit 7 becomes 0, bit 0 goes to the carry C)`,
+      rld: 'Rotate the low digit of A and the two digits of (HL) left by one digit (4 bits); the high digit of A stays',
+      rrd: 'Rotate the low digit of A and the two digits of (HL) right by one digit (4 bits); the high digit of A stays',
+      bit: (bit: string, target: string) => `Test whether bit ${bit} of ${target} is 0 (only the flags change)`,
+      set: (bit: string, target: string) => `Set bit ${bit} of ${target} to 1`,
+      res: (bit: string, target: string) => `Reset bit ${bit} of ${target} to 0`,
+      jump: (target: string) => `Jump to ${target}`,
+      /** `condition` は `condition` の文（`NZ (Z = 0)`）。 */
+      jumpIf: (condition: string, target: string) => `Jump to ${target} if ${condition}`,
+      /** `JP (HL)`・`JP (IX)`・`JP (IY)`。 */
+      jumpRegister: (register: string) => `Jump to the address held in ${register}`,
+      djnz: (target: string) => `Subtract 1 from B, and jump to ${target} if B is not 0`,
+      call: (target: string) => `Call the subroutine at ${target} (push the return address, then jump)`,
+      callIf: (condition: string, target: string) =>
+        `If ${condition}, call the subroutine at ${target} (push the return address, then jump)`,
+      ret: 'Return from a subroutine (pop the return address into PC)',
+      retIf: (condition: string) => `If ${condition}, return from a subroutine (pop the return address into PC)`,
+      reti: 'Return from an interrupt handler (pop the return address into PC)',
+      retn: 'Return from an NMI handler (pop the return address into PC and copy IFF2 back to IFF1)',
+      rst: (target: string) => `Call the fixed address ${target} (push the return address, then jump)`,
+      /** `IN A,(n)`。`port` は `0x10`。 */
+      in: (destination: string, port: string) => `Read port ${port} into ${destination}`,
+      /** `IN r,(C)`。 */
+      inC: (destination: string) => `Read the port numbered by C into ${destination}`,
+      out: (port: string, source: string) => `Write ${source} to port ${port}`,
+      outC: (source: string) => `Write ${source} to the port numbered by C`,
+      ldi: 'Copy (HL) to (DE), add 1 to HL and DE, and subtract 1 from BC',
+      ldd: 'Copy (HL) to (DE), subtract 1 from HL and DE, and subtract 1 from BC',
+      ldir: 'Copy (HL) to (DE), add 1 to HL and DE, subtract 1 from BC, and repeat until BC is 0',
+      lddr: 'Copy (HL) to (DE), subtract 1 from HL and DE, subtract 1 from BC, and repeat until BC is 0',
+      cpi: 'Compare A with (HL), add 1 to HL, and subtract 1 from BC',
+      cpd: 'Compare A with (HL), subtract 1 from HL, and subtract 1 from BC',
+      cpir: 'Compare A with (HL), add 1 to HL, subtract 1 from BC, and repeat until they match or BC is 0',
+      cpdr: 'Compare A with (HL), subtract 1 from HL, subtract 1 from BC, and repeat until they match or BC is 0',
+      ini: 'Read the port numbered by C into (HL), add 1 to HL, and subtract 1 from B',
+      ind: 'Read the port numbered by C into (HL), subtract 1 from HL, and subtract 1 from B',
+      inir: 'Read the port numbered by C into (HL), add 1 to HL, subtract 1 from B, and repeat until B is 0',
+      indr: 'Read the port numbered by C into (HL), subtract 1 from HL, subtract 1 from B, and repeat until B is 0',
+      outi: 'Write (HL) to the port numbered by C, add 1 to HL, and subtract 1 from B',
+      outd: 'Write (HL) to the port numbered by C, subtract 1 from HL, and subtract 1 from B',
+      otir: 'Write (HL) to the port numbered by C, add 1 to HL, subtract 1 from B, and repeat until B is 0',
+      otdr: 'Write (HL) to the port numbered by C, subtract 1 from HL, subtract 1 from B, and repeat until B is 0',
+      nop: 'Do nothing',
+      halt: 'Stop and wait for an interrupt or Reset',
+      di: 'Disable interrupts (IFF1 and IFF2 to 0)',
+      ei: 'Enable interrupts (IFF1 and IFF2 to 1; INT is accepted only after the next instruction)',
+      im: (mode: string) => `Set the interrupt mode to IM ${mode}`,
+    },
+    /** 条件の名前と、成り立つときのフラグ（`NZ (Z = 0)`）。日本語は全角の括弧で終わるので、続く文との間に空白を入れない。 */
+    condition: (name: string, test: string) => `${name} (${test})`,
+
+    /** 命令以外のステップの意味（1 行目）。 */
+    interrupts: {
+      nmi: (returnAddress: string, target: string) =>
+        `Accept the NMI: push the return address ${returnAddress} and jump to ${target} (IFF1 to 0; IFF2 keeps the previous IFF1)`,
+      /** `bus` はデータバスの値（`0xFF`）。 */
+      im0: (bus: string, returnAddress: string, target: string) =>
+        `Accept the INT in IM 0: run the data bus value ${bus} as an RST instruction, pushing the return address ${returnAddress} and jumping to ${target}`,
+      im1: (returnAddress: string, target: string) =>
+        `Accept the INT in IM 1: push the return address ${returnAddress} and jump to ${target}`,
+      /** `table` は表の番地（`I` × 256 + データバスの値）。 */
+      im2: (i: string, bus: string, table: string, returnAddress: string, target: string) =>
+        `Accept the INT in IM 2: push the return address ${returnAddress}, then jump to ${target}, read from the table at ${table} (I = ${i}, data bus ${bus})`,
+    },
+    halted: 'Stopped by HALT. Until an interrupt or Reset, only R advances',
+    unimplemented: 'This CPU cannot execute this byte sequence, so it stopped without changing anything',
+
+    /** 2 行目: 実際の値。 */
+    port: (port: string, device: string) => `port ${port} (${device})`,
+    devices: {
+      'uart-data': 'UART data',
+      'uart-status': 'UART status',
+      led: 'LEDs',
+      'dip-switch': 'DIP switches',
+      'seven-segment': '7-segment LED',
+      reserved: 'reserved',
+      none: 'nothing connected',
+    },
+    /** 書けなかった書き込み。`line` は転送や式の文、`reason` は `notWritten` の文。 */
+    blockedWrite: (line: string, reason: string) => `${line} (not written: ${reason})`,
+    notWritten: {
+      'rom-protected': 'ROM cannot be changed',
+      unmapped: 'nothing at that address',
+    },
+    /** `CP`・`CPI` などの式（`A(0x41) − B(0x41) → 0x00`）。 */
+    compareOnly: (expression: string) => `${expression} (compare only; A is unchanged)`,
+    /** `term` は `B(0x80)`。 */
+    bitTest: (bit: string, term: string, value: string) => `Bit ${bit} of ${term} is ${value}`,
+    /** `flags` は `N = 0, H = 1, C = 0`、`correction` は `0x06`。 */
+    daaCorrection: (flags: string, correction: string) => `From ${flags} and A, the adjustment is ${correction}`,
+    /** 条件の判定。`test` は実行前のフラグ（`Z = 1`）、`condition` は条件の名前（`NZ`）。 */
+    taken: (test: string, condition: string, target: string) => `${test}, so ${condition} holds → to ${target}`,
+    notTaken: (test: string, condition: string, next: string) =>
+      `${test}, so ${condition} does not hold → on to ${next}`,
+    djnzTaken: (counter: string, target: string) => `B = ${counter}, not 0 → to ${target}`,
+    djnzDone: (next: string) => `B = 0x00, so the loop ends → on to ${next}`,
+    /** くり返す形のブロック命令。`register` は `BC` か `B`。 */
+    repeating: (register: string, counter: string, address: string) =>
+      `${register} = ${counter}, not 0, so it repeats (PC goes back to ${address})`,
+    repeatDone: (register: string, counter: string) => `${register} = ${counter}, so it ends`,
+    repeatFound: (register: string, counter: string) => `A matched (HL), so it ends (${register} = ${counter})`,
+
+    /** 3 行目: フラグの理由。`term` は `flagTerms` の文、`name` は `Z`・`P/V` など。 */
+    flag: (term: string, name: string, value: string, reason: string) => `${name} (${term}) = ${value}: ${reason}`,
+    flagTerms: {
+      sign: 'sign',
+      zero: 'zero',
+      halfCarry: 'half carry',
+      parity: 'parity',
+      overflow: 'overflow',
+      parityOverflow: 'parity/overflow',
+      subtract: 'subtract',
+      carry: 'carry',
+    },
+    /** 理由。`…Set` は値が 1、`…Clear` は 0 のときの文。 */
+    reasons: {
+      signSet: (bit: string) => `bit ${bit} of the result is 1 (negative)`,
+      signClear: (bit: string) => `bit ${bit} of the result is 0`,
+      zeroSet: 'the result is 0',
+      zeroClear: 'the result is not 0',
+      /** `bits` は `4`（16bit の演算では `12`）。 */
+      halfCarrySet: (bits: string) => `carry out of the low ${bits} bits`,
+      halfCarryClear: (bits: string) => `no carry out of the low ${bits} bits`,
+      halfBorrowSet: (bits: string) => `borrow out of the low ${bits} bits`,
+      halfBorrowClear: (bits: string) => `no borrow out of the low ${bits} bits`,
+      overflowSet: (min: string, max: string) => `as a signed number, the result went outside ${min} to ${max}`,
+      overflowClear: (min: string, max: string) => `as a signed number, the result stays within ${min} to ${max}`,
+      paritySet: 'the result has an even number of 1 bits',
+      parityClear: 'the result has an odd number of 1 bits',
+      carrySet: (bit: string) => `carry out of bit ${bit}`,
+      carryClear: (bit: string) => `no carry out of bit ${bit}`,
+      borrowSet: 'borrow out of the top bit',
+      borrowClear: 'no borrow out of the top bit',
+      shiftedOut: (bit: string) => `bit ${bit} was shifted out`,
+      fixedSet: 'this instruction always sets it to 1',
+      fixedReset: 'this instruction always resets it to 0',
+      complemented: 'inverted from the previous value',
+      copiedCarry: 'copy of C before inverting',
+      copiedIff2: 'copy of IFF2 (interrupt enable)',
+      counterNotZeroSet: 'BC is not 0 yet',
+      counterNotZeroClear: 'BC reached 0',
+      counterZeroSet: 'B reached 0',
+      counterZeroClear: 'B is not 0 yet',
+      bitZeroSet: (bit: string) => `the tested bit ${bit} is 0`,
+      bitZeroClear: (bit: string) => `the tested bit ${bit} is 1`,
+      daaHalfSet: 'adjusting the low digit carried or borrowed into the high digit',
+      daaHalfClear: 'adjusting the low digit did not reach the high digit',
+      daaCarrySet: 'the high digit was adjusted too (a decimal carry or borrow)',
+      daaCarryClear: 'the high digit needed no adjustment',
+      unspecifiedSign: 'unspecified in the manual; this CPU sets it to 1 when bit 7 is tested and is 1',
+      unspecifiedParity: 'unspecified in the manual; this CPU sets it to the same value as Z',
+      loaded: 'loaded into F from the stack',
+      exchanged: "the value that was in the shadow F'",
+    },
+
+    /** 4 行目: T ステート。 */
+    tStates: (count: string) => `${count} ${plural(count, 'T-state', 'T-states')}`,
+    tStatesTaken: (count: string) => `${count} ${plural(count, 'T-state', 'T-states')} (taken)`,
+    tStatesNotTaken: (count: string) => `${count} ${plural(count, 'T-state', 'T-states')} (not taken)`,
+    tStatesRepeating: (count: string) => `${count} ${plural(count, 'T-state', 'T-states')} (repeating)`,
+    tStatesDone: (count: string) => `${count} ${plural(count, 'T-state', 'T-states')} (finished)`,
+  },
 };
 
 /**
