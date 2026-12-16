@@ -13,12 +13,24 @@
 import type { MemoryBus } from '../bus/types';
 import { CPU_STATE_KEYS, PACKED_STATE_LENGTH } from '../cpu/state';
 import type { StepResult } from '../cpu/step-result';
-import { ACCESS_WRITE, MAX_STEP_ACCESSES, StepTrace, buildStepResult } from '../cpu/step-trace';
+import {
+  ACCESS_IO_IN,
+  ACCESS_IO_OUT,
+  ACCESS_READ,
+  ACCESS_WRITE,
+  ACCESS_WRITE_UNMAPPED,
+  MAX_STEP_ACCESSES,
+  StepTrace,
+  buildStepResult,
+} from '../cpu/step-trace';
 import type { Z80Cpu } from '../cpu/z80';
 import type { Device, DeviceChange } from '../devices/device';
+import { checkHistoryQuery, registerFieldOf } from './search';
+import type { HistoryQuery, RegisterField } from './search';
 
-/** 詰めた状態（`packState` の形）の中での、`nmiPending` の位置。 */
+/** 詰めた状態（`packState` の形）の中での、`nmiPending` と `PC` の位置。 */
 const PACKED_NMI_PENDING = CPU_STATE_KEYS.indexOf('nmiPending');
+const PACKED_PC = CPU_STATE_KEYS.indexOf('PC');
 
 /** 履歴に持つ命令数の既定値（要件 5.1 の「5,000〜10,000 ステップ」の上限）。 */
 export const DEFAULT_HISTORY_CAPACITY = 10_000;
@@ -407,6 +419,129 @@ export class History {
     }
     scratch.tStates = this.tStates[slot] ?? 0;
     return scratch;
+  }
+
+  // -------------------------------------------------------------------------
+  // 検索
+  // -------------------------------------------------------------------------
+
+  /**
+   * 今の位置から `direction` の向きに、`query` に当たるステップを探し、そのステップを実行した直後の
+   * 位置（ステップが `q` 番目の記録なら `q`）を返す。位置は動かさない（移すのは呼ぶ側）。
+   *
+   * - `'backward'`: 位置 `position - 1` から 1 へ。`'forward'`: 位置 `position + 1` から `length` へ。
+   *   今の位置そのものは見ないので、続けて呼べば、当たる位置を順にたどれる
+   * - 当たりの決まりは `HistoryQuery` の説明。レジスタの「後の値」は、次の記録の実行前の状態
+   *   （最後の記録なら、最新の位置の状態）
+   *
+   * @returns 当たった位置。無ければ、または記録を切っている・履歴が空なら undefined。
+   * @throws `query` の番地・ポートが範囲外、`start > end`、種類が不正、`direction` が不正な場合
+   *         （RangeError。記録を切っていても、条件は検査する）。
+   */
+  find(query: HistoryQuery, direction: 'backward' | 'forward'): number | undefined {
+    const checked = checkHistoryQuery(query);
+    if (direction !== 'backward' && direction !== 'forward') {
+      throw new RangeError(`History search direction must be backward or forward: ${String(direction)}`);
+    }
+    if (!this.isRecording || this.count === 0) {
+      return undefined;
+    }
+    const matches = this.matcherOf(checked);
+    if (direction === 'backward') {
+      for (let position = this.cursor - 1; position >= 1; position--) {
+        if (matches(position)) {
+          return position;
+        }
+      }
+    } else {
+      for (let position = this.cursor + 1; position <= this.count; position++) {
+        if (matches(position)) {
+          return position;
+        }
+      }
+    }
+    return undefined;
+  }
+
+  /** 位置（1〜`length`）へ着いたステップが、条件に当たるかを調べる関数。検索 1 回に 1 つ作る。 */
+  private matcherOf(query: HistoryQuery): (position: number) => boolean {
+    switch (query.kind) {
+      case 'pc': {
+        const address = query.address;
+        return (position) => {
+          const slot = this.slotOf(position - 1);
+          return (
+            this.statuses[slot] === STATUS_EXECUTED &&
+            this.states[slot * PACKED_STATE_LENGTH + PACKED_PC] === address
+          );
+        };
+      }
+      case 'memory':
+        // 書き込みの 3 種類（書けた・ROM・割り当て無し）は、種類の番号が続いている。
+        return query.access === 'read'
+          ? this.accessMatcher(ACCESS_READ, ACCESS_READ, query.start, query.end)
+          : this.accessMatcher(ACCESS_WRITE, ACCESS_WRITE_UNMAPPED, query.start, query.end);
+      case 'io': {
+        const kind = query.direction === 'in' ? ACCESS_IO_IN : ACCESS_IO_OUT;
+        return this.accessMatcher(kind, kind, query.port, query.port);
+      }
+      case 'interrupt': {
+        const acceptsInt = query.interrupt !== 'NMI';
+        const acceptsNmi = query.interrupt !== 'INT';
+        return (position) => {
+          const status = this.statuses[this.slotOf(position - 1)];
+          return (
+            (acceptsInt && status === STATUS_INTERRUPT_INT) ||
+            (acceptsNmi && status === STATUS_INTERRUPT_NMI)
+          );
+        };
+      }
+      case 'register':
+        return this.registerMatcher(registerFieldOf(query.target));
+    }
+  }
+
+  /** 種類が `firstKind`〜`lastKind` で、番地（ポート）が `start`〜`end` のアクセスを持つか。 */
+  private accessMatcher(
+    firstKind: number,
+    lastKind: number,
+    start: number,
+    end: number,
+  ): (position: number) => boolean {
+    return (position) => {
+      const slot = this.slotOf(position - 1);
+      const base = slot * MAX_STEP_ACCESSES;
+      const count = this.accessCount[slot] ?? 0;
+      for (let index = 0; index < count; index++) {
+        const kind = this.accessKind[base + index] ?? -1;
+        const address = this.accessAddress[base + index] ?? -1;
+        if (kind >= firstKind && kind <= lastKind && address >= start && address <= end) {
+          return true;
+        }
+      }
+      return false;
+    };
+  }
+
+  /**
+   * ステップの前と後で、レジスタ（`field` の場所の `mask` のビット）が変わったか。
+   *
+   * 最後の記録の「後」は、最新の位置の状態で、最新の位置を離れるときに `latestState` へ控えてある。
+   * 最新の位置にいるあいだは、最後の記録を見ない（後ろ向きは今の位置を飛ばし、前向きは見るものが無い）。
+   */
+  private registerMatcher(field: RegisterField): (position: number) => boolean {
+    const { indexes, mask } = field;
+    return (position) => {
+      const before = this.slotOf(position - 1) * PACKED_STATE_LENGTH;
+      const afterStates = position < this.count ? this.states : this.latestState;
+      const after = position < this.count ? this.slotOf(position) * PACKED_STATE_LENGTH : 0;
+      for (const index of indexes) {
+        if ((((this.states[before + index] ?? 0) ^ (afterStates[after + index] ?? 0)) & mask) !== 0) {
+          return true;
+        }
+      }
+      return false;
+    };
   }
 
   // -------------------------------------------------------------------------

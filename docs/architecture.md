@@ -1616,7 +1616,8 @@ class Z80Cpu {
 
 ```
 src/core/history/
-└── history.ts                  # History、HistoryOptions、DEFAULT_HISTORY_CAPACITY（10,000）
+├── history.ts                  # History、HistoryOptions、DEFAULT_HISTORY_CAPACITY（10,000）
+└── search.ts                   # 履歴の検索の条件: HistoryQuery / RegisterTarget と検査（Stage 2a。S2a-4）
 ```
 
 **(a) 記録の中身**
@@ -1663,6 +1664,8 @@ class History {
   resultAt(position: number): StepResult | undefined;
   /** その位置へ着いたステップの記録を、使い回しの StepTrace に写して返す（Stage 2a。S2a-3 (d)）。 */
   traceAt(position: number): StepTrace | undefined;
+  /** 条件に当たるステップを、今の位置から前か後ろへ探し、その位置を返す。位置は動かさない（Stage 2a。S2a-4）。 */
+  find(query: HistoryQuery, direction: 'backward' | 'forward'): number | undefined;
   /** 記録をすべて捨てる。ボードは変えない（今の状態が新しい出発点になる）。累計は変えない。 */
   clear(): void;
   /** 今の位置までに実行した命令数と T ステート数（reset() からの累計）。 */
@@ -5028,3 +5031,12 @@ export interface Watchpoint {
   * `tests/core/history/trace-at.test.ts`（7 件）: 記録が実行したときの CPU の記録と同じこと（命令・停止中の 1 サイクル・INT・NMI）、範囲の外、容量を越えた後、`resultAt` と交互に呼んだ場合、`Board.lastTrace` の 3 つの場合。
   * `tests/ui/model/messages.test.ts`: 止まった理由の文（日英）。
 * 変異（コードを 1 か所ずつわざと壊す）: 28 通りのうち 27 通りで、テストが気づいた。残る 1 通りは「`HALT` で止まったステップでは照合しない」で、結果が変わらない（`HALT` と停止中のサイクルのアクセスは、取り出しだけ）。I/O のポートの下位 8 ビットの切り出しを外す変異は、記録がもともと下位 8 ビットなので試していない。
+
+**ステップ 2: 履歴の検索**（2026-12-16）
+
+* `src/core/history/search.ts`（新規）: `HistoryQuery`・`RegisterTarget`、条件の検査（`checkHistoryQuery`。1 度だけ読み、写しを返す）、レジスタから詰めた状態の場所とビットへの表。`src/core/history/history.ts`: `find`。条件ごとの照合の関数を検索 1 回に 1 つ作り、記録の型付き配列を直接読む（オブジェクトを作らない）。`src/core/index.ts`: `HistoryQuery`・`RegisterTarget` を公開した。
+* 条件は、記録を切っていても検査する（不正なら RangeError）。向きが `'backward'` / `'forward'` でなければ RangeError。
+* 設計から変えたこと: 最新の位置にいるあいだは、最後の記録を見ない（後ろ向きは今の位置を飛ばし、前向きは見るものが無い）。最後の記録の「後」を読むのは過去の位置にいるときだけで、そのときは最新の位置を離れるときに控えた状態がある。そのため、`resultAt` のように最新の位置で CPU から控え直す処理は要らない（書いていない）。S2a-8 の「最後の記録のレジスタの変化（最新の位置にいるときと、過去にいるとき）」は、過去の位置から前向きに探す場合と、最新の位置から後ろ向きに探すと最後の記録を飛ばす場合で確かめた。
+* テスト: `tests/core/history/find.test.ts`（58 件。5,890 件 → 5,948 件）。条件ごと（PC は命令の途中の番地・停止中のサイクル・割り込みの受け付けに当たらない、`LDIR` の各回、書けなかった書き込み、取り出しを除くこと、範囲の端、I/O の向き、INT・NMI・両方、受け付けで積む書き込み、レジスタ 19 種）・向きごと、今の位置を飛ばすこと、位置 0 と最新、記録を切っている・空、容量を越えた後、最後の記録、記録のあいだの NMI の控え、位置とボードを動かさないこと、条件の検査 16 通りと向き。でたらめなプログラム（400 件の記録、INT・NMI を含む）で、25 の位置 × 70 ほどの条件 × 両向きを、`resultAt` の結果から 1 件ずつ調べた答えと比べる。
+* 変異: 26 通りすべてで、テストが気づいた。
+* 速さ（S2a-4 (d)）はステップ 6 で測る。

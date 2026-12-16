@@ -94,6 +94,7 @@ export type {
 
 export { DEFAULT_HISTORY_CAPACITY, History } from './history/history';
 export type { HistoryOptions } from './history/history';
+export type { HistoryQuery, RegisterTarget } from './history/search';
 
 export { Board, INTERRUPT_BUS_VALUE, STANDARD_MEMORY_MAP } from './board/board';
 export type { BoardOptions, ProgramImage, ProgramSegment } from './board/board';
