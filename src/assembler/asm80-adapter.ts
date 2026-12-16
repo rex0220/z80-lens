@@ -39,6 +39,12 @@ const ORIGIN_DIRECTIVE = '.ORG';
  */
 const DUP_PATTERN = /[0-9]+\s*DUP\s*\(.*\)/i;
 
+/**
+ * マクロを展開するときに、ライブラリが呼び出しの行の前に置く行の `remark` の先頭。後ろに呼び出しの行
+ * そのもの（コメントも含む）が続き、その後の行（`macro` にマクロの名前が入る）が展開した本体になる。
+ */
+const MACRO_UNROLL_PREFIX = '*Macro unroll:';
+
 /** ビット番号を取る命令。ライブラリは、ビット番号を 10 進の数字としてだけ読み、0〜7 かを確かめない。 */
 const BIT_INSTRUCTIONS: ReadonlySet<string> = new Set(['BIT', 'SET', 'RES']);
 
@@ -232,6 +238,18 @@ function hasUnbalancedParentheses(operand: string): boolean {
   return depth !== 0;
 }
 
+/**
+ * マクロの呼び出しの行に、ライブラリが展開する `DUP` があるか。
+ *
+ * ライブラリは、呼び出しの引数の `DUP` を、本体に渡す前に展開する（`M1 7,1 DUP (2,A)` → 引数は `2,A`）。
+ * 展開した本体の行には `DUP` が残らないので、呼び出しの行を見る。ライブラリと同じく、文字・文字列の
+ * 定数（`"…"`・`'…'`）の中と、`;` から後ろ（コメント）は見ない。
+ */
+function callHasDup(callLine: string): boolean {
+  const statement = callLine.replace(/"(.*?)"/g, '0').replace(/'(.*?)'/g, '0').split(';', 1)[0] ?? '';
+  return DUP_PATTERN.test(statement);
+}
+
 /** `BIT` / `SET` / `RES` のビット番号として、ライブラリが正しく読める書き方（10 進の 0〜7）か。 */
 function isBitNumber(operand: string | undefined): boolean {
   return operand !== undefined && /^\s*[0-9]+\s*$/.test(operand) && parseInt(operand, 10) <= 7;
@@ -252,6 +270,7 @@ function readOperands(value: unknown): string[] | undefined {
  * 命令の行を、ライブラリが誤りにしなかった書き方で受け付けない理由。受け付けるなら undefined。
  * バイト列そのものを命令の表で見比べるのは、この後（`checkInstruction`）。
  *
+ * - その行を展開したマクロの呼び出しの引数に `DUP` がある（`callHasDup`）
  * - 被演算子に `DUP` がある（ライブラリが被演算子を丸ごと置き換え、`params` に残らない。
  *   `LD A,1 DUP (A,2)(` → `LD A,2`）
  * - 被演算子の括弧が釣り合っていない（`hasUnbalancedParentheses`）
@@ -264,7 +283,11 @@ function rejectInstruction(
   paramstring: unknown,
   operands: readonly string[],
   values: unknown,
+  dupInMacroCall: boolean,
 ): string | undefined {
+  if (dupInMacroCall) {
+    return 'DUP is not supported in instruction operands (passed as a macro argument)';
+  }
   if (typeof paramstring === 'string' && DUP_PATTERN.test(paramstring)) {
     return 'DUP is not supported in instruction operands';
   }
@@ -293,9 +316,17 @@ function readCompileResult(result: unknown): AssembleResult {
 
   const lines: (EmittedLine | OriginLine | RejectedLine)[] = [];
   let entryLine: number | undefined;
+  // 今の行が、引数に `DUP` のあるマクロの呼び出しを展開したものか。
+  let inDupMacroCall = false;
   for (const row of result['dump'] as unknown[]) {
     if (!isRecord(row)) {
       return unexpectedOutput('a dump row is not an object');
+    }
+    const remark = row['remark'];
+    if (typeof remark === 'string' && remark.startsWith(MACRO_UNROLL_PREFIX)) {
+      inDupMacroCall = callHasDup(remark.slice(MACRO_UNROLL_PREFIX.length));
+    } else if (typeof row['macro'] !== 'string') {
+      inDupMacroCall = false;
     }
     // 条件付きアセンブル（.IF）で飛ばした行にも、バイト列が付いている。
     if (row['ifskip'] === true) {
@@ -325,7 +356,11 @@ function readCompileResult(result: unknown): AssembleResult {
       if (operands === undefined) {
         return unexpectedOutput('an instruction has no operand list', line);
       }
-      const error = rejectInstruction(mnemonic, row['paramstring'], operands, values);
+      // 被演算子を書いた命令の行には、分ける前の被演算子（`DUP` を見る）がある。被演算子の無い命令には無い。
+      if (operands.length > 0 && typeof row['paramstring'] !== 'string') {
+        return unexpectedOutput('an instruction has no operand text', line);
+      }
+      const error = rejectInstruction(mnemonic, row['paramstring'], operands, values, inDupMacroCall);
       if (error !== undefined) {
         lines.push({ line, error });
         continue;

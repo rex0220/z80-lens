@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createAsm80Adapter, Z80_MNEMONICS } from '../../src/assembler';
 import type { AssembledProgram, AssembleError, SourceMapEntry } from '../../src/assembler';
-import { Board, runBatch } from '../../src/core';
+import { Board, decodeInstruction, runBatch } from '../../src/core';
 import { sourceOf, tableInstructions } from '../helpers/instruction-table';
 
 const assembler = createAsm80Adapter();
@@ -612,7 +612,7 @@ describe('Asm80Adapter: 命令の照合（CPU の命令の表で見比べる）'
       .flatMap((from) => [`LD ${to},${from}`, `ld ${to.toLowerCase()},${from.toLowerCase()}`]),
   );
 
-  it('CPU の命令の表のすべての命令を、表どおりに書けばアセンブルできる（大文字でも小文字でも）', async () => {
+  it('CPU の命令の表のすべての命令を、表どおりに書けば、その命令にアセンブルできる（大文字でも小文字でも）', async () => {
     const failures: string[] = [];
     for (const { mnemonic } of tableInstructions()) {
       const { name, operands } = sourceOf(mnemonic);
@@ -621,6 +621,13 @@ describe('Asm80Adapter: 命令の照合（CPU の命令の表で見比べる）'
         const result = await assembler.assemble(` ${written}\n`);
         if (!result.ok) {
           failures.push(`${written}: ${result.errors[0]?.message ?? ''}`);
+          continue;
+        }
+        // 照合とは別に、出力をもう一度読んで、書いた命令そのものか（長さも）を確かめる。
+        const bytes = [...(result.program.segments[0]?.bytes ?? [])];
+        const { info, length } = decodeInstruction((at) => bytes[at] ?? 0, 0);
+        if (info?.mnemonic !== mnemonic || length !== bytes.length) {
+          failures.push(`${written}: produced ${info?.mnemonic ?? 'nothing'} (${length} of ${bytes.length} bytes)`);
         }
       }
     }
@@ -631,6 +638,7 @@ describe('Asm80Adapter: 命令の照合（CPU の命令の表で見比べる）'
 
   it.each<{ source: string; bytes: number[] }>([
     { source: 'IN F,(C)', bytes: [0xED, 0x70] }, // CPU が実装しない並び（実行するとそこで止まる）
+    { source: 'OUT (C),F', bytes: [0xED, 0x71] }, // 同じ
     { source: 'BIT 07,A', bytes: [0xCB, 0x7F] },
     { source: 'RST 38h', bytes: [0xFF] },
     { source: 'LD A,(IX)', bytes: [0xDD, 0x7E, 0x00] },

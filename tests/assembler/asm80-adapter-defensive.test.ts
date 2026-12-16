@@ -24,7 +24,10 @@ function row(
   opcode: unknown = 'DB',
   params: unknown = [],
 ) {
-  return { numline, addr, lens, opcode, params };
+  // 本物のライブラリと同じく、被演算子のある行には、分ける前の被演算子（`paramstring`）を付ける。
+  return Array.isArray(params) && params.length > 0
+    ? { numline, addr, lens, opcode, params, paramstring: params.join(',') }
+    : { numline, addr, lens, opcode, params };
 }
 
 function output(dump: unknown, extra: Record<string, unknown> = {}) {
@@ -419,6 +422,19 @@ describe('Asm80Adapter: 命令の行の検査（S2a-12 (j)）', () => {
     },
   );
 
+  it.each([undefined, 42, null])(
+    '被演算子のある命令の行に、文字列の paramstring が無ければ（%s）、前提と違う出力にする',
+    async (paramstring) => {
+      compile.mockResolvedValue(
+        output([{ numline: 2, addr: 0, lens: [0x3E, 0x02], opcode: 'LD', params: ['A', '2'], paramstring }]),
+      );
+      expect(await errorOf()).toEqual({
+        line: 2,
+        message: 'Unexpected assembler output: an instruction has no operand text',
+      });
+    },
+  );
+
   it('データの行の DUP と、DUP の形でない paramstring は通す', async () => {
     compile.mockResolvedValue(
       output([
@@ -433,6 +449,65 @@ describe('Asm80Adapter: 命令の行の検査（S2a-12 (j)）', () => {
     expect(result.ok && [...result.program.segments[0]!.bytes]).toEqual([
       0x01, 0x01, 0x01, 0x3E, 0x02, 0x3E, 0x03, 0x3E, 0x04, 0x00,
     ]);
+  });
+
+  describe('マクロの呼び出しの引数の DUP', () => {
+    const MACRO_DUP = 'DUP is not supported in instruction operands (passed as a macro argument)';
+    /** ライブラリがマクロを展開するときに、呼び出しの行の前に置く行。 */
+    const unroll = (call: string) => ({ remark: `*Macro unroll: ${call}`, addr: 0, bytes: 0 });
+    /** マクロを展開した本体の行。 */
+    const expanded = (line: number, addr: number, lens: number[], opcode: string, params: string[]) => ({
+      ...row(line, addr, lens, opcode, params),
+      macro: 'M1',
+    });
+
+    it.each([' M1 7,1 DUP (2,A)', 'LOOP: M1 1 dup(2,A) ; note', " M1 '(',2 DUP (A)"])(
+      '呼び出し（%s）を展開した命令の行は、エラーにする',
+      async (call) => {
+        compile.mockResolvedValue(
+          output([row(1, 0, [0x00], 'NOP'), unroll(call), expanded(2, 1, [0xCB, 0x57], 'BIT', ['2', 'A'])]),
+        );
+        expect(await errorOf()).toEqual({ line: 2, message: MACRO_DUP });
+      },
+    );
+
+    it('展開したデータの行と、DUP の無い呼び出しの命令の行は通す', async () => {
+      compile.mockResolvedValue(
+        output([
+          unroll(' M1 2 DUP (3)'),
+          expanded(2, 0, [0x03, 0x03], 'DB', ['3', '3']),
+          unroll(' M1 7,A'),
+          expanded(2, 2, [0xCB, 0x7F], 'BIT', ['7', 'A']),
+        ]),
+      );
+      const result = await assembler.assemble('');
+      expect(result.ok && [...result.program.segments[0]!.bytes]).toEqual([0x03, 0x03, 0xCB, 0x7F]);
+    });
+
+    it.each([' M1 7,A ; 1 DUP (2,A)', ' M1 7,A ; "x" 1 DUP (2,A)', ' M1 "1 DUP (2)",A', " M1 '1 DUP (2)',A"])(
+      'コメントと定数の中の DUP は見ない（%s）',
+      async (call) => {
+        compile.mockResolvedValue(output([unroll(call), expanded(2, 0, [0xCB, 0x7F], 'BIT', ['7', 'A'])]));
+        expect((await assembler.assemble('')).ok).toBe(true);
+      },
+    );
+
+    it('展開が終われば（macro の無い行の後は）、前の呼び出しの DUP を引き継がない', async () => {
+      compile.mockResolvedValue(
+        output([
+          unroll(' M1 2 DUP (3)'),
+          expanded(2, 0, [0x03, 0x03], 'DB', ['3', '3']),
+          row(5, 2, [0x00], 'NOP'),
+          expanded(2, 3, [0xCB, 0x7F], 'BIT', ['7', 'A']),
+        ]),
+      );
+      expect((await assembler.assemble('')).ok).toBe(true);
+    });
+
+    it('DUP の誤りは、同じ行の括弧の誤りより先に返す', async () => {
+      compile.mockResolvedValue(output([unroll(' M1 1 DUP (2,A)'), expanded(2, 0, [0xCB, 0x57], 'BIT', ['2', '(A'])]));
+      expect(await errorOf()).toEqual({ line: 2, message: MACRO_DUP });
+    });
   });
 
   it('出力した命令が書いた命令と違えば、その行のエラーにする（CPU の命令の表で見比べる）', async () => {
@@ -494,7 +569,7 @@ describe('Asm80Adapter: 命令の行の検査（S2a-12 (j)）', () => {
   });
 
   it('受け付けなかった行の行番号が無ければ、行不明のエラーにする', async () => {
-    compile.mockResolvedValue(output([{ addr: 0, lens: [0x7E], opcode: 'LD', params: ['(HL'] }]));
+    compile.mockResolvedValue(output([{ addr: 0, lens: [0x7E], opcode: 'LD', params: ['(HL'], paramstring: '(HL' }]));
     expect(await errorOf()).toEqual({ line: undefined, message: UNMATCHED });
   });
 });

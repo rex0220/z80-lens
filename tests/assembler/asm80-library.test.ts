@@ -26,6 +26,7 @@ interface DumpRow {
   macro?: string | null;
   params?: unknown;
   paramstring?: unknown;
+  remark?: unknown;
 }
 
 interface CompileResult {
@@ -275,6 +276,72 @@ describe('@asm80/core: ライブラリが検査しないこと（アダプタが
       [8, [0xC3, 0x00, 0x00]], // JP 0
       [9, [0xCD, 0x34, 0x12]], // CALL 0x1234（括弧を外す）
       [10, null], // バイトを出力しない
+    ]);
+  });
+
+  it('レジスタと同じ名前の定数があると、括弧の中の空白で、レジスタの間接の指定を番地・ポートの指定にする', async () => {
+    const result = await compileOk('HL EQU 0x4000\nC EQU 5\n LD A,(HL)\n LD A,( HL )\n IN A,(C)\n IN A,( C )\n');
+    expect(emitted(result)).toEqual([
+      [3, 0, [0x7E]],
+      [4, 1, [0x3A, 0x00, 0x40]], // LD A,(0x4000)
+      [5, 4, [0xED, 0x78]],
+      [6, 6, [0xDB, 0x05]], // IN A,(0x05)
+    ]);
+  });
+
+  it('CPU が実装しない ED 70・ED 71 は IN F,(C)・OUT (C),F と書く。空の変位とメモリどうしの転送は DD 76 になる', async () => {
+    const result = await compileOk(' IN F,(C)\n OUT (C),F\n LD (HL),(IX+)\n');
+    expect(emitted(result)).toEqual([
+      [1, 0, [0xED, 0x70]],
+      [2, 2, [0xED, 0x71]],
+      [3, 4, [0xDD, 0x76]],
+    ]);
+  });
+
+  it('数の後ろの B・Q・O は 2 進・8 進。0b で始まる書き方や、桁に使えない数字は、別の値に読む', async () => {
+    const result = await compileOk(' RST 111000B\n RST 70Q\n RST 70o\n IM 10b\n RST 0b111000\n IM 12B\n IM 18Q\n');
+    expect(emitted(result)).toEqual([
+      [1, 0, [0xFF]],
+      [2, 1, [0xFF]],
+      [3, 2, [0xFF]],
+      [4, 3, [0xED, 0x5E]],
+      [5, 5, [0xC7]], // RST 0x00
+      [6, 6, [0xED, 0x56]], // IM 1
+      [7, 8, [0xED, 0x56]], // IM 1
+    ]);
+  });
+
+  it('マクロの呼び出しの引数の DUP は、展開する前に置き換える。呼び出しの行は「*Macro unroll:」の行に残る', async () => {
+    const result = await compileOk('M1: .MACRO\n BIT %%1,%%2\n .ENDM\n M1 7,1 DUP (2,A) ; note\n NOP\n');
+    const index = result.dump.findIndex((row) => typeof row.remark === 'string' && row.remark.startsWith('*Macro unroll:'));
+    expect(result.dump[index]?.remark).toBe('*Macro unroll:  M1 7,1 DUP (2,A) ; note');
+    expect(result.dump.slice(index + 1).map((row) => [row.numline, row.macro ?? null, row.paramstring ?? null, row.lens])).toEqual([
+      [2, 'M1', '2,A', [0xCB, 0x57]], // BIT 2,A（本体の行。呼び出しの DUP は残らない）
+      [5, null, null, [0x00]],
+    ]);
+  });
+
+  it('命令の行は、被演算子があれば paramstring を持つ（マクロ・.REPT・.IF・.PHASE の中も）。被演算子の無い命令には無い', async () => {
+    const result = await compileOk(
+      'M1: .MACRO\n LD A,%%1\n .ENDM\n M1 5\n .REPT 2\n ADD A,B\n .ENDM\n .IF 1\n OUT (0x10),A\n .ENDIF\n .PHASE 0x8000\n JP $\n .DEPHASE\n NOP\n',
+    );
+    const instructions = result.dump.filter((row) => typeof row.opcode === 'string' && Z80_MNEMONICS.has(row.opcode));
+    expect(instructions.map((row) => [row.opcode, typeof row.paramstring])).toEqual([
+      ['LD', 'string'],
+      ['ADD', 'string'],
+      ['ADD', 'string'],
+      ['OUT', 'string'],
+      ['JP', 'string'],
+      ['NOP', 'undefined'],
+    ]);
+  });
+
+  it('.REPT の本体の行は、.ENDM の行の番号で返る', async () => {
+    const result = await compileOk(' NOP\n .REPT 2\n BIT 7,A\n .ENDM\n');
+    expect(emitted(result)).toEqual([
+      [1, 0, [0x00]],
+      [4, 1, [0xCB, 0x7F]],
+      [4, 3, [0xCB, 0x7F]],
     ]);
   });
 

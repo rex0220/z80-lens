@@ -10,12 +10,14 @@ const INCOMPLETE = (bytes: string) =>
   `Operands not understood (the assembler produced ${bytes}, which is not exactly one instruction)`;
 const PRODUCED = (instruction: string) =>
   `Operands not understood (the assembler produced ${instruction})`;
+const NOT_IMPLEMENTED = (bytes: string) =>
+  `Operands not understood (the assembler produced ${bytes}, which the CPU does not implement)`;
 
 describe('checkInstruction: 表どおりに書いた命令', () => {
   const instructions = tableInstructions();
 
   it('表のすべての命令を集めた（取りこぼしの検査）', () => {
-    expect(instructions.length).toBeGreaterThan(700);
+    expect(instructions).toHaveLength(798);
     expect(instructions.map(({ mnemonic }) => mnemonic)).toEqual(
       expect.arrayContaining(['NOP', 'LD (IX+d),n', 'BIT 7,(IY+d)', 'RST 0x38', 'IM 2', "EX AF,AF'", 'LD IXH,n']),
     );
@@ -73,6 +75,21 @@ describe('checkInstruction: 合わないもの', () => {
     { name: '名前', mnemonic: 'ADD', operands: ['A', 'B'], bytes: [0x90], error: PRODUCED('SUB B') },
     { name: 'RST の番地', mnemonic: 'RST', operands: ['0x30'], bytes: [0xFF], error: PRODUCED('RST 0x38') },
     { name: 'RST の番地を名前で', mnemonic: 'RST', operands: ['VEC'], bytes: [0xFF], error: PRODUCED('RST 0x38') },
+    { name: 'IM のモードを、桁に使えない数字で（ライブラリは 12B を 1 と読む）', mnemonic: 'IM', operands: ['12B'], bytes: [0xED, 0x56], error: PRODUCED('IM 1') },
+    { name: 'RST の番地を、桁に使えない数字で', mnemonic: 'RST', operands: ['78Q'], bytes: [0xFF], error: PRODUCED('RST 0x38') },
+    { name: 'IM のモードを、8 進の桁に使えない数字で（ライブラリは 18Q を 1 と読む）', mnemonic: 'IM', operands: ['18Q'], bytes: [0xED, 0x56], error: PRODUCED('IM 1') },
+    // CPU が実装していない並び（決めた書き方だけを受け付ける）
+    { name: '実装しない並び（空の変位とメモリどうしの転送）', mnemonic: 'LD', operands: ['(HL)', '(IX+)'], bytes: [0xDD, 0x76], error: NOT_IMPLEMENTED('0xDD 0x76') },
+    { name: '実装しない並び（DDCB の結果をレジスタにも入れる形）', mnemonic: 'RES', operands: ['0', '(IX+1)', 'B'], bytes: [0xDD, 0xCB, 0x01, 0x80], error: NOT_IMPLEMENTED('0xDD 0xCB 0x01 0x80') },
+    { name: '決めた書き方でも、違う並び', mnemonic: 'IN', operands: ['F', '(C)'], bytes: [0xED, 0x71], error: NOT_IMPLEMENTED('0xED 0x71') },
+    { name: '決めた並びでも、違う書き方', mnemonic: 'OUT', operands: ['(C)', 'F'], bytes: [0xED, 0x70], error: NOT_IMPLEMENTED('0xED 0x70') },
+    // 値を書く被演算子に、同じ命令の別の形のレジスタ（ソースの読み方が 2 通りある）
+    { name: '(HL) を番地として読んだ', mnemonic: 'LD', operands: ['A', '(HL)'], bytes: [0x3A, 0x2A, 0x00], error: PRODUCED('LD A,(0x002A)') },
+    { name: '( hl ) を番地として読んだ（空白と小文字）', mnemonic: 'ld', operands: ['a', '( hl )'], bytes: [0x3A, 0x2A, 0x00], error: PRODUCED('LD A,(0x002A)') },
+    { name: '(BC) を番地として読んだ（書き込み先）', mnemonic: 'LD', operands: ['(BC)', 'A'], bytes: [0x32, 0x05, 0x00], error: PRODUCED('LD (0x0005),A') },
+    { name: '(C) をポートとして読んだ（IN）', mnemonic: 'IN', operands: ['A', '(C)'], bytes: [0xDB, 0x01], error: PRODUCED('IN A,(0x01)') },
+    { name: '(C) をポートとして読んだ（OUT）', mnemonic: 'OUT', operands: ['(C)', 'A'], bytes: [0xD3, 0x01], error: PRODUCED('OUT (0x01),A') },
+    { name: 'B を即値として読んだ', mnemonic: 'LD', operands: ['A', 'B'], bytes: [0x3E, 0x03], error: PRODUCED('LD A,0x03') },
   ])('$name', ({ mnemonic, operands, bytes, error }) => {
     expect(checkInstruction(mnemonic, operands, bytes, 0x0010)).toBe(error);
   });
@@ -107,7 +124,16 @@ describe('checkInstruction: 合うもの', () => {
     { name: 'RST の番地（%）', mnemonic: 'RST', operands: ['%111000'], bytes: [0xFF] },
     { name: 'RST の番地（10 進）', mnemonic: 'RST', operands: ['56'], bytes: [0xFF] },
     { name: 'ビット番号の先頭の 0', mnemonic: 'BIT', operands: ['07', 'A'], bytes: [0xCB, 0x7F] },
-    { name: 'CPU が実装していない並び（長さが合えば、形は見ない）', mnemonic: 'IN', operands: ['F', '(C)'], bytes: [0xED, 0x70] },
+    { name: 'RST の番地（B）', mnemonic: 'RST', operands: ['111000B'], bytes: [0xFF] },
+    { name: 'RST の番地（b）', mnemonic: 'RST', operands: ['111000b'], bytes: [0xFF] },
+    { name: 'RST の番地（Q）', mnemonic: 'RST', operands: ['70Q'], bytes: [0xFF] },
+    { name: 'RST の番地（o）', mnemonic: 'RST', operands: ['70o'], bytes: [0xFF] },
+    { name: 'IM のモード（B）', mnemonic: 'IM', operands: ['10B'], bytes: [0xED, 0x5E] },
+    { name: 'CPU が実装していない並び（決めた書き方: IN F,(C)）', mnemonic: 'IN', operands: ['F', '(C)'], bytes: [0xED, 0x70] },
+    { name: 'CPU が実装していない並び（決めた書き方: OUT (C),F。空白と小文字）', mnemonic: 'out', operands: ['( c )', ' f '], bytes: [0xED, 0x71] },
+    { name: 'レジスタと同じ名前のラベルの番地（表に LD A,(C) は無い）', mnemonic: 'LD', operands: ['A', '(C)'], bytes: [0x3A, 0x05, 0x00] },
+    { name: 'レジスタと同じ名前のラベルの飛び先（表に JP C は無い）', mnemonic: 'JP', operands: ['C'], bytes: [0xC3, 0x05, 0x00] },
+    { name: 'レジスタの名前を含む式', mnemonic: 'LD', operands: ['A', '(HL+1)'], bytes: [0x3A, 0x01, 0x40] },
   ])('$name', ({ mnemonic, operands, bytes }) => {
     expect(checkInstruction(mnemonic, operands, bytes, 0x0000)).toBeUndefined();
   });

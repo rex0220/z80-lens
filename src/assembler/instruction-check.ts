@@ -7,12 +7,53 @@
 //
 // 特定のライブラリを知らない。被演算子は、ライブラリが分けた後のもの（コメントを除き、
 // 文字・文字列の定数を `"…"` で書いたもの。定数の中に `"` は無い）を受け取る。
+//
+// CPU が実装していない並びは、表で読めないので、受け付ける書き方を下に挙げたものだけに限る。
 
 import { decodeInstruction } from '../core';
 import { formatInstruction } from './disassembler';
 
 /** 命令の表の `(IX+d)` / `(IY+d)`。 */
 const INDEX_TEMPLATE = /^\((IX|IY)\+d\)$/;
+
+/** 命令の表で、値（即値・番地・ポート・変位・相対ジャンプの飛び先）を書く被演算子。 */
+const VALUE_TEMPLATES: ReadonlySet<string> = new Set(['n', 'nn', 'e', '(n)', '(nn)', '(IX+d)', '(IY+d)']);
+
+/**
+ * CPU が実装していない並びのうち、アセンブルを受け付けるもの（P4 で「実装しない」と決めた
+ * `ED 70`・`ED 71`。書き方はライブラリのもの）。CPU は、実行するとそこで止まる。
+ */
+const UNIMPLEMENTED_FORMS: readonly { readonly form: string; readonly bytes: readonly number[] }[] = [
+  { form: 'IN F,(C)', bytes: [0xED, 0x70] },
+  { form: 'OUT (C),F', bytes: [0xED, 0x71] },
+];
+
+/** 1 つの命令のバイト列の並びの形（プレフィックス。最後に命令の 1 バイトを足す）。 */
+const OPCODE_PREFIXES: readonly (readonly number[])[] = [[], [0xCB], [0xED], [0xDD], [0xFD], [0xDD, 0xCB, 0x00], [0xFD, 0xCB, 0x00]];
+
+let cpuForms: ReadonlySet<string> | undefined;
+
+/** CPU の命令の表にある命令の形（`'LD A,(HL)'`、`'LD A,(nn)'` など）。初めて使うときに 1 度だけ作る。 */
+function cpuInstructionForms(): ReadonlySet<string> {
+  if (cpuForms === undefined) {
+    const forms = new Set<string>();
+    for (const prefix of OPCODE_PREFIXES) {
+      for (let opcode = 0x00; opcode <= 0xFF; opcode++) {
+        const bytes = [...prefix, opcode];
+        const { info } = decodeInstruction((at) => bytes[at] ?? 0, 0);
+        if (info !== undefined) {
+          forms.add(info.mnemonic);
+        }
+      }
+    }
+    cpuForms = forms;
+  }
+  return cpuForms;
+}
+
+function formOf(name: string, operands: readonly string[]): string {
+  return operands.length === 0 ? name : `${name} ${operands.join(',')}`;
+}
 
 function hexBytes(bytes: readonly number[]): string {
   return bytes.map((byte) => `0x${byte.toString(16).toUpperCase().padStart(2, '0')}`).join(' ');
@@ -75,7 +116,11 @@ function isExpression(operand: string): boolean {
   return balanced && !empty;
 }
 
-/** 数字だけで書いた数（`0x38`・`$38`・`38H`・`%111000`・`56`）の値。式や名前なら undefined。 */
+/**
+ * 数字だけで書いた数（`0x38`・`$38`・`38H`・`%111000`・`111000B`・`70Q`・`70O`・`56`）の値。
+ * 式や名前なら undefined。ライブラリが別の値に読む書き方（`0b111000` → 0、`12B` → 1、`78Q` → 7）も
+ * undefined にして、合わないことにする。
+ */
 function parseNumber(text: string): number | undefined {
   const upper = text.toUpperCase();
   let match: RegExpExecArray | null;
@@ -85,8 +130,11 @@ function parseNumber(text: string): number | undefined {
   if ((match = /^([0-9][0-9A-F]*)H$/.exec(upper)) !== null) {
     return parseInt(match[1]!, 16);
   }
-  if ((match = /^%([01]+)$/.exec(upper)) !== null) {
+  if ((match = /^%([01]+)$/.exec(upper)) !== null || (match = /^([01]+)B$/.exec(upper)) !== null) {
     return parseInt(match[1]!, 2);
+  }
+  if ((match = /^([0-7]+)[OQ]$/.exec(upper)) !== null) {
+    return parseInt(match[1]!, 8);
   }
   return /^[0-9]+$/.test(upper) ? parseInt(upper, 10) : undefined;
 }
@@ -132,12 +180,30 @@ function matchesOperand(template: string, source: string): boolean {
 }
 
 /**
+ * 値を書く被演算子（`(nn)` など）に、同じ命令の別の形の被演算子そのもの（`(HL)`・`(C)`・`B` など）を
+ * 書いていないか。書いていれば、アセンブラはそれをレジスタではなく、同じ名前のラベルとして読んだ
+ * （`HL EQU 42` の `LD A,( HL )` → `LD A,(0x002A)`）ので、ソースの読み方が 2 通りある。
+ * 表に無い形（`LD A,(R)`、`JP M`）なら、ラベルとして読むほかないので、そのまま受け付ける。
+ */
+function namesAnotherForm(name: string, templates: readonly string[], sources: readonly string[]): boolean {
+  const forms = cpuInstructionForms();
+  return templates.some(
+    (template, position) =>
+      VALUE_TEMPLATES.has(template) &&
+      forms.has(formOf(name, templates.map((other, at) => (at === position ? sources[at]! : other)))),
+  );
+}
+
+/**
  * アセンブラが命令の行に出力したバイト列が、ソースに書いた命令と合っているか。
  *
  * - CPU の命令の表で読んだ長さが、バイト列の長さと違えば合わない（`LD A,(IX+)` → `DD 7E`）。
  * - 名前・被演算子の数・それぞれの形が違えば合わない（`BIT 0,(BC)` → `SRL A`、`JP (IX+1)` → `JP (IX)`）。
- *   即値・番地・変位の値は比べない（式の値はアセンブラを信じる）。
- * - CPU が実装していない並び（`IN F,(C)` の `ED 70`）は、長さだけを確かめる。実行するとそこで止まる。
+ *   即値・番地・変位の値は比べない（式の値はアセンブラを信じる）。表で数の被演算子（ビット番号・
+ *   `IM` のモード・`RST` の番地）は、数として値を比べる。
+ * - 値を書く被演算子に、同じ命令の別の形のレジスタを書いていれば合わない（`namesAnotherForm`）。
+ * - CPU が実装していない並びは、決めた書き方（`IN F,(C)` → `ED 70`、`OUT (C),F` → `ED 71`）だけを
+ *   受け付ける。実行するとそこで止まる。ほかは合わない（`LD (HL),(IX+)` → `DD 76`）。
  *
  * @param mnemonic 命令の名前（大文字・小文字を問わない）。
  * @param operands アセンブラが分けた被演算子（文字・文字列の定数は `"…"`）。
@@ -156,17 +222,24 @@ export function checkInstruction(
   if (length !== values.length) {
     return `Operands not understood (the assembler produced ${hexBytes(values)}, which is not exactly one instruction)`;
   }
+  const sources = operands.map(normalizeOperand);
   if (info === undefined) {
-    return undefined;
+    const form = formOf(mnemonic.toUpperCase(), sources);
+    const allowed = UNIMPLEMENTED_FORMS.some(
+      (entry) => entry.form === form && entry.bytes.every((byte, at) => byte === values[at]),
+    );
+    return allowed
+      ? undefined
+      : `Operands not understood (the assembler produced ${hexBytes(values)}, which the CPU does not implement)`;
   }
 
   const [name = '', rest = ''] = info.mnemonic.split(/ (.*)/s);
   const templates = rest === '' ? [] : rest.split(',');
-  const sources = operands.map(normalizeOperand);
   const matches =
     name === mnemonic.toUpperCase() &&
     templates.length === sources.length &&
-    templates.every((template, position) => matchesOperand(template, sources[position]!));
+    templates.every((template, position) => matchesOperand(template, sources[position]!)) &&
+    !namesAnotherForm(name, templates, sources);
   return matches
     ? undefined
     : `Operands not understood (the assembler produced ${formatInstruction(info, values, address)})`;
