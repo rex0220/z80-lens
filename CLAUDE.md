@@ -42,6 +42,7 @@
     │   │   ├── board/               # 仮想ワンボードマイコンの結線・連続実行 (Phase 2)
     │   │   └── history/             # タイムトラベル差分リングバッファ (Phase 3)
     │   ├── assembler/               # AssemblerAdapter + 逆アセンブラ (Phase 2)
+    │   ├── explain/                 # 命令の解説とデータの流れの解析（純粋 TS。core・assembler の公開 API だけを使う。Stage 2b）
     │   ├── roms/                    # プリセットサンプル・Z80 BASIC ROM (Phase 4)
     │   └── ui/                      # React + Vite + Tailwind CSS (ダークテーマ)
     └── tests/                       # Vitest 単体・統合・境界値テスト

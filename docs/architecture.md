@@ -10,6 +10,7 @@
 | Phase 4: 命令セット完全化・品質検証・Z80 BASIC ROM 搭載 | **実装完了**（P4-11 節の全ステップが完了。命令の表はすべて埋まり、`ZEXDOC` は 67 件すべて通過。割り込みと待ちの表示、割り込みのサンプル、BASIC（Palo Alto Tiny BASIC 2.0）も入った。Codex レビュー済み。指摘への対応は P4-13 節。計画と決定事項は P4-11 節、実装の記録は P4-12 節） |
 | Stage 1: v1.0.0 の公開準備 | **実装完了・Codex レビュー済み・公開済み**（S1-8 のステップ 0〜9 が完了。`version` は 1.0.0。指摘への対応は S1-11 節、再レビューへの対応は S1-12・S1-13・S1-14・S1-15・S1-16 節。GitHub の公開リポジトリ・Pages・タグ `v1.0.0` とリリースは S1-17 節。公開の後に足したタブのアイコンは S1-18 節。Stage 1 の節。確認事項への答えは S1-9 節、ステップの一覧は S1-8 節、実装の記録は S1-10 節） |
 | Stage 2a: 観察地点の探索強化（履歴の検索・Watchpoint） | **実装完了・Codex レビュー済み・公開済み（v1.1.0）**（2026-12-16。S2a-9 のステップ 0〜6 が完了。Codex のレビューの指摘への対応は S2a-12 (a)〜(g)、再レビュー（1 回目）の指摘への対応は S2a-12 (h)〜(j)、再レビュー（2 回目）の指摘への対応は S2a-12 (k)〜(m)、再レビュー（3 回目）の指摘への対応は S2a-12 (n)、再レビュー（4 回目）の指摘への対応は S2a-12 (o)、再レビュー（5 回目）の指摘への対応は S2a-12 (p)、再レビュー（6 回目）の指摘への対応は S2a-12 (q)、再レビュー（7 回目）の指摘への対応は S2a-12 (r)。Stage 2a の節。範囲は S2a-1 節、実装計画は S2a-9 節、確認事項と答えは S2a-10 節、実装の記録と測った値は S2a-11 節。版は 1.1.0（S2a-14 節）） |
+| Stage 2b: CPU データフロー可視化 & 命令解説 | **実装中**（2026-12-16。設計の合意も同日。範囲は S2b-1 節、実装計画は S2b-9 節、確認事項と答えは S2b-10 節、実装の記録は S2b-11 節） |
 
 ---
 
@@ -5563,3 +5564,280 @@ Gemini の勧め（Stage 2b の前に、Stage 2a までを版として区切る�
 * **公開**（2026-12-16）: `main` を push し（`c6b4b43..c302041`）、`c302041` に注釈付きのタグ `v1.1.0` を付けて push し、リリース「v1.1.0 — 履歴の検索とウォッチポイント」を作った（日本語と英語。利用者が読んでから）。push で走った `deploy.yml`（型検査・lint・テスト・ビルド・`dist` の確かめ）は通り、公開したサイト（`https://rex0220.github.io/z80-lens/`）は応答する。
 * 公開の前に手元で確かめたこと: 型検査・lint・ビルド・`check:dist` は問題なし。テストは 163 ファイルで、6,714 件が通り、1 件を飛ばす（合わせて 6,715 件）。
 * **件数の訂正**: S2a-12 の (p)・(q)・(r) の件数（6,669 件・6,687 件・6,715 件）は、飛ばす 1 件を含む合計（vitest の表示の括弧の中の数）だった。通る件数は 6,668 件・6,686 件・6,714 件（(o) までは、通る件数で数えていた。(p) の「34 件増えた」は正しい）。引き継ぎ（`docs/gemini-handoff-stage2b.md` の 1 節）の「6,715 件が通る（ほかに 1 件を飛ばす）」も同じ誤りで、正しくは「6,714 件が通り、1 件を飛ばす」。Stage 2a の前の 5,820 件（ほかに 1 件を飛ばす。要件書の 5,821 件は合計）は正しい。
+
+---
+
+## Stage 2b: CPU データフロー可視化 & 命令解説
+
+**状況: 実装中（2026-12-16。設計の合意も同日）。** 要件は、`requirements.md` の「Stage 2b」の節（引き継ぎ `docs/gemini-handoff-stage2b.md` への Gemini の答え。Gemini が「追記した」とした節が届いたファイルに無かったので、答えの文のまま入れた。S2a-13 と同じ）。合意の後、S2b-9 のステップ 0 から実装し、1 ステップを 1 コミットにする。記録は S2b-11 に書く。Stage の最後に Codex のレビューを受ける。
+
+### S2b-1. 範囲
+
+| # | 作るもの | 完了の条件 |
+| :--- | :--- | :--- |
+| 1 | 解析層 `src/explain/` | 今の状態へ着いたステップ（`lastStep`）と今の CPU の状態から、言語によらない構造化データ（`StepExplanation`）を作る。命令の表のすべての並びで、解析の答えと実際の実行の記録が食い違わないことを、テストで確かめる（S2b-3 (e)） |
+| 2 | 命令解説バー | 実行コントロールの下に、命令の意味・実際の値の式・フラグの理由・T ステートを出す。割り込みの受け付け・停止中の 1 サイクル・未実装の並びも説明する。既定で開き、折りたためる |
+| 3 | Instruction Flow 図 | 自作の SVG。固定の箱と、関わった箱・値の動きの矢印（値・番地つき）。既定で閉じ、開閉を `localStorage` に覚える。単発の移動のときだけ控えめに動く（`prefers-reduced-motion` で止める） |
+| 4 | 性能と境界 | 連続実行中は解説も図も作らない（毎秒 10 命令以下の速度を除く。S2b-10 の 1）。解説と図を開いたままでも、4 MHz の設定で 4.00 M T-states/s。`src/core/`・`src/assembler/` は変えない |
+
+変える場所: `src/explain/`（新規）、`src/ui/`、`tsconfig.json`（`include` に `src/explain` を足す）、境界のテスト。
+
+### S2b-2. 今の作りとのつながり
+
+* `StepResult`（P3-3）は、値の変わった状態のフィールドすべて（`CPU_STATE_KEYS` の全フィールドが対象）の旧値と新値（`stateChanges`）と、メモリの読み書き・I/O を起きた順に持つ。実行前の状態そのものは持たないが、実行後の状態の各フィールドを `stateChanges` の旧値に戻せば、ちょうど実行前の状態になる。
+* 画面のスナップショットは、今の CPU の状態（`cpu`）と、そこへ着いたステップ（`lastStep`）を、同じ時点で持つ。履歴の過去の位置でも同じ（履歴から組み立て直す）。Reset・配置の直後と位置 0 では、`lastStep` が無い。
+* 命令の情報（core の `decodeInstruction`・`getInstructionInfo`）は、表のニーモニック（`ADD A,(IX+d)` など）・長さ・即値と変位の位置だけで、意味は持たない。逆アセンブルの文は、記録したバイト列から `disassemble`（assembler の公開 API）で作れる（止まった理由の文と同じ。`messages.ts` の `instructionText`）。
+* 演出の合図 `snapshot.effect`（P3-8）は、Step・Step Back・履歴の位置の移動（検索を含む）で 1 命令ぶん動いたときだけ新しい番号になり、連続実行中とその後は undefined。図の動きは、これに乗る。
+* 画面の言葉の辞書（`src/ui/i18n/`）は、ほかの層を import しない決まり（S1-3 (a)。境界のテストが守る）。数や名前から文を組み立てるのは `src/ui/model/`（止まった理由の文の `messages.ts` と同じ形）。
+
+### S2b-3. 解析層（`src/explain/`）
+
+**(a) 入口と境界**
+
+```ts
+/** 今の状態へ着いたステップを説明する。言語によらないデータを返す。 */
+export function explainStep(step: StepResult, after: Readonly<CpuState>): StepExplanation;
+```
+
+* `after` は、`step` の直後の状態（スナップショットの `cpu`）。実行前の状態は、`after` と `step.stateChanges` から作る（S2b-2）。
+* import してよいのは、`src/core/index.ts` と `src/assembler/index.ts` だけ（要件）。React・DOM・辞書・パッケージは使わない。`tsconfig.json` の `include` に入れ、DOM の型の無い設定で型を検査する（core・assembler と同じ）。
+* 公開の入口は `src/explain/index.ts`。UI（と将来の `src/mcp/`）は、ここからだけ import する。
+* 純粋な関数で、呼ぶたびに新しいオブジェクトを返す（呼ぶのは止まっているときだけなので、使い回さない）。
+
+**(b) 返す形**（要点。細かい名前は実装で整える）
+
+```ts
+export interface StepExplanation {
+  readonly kind: 'instruction' | 'interrupt' | 'halted' | 'unimplemented';
+  /** `step.pc`。命令なら先頭の番地、割り込みの受け付けなら積んだ戻り先。 */
+  readonly address: number;
+  readonly bytes: readonly number[];
+  readonly tStates: number;
+  /** `kind` が `'instruction'` のとき。 */
+  readonly instruction: InstructionExplanation | undefined;
+  /** `kind` が `'interrupt'` のとき。 */
+  readonly interrupt: InterruptExplanation | undefined;
+  /** 図の矢印。起きた順。 */
+  readonly flows: readonly DataFlow[];
+  /** S Z H P/V N C のうち、命令が決めたものと、判定・演算に使ったもの。 */
+  readonly flags: readonly FlagExplanation[];
+}
+
+export interface InstructionExplanation {
+  /** 逆アセンブルの文（`ADD A,(IX+0x05)`）。 */
+  readonly text: string;
+  /** 文の型を選ぶ単位（(c)）。 */
+  readonly group: InstructionGroup;
+  /** 何をしたか（`'add'`・`'adc'`・`'load'`・`'push'`・`'rotate-left-carry'` など）。 */
+  readonly operation: Operation;
+  /** 演算・転送の元（場所と値）。 */
+  readonly inputs: readonly Operand[];
+  /** 書き先（場所と、旧値・新値）。 */
+  readonly outputs: readonly Operand[];
+  /** 分岐とくり返し: 条件、成立したか、飛び先、くり返すか。 */
+  readonly branch: BranchOutcome | undefined;
+}
+
+/** 値のある場所。 */
+export type Place =
+  | { readonly kind: 'register'; readonly name: RegisterName } // 'A'・'BC'・'IX'・'SP'・'PC'・'I'・'R'・'AF_' など
+  | { readonly kind: 'memory'; readonly address: number; readonly region: 'rom' | 'ram' }
+  | { readonly kind: 'io'; readonly port: number; readonly device: PortDevice }
+  | { readonly kind: 'immediate' }; // 命令の中の即値
+
+export interface DataFlow {
+  /** 図の箱（'registers' の中のレジスタ、'alu'、'flags'、'control'、'pc'、'sp'、'rom'、'ram'、'io'、割り込みの発生元）。 */
+  readonly from: FlowNode;
+  readonly to: FlowNode;
+  readonly value: number;
+  readonly width: 8 | 16;
+  /** メモリの番地か、I/O のポート。 */
+  readonly address: number | undefined;
+  readonly role: 'fetch' | 'operand' | 'result' | 'address' | 'condition' | 'stack' | 'vector';
+}
+
+export interface FlagExplanation {
+  readonly flag: 'S' | 'Z' | 'H' | 'PV' | 'N' | 'C';
+  /** `'set'` は実行後の値、`'used'` は実行前の値。 */
+  readonly value: 0 | 1;
+  readonly changed: boolean;
+  /** `'set'`: 命令が決めた。`'used'`: 判定・演算に使った。 */
+  readonly role: 'set' | 'used';
+  readonly reason: FlagReason;
+}
+```
+
+* 値は数のまま持ち、自然言語の文は持たない（要件）。
+* 番地の領域（ROM か RAM）は core の `STANDARD_MEMORY_MAP` から、ポートの機器（UART のデータ・状態と制御、LED、DIP スイッチ、7 セグメント LED の何桁目か、つながっていない）は core のポートの定数から決める。
+
+**(c) 命令の意味の表**
+
+* 表のニーモニックを、名前と被演算子に分け、被演算子を種類に分ける（8bit のレジスタ、16bit の組、即値 `n` / `nn`、変位 `e`、`(HL)` などの間接、`(IX+d)` / `(IY+d)`、`(nn)`、ポート `(n)` / `(C)`、条件、ビット番号、`RST` の番地、`IM` のモード）。どのグループかは、名前と被演算子の種類の組で決まる。意味は、グループごとに 1 つ定義する（ニーモニックの形ごとには持たない）。
+* グループ（解説の文の型の単位）:
+
+| グループ | 命令 |
+| :--- | :--- |
+| 8bit の転送 | `LD r,r'`・`LD r,n`・`LD r,(HL)`・`LD (IX+d),n`・`LD A,(BC)`・`LD (nn),A` など |
+| 16bit の転送 | `LD dd,nn`・`LD HL,(nn)`・`LD (nn),dd`・`LD SP,HL`・`LD SP,IX` など |
+| 特別なレジスタの転送 | `LD A,I`・`LD A,R`・`LD I,A`・`LD R,A` |
+| スタック | `PUSH`・`POP` |
+| 交換 | `EX DE,HL`・`EX AF,AF'`・`EXX`・`EX (SP),HL`・`EX (SP),IX`・`EX (SP),IY` |
+| 8bit の算術・論理 | `ADD`・`ADC`・`SUB`・`SBC`・`AND`・`XOR`・`OR`・`CP`（`A` と、`r`・`n`・`(HL)`・`(IX+d)`） |
+| 8bit の増減 | `INC`・`DEC`（`r`・`(HL)`・`(IX+d)`） |
+| 16bit の算術 | `ADD HL,ss`・`ADC HL,ss`・`SBC HL,ss`・`ADD IX,pp`・`ADD IY,rr` |
+| 16bit の増減 | `INC ss`・`DEC ss`（`IX`・`IY` を含む） |
+| A の操作 | `DAA`・`CPL`・`NEG`・`SCF`・`CCF` |
+| A のローテート | `RLCA`・`RRCA`・`RLA`・`RRA` |
+| ローテート・シフト | `RLC`・`RRC`・`RL`・`RR`・`SLA`・`SRA`・`SLL`・`SRL` |
+| 4 ビットのローテート | `RLD`・`RRD` |
+| ビットの検査 | `BIT` |
+| ビットのセット・リセット | `SET`・`RES` |
+| ジャンプ | `JP nn`・`JP cc,nn`・`JP (HL)`・`JP (IX)`・`JP (IY)`・`JR e`・`JR cc,e` |
+| `DJNZ` | `DJNZ e` |
+| コール・リターン | `CALL`・`CALL cc`・`RET`・`RET cc`・`RETI`・`RETN`・`RST` |
+| 入出力 | `IN A,(n)`・`IN r,(C)`・`OUT (n),A`・`OUT (C),r` |
+| ブロック | `LDI`〜`LDDR`（転送）・`CPI`〜`CPDR`（比較）・`INI`〜`OTDR`（入出力） |
+| 制御 | `NOP`・`HALT`・`DI`・`EI`・`IM 0/1/2` |
+
+* 値の取り方: 元（`inputs`）は、実行前の状態・データの読み出しの記録・命令の中の即値から取る。書き先（`outputs`）は、実行後の状態・書き込みの記録から取る。「何が起きたか」は記録をそのまま使い、意味の表が受け持つのは「どこからどこへ」「何の演算か」「フラグがなぜその値か」（(d)）。
+* 分岐: 条件は、実行前の `F` を `testCondition`（core の公開 API）で調べる。`DJNZ` は実行後の `B`、ブロックのくり返しは実行後の `BC`（`CPIR` などは見つかったかも、`INIR` などは `B`）で決める。成立したか・飛び先・くり返すかを返す。
+* 取り出し: 命令のバイト列を、`PC` の番地の領域（ROM か RAM）から制御部への矢印（`'fetch'`）にする。
+
+**(d) フラグの理由**
+
+* 対象は `S Z H P/V N C` の 6 つ。ビット 3・5 は扱わない（要件）。
+* 命令が決めるフラグ（`role: 'set'`）は、値が変わらなかったものも含めて返す（`changed` で分ける。解説バーは、変わったものを先に出す）。判定・演算に使ったフラグ（`JR Z` の `Z`、`ADC` の `C`、`RL` の `C`、`CCF` の `C`）は `role: 'used'` で返す。決めもせず使いもしないフラグは返さない。
+* 理由の符号（`FlagReason`）の例:
+
+| 符号 | 意味 | 例 |
+| :--- | :--- | :--- |
+| `sign` | 結果の最上位ビット | 8bit の演算の `S` |
+| `zero` | 結果が 0 か | `Z` |
+| `half-carry` / `half-borrow` | ビット 3 からの桁上がり・桁借り（16bit はビット 11 から） | `ADD`・`SUB`・`ADD HL,ss` の `H` |
+| `overflow` | 符号つきで範囲を越えたか | `ADD`・`SUB`・`INC`・`NEG` の `P/V` |
+| `parity` | 結果の 1 のビットが偶数個か | `AND`・`OR`・`XOR`・ローテート・`IN r,(C)` の `P/V` |
+| `carry` / `borrow` | 最上位ビットからの桁上がり・桁借り | `ADD`・`SUB`・`CP` の `C` |
+| `shifted-out` | 押し出されたビット | ローテート・シフトの `C` |
+| `fixed-set` / `fixed-reset` | 命令が決まった値にする | `AND` の `H` = 1、`OR` の `C` = 0、`SCF` の `C` = 1 |
+| `complemented` | 前の値を反転した | `CCF` の `C` |
+| `subtract` / `add` | 引き算の命令か | `N` |
+| `iff2` | `IFF2` を写した | `LD A,I`・`LD A,R` の `P/V` |
+| `counter-not-zero` | `BC`（`INIR` などは `B`）がまだ 0 でないか | ブロック命令の `P/V`・`Z` |
+| `bit-zero` | 調べたビットが 0 か | `BIT` の `Z` |
+| `daa-adjust` | `DAA` の補正のしかた | `DAA` の `H`・`C` |
+| `unspecified` | マニュアルが値を決めていない（この CPU は実機と同じ値にする） | `BIT` の `S`・`P/V` |
+
+* 理由と値は、意味の表の側で、実行前の値から求める（例: `ADD` の `H` は `(a & 0x0F) + (b & 0x0F) > 0x0F`）。core の ALU は公開していないので使わない。求めた値が実際の `F` と合うことを、(e) のテストで確かめる。
+* ブロック入出力の `S`・`H`・`P/V`・`C` は、マニュアルでは不定だが、この CPU は変えない（P4-4）ので、決めたフラグに入れない。
+
+**(e) 表と実際の動きの突き合わせ（テスト）**
+
+* 命令の表のすべての並びで確かめる: プレフィックスなし 252、`CB` 256、`ED` 58、`DD` 110、`FD` 110、`DD CB` 32、`FD CB` 32 の、計 850。ニーモニックの形で数えると 798（要件の数）で、`DD 41`（プレフィックスの働かない `LD B,C`）のように、同じ形の別の並びも含む。
+* 並びごとに、でたらめな状態（レジスタ・フラグ・メモリ・即値・変位・置く番地）で 1 命令を実行し、`explainStep` の答えと実際の記録を比べる。条件つきの命令は、成立と不成立の両方を必ず含める。ブロック命令は、くり返す場合と終わる場合の両方。
+* 確かめること:
+  1. 変わったレジスタ（`PC`・`R` と、`IFF1`・`halted` などの状態を除く）は、どれも `outputs` にある。`outputs` の旧値と新値は、実行前と実行後の値と同じ。
+  2. `role: 'set'` のフラグの値は、実行後の `F` と同じで、理由から求めた値とも同じ。返さなかったフラグは変わっていない（ビット 3・5 を除く）。
+  3. メモリのデータの読み書きと I/O の矢印は、記録と、番地・値・順序が同じ。
+  4. 分岐の「成立した」と飛び先は、実行後の `PC` と合う。T ステートは記録と同じ。
+  5. 書き先が広すぎないこと: 形ごとに、`outputs` に挙げたレジスタが、でたらめな状態のどれかで実際に変わる（`LD B,B` のように同じ値を書き戻す形は除く）。
+* 割り込みの受け付け（INT の IM 0・1・2 と NMI）、停止中の 1 サイクル、未実装の並びも、同じ形で確かめる。
+
+### S2b-4. 命令以外のステップ
+
+| ステップ | 説明に使うもの |
+| :--- | :--- |
+| 割り込みの受け付け（INT） | モード（実行前の `IM`）。戻り先（`step.pc`）をスタックへ積んだこと（書き込みの記録）。飛び先: IM 0 はデータバスの値（core の `INTERRUPT_BUS_VALUE`、`0xFF` = `RST 38H`）、IM 1 は `0x0038`、IM 2 は `I` × 256 + データバスの値の番地から読んだ飛び先（読み出しの記録）。`IFF1`・`IFF2` を 0 にしたこと。T ステート（13・13・19） |
+| 割り込みの受け付け（NMI） | 戻り先を積んで `0x0066` へ。`IFF1` を 0 にする（`IFF2` は控えとして残る）。11 T |
+| 停止中の 1 サイクル | `HALT` で止まっていて、割り込みか Reset を待っている。`R` が 1 進み、4 T |
+| 未実装の並び | CPU が実行できない並び（記録したバイト列）なので、何も変えずに止まった |
+
+### S2b-5. UI の model（`src/ui/model/`）
+
+**(a) 解説の文（`explain-text.ts`、新規）**
+
+* `StepExplanation` と辞書（`t.explain`）から、帯の行を作る:
+  1. 意味の 1 文: グループの型に、レジスタ名・番地を埋める（例: 「A に B を足し、結果を A に入れる」）。
+  2. 実際の値: 式（例: `A(0xFF) + B(0x01) → A = 0x00`）、転送（`(0x8000) = 0x2A ← A`）、分岐（「Z = 1 なので成立 → 0x0123 へ」「B = 0x00 になったので終わり」）。
+  3. フラグの理由: 変わったものを先に、1 つにつき短い 1 文（例: 「ゼロ Z = 1: 結果が 0」「ハーフキャリー H = 1: ビット 3 から桁上がり」）。判定に使ったフラグは、2. の中で示す。
+  4. T ステート: 条件分岐・くり返しでは、どちらだったかを添える（例: 「12 T（成立）」）。
+* 辞書（`src/ui/i18n/`）は、型の文を、数や名前を受け取る関数として持つ（今の `runState` と同じ）。辞書は `src/explain/` の型を import できないので、グループ・演算・理由の符号ごとの文の表は、辞書の側では文字列のキーで持つ。model で `Record<Operation, …>` などの型に当て、抜けが無いことを型検査で確かめる。
+* 数は、今の画面と同じ書き方（`0x` と大文字の 16 進。8bit は 2 桁、16bit は 4 桁）。
+* `lastStep` が無いとき（Reset・配置の直後、位置 0）は、案内の文（例: 「Step を押すと、実行した命令をここで説明します」）。連続実行中は、固定の案内の文（S2b-7）。
+
+**(b) 図の組み立て（`flow-view.ts`、新規）**
+
+* 箱の固定の配置（座標）と `StepExplanation.flows` から、光らせる箱、矢印の道筋、矢印の札（値・番地）を作る。React も DOM も使わない（テストで、箱と矢印と札を確かめる）。
+* 箱: CPU の中に、レジスタ（`A F B C D E H L`、`IX IY`、`I R` の枠を持つ 1 つの箱。裏レジスタは 1 つの枠）、`ALU`、フラグ、`PC`、`SP`、制御部。CPU の外に、`ROM`、`RAM`、I/O ポート（つながっている機器の名前つき）。割り込みの受け付けでは、割り込みの発生元の印。
+* 矢印の札は短くする（`0x2A`、`(0x8000) 0x2A`）。同じ 2 つの箱のあいだの矢印は 1 本にまとめ、札を並べる。
+* 箱の名前: `ALU`・`PC`・`SP`・`ROM`・`RAM`・レジスタ名は英語のまま（Stage 1 の 1 の略称と名前の決まり）。「レジスタ」「フラグ」「制御部」「I/O ポート」は訳す（英語の画面では Registers・Flags・Control Unit・I/O Ports）。
+
+**(c) 開閉の状態**
+
+* 解説の帯: 既定で開く。開閉は覚えない（要件が覚えるとしたのは図だけ）。
+* 図: 既定で閉じる。開閉を `localStorage` のキー `z80-lens.flow`（値は `open` / `closed`）に覚える。読み書きで例外が出たら、閉じているものとして扱う（言語の選択の `browser-lang.ts` と同じく、ブラウザから読み書きするところを分け、テストでは偽物を渡す）。
+
+### S2b-6. 画面（`src/ui/panels/`）
+
+* `ExplainPanel.tsx`（新規）: `<main>` の先頭（実行コントロールの下、ソースと逆アセンブルの上）に、横いっぱいの帯。見出しの行に、帯の開閉のボタンと、図の開閉のボタン（どちらも `aria-expanded`。開いているときだけ `aria-controls`）。文は 1〜4 行で、幅の狭い画面では折り返す。
+* `FlowDiagram.tsx`（新規）: 図を開くと、帯の中の文の下に SVG を描く。`viewBox` を決めておき、幅に合わせて縮める。`role="img"` と、意味の 1 文の `aria-label`（同じことは帯の文にあるので、図は補いとする）。色は `theme.css` の変数を、今の色分けと同じ意味で使う（読み出しは `--color-mem-read`、書き込みは `--color-mem-write`、変わった値は `--color-changed`、ROM は `--color-rom`）。
+* 動き: `snapshot.effect` が新しい番号になったときだけ、矢印に 1 回だけの CSS の動き（線を引く・札を光らせる。0.4 秒ほど）。`theme.css` の `prefers-reduced-motion` の決まりに足して止める（印と文はそのまま出る）。連続実行から止まったとき（`effect` が undefined）は動かさない。
+* 読み上げ: 帯は `aria-live` にしない（Step のたびに読み上げると、ほかの知らせとぶつかるため。レジスタのパネルと同じ扱い）。
+
+### S2b-7. 性能と連続実行中
+
+* 連続実行中（`snapshot.running`）は、`explainStep` を呼ばず、図も描かない。帯は固定の案内の文（例: 「連続実行中。止めると、最後に実行した命令を説明します」）だけにする（フレームごとに文が変わらないので、描き直しはほぼ無い）。
+* ただし、速度が毎秒 10 命令以下（選択肢の `1` と `10`）のときは、連続実行中も、フレームごとに、そのフレームの `lastStep` で解説と図を作る（1 秒に多くて 10 回。図の動きは付けない。`effect` が undefined のため）。動きを見るための速度なので（S2b-10 の 1）。
+* 止まったとき（Pause・ブレークポイント・Watchpoint・`HALT` で止まった・未実装）と、Step・Step Back・スライダー・検索で位置を動かしたときに作る。1 回の `explainStep` は、1 命令ぶんの小さな計算で、1 ミリ秒よりずっと短い見込み（実装の後に測る）。
+* 確かめ方（ステップ 6）: Chrome（本番ビルド）で、解説の帯と図を開いたまま、LED カウンタと BASIC を 4 MHz で走らせ、4.00 M T-states/s と 60 fps を見る（Stage 2a と同じ測り方）。CPU が遅い状態でも測る場合は、そのときに改めて了解をもらう（S2a-10 の 3 と同じ）。
+
+### S2b-8. テスト方針
+
+| 対象 | 観点 |
+| :--- | :--- |
+| explain の表 | S2b-3 (e) の突き合わせ（850 の並び × でたらめな状態、成立と不成立、くり返しと終わり、割り込み・停止中・未実装）。798 の形が、どれもちょうど 1 つのグループに入ること。番地の領域とポートの機器。実行前の状態の組み立て |
+| explain の値 | 代表の命令を、決めた値で確かめる（`ADD A,B` のハーフキャリーとオーバーフロー、`SBC HL,DE`、`DAA`、`BIT 7,(IX+d)`、`LDIR` のくり返しと終わり、`CPIR` で見つかった場合、`DJNZ`、`RET NZ` の不成立、`EX (SP),IX`、`IN r,(C)` のフラグ、`LD A,I` の `P/V`、IM 2 の受け付け） |
+| model | 文の日英（英語の文に日本語が残らない）、グループ・演算・理由の文に抜けが無い（型と実行の両方）、数の書き方、案内の文、図の箱と矢印と札、同じ箱のあいだの矢印のまとめ |
+| 画面 | 帯の場所と開閉（`aria-expanded`）、連続実行中の案内、過去の位置（Step Back・スライダー・検索）での解説と図、図の開閉と `localStorage`（読み書きの例外で閉じる）、`effect` での動きの class と、`prefers-reduced-motion` の CSS、英語の画面 |
+| 境界 | `src/explain/` は core と assembler の公開の入口だけを import する。UI は `src/explain/index.ts` だけを import する。`src/ui/model/` は explain の公開の入口を import してよい。`src/ui/i18n/` は今までどおり自分の中だけ |
+
+### S2b-9. 実装計画
+
+| ステップ | 内容 | 主なファイル |
+| :--- | :--- | :--- |
+| 0 | 要件（Gemini の Stage 2b の節）と、この設計を入れる | `docs/` |
+| 1 | explain の土台: 型、ニーモニックの分け方とグループ、実行前の状態、番地の領域とポートの機器、転送・交換・スタック・分岐・入出力・制御のグループ、命令以外のステップ。境界のテストと `tsconfig.json` | `src/explain/`、`tests/explain/`、`tests/ui/boundaries.test.ts`、`tsconfig.json` |
+| 2 | explain の演算: 8bit・16bit の算術と論理、増減、A の操作、ローテート・シフト、ビット、ブロック、フラグの理由。全並びの突き合わせのテスト | `src/explain/`、`tests/explain/` |
+| 3 | model と辞書: 解説の文（日英）、フラグの用語 | `src/ui/model/explain-text.ts`、`src/ui/i18n/` |
+| 4 | 画面: 命令解説バー（場所・開閉・連続実行中・案内） | `src/ui/panels/ExplainPanel.tsx`、`src/ui/App.tsx` |
+| 5 | model と画面: Instruction Flow 図（組み立て・SVG・開閉と `localStorage`・動き） | `src/ui/model/flow-view.ts`、`src/ui/panels/FlowDiagram.tsx`、`src/ui/theme.css` |
+| 6 | 仕上げ: 速さの測定、ブラウザでの確かめ（日英）、README（日英）の特徴、設計書とコードの突き合わせ | — |
+
+### S2b-10. 確認事項
+
+1. **遅い速度での連続実行**: 要件では、連続実行中は解説を作らない。しかし、毎秒 1 命令・10 命令の速度は動きを見るためのもので、そのあいだ帯が「連続実行中」のままになる。
+   * 案 A（勧める）: 毎秒 10 命令以下の速度では、連続実行中も、そのフレームの最後の命令で解説と図を作る（1 秒に多くて 10 回。図の動きは付けない）。4 MHz などの速い設定では、要件どおり作らない。
+   * 案 B: 要件どおり、どの速度でも連続実行中は作らない。
+   * **答え**（2026-12-16）: 案 A（利用者が「Go」と答えた）。要件の文（「連続実行中は解説と図の生成・描画をスキップ」）と違うので、Stage 2b の完了の報告で Gemini に伝える。
+2. **フラグの日本語の用語**: 要件はカタカナ（サイン・ゼロ・ハーフキャリー・パリティ・オーバーフロー・キャリー）。今のフラグのパネルのツールチップは「符号（Sign）」で、`N` は「減算（Add / Subtract）」。
+   * 案（勧める）: ツールチップの「符号」を「サイン」に揃える。`N` は要件の一覧に無いので、「減算」のままにする。
+   * **答え**（2026-12-16）: 勧めた案（ステップ 3 で直す）。
+3. **CLAUDE.md のディレクトリの図**: `src/explain/` が無い。足すか（CLAUDE.md は利用者のファイルなので、聞く）。
+   * **答え**（2026-12-16）: 足す（ステップ 0 で足した）。
+
+設計の中で決めたこと（変えたければ言ってください）:
+
+* 突き合わせのテストは、ニーモニックの形 798 ではなく、表のすべての並び 850 で行う（798 の形をすべて含む）。
+* 文を組み立てるのは `src/ui/model/`。辞書は型の文だけを持つ（辞書は、ほかの層を import しない決まりのため）。
+* 解説の帯の開閉は覚えない（図の開閉だけを `localStorage` に覚える）。
+* 図の箱の名前は、`ALU`・`PC`・`SP`・`ROM`・`RAM` を英語のまま、「レジスタ」「フラグ」「制御部」「I/O ポート」を訳す。
+* フラグは、命令が決めたものを、値が変わらなくても出し、変わったものを先にする。マニュアルが不定とするフラグのうち、この CPU が変えるもの（`BIT` の `S`・`P/V`）は、不定であることを添えて出す。
+* 帯は `aria-live` にしない。
+
+### S2b-11. 実装の記録
+
+**ステップ 0: 要件と設計**（2026-12-16）
+
+* `requirements.md`: Gemini の Stage 2b の節（答えの文のまま）。
+* `architecture.md`: この Stage 2b の節（S2b-1〜S2b-10）と、状態の表。確認事項の答え（S2b-10）を入れた。
+* `CLAUDE.md`: ディレクトリの図に `src/explain/` を足した（S2b-10 の 3）。
+* その前に、Gemini の勧めで、Stage 2a までを `v1.1.0` として公開した（S2a-14）。
