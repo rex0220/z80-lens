@@ -381,11 +381,14 @@ describe('runBatch + Watchpoint: 過去の位置からの実行', () => {
     readonly watch: WatchHit | undefined;
   }
 
-  /** 止まるたびに記録しながら、HALT まで走らせる。 */
+  /**
+   * 止まるたびに記録しながら、HALT まで走らせる。このプログラムで止まるのは多くて 8 回なので、
+   * 16 回を越えたら失敗にする（止まった後の Run が先へ進まなくなっても、走り続けない）。
+   */
   function runToHalt(board: Board, set: WatchSet): { stops: Stop[]; replayed: boolean[] } {
     const stops: Stop[] = [];
     const replayed: boolean[] = [];
-    for (;;) {
+    for (let count = 0; count <= 16; count++) {
       const summary = run(board, { watchpoints: set });
       if (summary.stopReason !== 'watchpoint') {
         expect(summary.stopReason).toBe('halted');
@@ -401,6 +404,7 @@ describe('runBatch + Watchpoint: 過去の位置からの実行', () => {
       // CPU の記録が無ければ、履歴の記録をなぞって当たった。
       replayed.push(board.cpu.lastTrace === undefined);
     }
+    throw new Error('runToHalt stopped at watchpoints more than 16 times');
   }
 
   it('記録をなぞって当たる位置は、実際に実行したときと同じ', () => {

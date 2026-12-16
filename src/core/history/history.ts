@@ -24,6 +24,7 @@ import {
   buildStepResult,
 } from '../cpu/step-trace';
 import type { Z80Cpu } from '../cpu/z80';
+import { describeValue } from '../describe-value';
 import type { Device, DeviceChange } from '../devices/device';
 import { checkHistoryQuery, registerFieldOf } from './search';
 import type { HistoryQuery, RegisterField } from './search';
@@ -441,7 +442,7 @@ export class History {
   find(query: HistoryQuery, direction: 'backward' | 'forward'): number | undefined {
     const checked = checkHistoryQuery(query);
     if (direction !== 'backward' && direction !== 'forward') {
-      throw new RangeError(`History search direction must be backward or forward: ${String(direction)}`);
+      throw new RangeError(`History search direction must be backward or forward: ${describeValue(direction)}`);
     }
     if (!this.isRecording || this.count === 0) {
       return undefined;

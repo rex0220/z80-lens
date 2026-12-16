@@ -59,20 +59,28 @@ function register(target: RegisterTarget): HistoryQuery {
   return { kind: 'register', target };
 }
 
-/** 今の位置から、当たる位置を順にたどる（位置は動かさない。たどるために `seek` する）。 */
+/**
+ * 今の位置から、当たる位置を順にたどる（位置は動かさない。たどるために `seek` する）。
+ * 当たる位置は、向きどおりに今の位置より先でなければならない（今の位置を飛ばすことが壊れても、
+ * 同じ位置を探し続けない）。たどる回数は、記録の数まで。
+ */
 function trail(board: Board, query: HistoryQuery, direction: 'backward' | 'forward'): number[] {
   const start = board.history.position;
   const positions: number[] = [];
-  for (;;) {
+  for (let count = 0; count <= board.history.length; count++) {
+    const before = board.history.position;
     const found = board.history.find(query, direction);
     if (found === undefined) {
-      break;
+      board.history.seek(start);
+      return positions;
+    }
+    if (direction === 'backward' ? found >= before : found <= before) {
+      throw new Error(`find(${direction}) returned ${found} from position ${before}`);
     }
     positions.push(found);
     board.history.seek(found);
   }
-  board.history.seek(start);
-  return positions;
+  throw new Error(`find(${direction}) found more positions than there are records`);
 }
 
 describe('History.find: 前提', () => {

@@ -6,6 +6,7 @@
 import { IO_PORT_COUNT, MEMORY_SIZE } from '../bus/types';
 import type { MemoryWriteStatus } from '../bus/types';
 import type { InterruptKind, StepStatus } from '../cpu/step-result';
+import { describeValue } from '../describe-value';
 import {
   ACCESS_IO_IN,
   ACCESS_IO_OUT,
@@ -101,10 +102,10 @@ export class WatchSet {
   readonly size: number;
 
   // 表の値は、当てはまる条件の「並びの場所 + 1」（0 は無し）。
-  private readonly memoryRead = new Uint8Array(MEMORY_SIZE);
-  private readonly memoryWrite = new Uint8Array(MEMORY_SIZE);
-  private readonly ioIn = new Uint8Array(IO_PORT_COUNT);
-  private readonly ioOut = new Uint8Array(IO_PORT_COUNT);
+  private readonly memoryRead: Uint8Array;
+  private readonly memoryWrite: Uint8Array;
+  private readonly ioIn: Uint8Array;
+  private readonly ioOut: Uint8Array;
   private readonly int: number;
   private readonly nmi: number;
 
@@ -113,12 +114,19 @@ export class WatchSet {
    *         種類が不正な場合（RangeError。表は作らない）。
    */
   constructor(targets: readonly WatchTarget[]) {
-    // 条件は 1 度だけ読み、検査した値で表を埋める。
-    const checked = Array.from(targets, (target, index) => checkTarget(target, index));
-    if (checked.length > MAX_TARGETS) {
-      throw new RangeError(`A WatchSet holds at most ${MAX_TARGETS} targets: ${checked.length}`);
-    }
+    // 条件は 1 度だけ読み、検査した値で表を埋める。数の上限は写しながら見て、多すぎる並びを
+    // 最後まで写さない。表は、すべての条件を検査してから作る。
+    const checked = Array.from(targets, (target, index) => {
+      if (index >= MAX_TARGETS) {
+        throw new RangeError(`A WatchSet holds at most ${MAX_TARGETS} targets`);
+      }
+      return checkTarget(target, index);
+    });
     this.size = checked.length;
+    this.memoryRead = new Uint8Array(MEMORY_SIZE);
+    this.memoryWrite = new Uint8Array(MEMORY_SIZE);
+    this.ioIn = new Uint8Array(IO_PORT_COUNT);
+    this.ioOut = new Uint8Array(IO_PORT_COUNT);
 
     // 後ろから埋め、早いものが上書きする（重なる番地には、並びの早いものが残る）。
     let int = 0;
@@ -250,11 +258,11 @@ function checkTarget(target: WatchTarget, index: number): WatchTarget {
     case 'memory': {
       const { access, start, end } = target as Extract<WatchTarget, { kind: 'memory' }>;
       if (access !== 'read' && access !== 'write' && access !== 'readwrite') {
-        throw new RangeError(`${where}: unknown memory access: ${String(access)}`);
+        throw new RangeError(`${where}: unknown memory access: ${describeValue(access)}`);
       }
       if (!isAddress(start) || !isAddress(end)) {
         throw new RangeError(
-          `${where}: addresses must be integers in 0x0000-0xFFFF: ${String(start)}-${String(end)}`,
+          `${where}: addresses must be integers in 0x0000-0xFFFF: ${describeValue(start)}-${describeValue(end)}`,
         );
       }
       if (start > end) {
@@ -265,21 +273,21 @@ function checkTarget(target: WatchTarget, index: number): WatchTarget {
     case 'io': {
       const { direction, port } = target as Extract<WatchTarget, { kind: 'io' }>;
       if (direction !== 'in' && direction !== 'out' && direction !== 'both') {
-        throw new RangeError(`${where}: unknown I/O direction: ${String(direction)}`);
+        throw new RangeError(`${where}: unknown I/O direction: ${describeValue(direction)}`);
       }
       if (!isPort(port)) {
-        throw new RangeError(`${where}: port must be an integer in 0x00-0xFF: ${String(port)}`);
+        throw new RangeError(`${where}: port must be an integer in 0x00-0xFF: ${describeValue(port)}`);
       }
       return { kind, direction, port };
     }
     case 'interrupt': {
       const { interrupt } = target as Extract<WatchTarget, { kind: 'interrupt' }>;
       if (interrupt !== 'INT' && interrupt !== 'NMI' && interrupt !== 'both') {
-        throw new RangeError(`${where}: unknown interrupt: ${String(interrupt)}`);
+        throw new RangeError(`${where}: unknown interrupt: ${describeValue(interrupt)}`);
       }
       return { kind, interrupt };
     }
     default:
-      throw new RangeError(`${where}: unknown kind: ${String(kind)}`);
+      throw new RangeError(`${where}: unknown kind: ${describeValue(kind)}`);
   }
 }

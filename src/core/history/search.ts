@@ -5,6 +5,7 @@ import { IO_PORT_COUNT, MEMORY_SIZE } from '../bus/types';
 import { FLAG_C, FLAG_H, FLAG_N, FLAG_PV, FLAG_S, FLAG_Z } from '../cpu/flags';
 import { CPU_STATE_KEYS } from '../cpu/state';
 import type { CpuStateKey } from '../cpu/state';
+import { describeValue } from '../describe-value';
 
 /** 変化を探すレジスタとフラグ。 */
 export type RegisterTarget =
@@ -104,18 +105,18 @@ export function checkHistoryQuery(query: HistoryQuery): HistoryQuery {
     case 'pc': {
       const { address } = query as Extract<HistoryQuery, { kind: 'pc' }>;
       if (!isAddress(address)) {
-        throw new RangeError(`History query: address must be an integer in 0x0000-0xFFFF: ${String(address)}`);
+        throw new RangeError(`History query: address must be an integer in 0x0000-0xFFFF: ${describeValue(address)}`);
       }
       return { kind, address };
     }
     case 'memory': {
       const { access, start, end } = query as Extract<HistoryQuery, { kind: 'memory' }>;
       if (access !== 'read' && access !== 'write') {
-        throw new RangeError(`History query: unknown memory access: ${String(access)}`);
+        throw new RangeError(`History query: unknown memory access: ${describeValue(access)}`);
       }
       if (!isAddress(start) || !isAddress(end)) {
         throw new RangeError(
-          `History query: addresses must be integers in 0x0000-0xFFFF: ${String(start)}-${String(end)}`,
+          `History query: addresses must be integers in 0x0000-0xFFFF: ${describeValue(start)}-${describeValue(end)}`,
         );
       }
       if (start > end) {
@@ -126,28 +127,28 @@ export function checkHistoryQuery(query: HistoryQuery): HistoryQuery {
     case 'io': {
       const { direction, port } = query as Extract<HistoryQuery, { kind: 'io' }>;
       if (direction !== 'in' && direction !== 'out') {
-        throw new RangeError(`History query: unknown I/O direction: ${String(direction)}`);
+        throw new RangeError(`History query: unknown I/O direction: ${describeValue(direction)}`);
       }
       if (!isPort(port)) {
-        throw new RangeError(`History query: port must be an integer in 0x00-0xFF: ${String(port)}`);
+        throw new RangeError(`History query: port must be an integer in 0x00-0xFF: ${describeValue(port)}`);
       }
       return { kind, direction, port };
     }
     case 'interrupt': {
       const { interrupt } = query as Extract<HistoryQuery, { kind: 'interrupt' }>;
       if (interrupt !== 'INT' && interrupt !== 'NMI' && interrupt !== 'both') {
-        throw new RangeError(`History query: unknown interrupt: ${String(interrupt)}`);
+        throw new RangeError(`History query: unknown interrupt: ${describeValue(interrupt)}`);
       }
       return { kind, interrupt };
     }
     case 'register': {
       const { target } = query as Extract<HistoryQuery, { kind: 'register' }>;
       if (typeof target !== 'string' || !Object.hasOwn(REGISTER_FIELDS, target)) {
-        throw new RangeError(`History query: unknown register: ${String(target)}`);
+        throw new RangeError(`History query: unknown register: ${describeValue(target)}`);
       }
       return { kind, target };
     }
     default:
-      throw new RangeError(`History query: unknown kind: ${String(kind)}`);
+      throw new RangeError(`History query: unknown kind: ${describeValue(kind)}`);
   }
 }

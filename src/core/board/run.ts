@@ -182,23 +182,19 @@ function validateLimits(maxSteps: number | undefined, maxTStates: number | undef
  *         （無限ループで戻ってこない呼び出しを作らないため、上限は必須）。
  */
 export function runBatch(board: Board, limits: RunLimits): RunSummary {
-  // 上限は 1 度だけ読み、検査した値をそのまま使う（読むたびに値の変わるオブジェクトを渡されても、
-  // 検査していない値では進めない）。
+  // 上限・ブレークポイント・Watchpoint は 1 度だけ読み、確かめた値をそのまま使う（読むたびに値の
+  // 変わるオブジェクトを渡されても、確かめていない値では進めない）。
   const givenMaxSteps = limits.maxSteps;
   const givenMaxTStates = limits.maxTStates;
   validateLimits(givenMaxSteps, givenMaxTStates);
   const maxSteps = givenMaxSteps ?? Number.POSITIVE_INFINITY;
   const maxTStates = givenMaxTStates ?? Number.POSITIVE_INFINITY;
-  const breakpoints =
-    limits.breakpoints !== undefined && limits.breakpoints.size > 0
-      ? limits.breakpoints
-      : undefined;
+  const givenBreakpoints = limits.breakpoints;
+  const breakpoints = givenBreakpoints !== undefined && givenBreakpoints.size > 0 ? givenBreakpoints : undefined;
   const ignoreBreakpointAtStart = limits.ignoreBreakpointAtStart === true;
   // 空の Watchpoint は、渡さないのと同じ（1 命令ごとの手間を増やさない）。
-  const watchpoints =
-    limits.watchpoints !== undefined && limits.watchpoints.size > 0
-      ? limits.watchpoints
-      : undefined;
+  const givenWatchpoints = limits.watchpoints;
+  const watchpoints = givenWatchpoints !== undefined && givenWatchpoints.size > 0 ? givenWatchpoints : undefined;
   const cpu = board.cpu;
 
   let steps = 0;

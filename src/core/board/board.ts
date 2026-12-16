@@ -9,6 +9,7 @@ import { MEMORY_SIZE } from '../bus/types';
 import type { StepResult } from '../cpu/step-result';
 import type { StepTrace } from '../cpu/step-trace';
 import { Z80Cpu } from '../cpu/z80';
+import { describeValue } from '../describe-value';
 import { DipSwitch } from '../devices/dip-switch';
 import { LedArray } from '../devices/led-array';
 import { SevenSegmentDisplay } from '../devices/seven-segment-display';
@@ -98,7 +99,7 @@ function checkProgramImage(image: ProgramImage): CheckedProgramImage {
       const value = bytes[offset];
       if (value === undefined || !Number.isInteger(value) || value < 0x00 || value > 0xFF) {
         throw new RangeError(
-          `Segment ${index}: data must be integers in 0x00-0xFF: ${String(value)} at offset ${offset}`,
+          `Segment ${index}: data must be integers in 0x00-0xFF: ${describeValue(value)} at offset ${offset}`,
         );
       }
       checked[offset] = value;

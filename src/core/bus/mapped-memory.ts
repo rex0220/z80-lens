@@ -1,3 +1,4 @@
+import { describeValue } from '../describe-value';
 import { MEMORY_SIZE, UNMAPPED_READ_VALUE } from './types';
 import type { MemoryBus, MemoryWriteStatus } from './types';
 
@@ -156,7 +157,7 @@ export class MappedMemory implements MemoryBus {
       const value = data[offset];
       if (value === undefined || !Number.isInteger(value) || value < 0x00 || value > 0xFF) {
         throw new RangeError(
-          `Load data must be integers in 0x00-0xFF: ${String(value)} at offset ${offset}`,
+          `Load data must be integers in 0x00-0xFF: ${describeValue(value)} at offset ${offset}`,
         );
       }
       if (this.kinds[address + offset] === KIND_UNMAPPED) {
