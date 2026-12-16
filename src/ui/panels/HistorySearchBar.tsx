@@ -56,13 +56,21 @@ interface SearchMiss {
 
 /**
  * 読めなかった理由と、そのときのプログラムと書き換えの有無。行で探すときの理由（`lineDirty`・
- * `lineNoCode`）は入力だけでは決まらないので、プログラムか書き換えの有無が変わったら出さない。
- * ほかの理由は、入力を変えるまで出す。
+ * `lineNoCode`）は入力だけでは決まらないので、プログラムか書き換えの有無が変わったら捨てる
+ * （後で同じ値に戻っても、もう出さない）。ほかの理由は、入力を変えるまで出す。
  */
 interface DraftFailure {
   readonly error: SearchDraftError;
   readonly program: WorkbenchSnapshot['program'];
   readonly dirty: boolean;
+}
+
+/** 控えたプログラムか書き換えの有無が今と違って、もう出さない理由か。 */
+function isStaleFailure(failure: DraftFailure, snapshot: WorkbenchSnapshot): boolean {
+  return (
+    (failure.error === 'lineDirty' || failure.error === 'lineNoCode') &&
+    (failure.program !== snapshot.program || failure.dirty !== snapshot.dirty)
+  );
 }
 
 /** 読めなかった理由ごとの、誤りのある欄。 */
@@ -89,6 +97,11 @@ export function HistorySearchBar({ workbench, snapshot, open, id }: HistorySearc
   const [failure, setFailure] = useState<DraftFailure>();
   const [notFoundAt, setNotFoundAt] = useState<SearchMiss>();
   const baseId = useId();
+  // 古くなった行の理由は、気づいた描画で捨てる（閉じているあいだも。前の描画の情報から state を
+  // 直す React の書き方で、効果は使わない）。捨てる前のこの描画でも、下の `error` で出さない。
+  if (failure !== undefined && isStaleFailure(failure, snapshot)) {
+    setFailure(undefined);
+  }
   if (!open) {
     return null;
   }
@@ -101,12 +114,7 @@ export function HistorySearchBar({ workbench, snapshot, open, id }: HistorySearc
     notFoundAt !== undefined &&
     notFoundAt.history === snapshot.history &&
     notFoundAt.totalSteps === snapshot.totalSteps;
-  const error =
-    failure !== undefined &&
-    ((failure.error !== 'lineDirty' && failure.error !== 'lineNoCode') ||
-      (failure.program === snapshot.program && failure.dirty === snapshot.dirty))
-      ? failure.error
-      : undefined;
+  const error = failure !== undefined && !isStaleFailure(failure, snapshot) ? failure.error : undefined;
   // 2 つの理由が同じなら、1 つだけ出して、両方のボタンから指す。
   const forwardReasonShared = controls.forward !== undefined && controls.forward === controls.backward;
 
