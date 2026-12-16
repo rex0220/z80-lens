@@ -244,9 +244,19 @@ export function buildFlowView(explanation: StepExplanation, after: Readonly<CpuS
     markAddressRegister(marks, read.place);
   }
   for (const write of explanation.outputs) {
-    const blocked = write.writeStatus !== undefined && write.writeStatus !== 'written';
-    marks.mark(endOfPlace(write.place), blocked ? 'used' : 'written');
+    if (write.bytes === undefined) {
+      marks.mark(endOfPlace(write.place), 'written');
+    } else {
+      // メモリはバイトごと（16bit の値が ROM と RAM の境目をまたぐと、片方だけが書ける）。書けなかった書き先は used。
+      for (const byte of write.bytes) {
+        marks.mark(endOf({ kind: 'memory', address: byte.address, area: byte.area }), byte.status === 'written' ? 'written' : 'used');
+      }
+    }
     markAddressRegister(marks, write.place);
+  }
+  if (explanation.interrupt !== undefined) {
+    // 割り込みの発生元。IM 2・IM 0 のデータバスの矢印が無い受け付け（NMI・IM 1）でも光らせる。
+    marks.raiseBox('interrupt', 'used');
   }
   const flags = flagCells(explanation, after);
   for (const cell of flags) {
@@ -273,10 +283,17 @@ export function buildFlowView(explanation: StepExplanation, after: Readonly<CpuS
 
 const STATE_ORDER: Readonly<Record<FlowState, number>> = { idle: 0, used: 1, written: 2 };
 
-/** 番地を出したレジスタ（`(HL)`・`(IX+d)`・スタックの `SP`）も、使ったものとして光らせる。 */
+/**
+ * 番地・ポートの番号を出したレジスタ（`(HL)`・`(IX+d)`・スタックの `SP`、`(C)` の `C`、IM 2 の表の番地の `I`）も、
+ * 使ったものとして光らせる。
+ */
 function markAddressRegister(marks: Marks, place: StepExplanation['inputs'][number]['place']): void {
   if (place.kind === 'memory' && place.source.kind === 'register') {
     marks.mark(endOf({ kind: 'register', name: place.source.register }), 'used');
+  } else if (place.kind === 'memory' && place.source.kind === 'interrupt-table') {
+    marks.mark(endOf({ kind: 'register', name: 'I' }), 'used');
+  } else if (place.kind === 'io' && place.source === 'C') {
+    marks.mark(endOf({ kind: 'register', name: 'C' }), 'used');
   }
 }
 
@@ -398,11 +415,11 @@ function buildEdges(explanation: StepExplanation): Edge[] {
     condition: explanation.flags.filter((flag) => flag.role === 'used' && flag.reason === 'condition'),
   };
   const seen = { operand: 0, condition: 0 };
+  // 書けなかったバイトの番地（16bit の値の矢印は、2 バイトとも書けなければ下位のバイトの番地。
+  // 片方だけが書けたときは、解析層がバイトごとの 2 本に分けている）。
   const blockedAddresses = new Set(
     explanation.outputs.flatMap((write) =>
-      write.place.kind === 'memory' && write.writeStatus !== undefined && write.writeStatus !== 'written'
-        ? [write.place.address]
-        : [],
+      (write.bytes ?? []).filter((byte) => byte.status !== 'written').map((byte) => byte.address),
     ),
   );
   return explanation.flows.map((flow) => {

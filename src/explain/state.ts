@@ -142,14 +142,17 @@ export function memoryArea(address: number): MemoryArea {
   return 'unmapped';
 }
 
-/** ポートにつながっている機器（ボードのポートの割り当て）。 */
-export function portDevice(port: number): PortDevice {
+/**
+ * ポートにつながっている機器（ボードのポートの割り当て）。ポート 0x01 は、読むと UART のステータス、
+ * 書くと UART の制御レジスタ（要件のポートの表）。
+ */
+export function portDevice(port: number, direction: 'in' | 'out'): PortDevice {
   const at = port & 0xFF;
   if (at === PORT_UART_DATA) {
     return 'uart-data';
   }
   if (at === PORT_UART_STATUS) {
-    return 'uart-status';
+    return direction === 'in' ? 'uart-status' : 'uart-control';
   }
   if (at === PORT_LED) {
     return 'led';

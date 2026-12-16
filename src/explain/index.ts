@@ -7,6 +7,7 @@ export { explainStep } from './explain';
 export type {
   AddressSource,
   BranchOutcome,
+  ByteWrite,
   CpuFlagName,
   DataFlow,
   FlagExplanation,

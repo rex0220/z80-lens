@@ -67,7 +67,7 @@ const DisassemblyTableRow = memo(function DisassemblyTableRow({
       data-current={current ? 'true' : undefined}
       aria-current={current ? 'true' : undefined}
       style={ROW_STYLE}
-      className={current ? 'bg-current/15 shadow-[inset_3px_0_0_var(--color-current)]' : ''}
+      className={current ? 'bg-here/15 shadow-[inset_3px_0_0_var(--color-here)]' : ''}
     >
       <td className="w-6 p-0 text-center">
         <button
@@ -82,10 +82,10 @@ const DisassemblyTableRow = memo(function DisassemblyTableRow({
           <span aria-hidden="true">●</span>
         </button>
       </td>
-      <td className="w-5 p-0 pr-1 text-current" aria-hidden="true">
+      <td className="w-5 p-0 pr-1 text-here" aria-hidden="true">
         {current ? '▶' : ''}
       </td>
-      <th scope="row" className={`py-0.5 pr-3 text-left font-normal ${current ? 'font-semibold text-current' : 'text-faint'}`}>
+      <th scope="row" className={`py-0.5 pr-3 text-left font-normal ${current ? 'font-semibold text-here' : 'text-faint'}`}>
         {label}
       </th>
       <td className="py-0.5 pr-3 text-muted" title={bytes === allBytes ? undefined : allBytes}>

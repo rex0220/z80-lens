@@ -34,7 +34,7 @@ const TONE_STYLES: Readonly<Record<ArrowTone, { readonly stroke: string; readonl
   read: { stroke: 'stroke-mem-read', fill: 'fill-mem-read', dashed: false },
   write: { stroke: 'stroke-mem-write', fill: 'fill-mem-write', dashed: false },
   internal: { stroke: 'stroke-ink', fill: 'fill-ink', dashed: false },
-  jump: { stroke: 'stroke-current', fill: 'fill-current', dashed: false },
+  jump: { stroke: 'stroke-here', fill: 'fill-here', dashed: false },
   fetch: { stroke: 'stroke-mem-read/70', fill: 'fill-mem-read/70', dashed: true },
   condition: { stroke: 'stroke-ok', fill: 'fill-ok', dashed: true },
 };

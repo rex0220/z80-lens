@@ -474,7 +474,7 @@ export const ja: Messages = {
 
     interrupts: {
       nmi: (returnAddress, target) =>
-        `NMI を受け付ける: 戻り先 ${returnAddress} をスタックに積み、${target} へ飛ぶ（IFF1 を 0 にし、前の IFF1 を IFF2 に残す）`,
+        `NMI を受け付ける: 戻り先 ${returnAddress} をスタックに積み、${target} へ飛ぶ（IFF1 を 0 にする。IFF2 はそのまま残し、RETN で IFF1 に戻す）`,
       im0: (bus, returnAddress, target) =>
         `INT を受け付ける（IM 0）: データバスの値 ${bus} を RST の命令として実行し、戻り先 ${returnAddress} を積んで ${target} へ飛ぶ`,
       im1: (returnAddress, target) => `INT を受け付ける（IM 1）: 戻り先 ${returnAddress} をスタックに積み、${target} へ飛ぶ`,
@@ -488,6 +488,7 @@ export const ja: Messages = {
     devices: {
       'uart-data': 'UART のデータ',
       'uart-status': 'UART の状態',
+      'uart-control': 'UART の制御',
       led: 'LED',
       'dip-switch': 'DIP スイッチ',
       'seven-segment': '7 セグ',
@@ -495,6 +496,7 @@ export const ja: Messages = {
       none: 'つながっていない',
     },
     blockedWrite: (line, reason) => `${line}（書けなかった: ${reason}）`,
+    partlyWritten: (line, written, address, reason) => `${line}（一部だけ書けた: ${written}。${address} は書けなかった: ${reason}）`,
     notWritten: {
       'rom-protected': 'ROM は書き換えられない',
       unmapped: '割り当ての無い番地',

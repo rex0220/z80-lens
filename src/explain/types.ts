@@ -42,7 +42,10 @@ export type MemoryArea = 'rom' | 'ram' | 'unmapped';
 /** I/O のポートにつながっている機器。 */
 export type PortDevice =
   | 'uart-data'
+  /** UART のステータス（ポート 0x01 から読む）。 */
   | 'uart-status'
+  /** UART の制御レジスタ（ポート 0x01 へ書く。読むとステータス）。 */
+  | 'uart-control'
   | 'led'
   | 'dip-switch'
   | 'seven-segment'
@@ -91,6 +94,16 @@ export interface ValueRead {
   readonly width: 8 | 16;
 }
 
+/** メモリの 1 バイトへの書き込み（書き込みの記録の 1 つ）。 */
+export interface ByteWrite {
+  readonly address: number;
+  readonly area: MemoryArea;
+  readonly oldValue: number;
+  /** 書こうとした値。 */
+  readonly newValue: number;
+  readonly status: MemoryWriteStatus;
+}
+
 /** 書いた値（書き先）。 */
 export interface ValueWrite {
   readonly place: Place;
@@ -99,8 +112,16 @@ export interface ValueWrite {
   /** 書こうとした値。ROM への書き込みでは、メモリは `oldValue` のまま（`writeStatus`）。 */
   readonly newValue: number;
   readonly width: 8 | 16;
-  /** メモリへの書き込みのとき、書けたか。ほかでは undefined。 */
+  /**
+   * メモリへの書き込みのとき、書けたか。ほかでは undefined。16bit は、2 バイトとも書けたときだけ `'written'`、
+   * そうでなければ、書けなかった最初のバイト（下位から）の理由。
+   */
   readonly writeStatus: MemoryWriteStatus | undefined;
+  /**
+   * メモリへの書き込みのとき、バイトごとの書き込み（下位のバイトから。16bit は 2 つ）。ほかでは undefined。
+   * 16bit の値が ROM と RAM の境目（`0x3FFF`→`0x4000`、`0xFFFF`→`0x0000`）をまたぐと、片方のバイトだけが書ける。
+   */
+  readonly bytes: readonly ByteWrite[] | undefined;
 }
 
 /** 解説の文の型を選ぶ単位（S2b-3 (c) の表）。 */

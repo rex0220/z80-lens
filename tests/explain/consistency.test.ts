@@ -8,6 +8,7 @@ import { STANDARD_MEMORY_MAP } from '../../src/core';
 import type { CpuState, InterruptSource, StepResult } from '../../src/core';
 import { explainStep } from '../../src/explain';
 import type {
+  DataFlow,
   FlagName,
   Place,
   RegisterName,
@@ -228,7 +229,7 @@ function mismatches(executed: Executed): string[] {
     }
   };
 
-  // 元: レジスタの値は実行前の値（R は取り出しで進んだ後、命令の PC は次の命令の番地）。
+  // 元: レジスタの値は実行前の値（R は取り出しで進んだ後、命令の PC は次の命令の番地）。CPU の状態も実行前の値。
   const next = (step.pc + step.bytes.length) & 0xFFFF;
   for (const input of explanation.inputs) {
     const { place } = input;
@@ -240,6 +241,21 @@ function mismatches(executed: Executed): string[] {
             ? next
             : readRegister(before, place.name);
       check(input.value === value, `input ${place.name}`);
+      check(input.width === registerWidth(place.name), `input width ${place.name}`);
+    } else if (place.kind === 'cpu-state') {
+      check(input.value === cpuStateValue(before, place.name), `input ${place.name}`);
+    }
+  }
+  // 即値の元: 命令の表の `n`・`nn`・`e` の数だけ、命令の終わりのバイトの値（S2b-12）。
+  if (explanation.instruction !== undefined) {
+    const immediates = explanation.inputs.filter((input) => input.place.kind === 'immediate');
+    const symbols = operandsOf(explanation.instruction.mnemonic).filter((operand) => /^(n|nn|e)$/.test(operand));
+    check(immediates.length === symbols.length, 'immediate inputs');
+    const bytes = step.bytes;
+    for (const [at, input] of immediates.entries()) {
+      const width = symbols[at] === 'nn' ? 16 : 8;
+      const value = width === 8 ? bytes.at(-1) : ((bytes.at(-2) ?? 0) | ((bytes.at(-1) ?? 0) << 8));
+      check(input.width === width && input.value === value, 'immediate value');
     }
   }
 
@@ -269,8 +285,16 @@ function mismatches(executed: Executed): string[] {
       check(flag.changed === (((before.F & bit) !== 0) !== (flag.value === 1)), `changed ${flag.flag}`);
     } else {
       check(flag.value === ((before.F & bit) === 0 ? 0 : 1), `used ${flag.flag}`);
+      check(flag.changed === (((before.F ^ after.F) & bit) !== 0), `changed (used) ${flag.flag}`);
+    }
+    if (flag.reason === 'fixed-set' || flag.reason === 'fixed-reset') {
+      check(flag.value === (flag.reason === 'fixed-set' ? 1 : 0), `fixed ${flag.flag}`);
     }
   }
+  // 2'. フラグと理由: マニュアルから書いた表（expectedFlags）と同じ（S2b-12）。
+  const mnemonic = explanation.instruction?.mnemonic;
+  const flagKeys = explanation.flags.map((flag) => `${flag.role}:${flag.flag}:${flag.reason}`);
+  check(sorted(flagKeys).join() === sorted(mnemonic === undefined ? [] : expectedFlags(mnemonic)).join(), 'flag reasons');
   const outputsR = explanation.outputs.some((output) => placeKey(output.place) === 'R');
   for (const key of Object.keys(after) as (keyof CpuState)[]) {
     if (key === 'PC' || key === 'eiDelay' || key === 'nmiPending' || (key === 'R' && !outputsR)) {
@@ -300,6 +324,24 @@ function mismatches(executed: Executed): string[] {
   for (const output of explanation.outputs) {
     if (output.place.kind === 'memory') {
       check(output.writeStatus === combinedStatus(step, output), 'write status');
+      // バイトごとの書き込み（下位のバイトから）も、記録と同じ（S2b-12）。
+      const recordedBytes = bytesOf(output.place.address, output.newValue, output.width).map(([address]) => {
+        const write = step.memoryWrites.find((entry) => entry.address === address);
+        return `${address}:${areaOf(address)}:${write?.oldValue}:${write?.newValue}:${write?.status}`;
+      });
+      const bytes = (output.bytes ?? []).map((byte) => `${byte.address}:${byte.area}:${byte.oldValue}:${byte.newValue}:${byte.status}`);
+      check(bytes.join() === recordedBytes.join(), 'write bytes');
+    } else {
+      check(output.bytes === undefined, 'write bytes (not memory)');
+    }
+  }
+  // 矢印のメモリの箱は、番地の領域。16bit の値の矢印は、2 バイトが同じ領域のときだけ（またぐと 2 本）。
+  for (const flow of explanation.flows) {
+    for (const end of [flow.from, flow.to]) {
+      if (end.kind === 'memory') {
+        check(end.area === areaOf(end.address), 'flow area');
+        check(flow.width === 8 || areaOf(end.address) === areaOf((end.address + 1) & 0xFFFF), 'flow across areas');
+      }
     }
   }
 
@@ -347,6 +389,34 @@ function mismatches(executed: Executed): string[] {
   ];
   check(sorted(placeIo).join() === sorted(recordedIo).join(), 'I/O (places)');
 
+  // 矢印の端のレジスタ: 元は入力（条件の矢印は、減らした後の書き先）、行き先は書き先と、値と幅が同じ。
+  // 16bit の値が ROM と RAM の境目をまたぐ矢印は、バイトごとの 2 本（値はレジスタのどちらかのバイト）（S2b-12）。
+  const branchKind = explanation.instruction?.branch?.kind;
+  for (const flow of explanation.flows) {
+    check(ROLE_ENDS[flow.role].includes(`${flow.from.kind}>${flow.to.kind}`), `flow role ${flow.role} ${flow.from.kind}>${flow.to.kind}`);
+    if ((flow.role === 'jump' || flow.role === 'vector') && flow.to.kind === 'register') {
+      check(flow.to.name === 'PC', `${flow.role} to ${flow.to.name}`);
+    }
+    for (const [end, side] of [[flow.from, 'from'], [flow.to, 'to']] as const) {
+      if (end.kind !== 'register' || flow.role === 'fetch') {
+        continue;
+      }
+      const split = flow.width === 8 && registerWidth(end.name) === 16;
+      check(!split || flow.from.kind === 'memory' || flow.to.kind === 'memory', `flow width ${end.name}`);
+      const values =
+        side === 'from' && flow.role !== 'condition'
+          ? explanation.inputs.flatMap((input) => (placeKey(input.place) === end.name ? [input.value] : []))
+          : explanation.outputs.flatMap((output) => (placeKey(output.place) === end.name ? [output.newValue] : []));
+      if (side === 'to' && end.name === 'PC' && flow.role === 'jump' && branchKind === 'repeat') {
+        continue; // ブロック命令が先頭へ戻す PC は、書き先に挙げない（下の 4.）。
+      }
+      const matches = values.some((value) =>
+        split ? flow.value === (value & 0xFF) || flow.value === (value >> 8) : flow.value === value && flow.width === registerWidth(end.name),
+      );
+      check(matches, `flow ${side} ${end.name}`);
+    }
+  }
+
   // 判定・演算に使ったフラグは、フラグの箱から出る矢印（→ 制御部・ALU）と、順と値が同じ。
   const usedValues = explanation.flags.filter((flag) => flag.role === 'used').map((flag) => flag.value);
   const flagFlows = explanation.flows.filter((flow) => flow.from.kind === 'flags').map((flow) => flow.value);
@@ -362,6 +432,8 @@ function mismatches(executed: Executed): string[] {
       check(after.PC === next && !outputsPc, 'PC without a branch');
     } else if (branch.kind === 'jump' || branch.kind === 'djnz') {
       check(branch.taken ? after.PC === branch.target : after.PC === next, 'branch target');
+      // 成立したかは、実行前のフラグ・B から別に求める（飛び先が次の命令の番地でも区別できるように。S2b-12）。
+      check(branch.taken === branchTaken(explanation.instruction?.mnemonic ?? '', before), 'branch taken');
       check(outputsPc === branch.taken, 'PC output');
       const used = explanation.flags.filter((flag) => flag.role === 'used').map((flag) => flag.flag);
       const condition = branch.kind === 'jump' ? branch.condition : undefined;
@@ -385,6 +457,177 @@ function mismatches(executed: Executed): string[] {
     }
   }
   return problems;
+}
+
+/** 矢印の役目ごとの、両端の箱の組（S2b-3 (d)。ほかの組は誤り）。 */
+const ROLE_ENDS: Readonly<Record<DataFlow['role'], readonly string[]>> = {
+  fetch: ['memory>control'],
+  transfer: [
+    'control>register',
+    'control>memory',
+    'register>register',
+    'register>memory',
+    'memory>register',
+    'memory>memory',
+    'io>register',
+    'io>memory',
+    'register>io',
+    'memory>io',
+  ],
+  operand: ['register>alu', 'memory>alu', 'control>alu', 'flags>alu'],
+  result: ['alu>register', 'alu>memory', 'alu>flags'],
+  condition: ['flags>control', 'register>control'],
+  jump: ['control>register', 'register>register'],
+  stack: ['register>memory', 'memory>register'],
+  exchange: ['register>register', 'register>memory', 'memory>register'],
+  vector: ['interrupt>control', 'memory>register'],
+};
+
+/** 命令の表のニーモニックの被演算子（`LD A,(IX+d)` → `A`・`(IX+d)`）。 */
+function operandsOf(mnemonic: string): string[] {
+  const text = mnemonic.split(' ')[1] ?? '';
+  return text === '' ? [] : text.split(',');
+}
+
+/** 条件つきの分岐の条件（`JP NZ,nn` → `NZ`）。条件が無ければ undefined。 */
+function conditionOf(mnemonic: string): string | undefined {
+  const name = mnemonic.split(' ')[0] ?? '';
+  const operands = operandsOf(mnemonic);
+  const first = operands[0];
+  const hasCondition = name === 'RET' ? operands.length === 1 : ['JP', 'JR', 'CALL'].includes(name) && operands.length === 2;
+  return hasCondition && first !== undefined && first in CONDITION_FLAGS ? first : undefined;
+}
+
+/** 分岐が成立するか（実行前のフラグと B から。`DJNZ` は B を 1 減らして 0 でなければ）。 */
+function branchTaken(mnemonic: string, before: Readonly<CpuState>): boolean {
+  if (mnemonic.startsWith('DJNZ')) {
+    return ((before.B - 1) & 0xFF) !== 0;
+  }
+  const condition = conditionOf(mnemonic);
+  if (condition === undefined) {
+    return true;
+  }
+  const flag = CONDITION_FLAGS[condition];
+  const set = flag !== undefined && (before.F & FLAG_BITS[flag]) !== 0;
+  return ['Z', 'C', 'PE', 'M'].includes(condition) ? set : !set;
+}
+
+/**
+ * 命令が決めるフラグと理由、判定・演算に使うフラグ（`役目:フラグ:理由`）。Z80 のマニュアル（フラグの表）から書く
+ * （src/explain/ とは別に書く。S2b-12）。
+ */
+function expectedFlags(mnemonic: string): string[] {
+  const name = mnemonic.split(' ')[0] ?? '';
+  const operands = operandsOf(mnemonic);
+  const wide = /^(BC|DE|HL|SP|IX|IY)$/.test(operands[0] ?? '');
+  const set = (reasons: Partial<Record<FlagName, string>>): string[] =>
+    Object.entries(reasons).map(([flag, reason]) => `set:${flag}:${reason}`);
+  const used = (...flags: FlagName[]): string[] => flags.map((flag) => `used:${flag}:operand`);
+  const all = (reason: string): string[] => set({ S: reason, Z: reason, H: reason, PV: reason, N: reason, C: reason });
+  const sz = { S: 'sign', Z: 'zero' };
+  const add = { ...sz, H: 'half-carry', PV: 'overflow', N: 'fixed-reset', C: 'carry' };
+  const subtract = { ...sz, H: 'half-borrow', PV: 'overflow', N: 'fixed-set', C: 'borrow' };
+  const logic = (h: string) => ({ ...sz, H: h, PV: 'parity', N: 'fixed-reset', C: 'fixed-reset' });
+  const shift = { ...sz, H: 'fixed-reset', PV: 'parity', N: 'fixed-reset', C: 'shifted-out' };
+  const accumulatorShift = { H: 'fixed-reset', N: 'fixed-reset', C: 'shifted-out' };
+  switch (name) {
+    case 'ADD':
+      return wide ? set({ H: 'half-carry', N: 'fixed-reset', C: 'carry' }) : set(add);
+    case 'ADC':
+      return [...used('C'), ...set(add)];
+    case 'SUB':
+    case 'CP':
+    case 'NEG':
+      return set(subtract);
+    case 'SBC':
+      return [...used('C'), ...set(subtract)];
+    case 'AND':
+      return set(logic('fixed-set'));
+    case 'OR':
+    case 'XOR':
+      return set(logic('fixed-reset'));
+    case 'INC':
+      return wide ? [] : set({ ...sz, H: 'half-carry', PV: 'overflow', N: 'fixed-reset' });
+    case 'DEC':
+      return wide ? [] : set({ ...sz, H: 'half-borrow', PV: 'overflow', N: 'fixed-set' });
+    case 'DAA':
+      return [...used('N', 'H', 'C'), ...set({ ...sz, H: 'daa-adjust', PV: 'parity', C: 'daa-adjust' })];
+    case 'CPL':
+      return set({ H: 'fixed-set', N: 'fixed-set' });
+    case 'SCF':
+      return set({ H: 'fixed-reset', N: 'fixed-reset', C: 'fixed-set' });
+    case 'CCF':
+      return [...used('C'), ...set({ H: 'copied-carry', N: 'fixed-reset', C: 'complemented' })];
+    case 'RLCA':
+    case 'RRCA':
+      return set(accumulatorShift);
+    case 'RLA':
+    case 'RRA':
+      return [...used('C'), ...set(accumulatorShift)];
+    case 'RLC':
+    case 'RRC':
+    case 'SLA':
+    case 'SRA':
+    case 'SLL':
+    case 'SRL':
+      return set(shift);
+    case 'RL':
+    case 'RR':
+      return [...used('C'), ...set(shift)];
+    case 'RLD':
+    case 'RRD':
+      return set({ ...sz, H: 'fixed-reset', PV: 'parity', N: 'fixed-reset' });
+    case 'BIT':
+      return set({ S: 'unspecified', Z: 'bit-zero', H: 'fixed-set', PV: 'unspecified', N: 'fixed-reset' });
+    case 'IN':
+      return operands.at(-1) === '(C)' ? set({ ...sz, H: 'fixed-reset', PV: 'parity', N: 'fixed-reset' }) : [];
+    case 'LD':
+      return operands[0] === 'A' && (operands[1] === 'I' || operands[1] === 'R')
+        ? set({ ...sz, H: 'fixed-reset', PV: 'copied-iff2', N: 'fixed-reset' })
+        : [];
+    case 'LDI':
+    case 'LDD':
+    case 'LDIR':
+    case 'LDDR':
+      return set({ H: 'fixed-reset', PV: 'counter-not-zero', N: 'fixed-reset' });
+    case 'CPI':
+    case 'CPD':
+    case 'CPIR':
+    case 'CPDR':
+      return set({ ...sz, H: 'half-borrow', PV: 'counter-not-zero', N: 'fixed-set' });
+    case 'INI':
+    case 'IND':
+    case 'INIR':
+    case 'INDR':
+    case 'OUTI':
+    case 'OUTD':
+    case 'OTIR':
+    case 'OTDR':
+      return set({ Z: 'counter-zero', N: 'fixed-set' });
+    case 'POP':
+      return operands[0] === 'AF' ? all('loaded') : [];
+    case 'EX':
+      return operands[0] === 'AF' ? all('exchanged') : [];
+    case 'JP':
+    case 'JR':
+    case 'CALL':
+    case 'RET': {
+      const condition = conditionOf(mnemonic);
+      const flag = condition === undefined ? undefined : CONDITION_FLAGS[condition];
+      return flag === undefined ? [] : [`used:${flag}:condition`];
+    }
+    default:
+      return [];
+  }
+}
+
+/** 番地の領域（ボードのメモリの割り当て: 0x0000–0x3FFF が ROM、ほかは RAM）。 */
+function areaOf(address: number): 'rom' | 'ram' {
+  return address < 0x4000 ? 'rom' : 'ram';
+}
+
+function registerWidth(name: RegisterName): 8 | 16 {
+  return /^(AF|BC|DE|HL|IX|IY|SP|PC)'?$/.test(name) ? 16 : 8;
 }
 
 function memoryWriteEntries(output: ValueWrite): string[] {
@@ -512,6 +755,36 @@ describe('explainStep と実際の実行の突き合わせ（S2b-3 (e)）', () =
   });
 });
 
+describe('番地の境目での突き合わせ（S2b-12）', () => {
+  it('命令が 0xFFFF から 0x0000 へまたがる配置でも、すべての並びで記録と合う', () => {
+    const random = createRandom(0x2B04);
+    const machine = createMachine(random);
+    const failures: string[] = [];
+    let wrapped = 0;
+    for (const sequence of tableSequences()) {
+      for (const origin of [0xFFFF, 0xFFFE]) {
+        for (let trial = 0; trial < 2; trial++) {
+          const bytes = randomBytes(sequence, random);
+          bytes.forEach((byte, at) => machine.memory.load((origin + at) & 0xFFFF, [byte]));
+          const executed = run(machine, { ...trialState(trial, random, machine), PC: origin });
+          const { explanation } = executed;
+          if (explanation.instruction?.mnemonic !== sequence.info.mnemonic || explanation.bytes.join() !== bytes.join()) {
+            failures.push(`${sequence.info.mnemonic} at ${origin}: not the instruction`);
+            continue;
+          }
+          wrapped += origin + bytes.length > 0x10000 ? 1 : 0;
+          for (const problem of mismatches(executed)) {
+            failures.push(`${sequence.info.mnemonic} at ${origin} [${bytes.join(' ')}]: ${problem}`);
+          }
+        }
+      }
+    }
+    expect(failures.slice(0, 20)).toEqual([]);
+    // 0xFFFF からは 2 バイト以上の並び、0xFFFE からは 3 バイト以上の並びが、0x0000 へまたがる。
+    expect(wrapped).toBeGreaterThan(1500);
+  });
+});
+
 describe('境目の値での突き合わせ', () => {
   /** `program` を、決めた状態で 1 命令実行して突き合わせる。 */
   function expectMatches(machine: TestMachine, program: readonly number[], state: Partial<CpuState>): void {
@@ -522,6 +795,27 @@ describe('境目の値での突き合わせ', () => {
 
   const BYTES = [0x00, 0x01, 0x0F, 0x10, 0x7F, 0x80, 0x81, 0xFE, 0xFF];
   const WORDS = [0x0000, 0x0001, 0x0FFF, 0x1000, 0x7FFF, 0x8000, 0xFFFE, 0xFFFF];
+
+  it('飛び先が次の命令の番地と同じ分岐（JR・JP・CALL・RET・DJNZ）: 成立と不成立を、実行前のフラグ・B と照らす（S2b-12）', () => {
+    const random = createRandom(0x2B54);
+    const machine = createMachine(random);
+    for (const flags of [0x00, 0xFF]) {
+      const state = (): Partial<CpuState> => ({ ...randomState(random), F: flags, SP: 0x9000 });
+      // JR e・JR cc,e（e = 0）。
+      for (const opcode of [0x18, 0x20, 0x28, 0x30, 0x38]) {
+        expectMatches(machine, [opcode, 0x00], state());
+      }
+      for (let condition = 0; condition < 8; condition++) {
+        expectMatches(machine, [0xC2 | (condition << 3), 0x03, 0x80], state()); // JP cc,0x8003
+        expectMatches(machine, [0xC4 | (condition << 3), 0x03, 0x80], state()); // CALL cc,0x8003
+        machine.memory.load(0x9000, [0x01, 0x80]);
+        expectMatches(machine, [0xC0 | (condition << 3)], state()); // RET cc（積んであるのは 0x8001）
+      }
+    }
+    for (const b of [0x01, 0x02]) {
+      expectMatches(machine, [0x10, 0x00], { ...randomState(random), B: b }); // DJNZ +0
+    }
+  });
 
   it('INC B・DEC B: 256 のすべての値', () => {
     const random = createRandom(0x2B50);

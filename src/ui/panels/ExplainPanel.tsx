@@ -1,6 +1,7 @@
 import { useId, useMemo, useState } from 'react';
 import { readFlowOpen, rememberFlowOpen } from '../browser-flow';
 import { useMessages } from '../hooks/use-lang';
+import { pendingEffect } from '../model/effects';
 import { buildExplainBand } from '../model/explain-text';
 import type { ExplainSource } from '../model/explain-text';
 import { buildFlowView } from '../model/flow-view';
@@ -25,6 +26,8 @@ interface ExplainPanelProps {
  * - 読み上げの知らせ（`aria-live`）にはしない（Step のたびに読み上げると、ほかの知らせとぶつかるため）
  * - 帯が開いているとき、見出しの行に図の開閉のボタン。図は既定で閉じ、開閉を localStorage に覚える
  *   （S2b-5 (c)）。図は、説明があるときだけ、文の下に描く
+ * - 図の動きは、Step などで動かしたときだけ。図・帯を開いたとき（開き直したときも）は、そのときの `effect` の
+ *   動きを出さない（前の Step の動きを出し直さない）
  */
 export function ExplainPanel({ snapshot }: ExplainPanelProps) {
   const t = useMessages();
@@ -33,6 +36,8 @@ export function ExplainPanel({ snapshot }: ExplainPanelProps) {
   const bodyId = useId();
   const diagramId = useId();
   const { running, speedId, lastStep, cpu, effect } = snapshot;
+  /** 図を描き始めたときの `effect`（その番号の動きは出さない）。 */
+  const [shownEffect, setShownEffect] = useState(effect);
   const band = useMemo(
     () => (open ? buildExplainBand({ running, speedId, lastStep, cpu }, t.explain) : undefined),
     [open, running, speedId, lastStep, cpu, t],
@@ -42,8 +47,18 @@ export function ExplainPanel({ snapshot }: ExplainPanelProps) {
     [flowOpen, band, cpu],
   );
 
+  const toggleBand = (): void => {
+    if (!open) {
+      setShownEffect(effect);
+    }
+    setOpen(!open);
+  };
+
   const toggleFlow = (): void => {
     const next = !flowOpen;
+    if (next) {
+      setShownEffect(effect);
+    }
     setFlowOpen(next);
     rememberFlowOpen(next);
   };
@@ -56,7 +71,7 @@ export function ExplainPanel({ snapshot }: ExplainPanelProps) {
             type="button"
             aria-expanded={open}
             aria-controls={open ? bodyId : undefined}
-            onClick={() => setOpen((current) => !current)}
+            onClick={toggleBand}
             className="rounded px-1 text-sm font-semibold text-muted hover:bg-raised hover:text-ink"
           >
             <span aria-hidden="true">{open ? '▾ ' : '▸ '}</span>
@@ -130,7 +145,11 @@ export function ExplainPanel({ snapshot }: ExplainPanelProps) {
           {flowOpen ? (
             <div id={diagramId} className="overflow-x-auto pt-1">
               {flow === undefined || band.kind !== 'explained' ? null : (
-                <FlowDiagram view={flow} label={t.explainPanel.diagramLabel(band.lines.meaning)} effect={effect} />
+                <FlowDiagram
+                  view={flow}
+                  label={t.explainPanel.diagramLabel(band.lines.meaning)}
+                  effect={pendingEffect(effect, shownEffect)}
+                />
               )}
             </div>
           ) : null}

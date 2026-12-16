@@ -57,7 +57,16 @@ describe('転送', () => {
       source: { kind: 'register', register: 'IX', base: 0x9000, displacement: -2 },
     };
     expect(result.inputs).toEqual([{ place: { kind: 'immediate' }, value: 0x2A, width: 8 }]);
-    expect(result.outputs).toEqual([{ place, oldValue: 0x11, newValue: 0x2A, width: 8, writeStatus: 'written' }]);
+    expect(result.outputs).toEqual([
+      {
+        place,
+        oldValue: 0x11,
+        newValue: 0x2A,
+        width: 8,
+        writeStatus: 'written',
+        bytes: [{ address: 0x8FFE, area: 'ram', oldValue: 0x11, newValue: 0x2A, status: 'written' }],
+      },
+    ]);
     expect(result.flows.filter((flow) => flow.role === 'fetch').map((flow) => flow.value)).toEqual([
       0xDD, 0x36, 0xFE, 0x2A,
     ]);
@@ -76,11 +85,12 @@ describe('転送', () => {
         newValue: 0x55,
         width: 8,
         writeStatus: 'rom-protected',
+        bytes: [{ address: 0x1000, area: 'rom', oldValue: 0x99, newValue: 0x55, status: 'rom-protected' }],
       },
     ]);
   });
 
-  it('LD (nn),HL: 上位バイトだけ書けなかったときも、書けなかった理由を示す（0xFFFF の次は 0x0000）', () => {
+  it('LD (nn),HL: 上位バイトだけ書けなかったときも、書けなかった理由とバイトごとの書き込みを示す（0xFFFF の次は 0x0000）', () => {
     const result = explain({ program: [0x22, 0xFF, 0xFF], state: { H: 0x12, L: 0x34 }, memory: [[0x0000, [0xAA]], [0xFFFF, [0xBB]]] });
     expect(result.outputs).toEqual([
       {
@@ -89,7 +99,50 @@ describe('転送', () => {
         newValue: 0x1234,
         width: 16,
         writeStatus: 'rom-protected',
+        bytes: [
+          { address: 0xFFFF, area: 'ram', oldValue: 0xBB, newValue: 0x34, status: 'written' },
+          { address: 0x0000, area: 'rom', oldValue: 0xAA, newValue: 0x12, status: 'rom-protected' },
+        ],
       },
+    ]);
+    // 2 バイトの箱が違う（RAM と ROM）ので、矢印はバイトごとの 2 本（S2b-12）。
+    expect(dataFlows(result)).toEqual([
+      { from: { kind: 'register', name: 'HL' }, to: { kind: 'memory', address: 0xFFFF, area: 'ram' }, value: 0x34, width: 8, role: 'transfer' },
+      { from: { kind: 'register', name: 'HL' }, to: { kind: 'memory', address: 0x0000, area: 'rom' }, value: 0x12, width: 8, role: 'transfer' },
+    ]);
+  });
+
+  it('LD (nn),HL: 下位バイトだけ書けなかったとき（0x3FFF の次は RAM の 0x4000）', () => {
+    const result = explain({ program: [0x22, 0xFF, 0x3F], state: { H: 0x12, L: 0x34 }, memory: [[0x3FFF, [0xAA, 0xBB]]] });
+    expect(result.outputs[0]).toMatchObject({
+      writeStatus: 'rom-protected',
+      bytes: [
+        { address: 0x3FFF, area: 'rom', oldValue: 0xAA, newValue: 0x34, status: 'rom-protected' },
+        { address: 0x4000, area: 'ram', oldValue: 0xBB, newValue: 0x12, status: 'written' },
+      ],
+    });
+    expect(dataFlows(result).map((flow) => [flow.to, flow.value, flow.width])).toEqual([
+      [{ kind: 'memory', address: 0x3FFF, area: 'rom' }, 0x34, 8],
+      [{ kind: 'memory', address: 0x4000, area: 'ram' }, 0x12, 8],
+    ]);
+  });
+
+  it('LD HL,(nn): 2 バイトの箱が違う（ROM と RAM）ときは、読み出しの矢印もバイトごと', () => {
+    const result = explain({ program: [0x2A, 0xFF, 0x3F], memory: [[0x3FFF, [0x34, 0x12]]] });
+    expect(result.inputs).toEqual([
+      { place: { kind: 'memory', address: 0x3FFF, area: 'rom', source: { kind: 'immediate' } }, value: 0x1234, width: 16 },
+    ]);
+    expect(dataFlows(result)).toEqual([
+      { from: { kind: 'memory', address: 0x3FFF, area: 'rom' }, to: { kind: 'register', name: 'HL' }, value: 0x34, width: 8, role: 'transfer' },
+      { from: { kind: 'memory', address: 0x4000, area: 'ram' }, to: { kind: 'register', name: 'HL' }, value: 0x12, width: 8, role: 'transfer' },
+    ]);
+  });
+
+  it('LD (nn),HL: 2 バイトとも RAM なら、矢印は 16bit の 1 本', () => {
+    const result = explain({ program: [0x22, 0x00, 0x90], state: { H: 0x12, L: 0x34 } });
+    expect(result.outputs[0]?.bytes?.map((byte) => byte.status)).toEqual(['written', 'written']);
+    expect(dataFlows(result)).toEqual([
+      { from: { kind: 'register', name: 'HL' }, to: { kind: 'memory', address: 0x9000, area: 'ram' }, value: 0x1234, width: 16, role: 'transfer' },
     ]);
   });
 
@@ -365,6 +418,7 @@ describe('演算', () => {
         newValue: 0x10,
         width: 8,
         writeStatus: 'rom-protected',
+        bytes: [{ address: 0x1000, area: 'rom', oldValue: 0x0F, newValue: 0x10, status: 'rom-protected' }],
       },
     ]);
     expect(result.flags.find((flag) => flag.flag === 'H')).toMatchObject({ value: 1, reason: 'half-carry' });
@@ -580,5 +634,66 @@ describe('割り込みの受け付け', () => {
       wasHalted: true,
     });
     expect(result.outputs.map((output) => output.place)).toContainEqual({ kind: 'cpu-state', name: 'halted' });
+  });
+});
+
+describe('返す説明と、ポートの向き（S2b-12）', () => {
+  it('返した説明を書き換えても、次の説明に響かない（制御部・ALU・フラグの箱を使い回さない）', () => {
+    const machine = createTestMachine({ program: [0x88], origin: 0x8000, state: { A: 0x7F, B: 0x00, F: 0x01 } });
+    const step = machine.step();
+    const after = machine.state();
+    const first = explainStep(step, after);
+    const nodes = first.flows.flatMap((flow) => [flow.from, flow.to]);
+    expect(nodes.map((node) => node.kind)).toEqual(expect.arrayContaining(['control', 'alu', 'flags']));
+    const second = explainStep(step, after);
+    expect(second).toEqual(first);
+    for (const node of second.flows.flatMap((flow) => [flow.from, flow.to])) {
+      expect(nodes).not.toContain(node);
+    }
+    // 書き換えてみる（返す型は readonly なので、型を外して）。
+    for (const node of nodes) {
+      (node as { kind: string }).kind = 'register';
+    }
+    expect(explainStep(step, after)).toEqual(second);
+  });
+
+  it('割り込みの発生元の箱も、呼ぶたびに新しい', () => {
+    const run = (): StepExplanation =>
+      explain({
+        program: [0x00],
+        state: { IFF1: true, IM: 2, I: 0x90, SP: 0xA000 },
+        interrupts: { intRequested: true, busValue: 0x10 },
+      });
+    const first = run();
+    const second = run();
+    expect(second.flows[0]?.from).toEqual({ kind: 'interrupt', interrupt: 'INT' });
+    expect(second.flows[0]?.from).not.toBe(first.flows[0]?.from);
+  });
+
+  it('命令が決めたフラグが、実行後の F と合わなければ例外（step と after が別のステップのもの）', () => {
+    const machine = createTestMachine({ program: [0x37], origin: 0x8000, state: { F: 0x00 } });
+    const step = machine.step();
+    const after = machine.state();
+    expect(after.F & 0x01).toBe(1);
+    expect(explainStep(step, after).flags).toContainEqual({ flag: 'C', value: 1, changed: true, role: 'set', reason: 'fixed-set' });
+    expect(() => explainStep(step, { ...after, F: after.F & 0xFE })).toThrow(/flag C/);
+  });
+
+  it('ポート 0x01: 読むと UART のステータス、書くと UART の制御（IN・OUT・ブロックの入出力）', () => {
+    const device = (setup: Setup): string[] =>
+      explain(setup).flows.flatMap((flow) => [flow.from, flow.to]).flatMap((node) => (node.kind === 'io' ? [node.device] : []));
+    expect(device({ program: [0xDB, 0x01] })).toEqual(['uart-status']);
+    expect(device({ program: [0xD3, 0x01] })).toEqual(['uart-control']);
+    expect(device({ program: [0xED, 0x78], state: { C: 0x01 } })).toEqual(['uart-status']);
+    expect(device({ program: [0xED, 0x79], state: { C: 0x01 } })).toEqual(['uart-control']);
+    expect(device({ program: [0xED, 0xA2], state: { B: 0x02, C: 0x01, H: 0x90, L: 0x00 } })).toEqual(['uart-status']);
+    expect(device({ program: [0xED, 0xA3], state: { B: 0x02, C: 0x01, H: 0x90, L: 0x00 } })).toEqual(['uart-control']);
+    // 書き先・元の場所も同じ。
+    expect(explain({ program: [0xD3, 0x01] }).outputs[0]?.place).toEqual({
+      kind: 'io',
+      port: 0x01,
+      device: 'uart-control',
+      source: 'immediate',
+    });
   });
 });

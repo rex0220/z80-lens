@@ -245,6 +245,28 @@ describe('転送・交換・入出力・制御（日本語）', () => {
     ]);
   });
 
+  it('ROM と RAM の境目をまたぐ 16bit の書き込み: 書けたバイトと、書けなかったバイトを添える（S2b-12）', () => {
+    const state = { H: 0x12, L: 0x34 };
+    expect(lines({ program: [0x22, 0xFF, 0x3F], state }).values).toEqual([
+      '(0x3FFF) = 0x1234 ← HL（一部だけ書けた: (0x4000) = 0x12。(0x3FFF) は書けなかった: ROM は書き換えられない）',
+    ]);
+    expect(lines({ program: [0x22, 0xFF, 0xFF], state }).values).toEqual([
+      '(0xFFFF) = 0x1234 ← HL（一部だけ書けた: (0xFFFF) = 0x34。(0x0000) は書けなかった: ROM は書き換えられない）',
+    ]);
+    expect(lines({ program: [0x22, 0xFF, 0x3F], state }, en).values).toEqual([
+      '(0x3FFF) = 0x1234 ← HL (partly written: (0x4000) = 0x12; (0x3FFF) not written: ROM cannot be changed)',
+    ]);
+    // PUSH（SP = 0x0001: 0x0000 と 0xFFFF へ積む。上位バイトの 0x0000 は ROM）。
+    expect(lines({ program: [0xC5], state: { SP: 0x0001, B: 0x12, C: 0x34 } }).values).toEqual([
+      '(0xFFFF) = 0x1234 ← BC（一部だけ書けた: (0xFFFF) = 0x34。(0x0000) は書けなかった: ROM は書き換えられない）',
+      'SP: 0x0001 → 0xFFFF',
+    ]);
+    // 2 バイトとも ROM なら、今までどおり。
+    expect(lines({ program: [0x22, 0x00, 0x10], state }).values).toEqual([
+      '(0x1000) = 0x1234 ← HL（書けなかった: ROM は書き換えられない）',
+    ]);
+  });
+
   it('LD A,I: P/V は IFF2 の写し（呼び名はパリティ/オーバーフロー）', () => {
     const result = lines({ program: [0xED, 0x57], state: { I: 0x80, IFF2: true, F: 0x00 } });
     expect(result.values).toEqual(['A = 0x80 ← I']);
@@ -290,6 +312,17 @@ describe('転送・交換・入出力・制御（日本語）', () => {
     expect(outC.meaning).toBe('A を、C が示すポートへ出力する');
     expect(outC.values).toEqual(['ポート 0x12（7 セグ） = 0x07 ← A']);
     expect(lines({ program: [0xDB, 0x11] }).meaning).toBe('ポート 0x11 から読んだ値を A に入れる');
+  });
+
+  it('ポート 0x01: 読むと UART の状態、書くと UART の制御（要件のポートの表。S2b-12）', () => {
+    expect(lines({ program: [0xDB, 0x01], inputs: [[0x01, 0x02]] }).values).toEqual(['A = 0x02 ← ポート 0x01（UART の状態）']);
+    expect(lines({ program: [0xD3, 0x01], state: { A: 0x04 } }).values).toEqual(['ポート 0x01（UART の制御） = 0x04 ← A']);
+    expect(lines({ program: [0xED, 0x79], state: { A: 0x02, C: 0x01 } }, en).values).toEqual([
+      'port 0x01 (UART control) = 0x02 ← A',
+    ]);
+    expect(lines({ program: [0xED, 0x78], state: { C: 0x01 }, inputs: [[0x01, 0x03]] }, en).values).toEqual([
+      'A = 0x03 ← port 0x01 (UART status)',
+    ]);
   });
 
   it('EI・IM 2・HALT・NOP: CPU の状態の変化を「名前: 前 → 後」で書く（値は 10 進）', () => {
@@ -481,10 +514,17 @@ describe('命令以外のステップ（日本語）', () => {
     const nmi = lines({ program: [0x00], state: { IFF1: true, IFF2: true, SP: 0xA000, nmiPending: true } });
     expect(nmi.title).toBe('割り込みの受け付け（NMI）');
     expect(nmi.meaning).toBe(
-      'NMI を受け付ける: 戻り先 0x8000 をスタックに積み、0x0066 へ飛ぶ（IFF1 を 0 にし、前の IFF1 を IFF2 に残す）',
+      'NMI を受け付ける: 戻り先 0x8000 をスタックに積み、0x0066 へ飛ぶ（IFF1 を 0 にする。IFF2 はそのまま残し、RETN で IFF1 に戻す）',
     );
     expect(nmi.values).toEqual(['(0x9FFE) = 0x8000 ← PC', 'SP: 0xA000 → 0x9FFE', 'PC: 0x8000 → 0x0066', 'IFF1: 1 → 0']);
     expect(nmi.tStates).toBe('11 T');
+    // NMI の処理中の NMI（IFF1 = 0、IFF2 = 1）: IFF2 は前の IFF1（0）にならず、1 のまま（S2b-12）。
+    const nested = explain({ program: [0x00], state: { IFF1: false, IFF2: true, SP: 0xA000, nmiPending: true } });
+    expect(nested.outputs.some((output) => output.place.kind === 'cpu-state' && output.place.name === 'IFF2')).toBe(false);
+    expect(describeExplanation(nested, ja.explain).values).toContain('IFF1: 0 → 0');
+    expect(describeExplanation(nested, en.explain).meaning).toBe(
+      'Accept the NMI: push the return address 0x8000 and jump to 0x0066 (IFF1 to 0; IFF2 stays as it was, so RETN can restore IFF1)',
+    );
   });
 
   it('HALT で止まっている 1 サイクル: R だけが進む', () => {
@@ -846,7 +886,7 @@ describe('表のすべての並び', () => {
     for (const explanation of explanations) {
       describeExplanation(explanation, t);
     }
-    // 全並びでは通らない場合: 割り込み・停止中・未実装、割り当ての無い番地、ポートの機器。
+    // 全並びでは通らない場合: 割り込み・停止中・未実装、割り当ての無い番地、ROM と RAM の境目をまたぐ書き込み、ポートの機器。
     const extra: Setup[] = [
       { program: [0x00], state: { IFF1: true, IM: 0, SP: 0xA000 }, interrupts: { intRequested: true, busValue: 0xFF } },
       { program: [0x00], state: { IFF1: true, IM: 1, SP: 0xA000 }, interrupts: { intRequested: true, busValue: 0xFF } },
@@ -859,6 +899,7 @@ describe('表のすべての並び', () => {
       { program: [0x00], state: { halted: true } },
       { program: [0xED, 0x00] },
       { program: [0x32, 0x00, 0x40], regions: [{ start: 0x8000, size: 0x8000, kind: 'ram' }] },
+      { program: [0x22, 0xFF, 0x3F] },
       ...[0x00, 0x01, 0x10, 0x11, 0x12, 0x20, 0x30].map((port) => ({ program: [0xD3, port] })),
     ];
     for (const setup of extra) {

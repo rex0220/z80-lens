@@ -212,6 +212,25 @@ describe('連続実行中（S2b-7）', () => {
     expect(part('t-states')).toBe('7 T');
   });
 
+  it('Step の後に毎秒 10 命令以下で Run すると、最初のフレームまでは今の位置の説明と図のまま（帯の高さを変えない。S2b-12）', async () => {
+    localStorage.setItem('z80-lens.flow', 'open');
+    const { clock } = await renderApp();
+    click('Step');
+    expect(part('title')).toBe('0x0000 の LD SP,0x8000');
+    fireEvent.change(screen.getByRole('combobox', { name: '速度' }), { target: { value: '1' } });
+    click(/Run/);
+    // CPU はまだ動いていないので、今の状態へ着いた命令の説明のまま（案内に替えて、帯を 1 フレームだけ縮めない）。
+    expect(state()).toBe('explained');
+    expect(part('title')).toBe('0x0000 の LD SP,0x8000');
+    expect(band().querySelector('svg[role="img"]')).not.toBeNull();
+    // 最初のフレームで 1 命令進む。
+    act(() => {
+      clock.frame();
+    });
+    expect(part('title')).toBe('0x0003 の LD A,0x7F');
+    click(/Pause/);
+  });
+
   it('連続実行中に速度を変えると、帯もそれに合わせる', async () => {
     const { clock } = await renderApp();
     click(/Run/);
@@ -372,6 +391,35 @@ describe('図（S2b-5 (c)、S2b-6）', () => {
     // 作り直すので、動きが最初から始まる。
     expect(diagram()?.querySelector('[data-arrow="rom>control"]')).not.toBe(fetch);
     expect(arrowKeys()).toEqual(['rom>control', 'control>registers']);
+  });
+
+  it('図・帯を開き直しても、同じステップの動きを出し直さない。次の Step では動かす（S2b-12）', async () => {
+    localStorage.setItem('z80-lens.flow', 'open');
+    await renderApp();
+    click('Step');
+    expect(diagram()?.querySelector('.flow-fade')).not.toBeNull();
+    fireEvent.click(diagramButton());
+    fireEvent.click(diagramButton());
+    expect(diagram()).not.toBeNull();
+    expect(diagram()?.querySelector('.flow-fade, .flow-draw')).toBeNull();
+    // 帯の開き直しも（図の開き直しとは別の Step で）。
+    click('Step');
+    expect(diagram()?.querySelector('.flow-fade')).not.toBeNull();
+    fireEvent.click(toggle());
+    fireEvent.click(toggle());
+    expect(diagram()).not.toBeNull();
+    expect(diagram()?.querySelector('.flow-fade, .flow-draw')).toBeNull();
+    click('Step');
+    expect(diagram()?.querySelector('.flow-fade')).not.toBeNull();
+    expect(diagram()?.querySelector('.flow-draw')).not.toBeNull();
+  });
+
+  it('図を閉じたまま Step してから開いても、動かさない（動きは、Step などで動かしたときだけ。S2b-12）', async () => {
+    await renderApp();
+    click('Step');
+    fireEvent.click(diagramButton());
+    expect(arrowKeys()).toEqual(['rom>control', 'control>sp']);
+    expect(diagram()?.querySelector('.flow-fade, .flow-draw')).toBeNull();
   });
 
   it('連続実行中は図を描かない（毎秒 10 命令以下を除く）。連続実行の後は動かさない', async () => {

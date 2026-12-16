@@ -85,8 +85,12 @@ export type ExplainBand =
  * 解説の帯に出すものを決める（S2b-5 (a)、S2b-7）。
  *
  * 連続実行中は、解説を作らずに固定の案内を出す。ただし、毎秒 10 命令以下の速度では、そのフレームの
- * 最後のステップを説明する（最初のステップの前は案内）。説明を作る途中の例外は受け止め、`failed` にする
- * （画面を止めない）。
+ * 最後のステップを説明する。説明を作る途中の例外は受け止め、`failed` にする（画面を止めない）。
+ *
+ * 低速の連続実行を始めてから最初のフレームまでは、今の状態へ着いたステップ（Step などで着いた前の位置）の
+ * 説明のまま（CPU はまだ動いていないので、今の状態の説明として正しい）。最初のフレームで 1 命令進むので、
+ * 1 フレームのあいだだけ。案内に替えると、帯の高さが 1 フレームだけ縮み、下の画面が跳ねる（S2b-12）。
+ * 着いたステップが無ければ（Reset・配置の直後に Run したとき）、連続実行中の案内。
  */
 export function buildExplainBand(source: ExplainSource, t: ExplainMessages): ExplainBand {
   const { running, speedId, lastStep, cpu } = source;
@@ -674,12 +678,26 @@ class ValueLines {
     return `${placeText(write.place, this.t)} = ${valueText(write.place, write.newValue, write.width)}`;
   }
 
-  /** ROM などへの、書けなかった書き込みを添える。 */
+  /**
+   * ROM などへの、書けなかった書き込みを添える。16bit の値の片方のバイトだけが書けたとき（ROM と RAM の境目を
+   * またぐ書き込み）は、書けたバイトと、書けなかったバイトの番地を添える。
+   */
   private withWriteStatus(line: string, writes: readonly ValueWrite[]): string {
     for (const write of writes) {
-      if (write.writeStatus !== undefined && write.writeStatus !== 'written') {
-        return this.t.blockedWrite(line, this.t.notWritten[write.writeStatus]);
+      if (write.writeStatus === undefined || write.writeStatus === 'written') {
+        continue;
       }
+      const written = write.bytes?.find((byte) => byte.status === 'written');
+      const blocked = write.bytes?.find((byte) => byte.status !== 'written');
+      if (written !== undefined && blocked !== undefined && blocked.status !== 'written') {
+        return this.t.partlyWritten(
+          line,
+          `(${hexValue(written.address, 16)}) = ${hexValue(written.newValue, 8)}`,
+          `(${hexValue(blocked.address, 16)})`,
+          this.t.notWritten[blocked.status],
+        );
+      }
+      return this.t.blockedWrite(line, this.t.notWritten[write.writeStatus]);
     }
     return line;
   }

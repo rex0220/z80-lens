@@ -67,7 +67,6 @@ describe('memoryArea（ボードのメモリの割り当て）', () => {
 describe('portDevice（ボードのポートの割り当て）', () => {
   it.each([
     [0x00, 'uart-data'],
-    [0x01, 'uart-status'],
     [0x02, 'none'],
     [0x10, 'led'],
     [0x11, 'dip-switch'],
@@ -77,7 +76,14 @@ describe('portDevice（ボードのポートの割り当て）', () => {
     [0x20, 'reserved'],
     [0x112, 'seven-segment'],
     [0xFF, 'none'],
-  ] as const)('ポート %i（10 進）', (port, device) => {
-    expect(portDevice(port)).toBe(device);
+  ] as const)('ポート %i（10 進）: 読み書きで同じ', (port, device) => {
+    expect(portDevice(port, 'in')).toBe(device);
+    expect(portDevice(port, 'out')).toBe(device);
+  });
+
+  it('ポート 0x01 は、読むと UART のステータス、書くと UART の制御（要件のポートの表）', () => {
+    expect(portDevice(0x01, 'in')).toBe('uart-status');
+    expect(portDevice(0x01, 'out')).toBe('uart-control');
+    expect(portDevice(0x101, 'out')).toBe('uart-control');
   });
 });

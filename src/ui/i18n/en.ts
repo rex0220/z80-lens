@@ -623,7 +623,7 @@ export const en = {
     /** 命令以外のステップの意味（1 行目）。 */
     interrupts: {
       nmi: (returnAddress: string, target: string) =>
-        `Accept the NMI: push the return address ${returnAddress} and jump to ${target} (IFF1 to 0; IFF2 keeps the previous IFF1)`,
+        `Accept the NMI: push the return address ${returnAddress} and jump to ${target} (IFF1 to 0; IFF2 stays as it was, so RETN can restore IFF1)`,
       /** `bus` はデータバスの値（`0xFF`）。 */
       im0: (bus: string, returnAddress: string, target: string) =>
         `Accept the INT in IM 0: run the data bus value ${bus} as an RST instruction, pushing the return address ${returnAddress} and jumping to ${target}`,
@@ -641,6 +641,7 @@ export const en = {
     devices: {
       'uart-data': 'UART data',
       'uart-status': 'UART status',
+      'uart-control': 'UART control',
       led: 'LEDs',
       'dip-switch': 'DIP switches',
       'seven-segment': '7-segment LED',
@@ -649,6 +650,12 @@ export const en = {
     },
     /** 書けなかった書き込み。`line` は転送や式の文、`reason` は `notWritten` の文。 */
     blockedWrite: (line: string, reason: string) => `${line} (not written: ${reason})`,
+    /**
+     * 16bit の値の片方のバイトだけが書けた書き込み（ROM と RAM の境目をまたぐ）。`written` は書けたバイト
+     * （`(0x4000) = 0x12`）、`address` は書けなかったバイトの番地（`(0x3FFF)`）、`reason` は `notWritten` の文。
+     */
+    partlyWritten: (line: string, written: string, address: string, reason: string) =>
+      `${line} (partly written: ${written}; ${address} not written: ${reason})`,
     notWritten: {
       'rom-protected': 'ROM cannot be changed',
       unmapped: 'nothing at that address',

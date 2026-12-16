@@ -18,7 +18,9 @@
   --color-changed: #ffb86c; /* 直前の命令で変化したレジスタ・フラグ */
   --color-mem-read: #8be9fd; /* メモリの読み出し */
   --color-mem-write: #ff79c6; /* メモリの書き込み */
-  --color-current: #f1fa8c; /* 実行中の行 */
+  /* 実行中の行・スタックの SP の行・図の飛び先の矢印。Tailwind の組み込みの `current`（currentColor）と
+     名前がぶつかると、文字や塗りのクラスが組み込みの方になるので、`here` にする。 */
+  --color-here: #f1fa8c;
   --color-breakpoint: #ff5555; /* ブレークポイント */
   --color-rom: #bd93f9; /* ROM 領域 */
   --color-error: #ff5555; /* エラー */

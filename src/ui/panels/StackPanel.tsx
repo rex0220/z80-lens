@@ -24,7 +24,7 @@ interface StackPanelProps {
 
 const POSITION_TEXT: Readonly<Record<StackRowPosition, string>> = {
   above: 'text-ink',
-  sp: 'font-semibold text-current',
+  sp: 'font-semibold text-here',
   below: 'text-faint',
 };
 
@@ -95,7 +95,7 @@ export function StackPanel({ workbench, snapshot }: StackPanelProps) {
                 data-partial={row.partial ? 'true' : undefined}
                 aria-current={row.position === 'sp' ? 'true' : undefined}
                 className={`${POSITION_TEXT[row.position]} ${
-                  row.position === 'sp' ? 'bg-current/15 shadow-[inset_3px_0_0_var(--color-current)]' : ''
+                  row.position === 'sp' ? 'bg-here/15 shadow-[inset_3px_0_0_var(--color-here)]' : ''
                 } ${effectClass(EFFECT_FLASH_CLASS, effect, row.mark !== undefined)}`}
               >
                 <td className="w-5 p-0 pl-1" aria-hidden="true">

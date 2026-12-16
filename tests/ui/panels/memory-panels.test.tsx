@@ -547,7 +547,7 @@ describe('スタックのパネル', () => {
     expect(current[0]?.getAttribute('data-stack-address')).toBe('8000');
     expect(current[0]?.getAttribute('data-position')).toBe('sp');
     expect(current[0]?.textContent).toContain('SP （スタックの一番上）');
-    expect(current[0]?.className).toContain('bg-current');
+    expect(current[0]?.className).toContain('bg-here');
     const others = Array.from(stackPanel().querySelectorAll('tr[data-stack-address]')).filter(
       (row) => row !== current[0],
     );
@@ -555,7 +555,7 @@ describe('スタックのパネル', () => {
     for (const row of others) {
       expect(row.textContent).not.toContain('▶');
       expect(row.textContent).not.toContain('スタックの一番上');
-      expect(row.className).not.toContain('bg-current');
+      expect(row.className).not.toContain('bg-here');
     }
     expect(stackPanel().querySelectorAll('tr[data-position="above"]')).toHaveLength(3);
     expect(stackPanel().querySelectorAll('tr[data-position="below"]')).toHaveLength(8);

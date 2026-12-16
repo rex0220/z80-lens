@@ -67,12 +67,12 @@ export const editorTheme = EditorView.theme(
 
     // 実行中の行: 背景と、左端の帯（色だけに頼らない）
     '.cm-z80-current-line': {
-      backgroundColor: tint('--color-current', 16),
-      boxShadow: 'inset 3px 0 0 var(--color-current)',
+      backgroundColor: tint('--color-here', 16),
+      boxShadow: 'inset 3px 0 0 var(--color-here)',
     },
     '.cm-gutterElement.cm-z80-current-gutter': {
-      backgroundColor: tint('--color-current', 16),
-      color: 'var(--color-current)',
+      backgroundColor: tint('--color-here', 16),
+      color: 'var(--color-here)',
       fontWeight: '700',
     },
 

@@ -292,6 +292,22 @@ describe('入出力とブロック', () => {
     expect(input.boxes.io).toBe('used');
   });
 
+  it('ポート 0x01 は、書くと UART の制御、読むと UART のステータス（S2b-12）', () => {
+    expect(view({ program: [0xD3, 0x01], state: { A: 0x04 } }).port).toEqual({ port: '0x01', device: 'uart-control' });
+    expect(view({ program: [0xDB, 0x01] }).port).toEqual({ port: '0x01', device: 'uart-status' });
+  });
+
+  it('(C) のポートは、番号を出した C の枠も光らせる。即値のポートでは光らせない（S2b-12）', () => {
+    const state = { A: 0x55, B: 0x02, C: 0x10, H: 0x90, L: 0x00 };
+    expect(view({ program: [0xED, 0x79], state }).slots.C).toBe('used');
+    expect(view({ program: [0xED, 0x40], state }).slots.C).toBe('used');
+    expect(view({ program: [0xED, 0xA2], state }).slots.C).toBe('used');
+    expect(view({ program: [0xED, 0xB3], state }).slots.C).toBe('used');
+    // 書き先なら written のまま。
+    expect(view({ program: [0xED, 0x48], state }).slots.C).toBe('written');
+    expect(view({ program: [0xD3, 0x10], state }).slots.C).toBe('idle');
+  });
+
   it('LDIR: メモリからメモリへは、箱の左の輪。カウンタの判定と、PC を戻す矢印', () => {
     const result = view({
       program: [0xED, 0xB0],
@@ -333,6 +349,30 @@ describe('メモリの領域と、書けなかった書き込み', () => {
     expect(result.boxes.rom).toBe('used');
   });
 
+  it('ROM と RAM の境目をまたぐ 16bit の書き込みは、バイトごとの 2 本。書けた RAM は書き先、書けなかった ROM は ✕（S2b-12）', () => {
+    const state = { H: 0x12, L: 0x34 };
+    const low = view({ program: [0x22, 0xFF, 0x3F], state });
+    expect(arrows(low)).toEqual([
+      ['ram>control', ['(0x8000) 22 FF 3F']],
+      ['registers>rom', ['HL → (0x3FFF) 0x34 ✕']],
+      ['registers>ram', ['HL → (0x4000) 0x12']],
+    ]);
+    expect(arrow(low, 'registers>rom').blocked).toBe(true);
+    expect(arrow(low, 'registers>ram').blocked).toBe(false);
+    expect([low.boxes.rom, low.boxes.ram]).toEqual(['used', 'written']);
+
+    const high = view({ program: [0x22, 0xFF, 0xFF], state });
+    expect(arrows(high).slice(1)).toEqual([
+      ['registers>ram', ['HL → (0xFFFF) 0x34']],
+      ['registers>rom', ['HL → (0x0000) 0x12 ✕']],
+    ]);
+    expect([high.boxes.rom, high.boxes.ram]).toEqual(['used', 'written']);
+
+    // PUSH も（SP = 0x0001: 0xFFFF へ下位、0x0000 へ上位）。
+    const push = view({ program: [0xC5], state: { SP: 0x0001, B: 0x12, C: 0x34 } });
+    expect([push.boxes.rom, push.boxes.ram, push.spDelta]).toEqual(['used', 'written', '−2']);
+  });
+
   it('割り当ての無い番地は RAM の箱（今のボードでは起きない）', () => {
     const regions: MemoryRegion[] = [{ start: 0x8000, size: 0x8000, kind: 'ram' }];
     const result = view({ program: [0x32, 0x00, 0x40], state: { A: 0x01 }, regions });
@@ -371,6 +411,25 @@ describe('命令以外のステップ', () => {
     const result = view({ program: [0x00], state: { IFF1: true, SP: 0xA000, nmiPending: true } });
     expect(result.interrupt).toBe('NMI');
     expect(result.arrows.map((item) => item.key)).toContain('control>pc');
+    // データバスの矢印が無くても、発生元として光らせる（S2b-12）。
+    expect(result.boxes.interrupt).toBe('used');
+  });
+
+  it('IM 1: 割り込みの箱を光らせる。IM 2: 表の番地を作った I の枠も光らせる（S2b-12）', () => {
+    const im1 = view({
+      program: [0x00],
+      state: { IFF1: true, IM: 1, SP: 0xA000 },
+      interrupts: { intRequested: true, busValue: 0xFF },
+    });
+    expect([im1.interrupt, im1.boxes.interrupt]).toEqual(['INT', 'used']);
+    expect(im1.arrows.map((item) => item.key)).not.toContain('interrupt>control');
+    const im2 = view({
+      program: [0x00],
+      state: { IFF1: true, IM: 2, I: 0x90, SP: 0xA000 },
+      interrupts: { intRequested: true, busValue: 0x10 },
+    });
+    expect(im2.slots.I).toBe('used');
+    expect(view({ program: [0x00] }).boxes.interrupt).toBe('idle');
   });
 
   it('HALT で止まっている 1 サイクル: 矢印は無く、R の枠だけ', () => {
@@ -681,13 +740,21 @@ describe('表のすべての並び', () => {
             problems.add(`${name}: ${write.place.name} is not lit as written`);
           }
         }
-        if (write.place.kind === 'memory') {
-          const box = boxOf({ kind: 'memory', address: write.place.address, area: write.place.area });
-          const expected = write.writeStatus === 'written' ? 'written' : 'used';
+        // メモリはバイトごと（16bit の値が ROM と RAM の境目をまたぐと、片方だけが書ける。S2b-12）。
+        for (const byte of write.bytes ?? []) {
+          const box = boxOf({ kind: 'memory', address: byte.address, area: byte.area });
+          const expected = byte.status === 'written' ? 'written' : 'used';
           if (result.boxes[box] !== expected && !(expected === 'used' && result.boxes[box] === 'written')) {
             problems.add(`${name}: memory ${box} is ${result.boxes[box]}`);
           }
         }
+      }
+      // ポートの番号を出した C の枠も光る（S2b-12）。
+      const portC = [...explanation.inputs, ...explanation.outputs].some(
+        (item) => item.place.kind === 'io' && item.place.source === 'C',
+      );
+      if (portC && result.slots.C === 'idle') {
+        problems.add(`${name}: C is idle`);
       }
       const spWritten = explanation.outputs.some((write) => write.place.kind === 'register' && write.place.name === 'SP');
       const intoSp = result.arrows.some((item) => arrowBoxes(item.key)[1] === 'sp');
