@@ -11,6 +11,7 @@ import { compile } from '@asm80/core';
 import type { Asm80FileSystem } from '@asm80/core';
 import { buildProgram } from './program-builder';
 import type { EmittedLine, OriginLine, RejectedLine } from './program-builder';
+import { checkInstruction } from './instruction-check';
 import type { AssembleError, AssembleResult, AssemblerAdapter } from './types';
 import { isZ80Mnemonic } from './z80-mnemonics';
 
@@ -31,6 +32,15 @@ const WORD_DIRECTIVE = 'DW';
 
 /** 配置アドレスを変える疑似命令。`ORG` も、ライブラリがこの名前にそろえる。 */
 const ORIGIN_DIRECTIVE = '.ORG';
+
+/**
+ * ライブラリが被演算子の `DUP` を展開する書き方（ライブラリの `parseLine.js` と同じ式）。
+ * `paramstring` の文字・文字列の定数は記号に置き換えてあり、括弧を含まないので、当たるのは定数の外だけ。
+ */
+const DUP_PATTERN = /[0-9]+\s*DUP\s*\(.*\)/i;
+
+/** ビット番号を取る命令。ライブラリは、ビット番号を 10 進の数字としてだけ読み、0〜7 かを確かめない。 */
+const BIT_INSTRUCTIONS: ReadonlySet<string> = new Set(['BIT', 'SET', 'RES']);
 
 type UnknownRecord = Record<string, unknown>;
 
@@ -222,20 +232,57 @@ function hasUnbalancedParentheses(operand: string): boolean {
   return depth !== 0;
 }
 
+/** `BIT` / `SET` / `RES` のビット番号として、ライブラリが正しく読める書き方（10 進の 0〜7）か。 */
+function isBitNumber(operand: string | undefined): boolean {
+  return operand !== undefined && /^\s*[0-9]+\s*$/.test(operand) && parseInt(operand, 10) <= 7;
+}
+
+/** `params` を文字列の配列として読む。穴（`[, 'A']`）も文字列でないものとして扱う。形が違えば undefined。 */
+function readOperands(value: unknown): string[] | undefined {
+  if (!Array.isArray(value)) {
+    return undefined;
+  }
+  const operands = Array.from(value as unknown[]);
+  return operands.every((operand): operand is string => typeof operand === 'string')
+    ? operands
+    : undefined;
+}
+
 /**
  * 命令の行を、ライブラリが誤りにしなかった書き方で受け付けない理由。受け付けるなら undefined。
+ * バイト列そのものを命令の表で見比べるのは、この後（`checkInstruction`）。
  *
+ * - 被演算子に `DUP` がある（ライブラリが被演算子を丸ごと置き換え、`params` に残らない。
+ *   `LD A,1 DUP (A,2)(` → `LD A,2`）
  * - 被演算子の括弧が釣り合っていない（`hasUnbalancedParentheses`）
- * - バイト列が無い（理由の分からない、黙って消えた命令。見つかっている書き方は、上の括弧だけ）
+ * - `BIT` / `SET` / `RES` のビット番号が 10 進の 0〜7 でない（`BIT 0x07,A` → `BIT 0,A`、
+ *   `BIT 8,A` → `RES 0,A`、名前で書くと `NOP`）
+ * - バイト列が無い（`LD A,()`、`LD A,(1)+2` など。ライブラリが場所だけ取って何も出力しない）
  */
-function rejectInstruction(operands: readonly string[], values: unknown): string | undefined {
+function rejectInstruction(
+  mnemonic: string,
+  paramstring: unknown,
+  operands: readonly string[],
+  values: unknown,
+): string | undefined {
+  if (typeof paramstring === 'string' && DUP_PATTERN.test(paramstring)) {
+    return 'DUP is not supported in instruction operands';
+  }
   if (operands.some(hasUnbalancedParentheses)) {
     return 'Unmatched parentheses in the operands';
+  }
+  if (BIT_INSTRUCTIONS.has(mnemonic.toUpperCase()) && !isBitNumber(operands[0])) {
+    return 'Bit number must be a decimal number 0-7';
   }
   if (!Array.isArray(values) || values.length === 0) {
     return 'Unexpected assembler output: an instruction emitted no bytes';
   }
   return undefined;
+}
+
+/** `buildProgram` が 1 バイトとして受け付ける値か（-128〜255 の整数）。 */
+function isByteValue(value: number): boolean {
+  return Number.isInteger(value) && value >= -128 && value <= 0xFF;
 }
 
 /** ライブラリの結果を確かめ、プログラムを組み立てる。 */
@@ -272,15 +319,13 @@ function readCompileResult(result: unknown): AssembleResult {
 
     // 命令の行は、ライブラリが黙って誤ったバイト列にした（または消した）書き方を、その行の誤りにする。
     // ほかの誤りとソースの順で比べるので、すぐには返さず `buildProgram` に渡す。
+    let operands: string[] | undefined;
     if (isZ80Mnemonic(mnemonic)) {
-      const operands: unknown = row['params'];
-      if (
-        !Array.isArray(operands) ||
-        !operands.every((operand): operand is string => typeof operand === 'string')
-      ) {
+      operands = readOperands(row['params']);
+      if (operands === undefined) {
         return unexpectedOutput('an instruction has no operand list', line);
       }
-      const error = rejectInstruction(operands, values);
+      const error = rejectInstruction(mnemonic, row['paramstring'], operands, values);
       if (error !== undefined) {
         lines.push({ line, error });
         continue;
@@ -295,13 +340,24 @@ function readCompileResult(result: unknown): AssembleResult {
     if (typeof address !== 'number') {
       return unexpectedOutput('a line that emits bytes has no address', line);
     }
-    if (!values.every((value): value is number => typeof value === 'number')) {
+    // 穴（`[0x3E, , 0x01]`）も、数でないものとして扱う。
+    const bytes = Array.from(values as unknown[]);
+    if (!bytes.every((value): value is number => typeof value === 'number')) {
       return unexpectedOutput('unresolved value', line);
+    }
+    // 命令は、CPU の命令の表で読み直して、ソースと見比べる。1 バイトに収まらない値のある行は、
+    // `buildProgram` が「Value out of range」にするので、見比べない。
+    if (operands !== undefined && bytes.every(isByteValue)) {
+      const error = checkInstruction(mnemonic, operands, bytes, address);
+      if (error !== undefined) {
+        lines.push({ line, error });
+        continue;
+      }
     }
     lines.push({
       line,
       address,
-      values: mnemonic === WORD_DIRECTIVE ? normalizeWordValues(values) : values,
+      values: mnemonic === WORD_DIRECTIVE ? normalizeWordValues(bytes) : bytes,
       mnemonic,
     });
   }

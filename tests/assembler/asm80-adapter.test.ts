@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createAsm80Adapter, Z80_MNEMONICS } from '../../src/assembler';
 import type { AssembledProgram, AssembleError, SourceMapEntry } from '../../src/assembler';
 import { Board, runBatch } from '../../src/core';
+import { sourceOf, tableInstructions } from '../helpers/instruction-table';
 
 const assembler = createAsm80Adapter();
 
@@ -603,6 +604,51 @@ describe('Asm80Adapter: 被演算子の括弧', () => {
   });
 });
 
+describe('Asm80Adapter: 命令の照合（CPU の命令の表で見比べる）', () => {
+  /** ライブラリが受け付けない、IXH / IXL どうし（IYH / IYL どうし）の転送。 */
+  const libraryRejects = ['IXH', 'IXL', 'IYH', 'IYL'].flatMap((to) =>
+    ['IXH', 'IXL', 'IYH', 'IYL']
+      .filter((from) => from.slice(0, 2) === to.slice(0, 2))
+      .flatMap((from) => [`LD ${to},${from}`, `ld ${to.toLowerCase()},${from.toLowerCase()}`]),
+  );
+
+  it('CPU の命令の表のすべての命令を、表どおりに書けばアセンブルできる（大文字でも小文字でも）', async () => {
+    const failures: string[] = [];
+    for (const { mnemonic } of tableInstructions()) {
+      const { name, operands } = sourceOf(mnemonic);
+      const line = operands.length === 0 ? name : `${name} ${operands.join(',')}`;
+      for (const written of [line, line.toLowerCase()]) {
+        const result = await assembler.assemble(` ${written}\n`);
+        if (!result.ok) {
+          failures.push(`${written}: ${result.errors[0]?.message ?? ''}`);
+        }
+      }
+    }
+    expect(failures.sort()).toEqual(
+      libraryRejects.map((written) => `${written}: Invalid parameters - two prefixed`).sort(),
+    );
+  }, 60_000);
+
+  it.each<{ source: string; bytes: number[] }>([
+    { source: 'IN F,(C)', bytes: [0xED, 0x70] }, // CPU が実装しない並び（実行するとそこで止まる）
+    { source: 'BIT 07,A', bytes: [0xCB, 0x7F] },
+    { source: 'RST 38h', bytes: [0xFF] },
+    { source: 'LD A,(IX)', bytes: [0xDD, 0x7E, 0x00] },
+    { source: 'JP (IX)', bytes: [0xDD, 0xE9] },
+    { source: 'LD A,(1)+(2)', bytes: [0x3A, 0x03, 0x00] },
+    { source: 'LD HL,(1+2)*3', bytes: [0x21, 0x09, 0x00] },
+    { source: 'JR $', bytes: [0x18, 0xFE] },
+    { source: 'DB 3 DUP (1)', bytes: [0x01, 0x01, 0x01] }, // データの DUP は使える
+  ])('今までどおり通る: $source', async ({ source, bytes }) => {
+    expect(await bytesOf(` ${source}\n`)).toEqual(bytes);
+  });
+
+  it('レジスタや条件と同じ名前のラベルも、値として使える', async () => {
+    const program = await assembleOk('M EQU 0x4000\nR EQU 0x4001\n JP M\n LD A,(R)\n');
+    expect(segmentsOf(program)).toEqual([{ address: 0x0000, bytes: [0xC3, 0x00, 0x40, 0x3A, 0x01, 0x40] }]);
+  });
+});
+
 // ---------------------------------------------------------------------------
 // エラー
 // ---------------------------------------------------------------------------
@@ -684,6 +730,27 @@ describe('Asm80Adapter: エラー', () => {
     { name: '閉じていない括弧より前の行の誤り（範囲外の ORG）', source: ' ORG 0x10000\n LD A,(HL\n', line: 1, message: 'Address out of range: 0x10000' },
     { name: '閉じていない括弧より前の行の誤り（収まらない値）', source: ' LD HL,0x12345\n LD A,(IX+1\n', line: 1, message: 'Value out of range (291)' },
     { name: '閉じていない括弧より後ろの行の誤り', source: ' LD A,(IX+1\n ORG 0x10000\n LD HL,0x12345\n', line: 1, message: 'Unmatched parentheses in the operands' },
+    // --- ライブラリが被演算子を読み違えた命令（アダプタが CPU の命令の表で見比べる。S2a-12 (k)）
+    { name: '空の変位（次の命令のバイトを変位に取り込んでいた）', source: ' NOP\n LD A,(IX+)\n HALT\n', line: 2, message: 'Operands not understood (the assembler produced 0xDD 0x7E, which is not exactly one instruction)' },
+    { name: '書き込み先の空の変位', source: ' LD (IY+),5\n HALT\n', line: 1, message: 'which is not exactly one instruction' },
+    { name: 'BIT の対象が (BC)（SRL A になっていた）', source: ' NOP\n BIT 0,(BC)\n', line: 2, message: 'Operands not understood (the assembler produced SRL A)' },
+    { name: 'RES の対象が (DE)（RES 0,A になっていた）', source: ' RES 1,(DE)\n NOP\n', line: 1, message: 'Operands not understood (the assembler produced RES 0,A)' },
+    { name: 'BIT の対象の括弧の中の空白', source: ' BIT 2,( HL )\n', line: 1, message: 'Operands not understood (the assembler produced BIT 1,A)' },
+    { name: 'SET の対象の書き忘れ', source: ' NOP\n NOP\n SET 2,\n', line: 3, message: 'Operands not understood (the assembler produced SET 1,A)' },
+    { name: 'メモリからメモリへの LD（HALT になっていた）', source: ' NOP\n LD (HL),(HL)\n NOP\n', line: 2, message: 'Operands not understood (the assembler produced HALT)' },
+    { name: 'メモリからメモリへの LD（インデックス）', source: ' LD (HL),(IX+1)\n', line: 1, message: 'Operands not understood (the assembler produced 0xDD 0x76 0x01, which is not exactly one instruction)' },
+    { name: '変位のある JP（変位を捨てていた）', source: ' JP (IX+1)\n', line: 1, message: 'Operands not understood (the assembler produced JP (IX))' },
+    { name: '(IX) の後ろの式（捨てていた）', source: ' LD A,(IX)+1\n', line: 1, message: 'Operands not understood (the assembler produced LD A,(IX+0x00))' },
+    { name: '空の飛び先（0 になっていた）', source: ' NOP\n JP ()\n', line: 2, message: 'Operands not understood (the assembler produced JP 0x0000)' },
+    { name: '括弧で囲んだ飛び先', source: ' CALL (0x1234)\n', line: 1, message: 'Operands not understood (the assembler produced CALL 0x1234)' },
+    { name: '16 進のビット番号（BIT 0,A になっていた）', source: ' BIT 0x07,A\n', line: 1, message: 'Bit number must be a decimal number 0-7' },
+    { name: '式のビット番号', source: ' NOP\n BIT 1+1,A\n', line: 2, message: 'Bit number must be a decimal number 0-7' },
+    { name: '名前のビット番号（NOP になっていた）', source: 'B3 EQU 3\n SET B3,A\n', line: 2, message: 'Bit number must be a decimal number 0-7' },
+    { name: '範囲外のビット番号（RES 0,A になっていた）', source: ' BIT 8,A\n', line: 1, message: 'Bit number must be a decimal number 0-7' },
+    { name: '命令の被演算子の DUP', source: ' LD A,1 DUP (A,2)(\n HALT\n', line: 1, message: 'DUP is not supported in instruction operands' },
+    { name: '括弧が釣り合っていても、バイトを出力しない（空の番地）', source: ' LD A,()\n HALT\n', line: 1, message: 'Unexpected assembler output: an instruction emitted no bytes' },
+    { name: '括弧が釣り合っていても、バイトを出力しない（番地の後ろの式）', source: ' NOP\n LD A,(1)+2\n', line: 2, message: 'Unexpected assembler output: an instruction emitted no bytes' },
+    { name: '見比べた誤りより前の行の誤り', source: ' LD HL,0x12345\n BIT 0,(BC)\n', line: 1, message: 'Value out of range (291)' },
   ];
 
   it.each(cases)('$name → $line 行目', async ({ source, line, message }) => {

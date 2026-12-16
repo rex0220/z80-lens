@@ -25,6 +25,7 @@ interface DumpRow {
   ifskip?: boolean;
   macro?: string | null;
   params?: unknown;
+  paramstring?: unknown;
 }
 
 interface CompileResult {
@@ -238,6 +239,43 @@ describe('@asm80/core: ライブラリが検査しないこと（アダプタが
 
   it('範囲外の .ENT を、そのまま返す', async () => {
     expect((await compileOk(' .ENT 0x12345\n NOP\n')).opts.ENT).toBe(0x12345);
+  });
+
+  it('ビット番号を 10 進の数字としてだけ読み、0〜7 かを確かめない（名前なら 0 のバイト 1 つ）', async () => {
+    const result = await compileOk('B3 EQU 3\n BIT 0x07,A\n BIT 1+1,A\n BIT 8,A\n BIT 07,A\n BIT B3,A\n');
+    expect(emitted(result)).toEqual([
+      [2, 0, [0xCB, 0x47]], // BIT 0,A
+      [3, 2, [0xCB, 0x4F]], // BIT 1,A
+      [4, 4, [0xCB, 0x87]], // RES 0,A
+      [5, 6, [0xCB, 0x7F]], // BIT 7,A（正しい）
+      [6, 8, [0x00]], // NOP
+    ]);
+  });
+
+  it('DUP は被演算子を丸ごと置き換え、paramstring にだけ残る（データの行では、並べる値を繰り返す）', async () => {
+    const result = await compileOk(' LD A,1 DUP (A,2)(\n DB 3 DUP (1)\n');
+    expect(result.dump.map((row) => [row.numline, row.params, row.paramstring, row.lens])).toEqual([
+      [1, ['A', '2'], 'A,1 DUP (A,2)(', [0x3E, 0x02]],
+      [2, ['1', '1', '1'], '3 DUP (1)', [0x01, 0x01, 0x01]],
+    ]);
+  });
+
+  it('被演算子を読み違えて、違う命令や、1 つの命令にならないバイト列を返す', async () => {
+    const result = await compileOk(
+      ' LD A,(IX+)\n BIT 0,(BC)\n RES 1,(DE)\n BIT 2,( HL )\n LD (HL),(HL)\n JP (IX+1)\n LD A,(IX)+1\n JP ()\n CALL (0x1234)\n LD A,()\n',
+    );
+    expect(result.dump.map((row) => [row.numline, row.lens ?? null])).toEqual([
+      [1, [0xDD, 0x7E]], // 変位が無い（次のバイトを変位として読む）
+      [2, [0xCB, 0x3F]], // SRL A
+      [3, [0xCB, 0x87]], // RES 0,A
+      [4, [0xCB, 0x4F]], // BIT 1,A
+      [5, [0x76]], // HALT
+      [6, [0xDD, 0xE9]], // JP (IX)
+      [7, [0xDD, 0x7E, 0x00]], // +1 を捨てる
+      [8, [0xC3, 0x00, 0x00]], // JP 0
+      [9, [0xCD, 0x34, 0x12]], // CALL 0x1234（括弧を外す）
+      [10, null], // バイトを出力しない
+    ]);
   });
 
   it('被演算子の括弧が釣り合わない命令を、違うバイト列にする（または、バイトを出力しない）', async () => {

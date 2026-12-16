@@ -353,18 +353,18 @@ describe('Asm80Adapter: 命令の行の検査（S2a-12 (j)）', () => {
     expect(await errorOf()).toEqual({ line: 2, message: UNMATCHED });
   });
 
-  it.each<{ name: string; params: string[] }>([
-    { name: '括弧なし', params: ['A', 'B'] },
-    { name: '入れ子', params: ['A', '((1)+(2))'] },
-    { name: '定数の中の開き括弧', params: ['A', '"("'] },
-    { name: '定数の中の閉じ括弧', params: ['")"'] },
-    { name: '括弧の中の定数', params: ['A', '(IX+")")'] },
-    { name: '定数が 2 つ', params: ['A', '"("+")"'] },
-    { name: "AF'", params: ['AF', "AF'"] },
-  ])('被演算子の括弧が釣り合っていれば通る（$name）', async ({ params }) => {
-    compile.mockResolvedValue(output([row(1, 0, [0x7E], 'LD', params)]));
+  it.each<{ name: string; opcode: string; params: string[]; lens: number[] }>([
+    { name: '括弧なし', opcode: 'LD', params: ['A', 'B'], lens: [0x78] },
+    { name: '入れ子', opcode: 'LD', params: ['A', '((1)+(2))'], lens: [0x3A, 0x03, 0x00] },
+    { name: '定数の中の開き括弧', opcode: 'LD', params: ['A', '"("'], lens: [0x3E, 0x28] },
+    { name: '定数の中の閉じ括弧', opcode: 'CP', params: ['")"'], lens: [0xFE, 0x29] },
+    { name: '括弧の中の定数', opcode: 'LD', params: ['A', '(IX+")")'], lens: [0xDD, 0x7E, 0x29] },
+    { name: '定数が 2 つ', opcode: 'LD', params: ['A', '"("+")"'], lens: [0x3E, 0x51] },
+    { name: "AF'", opcode: 'EX', params: ['AF', "AF'"], lens: [0x08] },
+  ])('被演算子の括弧が釣り合っていれば通る（$name）', async ({ opcode, params, lens }) => {
+    compile.mockResolvedValue(output([row(1, 0, lens, opcode, params)]));
     const result = await assembler.assemble('');
-    expect(result.ok && [...result.program.segments[0]!.bytes]).toEqual([0x7E]);
+    expect(result.ok && [...result.program.segments[0]!.bytes]).toEqual(lens);
   });
 
   it('括弧が釣り合わなければ、バイト列が無くても括弧のエラーにする', async () => {
@@ -384,6 +384,113 @@ describe('Asm80Adapter: 命令の行の検査（S2a-12 (j)）', () => {
       output([row(1, 0, undefined, 'LD', ['A', '(HL']), row(2, 0x10000, [0x00], 'NOP')]),
     );
     expect(await errorOf()).toEqual({ line: 1, message: UNMATCHED });
+  });
+
+  it('被演算子（params）に穴があれば、形が違う出力として、その行のエラーにする', async () => {
+    const params = new Array<string>(2);
+    params[0] = 'A';
+    compile.mockResolvedValue(output([{ numline: 2, addr: 0, lens: [0x78], opcode: 'LD', params }]));
+    expect(await errorOf()).toEqual({
+      line: 2,
+      message: 'Unexpected assembler output: an instruction has no operand list',
+    });
+  });
+
+  it.each([
+    { opcode: 'LD', params: ['A', '1'] },
+    { opcode: 'DB', params: ['0x3E', '1'] },
+  ])('バイト列に穴があれば、値の決まらない出力として、その行のエラーにする（$opcode）', async ({ opcode, params }) => {
+    const lens = new Array<number>(2);
+    lens[0] = 0x3E;
+    compile.mockResolvedValue(output([row(3, 0, lens, opcode, params)]));
+    expect(await errorOf()).toEqual({ line: 3, message: 'Unexpected assembler output: unresolved value' });
+  });
+
+  it.each(['1 DUP (A,2)(', '3dup(1)', 'A,2 DUP (B)'])(
+    '命令の paramstring に DUP（%s）があれば、その行のエラーにする',
+    async (paramstring) => {
+      compile.mockResolvedValue(
+        output([
+          row(1, 0, [0x00], 'NOP'),
+          { ...row(2, 1, [0x3E, 0x02], 'LD', ['A', '2']), paramstring },
+        ]),
+      );
+      expect(await errorOf()).toEqual({ line: 2, message: 'DUP is not supported in instruction operands' });
+    },
+  );
+
+  it('データの行の DUP と、DUP の形でない paramstring は通す', async () => {
+    compile.mockResolvedValue(
+      output([
+        { ...row(1, 0, [0x01, 0x01, 0x01], 'DB', ['1', '1', '1']), paramstring: '3 DUP (1)' },
+        { ...row(2, 3, [0x3E, 0x02], 'LD', ['A', 'DUP']), paramstring: 'A,DUP' },
+        { ...row(3, 5, [0x3E, 0x03], 'LD', ['A', '3']), paramstring: 'A,3 DUP' },
+        { ...row(4, 7, [0x3E, 0x04], 'LD', ['A', 'DUP(4)']), paramstring: 'A,DUP(4)' },
+        { ...row(5, 9, [0x00], 'NOP', []), paramstring: 42 },
+      ]),
+    );
+    const result = await assembler.assemble('');
+    expect(result.ok && [...result.program.segments[0]!.bytes]).toEqual([
+      0x01, 0x01, 0x01, 0x3E, 0x02, 0x3E, 0x03, 0x3E, 0x04, 0x00,
+    ]);
+  });
+
+  it('出力した命令が書いた命令と違えば、その行のエラーにする（CPU の命令の表で見比べる）', async () => {
+    compile.mockResolvedValue(output([row(1, 0, [0x00], 'NOP'), row(2, 1, [0x7E], 'LD', ['A', 'B'])]));
+    expect(await errorOf()).toEqual({
+      line: 2,
+      message: 'Operands not understood (the assembler produced LD A,(HL))',
+    });
+  });
+
+  it('見比べた誤りの文の相対ジャンプの飛び先は、その行のアドレスから数える', async () => {
+    compile.mockResolvedValue(output([row(1, 0x20, [0x18, 0x00], 'JR', ['(L1)'])]));
+    expect(await errorOf()).toEqual({
+      line: 1,
+      message: 'Operands not understood (the assembler produced JR 0x0022)',
+    });
+  });
+
+  it.each([
+    { lens: [0x21, 0x45, 0x123], params: ['HL', '0x12345'], value: 291 },
+    { lens: [0x3E, -129], params: ['A', '-129'], value: -129 },
+    { lens: [0x3E, 1.5], params: ['A', '1.5'], value: 1.5 },
+    { lens: [0x17E], params: ['A', '5'], value: 382 }, // 下位 8bit なら LD A,(HL) で、形が違う
+  ])('1 バイトに収まらない値（$value）のある命令は、見比べずに「Value out of range」にする', async ({ lens, params, value }) => {
+    compile.mockResolvedValue(output([row(1, 0, lens, 'LD', params)]));
+    expect(await errorOf()).toEqual({ line: 1, message: `Value out of range (${value})` });
+  });
+
+  it('-128〜-1 の値のある命令は、下位 8bit で見比べる', async () => {
+    compile.mockResolvedValue(output([row(1, 0, [0x21, 0xFF, -1], 'LD', ['HL', '-1'])]));
+    const result = await assembler.assemble('');
+    expect(result.ok && [...result.program.segments[0]!.bytes]).toEqual([0x21, 0xFF, 0xFF]);
+
+    compile.mockResolvedValue(output([row(2, 0, [0x21, 0xFF, -1], 'LD', ['A', 'B'])]));
+    expect(await errorOf()).toEqual({
+      line: 2,
+      message: 'Operands not understood (the assembler produced LD HL,0xFFFF)',
+    });
+  });
+
+  it.each<{ opcode: string; params: string[] }>([
+    { opcode: 'BIT', params: ['0x07', 'A'] },
+    { opcode: 'BIT', params: ['1+1', 'A'] },
+    { opcode: 'SET', params: ['8', 'A'] },
+    { opcode: 'RES', params: ['B3', 'A'] },
+    { opcode: 'bit', params: ['-1', 'A'] },
+    { opcode: 'BIT', params: ['', 'A'] },
+    { opcode: 'BIT', params: [] },
+  ])('$opcode のビット番号が $params.0 なら、その行のエラーにする', async ({ opcode, params }) => {
+    compile.mockResolvedValue(output([row(1, 0, [0x00], 'NOP'), row(2, 1, [0xCB, 0x47], opcode, params)]));
+    expect(await errorOf()).toEqual({ line: 2, message: 'Bit number must be a decimal number 0-7' });
+  });
+
+  it.each(['0', '7', '07', ' 3 '])('ビット番号 "%s" は通る', async (bit) => {
+    const opcode = 0x47 | (parseInt(bit, 10) << 3);
+    compile.mockResolvedValue(output([row(1, 0, [0xCB, opcode], 'BIT', [bit, 'A'])]));
+    const result = await assembler.assemble('');
+    expect(result.ok && [...result.program.segments[0]!.bytes]).toEqual([0xCB, opcode]);
   });
 
   it('受け付けなかった行の行番号が無ければ、行不明のエラーにする', async () => {
