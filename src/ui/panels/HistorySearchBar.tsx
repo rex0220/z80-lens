@@ -1,0 +1,326 @@
+import { useId, useState } from 'react';
+import type { FormEvent } from 'react';
+import { useMessages } from '../hooks/use-lang';
+import {
+  SEARCH_FLAGS,
+  SEARCH_KINDS,
+  SEARCH_REGISTERS,
+  buildSearchControls,
+  describeSearchDraftError,
+  parseSearchDraft,
+  registerTargetLabel,
+} from '../model/history-search';
+import type { SearchDirection, SearchDraft, SearchDraftError } from '../model/history-search';
+import type { HistorySnapshot } from '../model/history-view';
+import type { Workbench, WorkbenchSnapshot } from '../model/workbench';
+
+interface HistorySearchBarProps {
+  readonly workbench: Workbench;
+  readonly snapshot: WorkbenchSnapshot;
+  /** 開いているか。閉じているあいだも、入力は残す（描かないだけ）。 */
+  readonly open: boolean;
+  /** 欄の `id`（開閉のボタンの `aria-controls`）。 */
+  readonly id: string;
+}
+
+const EMPTY_DRAFT: SearchDraft = {
+  kind: 'pc',
+  address: '',
+  line: '',
+  access: 'write',
+  start: '',
+  end: '',
+  direction: 'out',
+  port: '',
+  interrupt: 'INT',
+  register: 'A',
+};
+
+const ACCESSES: readonly SearchDraft['access'][] = ['write', 'read'];
+const DIRECTIONS: readonly SearchDraft['direction'][] = ['out', 'in'];
+const INTERRUPTS: readonly SearchDraft['interrupt'][] = ['INT', 'NMI', 'both'];
+
+const FIELD = 'rounded border border-line bg-raised px-2 py-1 text-sm text-ink';
+const HEX_FIELD = `${FIELD} w-20 font-mono`;
+const BUTTON =
+  'rounded border border-line px-3 py-1 text-sm font-semibold text-ink enabled:hover:bg-raised disabled:cursor-not-allowed disabled:text-faint';
+
+/** 読めなかった理由ごとの、誤りのある欄。 */
+const INVALID_FIELDS: Readonly<Record<SearchDraftError, readonly (keyof SearchDraft)[]>> = {
+  address: ['address'],
+  line: ['line'],
+  lineDirty: ['line'],
+  lineNoCode: ['line'],
+  start: ['start'],
+  end: ['end'],
+  order: ['start', 'end'],
+  port: ['port'],
+};
+
+/**
+ * 履歴の検索の欄（docs/architecture.md S2a-6 (a)）: 条件の種類 → 種類ごとの入力 →
+ * 「◀ 前を探す」「次を探す ▶」。欄の中で Enter を押すと「前を探す」。
+ * 当たらなければ、位置を動かさずに知らせる（履歴の位置・長さ・記録の切り替えが変わるまで）。
+ */
+export function HistorySearchBar({ workbench, snapshot, open, id }: HistorySearchBarProps) {
+  const t = useMessages();
+  const text = t.historySearch;
+  const [draft, setDraft] = useState<SearchDraft>(EMPTY_DRAFT);
+  const [error, setError] = useState<SearchDraftError>();
+  /** 当たらなかったときの履歴の状態。スナップショットの履歴がこれと同じあいだだけ、知らせを出す。 */
+  const [notFoundAt, setNotFoundAt] = useState<HistorySnapshot>();
+  const baseId = useId();
+  if (!open) {
+    return null;
+  }
+
+  const errorId = `${baseId}-error`;
+  const backwardReasonId = `${baseId}-backward`;
+  const forwardReasonId = `${baseId}-forward`;
+  const controls = buildSearchControls(snapshot.history, snapshot.running, text.unavailable);
+  const notFound = notFoundAt !== undefined && notFoundAt === snapshot.history;
+  // 2 つの理由が同じなら、1 つだけ出して、両方のボタンから指す。
+  const forwardReasonShared = controls.forward !== undefined && controls.forward === controls.backward;
+
+  const update = (patch: Partial<SearchDraft>): void => {
+    setDraft((current) => ({ ...current, ...patch }));
+    setError(undefined);
+    setNotFoundAt(undefined);
+  };
+
+  const search = (direction: SearchDirection): void => {
+    if ((direction === 'backward' ? controls.backward : controls.forward) !== undefined) {
+      return;
+    }
+    const parsed = parseSearchDraft(draft, {
+      sourceMap: snapshot.program?.assembled.sourceMap,
+      dirty: snapshot.dirty,
+    });
+    if (!parsed.ok) {
+      setError(parsed.error);
+      setNotFoundAt(undefined);
+      return;
+    }
+    setError(undefined);
+    const result = workbench.searchHistory(parsed.query, direction);
+    setNotFoundAt(result === 'notFound' ? snapshot.history : undefined);
+  };
+
+  const submit = (event: FormEvent): void => {
+    event.preventDefault();
+    // 逆向きに探すのが主な使い方なので、Enter は「前を探す」。
+    search('backward');
+  };
+
+  /** 欄の誤りの印（`aria-invalid` と、理由の文への `aria-describedby`）。 */
+  const invalidProps = (field: keyof SearchDraft) => {
+    const invalid = error !== undefined && INVALID_FIELDS[error].includes(field);
+    return {
+      'aria-invalid': invalid,
+      'aria-describedby': invalid ? errorId : undefined,
+    };
+  };
+
+  const hexInput = (field: 'address' | 'start' | 'end' | 'port', placeholder: string | undefined) => (
+    <input
+      type="text"
+      value={draft[field]}
+      onChange={(event) => update({ [field]: event.target.value })}
+      placeholder={placeholder}
+      maxLength={field === 'port' ? 4 : 6}
+      spellCheck={false}
+      autoComplete="off"
+      {...invalidProps(field)}
+      className={HEX_FIELD}
+    />
+  );
+
+  return (
+    <form
+      id={id}
+      onSubmit={submit}
+      noValidate
+      aria-label={text.formLabel}
+      data-history="search"
+      className="flex flex-col gap-2 rounded border border-line p-2"
+    >
+      <div className="flex flex-wrap items-center gap-2 text-sm text-muted">
+        <label className="flex items-center gap-1">
+          {text.kind}
+          <select
+            value={draft.kind}
+            onChange={(event) => update({ kind: event.target.value as SearchDraft['kind'] })}
+            className={FIELD}
+          >
+            {SEARCH_KINDS.map((kind) => (
+              <option key={kind} value={kind}>
+                {text.kinds[kind]}
+              </option>
+            ))}
+          </select>
+        </label>
+
+        {draft.kind === 'pc' ? (
+          <label className="flex items-center gap-1">
+            {text.address}
+            {hexInput('address', '0100')}
+          </label>
+        ) : null}
+
+        {draft.kind === 'line' ? (
+          <label className="flex items-center gap-1">
+            {text.line}
+            <input
+              type="text"
+              inputMode="numeric"
+              value={draft.line}
+              onChange={(event) => update({ line: event.target.value })}
+              placeholder="12"
+              maxLength={7}
+              spellCheck={false}
+              autoComplete="off"
+              {...invalidProps('line')}
+              className={HEX_FIELD}
+            />
+          </label>
+        ) : null}
+
+        {draft.kind === 'memory' ? (
+          <>
+            <label className="flex items-center gap-1">
+              {t.watchpointList.access}
+              <select
+                value={draft.access}
+                onChange={(event) => update({ access: event.target.value as SearchDraft['access'] })}
+                className={FIELD}
+              >
+                {ACCESSES.map((access) => (
+                  <option key={access} value={access}>
+                    {t.watchpoints.access[access]}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="flex items-center gap-1">
+              {t.watchpointList.start}
+              {hexInput('start', '8000')}
+            </label>
+            <label className="flex items-center gap-1">
+              {t.watchpointList.end}
+              {hexInput('end', undefined)}
+            </label>
+          </>
+        ) : null}
+
+        {draft.kind === 'io' ? (
+          <>
+            <label className="flex items-center gap-1">
+              {t.watchpointList.direction}
+              <select
+                value={draft.direction}
+                onChange={(event) => update({ direction: event.target.value as SearchDraft['direction'] })}
+                className={FIELD}
+              >
+                {DIRECTIONS.map((direction) => (
+                  <option key={direction} value={direction}>
+                    {t.watchpoints.direction[direction]}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="flex items-center gap-1">
+              {t.watchpointList.port}
+              {hexInput('port', '10')}
+            </label>
+          </>
+        ) : null}
+
+        {draft.kind === 'interrupt' ? (
+          <label className="flex items-center gap-1">
+            {t.watchpointList.interrupt}
+            <select
+              value={draft.interrupt}
+              onChange={(event) => update({ interrupt: event.target.value as SearchDraft['interrupt'] })}
+              className={FIELD}
+            >
+              {INTERRUPTS.map((interrupt) => (
+                <option key={interrupt} value={interrupt}>
+                  {interrupt === 'both' ? t.watchpoints.interruptBoth : interrupt}
+                </option>
+              ))}
+            </select>
+          </label>
+        ) : null}
+
+        {draft.kind === 'register' ? (
+          <label className="flex items-center gap-1">
+            {text.register}
+            <select
+              value={draft.register}
+              onChange={(event) => update({ register: event.target.value as SearchDraft['register'] })}
+              className={`${FIELD} font-mono`}
+            >
+              <optgroup label={text.registers}>
+                {SEARCH_REGISTERS.map((target) => (
+                  <option key={target} value={target}>
+                    {registerTargetLabel(target)}
+                  </option>
+                ))}
+              </optgroup>
+              <optgroup label={text.flags}>
+                {SEARCH_FLAGS.map((target) => (
+                  <option key={target} value={target}>
+                    {registerTargetLabel(target)}
+                  </option>
+                ))}
+              </optgroup>
+            </select>
+          </label>
+        ) : null}
+
+        {/* 最初の submit のボタンが、Enter の行き先になる（押せないあいだは、Enter でも探さない）。 */}
+        <button
+          type="submit"
+          disabled={controls.backward !== undefined}
+          aria-describedby={controls.backward === undefined ? undefined : backwardReasonId}
+          className={BUTTON}
+        >
+          <span aria-hidden="true">◀ </span>
+          {text.backward}
+        </button>
+        <button
+          type="button"
+          onClick={() => search('forward')}
+          disabled={controls.forward !== undefined}
+          aria-describedby={
+            controls.forward === undefined ? undefined : forwardReasonShared ? backwardReasonId : forwardReasonId
+          }
+          className={BUTTON}
+        >
+          {text.forward}
+          <span aria-hidden="true"> ▶</span>
+        </button>
+        {/* 知らせの枠は、いつも置いておく（中身が変わったときに読み上げられるように）。 */}
+        <span role="status" data-history="search-notice" className="text-changed">
+          {notFound ? text.notFound : ''}
+        </span>
+      </div>
+
+      {controls.backward === undefined ? null : (
+        <p id={backwardReasonId} className="m-0 text-xs text-muted">
+          {controls.backward}
+        </p>
+      )}
+      {controls.forward === undefined || forwardReasonShared ? null : (
+        <p id={forwardReasonId} className="m-0 text-xs text-muted">
+          {controls.forward}
+        </p>
+      )}
+      {error === undefined ? null : (
+        <p id={errorId} role="alert" className="m-0 text-sm text-error">
+          {describeSearchDraftError(error, t)}
+        </p>
+      )}
+    </form>
+  );
+}

@@ -61,6 +61,41 @@ export const ja: Messages = {
     behind: (position, length, back) => `履歴 ${position} / ${length}（最新の ${back} 命令前）`,
   },
 
+  historySearch: {
+    toggle: '検索',
+    formLabel: '履歴の検索',
+    kind: '条件',
+    kinds: {
+      pc: 'PC（番地）',
+      line: 'PC（ソースの行）',
+      memory: 'メモリ',
+      io: 'I/O ポート',
+      interrupt: '割り込みの受け付け',
+      register: 'レジスタ・フラグの変化',
+    },
+    address: '番地',
+    line: '行',
+    register: 'レジスタ・フラグ',
+    registers: 'レジスタ',
+    flags: 'フラグ',
+    backward: '前を探す',
+    forward: '次を探す',
+    notFound: '見つかりませんでした（位置は変えていません）。',
+    unavailable: {
+      running: '止めてから探してください。',
+      notRecording: '履歴を記録していません。',
+      empty: 'まだ記録がありません。',
+      noEarlier: 'これより前に、探せる記録がありません。',
+      noLater: '最新の位置なので、これより後に探せる記録がありません。',
+    },
+    draftErrors: {
+      address: '番地を 16 進で入れてください（0000–FFFF）。',
+      line: '行の番号を、1 以上の整数で入れてください。',
+      lineDirty: 'ソースを書き換えた後は、行では探せません。Assemble してから探してください。',
+      lineNoCode: 'その行には命令がありません。',
+    },
+  },
+
   watchpoints: {
     access: { read: '読み出し', write: '書き込み', readwrite: '読み書き' },
     direction: { in: '入力', out: '出力', both: '入出力' },

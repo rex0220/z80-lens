@@ -1,9 +1,11 @@
+import { useId, useState } from 'react';
 import type { ReactNode } from 'react';
 import { useMessages } from '../hooks/use-lang';
 import { buildHistoryControls } from '../model/history-view';
 import { describeMeasuredSpeed, describeRunState, describeTotals } from '../model/messages';
 import { SPEED_OPTIONS, speedLabel } from '../model/run-scheduler';
 import type { Workbench, WorkbenchSnapshot } from '../model/workbench';
+import { HistorySearchBar } from './HistorySearchBar';
 import { WatchpointList } from './WatchpointList';
 
 interface ControlPanelProps {
@@ -50,14 +52,16 @@ function Status({ label, children }: StatusProps) {
 }
 
 /**
- * 実行コントロール: Run / Pause / Step Back / Step / Reset、速度の選択、履歴の位置、Watchpoint の一覧、
- * 実行の状態の表示。
+ * 実行コントロール: Run / Pause / Step Back / Step / Reset、速度の選択、履歴の位置と検索の欄、
+ * Watchpoint の一覧、実行の状態の表示。
  */
 export function ControlPanel({ workbench, snapshot }: ControlPanelProps) {
   const { running, stop, history } = snapshot;
   const stopped = !running && stop !== undefined;
   const t = useMessages();
   const controls = buildHistoryControls(history, running, t.history);
+  const [searchOpen, setSearchOpen] = useState(false);
+  const searchId = useId();
 
   return (
     <div className="flex flex-col gap-3">
@@ -145,7 +149,19 @@ export function ControlPanel({ workbench, snapshot }: ControlPanelProps) {
           />
           {t.controls.recordHistory}
         </label>
+        <button
+          type="button"
+          aria-expanded={searchOpen}
+          aria-controls={searchOpen ? searchId : undefined}
+          onClick={() => setSearchOpen((current) => !current)}
+          className="rounded border border-line px-3 py-1 text-sm font-semibold text-ink hover:bg-raised"
+        >
+          <span aria-hidden="true">{searchOpen ? '▾ ' : '▸ '}</span>
+          {t.historySearch.toggle}
+        </button>
       </div>
+
+      <HistorySearchBar workbench={workbench} snapshot={snapshot} open={searchOpen} id={searchId} />
 
       <WatchpointList workbench={workbench} snapshot={snapshot} />
 

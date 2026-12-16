@@ -1026,6 +1026,7 @@ src/ui/
 │   ├── device-view.ts       # デバイスの状態の写し、ビットの並び、7 セグの読み上げ用の言葉、UART の受信待ちと警告の文
 │   ├── messages.ts          # 画面に出す文（止まった理由、累計、実測の速度）
 │   ├── history-view.ts      # 履歴の操作の部品に出すもの（押せるかどうか、スライダーの範囲、位置の文）。Phase 3
+│   ├── history-search.ts    # 履歴の検索の欄: 入力から探す条件、押せない理由（Stage 2a。S2a-5 (d)）
 │   ├── effects.ts           # 演出の動きを付けるための key とクラス、終わった演出の扱い。Phase 3
 │   ├── format.ts            # 16 進・10 進・2 進・バイト列などの表示
 │   └── terminal.ts          # ターミナルの画面バッファ、受信した制御文字の解釈、キー入力のバイト列への変換、描く行の範囲
@@ -1041,6 +1042,7 @@ src/ui/
 └── panels/                  # パネルごとのコンポーネント
     ├── Panel.tsx            # パネルの枠
     ├── ControlPanel.tsx     # 実行コントロール
+    ├── HistorySearchBar.tsx # 履歴の検索の欄（ControlPanel の中。Stage 2a。S2a-6 (a)）
     ├── WatchpointList.tsx   # Watchpoint の一覧と、足すための欄（ControlPanel の中。Stage 2a。S2a-6 (b)）
     ├── SampleSelect.tsx     # サンプルの選択
     ├── SourcePanel.tsx      # ソース（エディタ、Assemble、エラーの一覧）
@@ -4921,7 +4923,7 @@ export interface Watchpoint {
 | `removeWatchpoint(id)` / `setWatchpointEnabled(id, enabled)` | 消す・有効と無効を切り替える。実行中もできる |
 | `loadPreset(source)` | サンプル（BASIC を含む）を開く。`loadSource` と同じに載せ、載せられたら Watchpoint をすべて消す（要件の「プリセット切替時にすべて解除」）。`sample-choice.ts` と、URL の `?sample=` で開くところ（`url-share.ts`）は、これを使う |
 | `loadSource` / `assemble` / `reset` | Watchpoint は変えない（要件の「Reset および再アセンブルでは保持」）。アドレスのブレークポイントは、今までどおりアセンブルで外れる |
-| `searchHistory(query, direction)` | 止まっているときだけ。`History.find` で探し、当たれば `seek` して、位置を動かしたときの始末（`afterMove`）をする。`'moved'` / `'notFound'` / `'unavailable'`（実行中・記録を切っている・履歴が空）を返す |
+| `searchHistory(query, direction)` | 止まっているときだけ。`History.find` で探し、当たれば `seek` して、位置を動かしたときの始末（`afterMove`）をする。`'moved'` / `'notFound'` / `'unavailable'`（実行中・記録を切っている・履歴が空）を返す。条件と向きは、探せないときも検査する（不正なら RangeError） |
 
 * `#code=` のソースを開く（エディタに入れるだけ）は、プリセットではないので、Watchpoint を変えない。
 * スナップショットに `watchpoints`（一覧）を足す。止まった理由（`StopNotice`）に、`cause: 'watchpoint'` と、当たったもの（条件・`WatchHit`・命令の番地とバイト列）を足す。命令の番地とバイト列は、`RunSummary.last` から取る。
@@ -4940,6 +4942,8 @@ export interface Watchpoint {
 * 画面の入力（条件の種類と、番地・範囲・ポート・読み書き・入出力・割り込みの種類・レジスタ）から `HistoryQuery` を作る。読めないときは、理由を返す。
 * `pc` の条件は、番地のほかに、ソースの行でも指定できる。行から番地へは、ブレークポイントと同じ決まり（その行の最初の番地。`breakpointAddressOfLine`）。命令の無い行、ソースを書き換えてアセンブルしていない（`dirty`）あいだは、行では指定できない（理由を出す）。
 * 押せるかどうか（実行中・記録を切っている・履歴が空）と、その理由の文も、ここで決める（今の `history-view.ts` と同じ形）。
+* 実装（ステップ 5）: 欄の条件の種類は、`HistoryQuery` の 5 つに、PC をソースの行で指定する `'line'` を足した 6 つ（`SearchKind`。行は探すときに `'pc'` になる）。`parseSearchDraft(draft, { sourceMap, dirty })` が条件か理由（`'address'` / `'line'` / `'lineDirty'` / `'lineNoCode'`、範囲とポートは Watchpoint と同じ `'start'` / `'end'` / `'order'` / `'port'`）を返す。行の番号は 1 以上の 10 進（7 桁まで）。番号を先に見て、次に `dirty`（何も載っていないときも同じ理由）、最後に命令の有無。範囲の読み取りは `watchpoints.ts` の `parseAddressRange` を共に使う。
+* 押せない理由は、ボタンごと（`buildSearchControls` が `{ backward, forward }` の文か undefined を返す）。実行中・記録を切っている・空の 3 つ（この順に選ぶ）に加えて、前へは位置 2 以上でないと「これより前に、探せる記録がありません」（位置 1 の前は位置 0 で、ステップが無い）、次へは最新にいると「最新の位置なので、これより後に探せる記録がありません」。
 
 ### S2a-6. 画面（`src/ui/panels/`）
 
@@ -4947,8 +4951,9 @@ export interface Watchpoint {
 
 * 履歴の行に「検索」のボタン（`aria-expanded`）を足し、押すと、その下に 1 行の検索の欄が開く。専用のパネルは足さない（要件）。
 * 欄: 条件の種類（PC・メモリ・I/O・割り込み・レジスタとフラグ）→ 種類ごとの入力 → 「◀ 前を探す」「次を探す ▶」。番地の欄で Enter を押すと「前を探す」（逆向きに探すのが主な使い方のため）。
-* 当たれば位置が移り、スライダーと位置の文が動く。当たらなければ、欄の右に「見つかりませんでした（位置は変えていません）」を出す（`role="status"`）。押せないときは、ボタンを押せなくして、理由（「履歴を記録していません」など）を `aria-describedby` で添える。
-* 知らせは、次に探すか、履歴の位置・長さ・記録の切り替えが変わったら消す。
+* 当たれば位置が移り、スライダーと位置の文が動く。当たらなければ、欄の右に「見つかりませんでした（位置は変えていません）」を出す（`role="status"`。枠はいつも置き、中身だけを変える）。押せないときは、ボタンを押せなくして、理由（「履歴を記録していません」など）を欄の下に出し、`aria-describedby` で添える（2 つのボタンの理由が同じなら、1 つだけ出して両方から指す）。
+* 知らせは、次に探すか、履歴の位置・長さ・記録の切り替えが変わったら消す（当たらなかったときの履歴のスナップショットと、今のものが同じオブジェクトのあいだだけ出す）。欄の入力を変えたときも消す。
+* 部品は `HistorySearchBar.tsx`。開閉のボタン（▸ / ▾ は読み上げない。開いているときだけ `aria-controls`）は `ControlPanel` の履歴の行の右端。閉じているあいだも、入力は残す（描かないだけ）。ボタンの矢印（◀ / ▶）も読み上げない。読めない入力は、理由を `role="alert"` で出し、誤りのある欄（範囲の前後が逆なら始めと終わりの両方）に `aria-invalid` と `aria-describedby` を付ける。
 
 **(b) Watchpoint の一覧**（`ControlPanel` の、状態の表示の上）
 
@@ -5068,3 +5073,16 @@ export interface Watchpoint {
   2. 設計のツリー（UI の節）に、ステップ 3 の `watchpoints.ts` と、この `WatchpointList.tsx` を足した。
 * テスト: 15 件を足した（6,013 件 → 6,028 件）。`tests/ui/panels/watchpoints.test.tsx`（新規。13 件）: 開閉と `aria-expanded` / `aria-controls`、メモリ・I/O・割り込みを足す（足すと欄が空に戻る）、読めない入力の理由（欄を直すと消える）、同じもの・16 件、切り替えと消す、当たって止まった行の印と状態の欄の文（位置を動かすと消える）、英語の画面。メモリのパネルの「書き込みを監視」: 足して知らせる・同じものを断る、欄が空なら表示の先頭の番地、読めない番地（`Workbench` を呼ばない）、16 件、足した Watchpoint で Run が止まる。`tests/ui/model/memory-view.test.ts`: `topAddressOfScroll`（2 件）。
 * 変異: 16 通りすべてで、テストが気づいた（はじめは「読めない番地でも足そうとする」に気づかなかった。足そうとすると `addWatchpoint` が RangeError を投げ、一覧も知らせも変わらないため。`addWatchpoint` が呼ばれないことを確かめる形にした）。
+
+**ステップ 5: 履歴の検索の欄**（2026-12-16）
+
+* `src/ui/model/history-search.ts`（新規）: `SearchDirection`・`HistorySearchResult`・`SearchKind`（6 つ）・`SearchDraft`・`SearchDraftError`、`parseSearchDraft`、`describeSearchDraftError`、`buildSearchControls`、選択肢の並び（`SEARCH_KINDS`・`SEARCH_REGISTERS`・`SEARCH_FLAGS`）と名前（`registerTargetLabel`。`flag-PV` は `P/V`）（S2a-5 (d)）。`src/ui/model/watchpoints.ts`: 範囲の読み取りを `parseAddressRange` に分け、検索の欄と共に使う。
+* `Workbench.searchHistory`（S2a-5 (b)）。
+* `src/ui/panels/HistorySearchBar.tsx`（新規）と、`ControlPanel.tsx` の開閉のボタン（S2a-6 (a)）。レジスタの選択肢は「レジスタ」と「フラグ」のまとまり（`optgroup`）。
+* 辞書（日英）: `historySearch`（開閉のボタン・欄の名前・条件の種類・ボタン・当たらない知らせ・押せない理由 5 つ・読めない理由 4 つ）。欄の見出しのうち、読み書き・向き・割り込み・始め・終わり・ポートは `watchpointList` の文を使う。
+* 設計から変えたこと・足したこと:
+  1. 押せない理由に「これより前に、探せる記録がありません」「最新の位置なので、これより後に探せる記録がありません」を足し、理由をボタンごとにした（前へは位置 2 以上、次へは最新でないとき。押しても必ず当たらない場面で押せなくする。設計の「押せるかどうか」は実行中・記録・空の 3 つだった）。
+  2. 当たらない知らせは、欄の入力を変えたときも消す（前の条件の結果なので）。メモリのパネルの「書き込みを監視」の知らせと同じ。
+  3. `searchHistory` は、探せないとき（実行中も）も条件と向きを検査する（`History.find` と同じ。`addWatchpoint` が先に検査するのとも同じ）。
+* テスト: 42 件を足した（6,028 件 → 6,070 件）。`tests/ui/model/history-search.test.ts`（20 件）: 種類ごとの読み取り（番地の書き方、行の番号・命令の無い行・`dirty`・何も載っていない・理由の順、範囲とポートの理由）、選択肢と名前、理由の文（日英）、押せるかどうか（3 つの理由の順、位置 0・1・2・最新、記録が 1 件）。`tests/ui/model/workbench-history-search.test.ts`（8 件）: 前・次へ順にたどる、移った後がスライダーで移ったときと同じ、メモリ・I/O・レジスタの条件、知らせの回数、ブレークポイントの知らせが消える、探せない 3 つ、不正な条件・向き。`tests/ui/panels/history-search.test.tsx`（14 件。新規）: 開閉と `aria-expanded` / `aria-controls`・閉じても入力が残る、前を探す・Enter・次を探す、当たらない知らせと消えるとき、行・メモリ・I/O・レジスタ、レジスタの選択肢、読めない入力（番地・命令の無い行・書き換えた後の行・範囲の前後）、押せないとき（空・最新・位置 1・実行中・記録を切る）、英語の画面（どの種類の欄にも日本語が残らない）。
+* 変異: 25 通りすべてで、テストが気づいた。

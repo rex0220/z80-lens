@@ -96,6 +96,49 @@ export const en = {
       `History ${position} / ${length} (${back} ${plural(back, 'step', 'steps')} back)`,
   },
 
+  /** 履歴の検索の欄（実行コントロールの履歴の行から開く。docs/architecture.md S2a-6 (a)）。 */
+  historySearch: {
+    /** 欄を開閉するボタン。 */
+    toggle: 'Search',
+    /** 欄の名前（読み上げ）。 */
+    formLabel: 'Search the history',
+    kind: 'Condition',
+    kinds: {
+      pc: 'PC (address)',
+      line: 'PC (source line)',
+      memory: 'Memory',
+      io: 'I/O port',
+      interrupt: 'Interrupt accepted',
+      register: 'Register/flag changed',
+    },
+    address: 'Address',
+    line: 'Line',
+    register: 'Register/flag',
+    /** レジスタの選択肢のまとまりの名前。 */
+    registers: 'Registers',
+    flags: 'Flags',
+    /** ボタン（矢印は画面だけに付け、読み上げない）。 */
+    backward: 'Find previous',
+    forward: 'Find next',
+    /** 当たらなかったときの知らせ。 */
+    notFound: 'Not found (position unchanged).',
+    /** ボタンを押せない理由。 */
+    unavailable: {
+      running: 'Pause to search.',
+      notRecording: 'History is not being recorded.',
+      empty: 'Nothing recorded yet.',
+      noEarlier: 'No earlier steps to search.',
+      noLater: 'At the latest position; no later steps to search.',
+    },
+    /** 入力を読めなかった理由（範囲とポートは Watchpoint と同じ文）。 */
+    draftErrors: {
+      address: 'Enter the address in hexadecimal (0000–FFFF).',
+      line: 'Enter a line number (1 or more).',
+      lineDirty: 'The source has changed since the last assembly. Assemble it to search by line.',
+      lineNoCode: 'That line has no instruction.',
+    },
+  },
+
   /** Watchpoint の条件の文と、入力を読めなかった理由（docs/architecture.md S2a-5）。 */
   watchpoints: {
     access: { read: 'Read', write: 'Write', readwrite: 'Read/write' },

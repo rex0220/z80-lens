@@ -52,22 +52,38 @@ export function parsePortInput(text: string): number | undefined {
   return body === undefined ? undefined : Number.parseInt(body, 16);
 }
 
+export type AddressRangeResult =
+  | { readonly ok: true; readonly start: number; readonly end: number }
+  | { readonly ok: false; readonly error: 'start' | 'end' | 'order' };
+
+/**
+ * 番地の範囲の入力（「始め」と「終わり」の欄）を読む。終わりが空なら 1 番地（始めと同じ）。
+ * 履歴の検索の欄（`history-search.ts`）でも使う。
+ */
+export function parseAddressRange(startText: string, endText: string): AddressRangeResult {
+  const start = parseAddressInput(startText);
+  if (start === undefined) {
+    return { ok: false, error: 'start' };
+  }
+  const end = endText.trim() === '' ? start : parseAddressInput(endText);
+  if (end === undefined) {
+    return { ok: false, error: 'end' };
+  }
+  if (start > end) {
+    return { ok: false, error: 'order' };
+  }
+  return { ok: true, start, end };
+}
+
 /** 入力から条件を作る。読めなければ、理由を返す。 */
 export function parseWatchDraft(draft: WatchDraft): WatchDraftResult {
   switch (draft.kind) {
     case 'memory': {
-      const start = parseAddressInput(draft.start);
-      if (start === undefined) {
-        return { ok: false, error: 'start' };
+      const range = parseAddressRange(draft.start, draft.end);
+      if (!range.ok) {
+        return range;
       }
-      const end = draft.end.trim() === '' ? start : parseAddressInput(draft.end);
-      if (end === undefined) {
-        return { ok: false, error: 'end' };
-      }
-      if (start > end) {
-        return { ok: false, error: 'order' };
-      }
-      return { ok: true, target: { kind: 'memory', access: draft.access, start, end } };
+      return { ok: true, target: { kind: 'memory', access: draft.access, start: range.start, end: range.end } };
     }
     case 'io': {
       const port = parsePortInput(draft.port);

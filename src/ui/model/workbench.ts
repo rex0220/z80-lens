@@ -8,10 +8,11 @@
 
 import type { AssembleError, AssembledProgram, AssemblerAdapter } from '../../assembler';
 import { Board, WatchSet, runBatch } from '../../core';
-import type { CpuState, InterruptKind, StepResult, WatchHit, WatchTarget } from '../../core';
+import type { CpuState, HistoryQuery, InterruptKind, StepResult, WatchHit, WatchTarget } from '../../core';
 import { breakpointAddressOfLine, breakpointsOnLine, clampErrorLines } from './code-view';
 import { readDevices } from './device-view';
 import type { DeviceSnapshot } from './device-view';
+import type { HistorySearchResult, SearchDirection } from './history-search';
 import type { HistorySnapshot } from './history-view';
 import {
   DEFAULT_SPEED_ID,
@@ -406,6 +407,29 @@ export class Workbench {
     }
     history.seek(history.length);
     this.afterMove();
+  }
+
+  /**
+   * 履歴の中から、今の位置から `direction` の向きに `query` に当たるステップを探し、当たれば
+   * その位置へ移る（スライダーで移ったときと同じ始末をする）。今の位置そのものは見ない。
+   *
+   * @returns `'moved'`（移った）、`'notFound'`（位置は動かさない）、`'unavailable'`（実行中・
+   *          記録を切っている・履歴が空。何もしない）。
+   * @throws `query` か `direction` が不正な場合（RangeError。探せないときも検査する）。
+   */
+  searchHistory(query: HistoryQuery, direction: SearchDirection): HistorySearchResult {
+    const { history } = this.board;
+    // 条件と向きは、いつも検査する（History.find が投げる）。記録を切っている・空なら undefined。
+    const position = history.find(query, direction);
+    if (this.scheduler.running || !history.recording || history.length === 0) {
+      return 'unavailable';
+    }
+    if (position === undefined) {
+      return 'notFound';
+    }
+    history.seek(position);
+    this.afterMove();
+    return 'moved';
   }
 
   /**
