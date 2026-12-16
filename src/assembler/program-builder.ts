@@ -37,9 +37,20 @@ export interface OriginLine {
   readonly origin: number;
 }
 
+/**
+ * アセンブラのアダプタが受け付けなかった、ソースの 1 行（ライブラリが誤りにせずに通した書き方）。
+ * ほかの誤りと同じく、ソースの順で最初の 1 件をエラーにする。
+ */
+export interface RejectedLine {
+  /** ソースの行番号（1 始まり）。分からなければ undefined。 */
+  readonly line: number | undefined;
+  /** エラーの文。 */
+  readonly error: string;
+}
+
 export interface ProgramSource {
   /** ソースに現れた順（マクロは展開した順）。 */
-  readonly lines: readonly (EmittedLine | OriginLine)[];
+  readonly lines: readonly (EmittedLine | OriginLine | RejectedLine)[];
   /** 開始アドレスの指定（`.ENT`）。無ければ undefined。 */
   readonly entry: number | undefined;
   /** 開始アドレスを指定した行。エラーの表示に使う。 */
@@ -67,6 +78,7 @@ function isAddress(value: number): boolean {
  * 行の並びを検査し、プログラムを組み立てる。
  *
  * 誤りは、ソースの順で最初に見つかった 1 件だけを返す:
+ * - アダプタが受け付けなかった行（`RejectedLine`）
  * - 値が -128〜255 の整数でない（16bit の即値が 0xFFFF を越えた場合など）
  * - アドレス（出力先、`ORG` の指定）が 0x0000–0xFFFF の外、または出力が 0xFFFF を越える
  * - 出力が、先に出力した行と重なる
@@ -80,6 +92,9 @@ export function buildProgram(source: ProgramSource): AssembleResult {
   let firstCodeAddress: number | undefined;
 
   for (const item of source.lines) {
+    if ('error' in item) {
+      return failure(item.line, item.error);
+    }
     if ('origin' in item) {
       // 後ろの `ORG` で範囲内へ戻していても、範囲外の指定はその行の誤りにする。
       if (!isAddress(item.origin)) {

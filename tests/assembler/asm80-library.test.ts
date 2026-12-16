@@ -9,7 +9,8 @@ import { Z80_MNEMONICS } from '../../src/assembler';
 // このライブラリは型定義が無く、アダプタは文書に無いフィールドやオプションも使っている。
 // 版を上げてここのテストが落ちたら、アダプタの前提を見直すこと。
 // 「ライブラリが検査しない」ことを確かめるテストが落ちた場合は、ライブラリ側が直ったということなので、
-// アダプタの検査（src/assembler/program-builder.ts）と重複していないかを見直す。
+// アダプタの検査（src/assembler/program-builder.ts と、asm80-adapter.ts の命令の行の検査）と
+// 重複していないかを見直す。
 
 const fileSystem = {
   readFile: (name: string): Promise<string> =>
@@ -23,6 +24,7 @@ interface DumpRow {
   opcode?: string;
   ifskip?: boolean;
   macro?: string | null;
+  params?: unknown;
 }
 
 interface CompileResult {
@@ -158,6 +160,23 @@ describe('@asm80/core: 成功したときの形', () => {
     ]);
   });
 
+  it('params は、分けた被演算子。コメントは除かれ、文字・文字列の定数は "…" に書き直される', async () => {
+    const result = await compileOk(" LD A,')' ; (\n EX AF,AF'\n NOP\n LD A,(IX+'(')\n CP \"(\"\n");
+    expect(result.dump.map((row) => [row.numline, row.params])).toEqual([
+      [1, ['A', '")"']],
+      [2, ['AF', "AF'"]],
+      [3, []],
+      [4, ['A', '(IX+"(")']],
+      [5, ['"("']],
+    ]);
+  });
+
+  it('文字・文字列の定数の中に " は書けない（params の定数の中に " は無い）', async () => {
+    for (const source of [` LD A,'"'\n`, ` LD A,"\\""\n`, ` CP '"'+1\n`]) {
+      expect(await compileThrown(source), source).toMatchObject({ error: { msg: expect.any(String) } });
+    }
+  });
+
   it('Z80 の命令表のニーモニックは、アダプタ側の表と一致する', async () => {
     const library = (await import('@asm80/core')) as unknown as {
       asm: { cpus: { cpu: string; set: object; set2: object }[] };
@@ -219,6 +238,23 @@ describe('@asm80/core: ライブラリが検査しないこと（アダプタが
 
   it('範囲外の .ENT を、そのまま返す', async () => {
     expect((await compileOk(' .ENT 0x12345\n NOP\n')).opts.ENT).toBe(0x12345);
+  });
+
+  it('被演算子の括弧が釣り合わない命令を、違うバイト列にする（または、バイトを出力しない）', async () => {
+    const result = await compileOk(
+      ' LD A,(IX+1\n LD (IY+1,5\n BIT 0,(HL\n BIT 0,(HL))\n RES 1,(HL\n LD A,(IX))\n LD A,(0x8000\n LD A,(HL)(\n NOP\n',
+    );
+    expect(result.dump.map((row) => [row.numline, row.lens ?? null])).toEqual([
+      [1, [0xDD, 0x7E]], // 正しくは DD 7E 01（変位が抜けた）
+      [2, [0xFD, 0x36, 0x05]], // 正しくは FD 36 01 05
+      [3, [0xCB, 0x3F]], // SRL A（正しくは CB 46）
+      [4, [0xCB, 0x3F]],
+      [5, [0xCB, 0x87]], // RES 0,A（正しくは CB 8E）
+      [6, [0xDD, 0x7E, 0x00]], // 余分な閉じ括弧は、たまたま正しいバイト列
+      [7, null], // 3 バイトの場所だけ取って、何も出力しない
+      [8, null],
+      [9, [0x00]],
+    ]);
   });
 });
 

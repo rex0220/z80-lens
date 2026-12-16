@@ -16,8 +16,15 @@ interface CallOptions {
   relaxed?: boolean;
 }
 
-function row(numline: unknown, addr: unknown, lens: unknown, opcode: unknown = 'DB') {
-  return { numline, addr, lens, opcode };
+/** 本物のライブラリと同じく、行には分けた被演算子（`params`）が付いている。 */
+function row(
+  numline: unknown,
+  addr: unknown,
+  lens: unknown,
+  opcode: unknown = 'DB',
+  params: unknown = [],
+) {
+  return { numline, addr, lens, opcode, params };
 }
 
 function output(dump: unknown, extra: Record<string, unknown> = {}) {
@@ -287,6 +294,101 @@ describe('Asm80Adapter: 前提と違う出力', () => {
     compile.mockResolvedValue(output([], { vars: { __PRAGMAS: 1, __AX: 16, __MX: 8, _PC: 5 } }));
     const result = await assembler.assemble('');
     expect(result.ok && result.program.symbols.size).toBe(0);
+  });
+});
+
+describe('Asm80Adapter: 命令の行の検査（S2a-12 (j)）', () => {
+  const UNMATCHED = 'Unmatched parentheses in the operands';
+
+  it.each<{ name: string; lens: unknown; opcode: string }>([
+    { name: 'バイト列が無い', lens: undefined, opcode: 'LD' },
+    { name: '空のバイト列', lens: [], opcode: 'LD' },
+    { name: 'バイト列が配列でない', lens: 'x', opcode: 'LD' },
+    { name: '小文字の命令', lens: undefined, opcode: 'ld' },
+  ])('命令の行で $name なら、その行のエラーにする', async ({ lens, opcode }) => {
+    compile.mockResolvedValue(
+      output([row(1, 0, [0x00], 'NOP'), row(2, 1, lens, opcode, ['A', '(0x8000)'])]),
+    );
+    expect(await errorOf()).toEqual({
+      line: 2,
+      message: 'Unexpected assembler output: an instruction emitted no bytes',
+    });
+  });
+
+  it.each<{ name: string; params: unknown }>([
+    { name: '無い', params: undefined },
+    { name: 'null', params: null },
+    { name: '文字列', params: 'A,B' },
+    { name: '数値を含む', params: ['A', 2] },
+  ])('命令の行の被演算子（params）が $name なら、その行のエラーにする', async ({ params }) => {
+    compile.mockResolvedValue(
+      output([row(1, 0, [0x00], 'NOP'), { numline: 3, addr: 1, lens: [0x78], opcode: 'LD', params }]),
+    );
+    expect(await errorOf()).toEqual({
+      line: 3,
+      message: 'Unexpected assembler output: an instruction has no operand list',
+    });
+  });
+
+  it('データの行は、被演算子もバイト列も無くてよい', async () => {
+    compile.mockResolvedValue(
+      output([
+        { numline: 1, addr: 0, opcode: 'DS' },
+        { numline: 2, addr: 0, lens: [0x01], opcode: 'DB' },
+        { numline: 3, addr: 1, lens: [0x02], opcode: 'DB', params: 'x' },
+      ]),
+    );
+    const result = await assembler.assemble('');
+    expect(result.ok && [...result.program.segments[0]!.bytes]).toEqual([0x01, 0x02]);
+  });
+
+  it.each<{ name: string; params: string[] }>([
+    { name: '閉じていない', params: ['A', '(IX+1'] },
+    { name: '余分な閉じ括弧', params: ['(HL))'] },
+    { name: '閉じ括弧が先（数は合っている）', params: ['A', ')(HL'] },
+    { name: '2 つの被演算子に分かれた括弧', params: ['(1', '2)'] },
+    { name: '定数の外の閉じていない括弧', params: ['A', '(")"'] },
+  ])('被演算子の括弧が釣り合わない（$name）なら、その行のエラーにする', async ({ params }) => {
+    compile.mockResolvedValue(output([row(1, 0, [0x00], 'NOP'), row(2, 1, [0x7E], 'LD', params)]));
+    expect(await errorOf()).toEqual({ line: 2, message: UNMATCHED });
+  });
+
+  it.each<{ name: string; params: string[] }>([
+    { name: '括弧なし', params: ['A', 'B'] },
+    { name: '入れ子', params: ['A', '((1)+(2))'] },
+    { name: '定数の中の開き括弧', params: ['A', '"("'] },
+    { name: '定数の中の閉じ括弧', params: ['")"'] },
+    { name: '括弧の中の定数', params: ['A', '(IX+")")'] },
+    { name: '定数が 2 つ', params: ['A', '"("+")"'] },
+    { name: "AF'", params: ['AF', "AF'"] },
+  ])('被演算子の括弧が釣り合っていれば通る（$name）', async ({ params }) => {
+    compile.mockResolvedValue(output([row(1, 0, [0x7E], 'LD', params)]));
+    const result = await assembler.assemble('');
+    expect(result.ok && [...result.program.segments[0]!.bytes]).toEqual([0x7E]);
+  });
+
+  it('括弧が釣り合わなければ、バイト列が無くても括弧のエラーにする', async () => {
+    compile.mockResolvedValue(output([row(4, 0, undefined, 'LD', ['A', '(HL'])]));
+    expect(await errorOf()).toEqual({ line: 4, message: UNMATCHED });
+  });
+
+  it('ソースの順で最初の誤りを返す（前の行の、組み立てで見つける誤りが先）', async () => {
+    compile.mockResolvedValue(
+      output([row(1, 0x10000, [0x00], 'NOP'), row(2, 0, [0x7E], 'LD', ['A', '(HL'])]),
+    );
+    expect(await errorOf()).toEqual({ line: 1, message: 'Address out of range: 0x10000' });
+  });
+
+  it('ソースの順で最初の誤りを返す（後ろの行の、組み立てで見つける誤りより先）', async () => {
+    compile.mockResolvedValue(
+      output([row(1, 0, undefined, 'LD', ['A', '(HL']), row(2, 0x10000, [0x00], 'NOP')]),
+    );
+    expect(await errorOf()).toEqual({ line: 1, message: UNMATCHED });
+  });
+
+  it('受け付けなかった行の行番号が無ければ、行不明のエラーにする', async () => {
+    compile.mockResolvedValue(output([{ addr: 0, lens: [0x7E], opcode: 'LD', params: ['(HL'] }]));
+    expect(await errorOf()).toEqual({ line: undefined, message: UNMATCHED });
   });
 });
 

@@ -1,6 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import { buildProgram } from '../../src/assembler/program-builder';
-import type { EmittedLine, OriginLine, ProgramSource } from '../../src/assembler/program-builder';
+import type {
+  EmittedLine,
+  OriginLine,
+  ProgramSource,
+  RejectedLine,
+} from '../../src/assembler/program-builder';
 import type { AssembledProgram, AssembleError } from '../../src/assembler';
 
 function emitted(
@@ -17,7 +22,12 @@ function origin(line: number | undefined, address: number): OriginLine {
   return { line, origin: address };
 }
 
-type Line = EmittedLine | OriginLine;
+/** アダプタが受け付けなかった行。 */
+function rejected(line: number | undefined, error: string): RejectedLine {
+  return { line, error };
+}
+
+type Line = EmittedLine | OriginLine | RejectedLine;
 
 function source(lines: readonly Line[], extra: Partial<ProgramSource> = {}): ProgramSource {
   return { lines, entry: undefined, entryLine: undefined, symbols: new Map(), ...extra };
@@ -295,6 +305,30 @@ describe('buildProgram: 誤りは最初の 1 件', () => {
   it('行の誤りは、開始アドレスの誤りより先に返す', () => {
     const error = buildError([emitted(3, -1, [0x00])], { entry: 0x10000, entryLine: 1 });
     expect(error.line).toBe(3);
+  });
+});
+
+describe('buildProgram: アダプタが受け付けなかった行（S2a-12 (j)）', () => {
+  it('その行の、渡された文のエラーにする（行が分からなければ行不明）', () => {
+    expect(buildError([emitted(1, 0, [0x00]), rejected(2, 'bad operands')])).toEqual({
+      line: 2,
+      message: 'bad operands',
+    });
+    expect(buildError([rejected(undefined, 'bad operands')])).toEqual({
+      line: undefined,
+      message: 'bad operands',
+    });
+  });
+
+  it('ほかの誤りとは、ソースの順で先のほうを返す', () => {
+    expect(buildError([emitted(1, 0, [256]), rejected(2, 'bad operands')]).line).toBe(1);
+    expect(buildError([origin(1, 0x10000), rejected(2, 'bad operands')]).line).toBe(1);
+    expect(buildError([rejected(1, 'bad operands'), emitted(2, -1, [0x00])]).line).toBe(1);
+    expect(buildError([rejected(1, 'bad'), rejected(2, 'worse')]).message).toBe('bad');
+  });
+
+  it('開始アドレスの誤りより先に返す', () => {
+    expect(buildError([rejected(3, 'bad operands')], { entry: 0x10000, entryLine: 1 }).line).toBe(3);
   });
 });
 

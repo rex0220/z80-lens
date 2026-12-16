@@ -10,8 +10,9 @@
 import { compile } from '@asm80/core';
 import type { Asm80FileSystem } from '@asm80/core';
 import { buildProgram } from './program-builder';
-import type { EmittedLine, OriginLine } from './program-builder';
+import type { EmittedLine, OriginLine, RejectedLine } from './program-builder';
 import type { AssembleError, AssembleResult, AssemblerAdapter } from './types';
+import { isZ80Mnemonic } from './z80-mnemonics';
 
 const CPU_NAME = 'z80';
 const SOURCE_NAME = 'source.z80';
@@ -192,13 +193,58 @@ function normalizeWordValues(values: readonly number[]): number[] {
   );
 }
 
+/**
+ * 命令の被演算子の括弧が釣り合っていないか。
+ *
+ * ライブラリは、閉じていない・余分な括弧のある命令を、誤りにせずに違うバイト列にすることがある
+ * （`LD A,(IX+1` → `DD 7E`、`BIT 0,(HL` → `CB 3F`、`LD A,(HL` → バイトを出力しない）。
+ * 被演算子は、ライブラリが分けた後のもの（`params`）を見る。コメントは取り除いてあり、
+ * 文字・文字列の定数は `"…"` に書き直してある（`'('` → `"("`。中に `"` は書けない）ので、
+ * 定数の中の括弧は数えない。`AF'` の `'` は定数の始まりではない。
+ */
+function hasUnbalancedParentheses(operand: string): boolean {
+  let depth = 0;
+  let inLiteral = false;
+  for (const char of operand) {
+    if (char === '"') {
+      inLiteral = !inLiteral;
+    } else if (inLiteral) {
+      continue;
+    } else if (char === '(') {
+      depth++;
+    } else if (char === ')') {
+      depth--;
+      if (depth < 0) {
+        return true;
+      }
+    }
+  }
+  return depth !== 0;
+}
+
+/**
+ * 命令の行を、ライブラリが誤りにしなかった書き方で受け付けない理由。受け付けるなら undefined。
+ *
+ * - 被演算子の括弧が釣り合っていない（`hasUnbalancedParentheses`）
+ * - バイト列が無い（理由の分からない、黙って消えた命令。見つかっている書き方は、上の括弧だけ）
+ */
+function rejectInstruction(operands: readonly string[], values: unknown): string | undefined {
+  if (operands.some(hasUnbalancedParentheses)) {
+    return 'Unmatched parentheses in the operands';
+  }
+  if (!Array.isArray(values) || values.length === 0) {
+    return 'Unexpected assembler output: an instruction emitted no bytes';
+  }
+  return undefined;
+}
+
 /** ライブラリの結果を確かめ、プログラムを組み立てる。 */
 function readCompileResult(result: unknown): AssembleResult {
   if (!isRecord(result) || !Array.isArray(result['dump'])) {
     return unexpectedOutput('no dump');
   }
 
-  const lines: (EmittedLine | OriginLine)[] = [];
+  const lines: (EmittedLine | OriginLine | RejectedLine)[] = [];
   let entryLine: number | undefined;
   for (const row of result['dump'] as unknown[]) {
     if (!isRecord(row)) {
@@ -223,6 +269,23 @@ function readCompileResult(result: unknown): AssembleResult {
 
     // `lens` が出力するバイト列。DS（領域の確保）などバイトを出力しない行には無い。
     const values = row['lens'];
+
+    // 命令の行は、ライブラリが黙って誤ったバイト列にした（または消した）書き方を、その行の誤りにする。
+    // ほかの誤りとソースの順で比べるので、すぐには返さず `buildProgram` に渡す。
+    if (isZ80Mnemonic(mnemonic)) {
+      const operands: unknown = row['params'];
+      if (
+        !Array.isArray(operands) ||
+        !operands.every((operand): operand is string => typeof operand === 'string')
+      ) {
+        return unexpectedOutput('an instruction has no operand list', line);
+      }
+      const error = rejectInstruction(operands, values);
+      if (error !== undefined) {
+        lines.push({ line, error });
+        continue;
+      }
+    }
     if (!Array.isArray(values) || values.length === 0) {
       continue;
     }

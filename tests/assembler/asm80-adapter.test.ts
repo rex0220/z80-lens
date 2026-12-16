@@ -573,6 +573,36 @@ describe('Asm80Adapter: マクロ', () => {
   });
 });
 
+describe('Asm80Adapter: 被演算子の括弧', () => {
+  // 釣り合わない括弧はエラーにする（エラーの表）。ここでは、誤りにしてはいけない書き方を確かめる。
+  it.each([
+    { source: "LD A,'('", bytes: [0x3E, 0x28] },
+    { source: "CP ')'", bytes: [0xFE, 0x29] },
+    { source: "LD A,')'+1", bytes: [0x3E, 0x2A] },
+    { source: 'LD A,"("', bytes: [0x3E, 0x28] },
+    { source: "LD A,(IX+')')", bytes: [0xDD, 0x7E, 0x29] },
+    { source: "LD A,(IX+'(')", bytes: [0xDD, 0x7E, 0x28] },
+    { source: 'LD A,(1+(2*3))', bytes: [0x3A, 0x07, 0x00] },
+    { source: 'LD (IX+(1)),A', bytes: [0xDD, 0x77, 0x01] },
+    { source: "EX AF,AF'", bytes: [0x08] },
+    { source: "EX AF,AF' ; (", bytes: [0x08] },
+    { source: 'LD A,(HL) ; ) (', bytes: [0x7E] },
+    { source: 'NOP ; ((', bytes: [0x00] },
+  ])('釣り合っていれば通る: $source', async ({ source, bytes }) => {
+    expect(await bytesOf(` ${source}\n`)).toEqual(bytes);
+  });
+
+  it('括弧を閉じれば、正しいバイト列になる', async () => {
+    expect(await bytesOf(' LD A,(IX+1)\n BIT 0,(HL)\n LD A,(0x8000)\n')).toEqual([
+      0xDD, 0x7E, 0x01, 0xCB, 0x46, 0x3A, 0x00, 0x80,
+    ]);
+  });
+
+  it('条件付きアセンブルで飛ばした側は、括弧を見ない（ライブラリも組み立てない）', async () => {
+    expect(await bytesOf(' .IF 0\n LD A,(1\n .ENDIF\n NOP\n')).toEqual([0x00]);
+  });
+});
+
 // ---------------------------------------------------------------------------
 // エラー
 // ---------------------------------------------------------------------------
@@ -638,6 +668,22 @@ describe('Asm80Adapter: エラー', () => {
     { name: 'ASCII でない文字の DB', source: ' NOP\n DB "あ"\n', line: 2, message: 'Value out of range (12354)' },
     { name: '範囲外の .ENT', source: ' NOP\n .ENT 0x12345\n', line: 2, message: 'Entry address out of range: 0x12345' },
     { name: '負の .ENT', source: ' .ENT -1\n NOP\n', line: 1, message: 'Entry address out of range: -1' },
+    // --- ライブラリが誤りにせずに、違うバイト列にする括弧（アダプタが見つける。S2a-12 (j)）
+    { name: '閉じていない括弧（バイトを出力しなかった）', source: ' NOP\n LD A,(0x8000\n HALT\n', line: 2, message: 'Unmatched parentheses in the operands' },
+    { name: '閉じていない括弧（LD A,(HL）', source: ' LD A,(HL\n NOP\n', line: 1, message: 'Unmatched parentheses in the operands' },
+    { name: '閉じていない括弧（中身なし）', source: ' NOP\n NOP\n LD A,(\n', line: 3, message: 'Unmatched parentheses in the operands' },
+    { name: '閉じていない括弧（変位が抜けた）', source: ' NOP\n LD A,(IX+1\n NOP\n', line: 2, message: 'Unmatched parentheses in the operands' },
+    { name: '閉じていない括弧（書き込み先の変位）', source: ' LD (IY+1,5\n HALT\n', line: 1, message: 'Unmatched parentheses in the operands' },
+    { name: '閉じていない括弧（別の命令になった BIT）', source: ' NOP\n BIT 0,(HL\n', line: 2, message: 'Unmatched parentheses in the operands' },
+    { name: '閉じていない括弧（別の命令になった RES）', source: ' RES 1,(HL\n NOP\n', line: 1, message: 'Unmatched parentheses in the operands' },
+    { name: '閉じていない括弧（小文字）', source: ' NOP\n ld a,(ix+1\n', line: 2, message: 'Unmatched parentheses in the operands' },
+    { name: '余分な閉じ括弧（別の命令になった BIT）', source: ' NOP\n BIT 0,(HL))\n NOP\n', line: 2, message: 'Unmatched parentheses in the operands' },
+    { name: '余分な閉じ括弧（同じバイト列だった）', source: ' LD A,(IX))\n', line: 1, message: 'Unmatched parentheses in the operands' },
+    { name: '余分な開き括弧（バイトを出力しなかった）', source: ' NOP\n LD A,(HL)(\n', line: 2, message: 'Unmatched parentheses in the operands' },
+    { name: '閉じていない括弧（マクロの本体の行）', source: 'M1: .MACRO\n LD A,(HL\n .ENDM\n NOP\n M1\n', line: 2, message: 'Unmatched parentheses in the operands' },
+    { name: '閉じていない括弧より前の行の誤り（範囲外の ORG）', source: ' ORG 0x10000\n LD A,(HL\n', line: 1, message: 'Address out of range: 0x10000' },
+    { name: '閉じていない括弧より前の行の誤り（収まらない値）', source: ' LD HL,0x12345\n LD A,(IX+1\n', line: 1, message: 'Value out of range (291)' },
+    { name: '閉じていない括弧より後ろの行の誤り', source: ' LD A,(IX+1\n ORG 0x10000\n LD HL,0x12345\n', line: 1, message: 'Unmatched parentheses in the operands' },
   ];
 
   it.each(cases)('$name → $line 行目', async ({ source, line, message }) => {
