@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { compile } from '@asm80/core';
+import { parseLine } from '@asm80/core/parseLine.js';
 import { Z80_MNEMONICS } from '../../src/assembler';
 
 // @asm80/core について、アダプタ（src/assembler/asm80-adapter.ts）が前提にしていることを確かめる。
@@ -27,6 +28,8 @@ interface DumpRow {
   params?: unknown;
   paramstring?: unknown;
   remark?: unknown;
+  line?: unknown;
+  oldline?: unknown;
 }
 
 interface CompileResult {
@@ -345,6 +348,27 @@ describe('@asm80/core: ライブラリが検査しないこと（アダプタが
     ]);
   });
 
+  it('マクロの印の行には、行番号・行の文・名前が無い（.IF 0 の中では ifskip が付く）', async () => {
+    const result = await compileOk('M1: .MACRO\n NOP\n .ENDM\n M1\n .IF 0\n M1\n .ENDIF\n');
+    const markers = result.dump.filter((row) => typeof row.remark === 'string' && row.remark.startsWith('*Macro unroll: '));
+    expect(markers.map((row) => [row.numline, row.line, row.opcode, row.ifskip === true])).toEqual([
+      [undefined, undefined, undefined, false],
+      [undefined, undefined, undefined, true],
+    ]);
+  });
+
+  it('コロンの無いラベルの行は、DUP を置き換えた後で「J: …」と読み直すので、出力に DUP が残らない', async () => {
+    const result = await compileOk('J 1 DUP (DB 3),9\n');
+    const row = result.dump.find((item) => item.opcode === 'DB');
+    expect([row?.numline, row?.line, row?.oldline, row?.paramstring, row?.lens]).toEqual([
+      1,
+      'J: DB 3',
+      'J 1 DUP (DB 3),9', // 9 は消える
+      '3',
+      [0x03],
+    ]);
+  });
+
   it('被演算子の括弧が釣り合わない命令を、違うバイト列にする（または、バイトを出力しない）', async () => {
     const result = await compileOk(
       ' LD A,(IX+1\n LD (IY+1,5\n BIT 0,(HL\n BIT 0,(HL))\n RES 1,(HL\n LD A,(IX))\n LD A,(0x8000\n LD A,(HL)(\n NOP\n',
@@ -360,6 +384,47 @@ describe('@asm80/core: ライブラリが検査しないこと（アダプタが
       [8, null],
       [9, [0x00]],
     ]);
+  });
+});
+
+describe('@asm80/core: parseLine（アダプタが、ライブラリと同じ読み方で DUP を探すために使う）', () => {
+  // アダプタと同じく、命令を知らない CPU と、どの名前もマクロとして答える表を渡す。
+  const noInstructions = { parseOpcode: (): null => null };
+  const anyNameIsMacro: unknown = new Proxy({}, { get: () => [[]] });
+
+  function read(line: string): unknown[] {
+    const statement: Record<string, unknown> = { line, numline: 1, addr: null };
+    parseLine(statement, anyNameIsMacro, { assembler: noInstructions });
+    return [statement['opcode'], statement['paramstring'], statement['params']];
+  }
+
+  it.each<[string, unknown, unknown, unknown]>([
+    // ラベルと名前を除いた被演算子。DUP があれば、被演算子の全体を繰り返しに置き換える（前後の値は消える）。
+    [' DB 5,2 DUP (3)', 'DB', '5,2 DUP (3)', ['3', '3']],
+    ['@L: M1 1 DUP (2,A)', 'M1', '1 DUP (2,A)', ['2', 'A']],
+    ['L 7,1 DUP (M1 2,A),9', 'L', '7,1 DUP (M1 2,A),9', ['M1 2', 'A']],
+    // {…} と "…" は記号に置き換えてから見る。{005} の記号は数字で終わるので、DUP の回数になる。
+    [' M1 7,{005} DUP (2,A)', 'M1', '7,00bbMDA1 DUP (2,A)', ['2', 'A']],
+    [' M1 7,A,{;},1 DUP (2,A)', 'M1', '7,A,00bbOw==,1 DUP (2,A)', ['2', 'A']],
+    [' M1 7,A,{1 DUP (2,A)}', 'M1', '7,A,00bbMSBEVVAgKDIsQSk=', ['7', 'A', '00bbMSBEVVAgKDIsQSk=']],
+    [' M1 "x" DUP (3)', 'M1', '00ssIngi! DUP (3)', ['"x" DUP (3)']],
+    ['M1DUP (3)', 'M1DUP', '(3)', ['(3)']],
+    // ; から後ろは被演算子に入らない。
+    [' DB 2 DUP (1,2) ; c', 'DB', '2 DUP (1,2) ', ['1', '2', '1', '2']],
+    [' NOP ; 1 DUP (2)', 'NOP', undefined, []],
+    [';*Macro unroll: M1 1 DUP (2,A)', undefined, undefined, []],
+    // 別名は、名前をそろえる（DEFM は DS になる）。
+    [' DEFB 2 DUP (3)', 'DB', '2 DUP (3)', ['3', '3']],
+    [' .WORD 2 DUP (3)', 'DW', '2 DUP (3)', ['3', '3']],
+    [' DEFM 2 DUP (3)', 'DS', '2 DUP (3)', ['3', '3']],
+  ])('%s', (line, opcode, paramstring, params) => {
+    expect(read(line)).toEqual([opcode, paramstring, params]);
+  });
+
+  it('名前が命令でもマクロでもなく例外を投げても、paramstring は先に書き込まれている', () => {
+    const statement: Record<string, unknown> = { line: ' FOO 1 DUP (2)', numline: 1, addr: null };
+    expect(() => parseLine(statement, {}, { assembler: noInstructions })).toThrow();
+    expect(statement['paramstring']).toBe('1 DUP (2)');
   });
 });
 

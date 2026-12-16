@@ -755,7 +755,7 @@ describe('Asm80Adapter: エラー', () => {
     { name: '式のビット番号', source: ' NOP\n BIT 1+1,A\n', line: 2, message: 'Bit number must be a decimal number 0-7' },
     { name: '名前のビット番号（NOP になっていた）', source: 'B3 EQU 3\n SET B3,A\n', line: 2, message: 'Bit number must be a decimal number 0-7' },
     { name: '範囲外のビット番号（RES 0,A になっていた）', source: ' BIT 8,A\n', line: 1, message: 'Bit number must be a decimal number 0-7' },
-    { name: '命令の被演算子の DUP', source: ' LD A,1 DUP (A,2)(\n HALT\n', line: 1, message: 'DUP is not supported in instruction operands' },
+    { name: '命令の被演算子の DUP', source: ' LD A,1 DUP (A,2)(\n HALT\n', line: 1, message: 'DUP is supported only as the entire operand list of DB or DW' },
     { name: '括弧が釣り合っていても、バイトを出力しない（空の番地）', source: ' LD A,()\n HALT\n', line: 1, message: 'Unexpected assembler output: an instruction emitted no bytes' },
     { name: '括弧が釣り合っていても、バイトを出力しない（番地の後ろの式）', source: ' NOP\n LD A,(1)+2\n', line: 2, message: 'Unexpected assembler output: an instruction emitted no bytes' },
     { name: '見比べた誤りより前の行の誤り', source: ' LD HL,0x12345\n BIT 0,(BC)\n', line: 1, message: 'Value out of range (291)' },

@@ -90,6 +90,13 @@ describe('checkInstruction: 合わないもの', () => {
     { name: '(C) をポートとして読んだ（IN）', mnemonic: 'IN', operands: ['A', '(C)'], bytes: [0xDB, 0x01], error: PRODUCED('IN A,(0x01)') },
     { name: '(C) をポートとして読んだ（OUT）', mnemonic: 'OUT', operands: ['(C)', 'A'], bytes: [0xD3, 0x01], error: PRODUCED('OUT (0x01),A') },
     { name: 'B を即値として読んだ', mnemonic: 'LD', operands: ['A', 'B'], bytes: [0x3E, 0x03], error: PRODUCED('LD A,0x03') },
+    // 値を書く被演算子に、インデックス（表の (IX+d) の形）を書いた（S2a-12 (o)）
+    { name: '(IX+式) を番地として読んだ', mnemonic: 'LD', operands: ['A', '(IX+1)'], bytes: [0x3A, 0x01, 0x00], error: PRODUCED('LD A,(0x0001)') },
+    { name: '( iy - 1 ) を番地として読んだ（空白と小文字）', mnemonic: 'ld', operands: ['a', '( iy - 1 )'], bytes: [0x3A, 0xFF, 0xFF], error: PRODUCED('LD A,(0xFFFF)') },
+    { name: '(IX+式) を番地として読んだ（書き込み先）', mnemonic: 'LD', operands: ['(IX+1)', 'A'], bytes: [0x32, 0x01, 0x00], error: PRODUCED('LD (0x0001),A') },
+    // 決めた 2 つの書き方は、被演算子を 1 つずつ比べる（つないだ文字列が同じでも、数が違えば合わない）
+    { name: '決めた書き方 IN F,(C) と、被演算子の数が違う', mnemonic: 'IN', operands: ['F,(C)'], bytes: [0xED, 0x70], error: NOT_IMPLEMENTED('0xED 0x70') },
+    { name: '決めた書き方 OUT (C),F と、被演算子の数が違う', mnemonic: 'OUT', operands: ['(C)', 'F', ''], bytes: [0xED, 0x71], error: NOT_IMPLEMENTED('0xED 0x71') },
   ])('$name', ({ mnemonic, operands, bytes, error }) => {
     expect(checkInstruction(mnemonic, operands, bytes, 0x0010)).toBe(error);
   });
@@ -134,6 +141,9 @@ describe('checkInstruction: 合うもの', () => {
     { name: 'レジスタと同じ名前のラベルの番地（表に LD A,(C) は無い）', mnemonic: 'LD', operands: ['A', '(C)'], bytes: [0x3A, 0x05, 0x00] },
     { name: 'レジスタと同じ名前のラベルの飛び先（表に JP C は無い）', mnemonic: 'JP', operands: ['C'], bytes: [0xC3, 0x05, 0x00] },
     { name: 'レジスタの名前を含む式', mnemonic: 'LD', operands: ['A', '(HL+1)'], bytes: [0x3A, 0x01, 0x40] },
+    { name: 'IX で始まる名前の番地（(IX+d) の形ではない）', mnemonic: 'LD', operands: ['A', '(IXA)'], bytes: [0x3A, 0x04, 0x00] },
+    { name: 'IX を含む式の番地（(IX+d) の形ではない）', mnemonic: 'LD', operands: ['A', '(IX*2)'], bytes: [0x3A, 0x14, 0x00] },
+    { name: 'インデックスの形の位置は、インデックスと合う', mnemonic: 'LD', operands: ['(IX-2)', '5'], bytes: [0xDD, 0x36, 0xFE, 0x05] },
   ])('$name', ({ mnemonic, operands, bytes }) => {
     expect(checkInstruction(mnemonic, operands, bytes, 0x0000)).toBeUndefined();
   });

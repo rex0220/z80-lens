@@ -32,3 +32,19 @@ declare module '@asm80/core' {
     filename?: string,
   ): Promise<unknown>;
 }
+
+// パッケージの中のファイル（`package.json` に `exports` が無いので import できる）。アダプタが、ライブラリと
+// 同じ読み方で `DUP` を探すためだけに使う（docs/architecture.md P2-5.3）。
+declare module '@asm80/core/parseLine.js' {
+  /**
+   * ソースの 1 行を読み、`statement`（`{ line, numline, addr }`）に結果（`label`・`opcode`・`paramstring`・
+   * `params` など）を書き込む。被演算子の文（`paramstring`）は、名前を読んだすぐ後、例外を投げうる処理より
+   * 前に書き込む。名前が `opts.assembler.parseOpcode` の命令でも `macros` のマクロでもなければ、
+   * 例外（Error ではないオブジェクト）を投げる。
+   */
+  export function parseLine(
+    statement: Record<string, unknown>,
+    macros: unknown,
+    opts: { assembler: { parseOpcode(...args: unknown[]): unknown } },
+  ): unknown;
+}

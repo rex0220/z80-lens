@@ -3,11 +3,12 @@ import { createAsm80Adapter } from '../../src/assembler';
 
 // Stage 2a の再レビュー 3 回目で足した、アダプタの回帰（docs/architecture.md S2a-12 (n)）。
 // Codex のテストを入れたもの。どちらの直し方でも通るように書かれていたところは、選んだ直し方
-// （エラーの行と文）に合わせて厳しくした。
+// （エラーの行と文）に合わせて厳しくした。マクロの引数の `DUP` は、再レビュー 4 回目（S2a-12 (o)）で、
+// 呼び出しの行のエラーにし、データだけのマクロも断ることにしたので、それに合わせて直した。
 
 const adapter = createAsm80Adapter();
 
-const MACRO_DUP = 'DUP is not supported in instruction operands (passed as a macro argument)';
+const DUP_MESSAGE = 'DUP is supported only as the entire operand list of DB or DW';
 const PRODUCED = (instruction: string) => `Operands not understood (the assembler produced ${instruction})`;
 
 async function expectBytes(
@@ -102,12 +103,12 @@ describe('Stage 2a 再レビュー 3 回目: マクロの引数の DUP', () => {
         throw new Error('Missing assembly error');
       }
 
-      // マクロを展開した命令の誤りは、本体の行を指す（P2-5.3）。
-      expect(error).toEqual({ line: 2, message: MACRO_DUP });
+      // マクロの引数の `DUP` は、呼び出しの行を指す（S2a-12 (o)）。
+      expect(error).toEqual({ line: 4, message: DUP_MESSAGE });
     },
   );
 
-  it('データ定義用マクロのDUPは維持する', async () => {
+  it('データ定義用マクロのDUPも断る（ライブラリは前の引数を黙って捨てる。S2a-12 (o)）', async () => {
     const source = [
       'M1: .MACRO',
       ' DB %%1,%%2',
@@ -116,7 +117,7 @@ describe('Stage 2a 再レビュー 3 回目: マクロの引数の DUP', () => {
       '',
     ].join('\n');
 
-    await expectBytes(source, [0x03, 0x03]);
+    await expectError(source, 4, /^DUP is supported only as the entire operand list of DB or DW$/);
   });
 
   it('DUPを含む定数名とコメントを区別する', async () => {

@@ -19,13 +19,21 @@ const INDEX_TEMPLATE = /^\((IX|IY)\+d\)$/;
 /** 命令の表で、値（即値・番地・ポート・変位・相対ジャンプの飛び先）を書く被演算子。 */
 const VALUE_TEMPLATES: ReadonlySet<string> = new Set(['n', 'nn', 'e', '(n)', '(nn)', '(IX+d)', '(IY+d)']);
 
+/** 命令の表のインデックスの被演算子。`(IX)`・`(IX+式)`・`(IX-式)` は、この形として読む。 */
+const INDEX_TEMPLATES: readonly string[] = ['(IX+d)', '(IY+d)'];
+
 /**
  * CPU が実装していない並びのうち、アセンブルを受け付けるもの（P4 で「実装しない」と決めた
  * `ED 70`・`ED 71`。書き方はライブラリのもの）。CPU は、実行するとそこで止まる。
+ * 名前・被演算子（1 つずつ）・バイト列を別々に比べる（つないだ文字列で比べると、`['F,(C)']` も合う）。
  */
-const UNIMPLEMENTED_FORMS: readonly { readonly form: string; readonly bytes: readonly number[] }[] = [
-  { form: 'IN F,(C)', bytes: [0xED, 0x70] },
-  { form: 'OUT (C),F', bytes: [0xED, 0x71] },
+const UNIMPLEMENTED_FORMS: readonly {
+  readonly name: string;
+  readonly operands: readonly string[];
+  readonly bytes: readonly number[];
+}[] = [
+  { name: 'IN', operands: ['F', '(C)'], bytes: [0xED, 0x70] },
+  { name: 'OUT', operands: ['(C)', 'F'], bytes: [0xED, 0x71] },
 ];
 
 /** 1 つの命令のバイト列の並びの形（プレフィックス。最後に命令の 1 バイトを足す）。 */
@@ -184,14 +192,27 @@ function matchesOperand(template: string, source: string): boolean {
  * 書いていないか。書いていれば、アセンブラはそれをレジスタではなく、同じ名前のラベルとして読んだ
  * （`HL EQU 42` の `LD A,( HL )` → `LD A,(0x002A)`）ので、ソースの読み方が 2 通りある。
  * 表に無い形（`LD A,(R)`、`JP M`）なら、ラベルとして読むほかないので、そのまま受け付ける。
+ * `(IX)`・`(IX+式)` は、表の `(IX+d)` の形として探す（`LD A,(IX+5)` は `LD A,(IX+d)` があるので、
+ * `LD A,(nn)` とは合わない）。`(IX*2)` や `(IXA)` は `(IX+d)` の形ではないので、値として通す。
  */
 function namesAnotherForm(name: string, templates: readonly string[], sources: readonly string[]): boolean {
   const forms = cpuInstructionForms();
-  return templates.some(
-    (template, position) =>
-      VALUE_TEMPLATES.has(template) &&
-      forms.has(formOf(name, templates.map((other, at) => (at === position ? sources[at]! : other)))),
-  );
+  const hasForm = (position: number, operand: string): boolean =>
+    forms.has(formOf(name, templates.map((other, at) => (at === position ? operand : other))));
+  return templates.some((template, position) => {
+    if (!VALUE_TEMPLATES.has(template)) {
+      return false;
+    }
+    const source = sources[position]!;
+    if (hasForm(position, source)) {
+      return true;
+    }
+    // `(IX+d)` の位置そのものは、ソースの `(IX+5)` と合うのが正しいので除く。
+    return (
+      !INDEX_TEMPLATES.includes(template) &&
+      INDEX_TEMPLATES.some((index) => matchesOperand(index, source) && hasForm(position, index))
+    );
+  });
 }
 
 /**
@@ -201,7 +222,8 @@ function namesAnotherForm(name: string, templates: readonly string[], sources: r
  * - 名前・被演算子の数・それぞれの形が違えば合わない（`BIT 0,(BC)` → `SRL A`、`JP (IX+1)` → `JP (IX)`）。
  *   即値・番地・変位の値は比べない（式の値はアセンブラを信じる）。表で数の被演算子（ビット番号・
  *   `IM` のモード・`RST` の番地）は、数として値を比べる。
- * - 値を書く被演算子に、同じ命令の別の形のレジスタを書いていれば合わない（`namesAnotherForm`）。
+ * - 値を書く被演算子に、同じ命令の別の形のレジスタやインデックス（`(IX+5)`）を書いていれば合わない
+ *   （`namesAnotherForm`）。
  * - CPU が実装していない並びは、決めた書き方（`IN F,(C)` → `ED 70`、`OUT (C),F` → `ED 71`）だけを
  *   受け付ける。実行するとそこで止まる。ほかは合わない（`LD (HL),(IX+)` → `DD 76`）。
  *
@@ -224,9 +246,14 @@ export function checkInstruction(
   }
   const sources = operands.map(normalizeOperand);
   if (info === undefined) {
-    const form = formOf(mnemonic.toUpperCase(), sources);
+    const name = mnemonic.toUpperCase();
     const allowed = UNIMPLEMENTED_FORMS.some(
-      (entry) => entry.form === form && entry.bytes.every((byte, at) => byte === values[at]),
+      (entry) =>
+        entry.name === name &&
+        entry.operands.length === sources.length &&
+        entry.operands.every((operand, at) => operand === sources[at]) &&
+        entry.bytes.length === values.length &&
+        entry.bytes.every((byte, at) => byte === values[at]),
     );
     return allowed
       ? undefined
