@@ -14,5 +14,5 @@
     "skipLibCheck": true,
     "noEmit": true
   },
-  "include": ["src/core", "src/assembler", "src/roms", "src/ui/model", "src/ui/i18n"]
+  "include": ["src/core", "src/assembler", "src/explain", "src/roms", "src/ui/model", "src/ui/i18n"]
 }

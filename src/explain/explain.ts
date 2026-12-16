@@ -1,0 +1,147 @@
+// 入口: 今の状態へ着いたステップを説明する（docs/architecture.md S2b-3 (a)）。
+
+import { disassemble } from '../assembler';
+import { decodeInstruction } from '../core';
+import type { CpuState, StepResult } from '../core';
+import { explainCallReturn, explainDjnz, explainJump } from './branch';
+import { Explainer, hex } from './explainer';
+import { explainControl, explainIo } from './io-control';
+import { parseMnemonic } from './mnemonic';
+import type { ParsedMnemonic } from './mnemonic';
+import { explainHaltCycle, explainInterrupt } from './other-steps';
+import { stateBefore } from './state';
+import { explainExchange, explainLoad8, explainLoad16, explainLoadSpecial, explainStack } from './transfer';
+import type { InstructionGroup, StepExplanation } from './types';
+
+type GroupExplainer = (x: Explainer) => void;
+
+/** 演算のグループ（ステップ 2 で入れる）。それまでは、取り出しの矢印だけを返す。 */
+const pending: GroupExplainer = () => undefined;
+
+const GROUP_EXPLAINERS: Readonly<Record<InstructionGroup, GroupExplainer>> = {
+  load8: explainLoad8,
+  load16: explainLoad16,
+  'load-special': explainLoadSpecial,
+  stack: explainStack,
+  exchange: explainExchange,
+  alu8: pending,
+  incdec8: pending,
+  alu16: pending,
+  incdec16: pending,
+  accumulator: pending,
+  'rotate-a': pending,
+  'rotate-shift': pending,
+  'rotate-digit': pending,
+  'bit-test': pending,
+  'bit-change': pending,
+  jump: explainJump,
+  djnz: explainDjnz,
+  'call-return': explainCallReturn,
+  io: explainIo,
+  block: pending,
+  control: explainControl,
+};
+
+/** 分けたニーモニック（表の形は 798 なので、すべて覚えておく）。 */
+const parsedMnemonics = new Map<string, ParsedMnemonic>();
+
+function parsed(mnemonic: string): ParsedMnemonic {
+  let result = parsedMnemonics.get(mnemonic);
+  if (result === undefined) {
+    result = parseMnemonic(mnemonic);
+    parsedMnemonics.set(mnemonic, result);
+  }
+  return result;
+}
+
+/**
+ * 今の状態へ着いたステップを説明する。言語によらないデータを返す。
+ *
+ * 純粋な関数で、呼ぶたびに新しいオブジェクトを返す。
+ *
+ * @param step 説明するステップ（スナップショットの `lastStep`）。
+ * @param after `step` の直後の状態（スナップショットの `cpu`）。
+ * @throws `step` と `after` が組でない場合（記録に無い読み書きを意味の表が求めたとき）。
+ */
+export function explainStep(step: StepResult, after: Readonly<CpuState>): StepExplanation {
+  const before = stateBefore(step, after);
+  const base = {
+    address: step.pc & 0xFFFF,
+    bytes: [...step.bytes],
+    tStates: step.tStates,
+  };
+
+  switch (step.status) {
+    case 'executed': {
+      const { info, length } = decodeInstruction((offset) => step.bytes[offset] ?? 0, 0);
+      if (info === undefined || length !== step.bytes.length) {
+        throw new Error(`The recorded bytes are not one instruction: ${bytesText(step.bytes)}`);
+      }
+      const mnemonic = parsed(info.mnemonic);
+      const x = new Explainer(step, before, after, info, mnemonic);
+      x.fetchFlows();
+      GROUP_EXPLAINERS[mnemonic.group](x);
+      const text = disassemble((address) => step.bytes[(address - step.pc) & 0xFFFF] ?? 0, step.pc & 0xFFFF).text;
+      return {
+        kind: 'instruction',
+        ...base,
+        instruction: {
+          text,
+          mnemonic: info.mnemonic,
+          group: mnemonic.group,
+          operation: mnemonic.operation,
+          branch: x.branch,
+        },
+        interrupt: undefined,
+        inputs: x.inputs,
+        outputs: x.outputs,
+        flows: x.flows,
+        flags: x.flags,
+      };
+    }
+    case 'interrupt': {
+      const x = new Explainer(step, before, after, undefined, undefined);
+      const interrupt = explainInterrupt(x);
+      return {
+        kind: 'interrupt',
+        ...base,
+        instruction: undefined,
+        interrupt,
+        inputs: x.inputs,
+        outputs: x.outputs,
+        flows: x.flows,
+        flags: x.flags,
+      };
+    }
+    case 'halted': {
+      const x = new Explainer(step, before, after, undefined, undefined);
+      explainHaltCycle(x);
+      return {
+        kind: 'halted',
+        ...base,
+        instruction: undefined,
+        interrupt: undefined,
+        inputs: x.inputs,
+        outputs: x.outputs,
+        flows: x.flows,
+        flags: x.flags,
+      };
+    }
+    case 'unimplemented':
+      // CPU が実行できない並び。何も変えずに止まった。
+      return {
+        kind: 'unimplemented',
+        ...base,
+        instruction: undefined,
+        interrupt: undefined,
+        inputs: [],
+        outputs: [],
+        flows: [],
+        flags: [],
+      };
+  }
+}
+
+function bytesText(bytes: readonly number[]): string {
+  return bytes.map((byte) => hex(byte, 2)).join(' ');
+}

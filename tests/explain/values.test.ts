@@ -1,0 +1,339 @@
+// 代表の命令を、決めた値で確かめる（docs/architecture.md S2b-8 の「explain の値」。ステップ 1 のグループの分）。
+
+import { describe, expect, it } from 'vitest';
+import { STANDARD_MEMORY_MAP } from '../../src/core';
+import type { CpuState, InterruptSource } from '../../src/core';
+import { explainStep } from '../../src/explain';
+import type { StepExplanation } from '../../src/explain';
+import { createTestMachine } from '../helpers/machine';
+
+interface Setup {
+  program: number[];
+  origin?: number;
+  state?: Partial<CpuState>;
+  memory?: [number, number[]][];
+  inputs?: [number, number][];
+  interrupts?: InterruptSource;
+}
+
+function explain(setup: Setup): StepExplanation {
+  const origin = setup.origin ?? 0x8000;
+  const machine = createTestMachine({
+    regions: STANDARD_MEMORY_MAP,
+    program: setup.program,
+    origin,
+    state: setup.state,
+    interrupts: setup.interrupts,
+  });
+  for (const [address, bytes] of setup.memory ?? []) {
+    machine.memory.load(address, bytes);
+  }
+  for (const [port, value] of setup.inputs ?? []) {
+    machine.ioDevice.setInput(port, value);
+  }
+  const step = machine.step();
+  return explainStep(step, machine.state());
+}
+
+/** 取り出しの矢印を除いた矢印。 */
+function dataFlows(explanation: StepExplanation): StepExplanation['flows'] {
+  return explanation.flows.filter((flow) => flow.role !== 'fetch');
+}
+
+describe('転送', () => {
+  it('LD (IX+d),n: 即値を、IX + 変位の番地へ書く', () => {
+    const result = explain({ program: [0xDD, 0x36, 0xFE, 0x2A], state: { IX: 0x9000 }, memory: [[0x8FFE, [0x11]]] });
+    expect(result.instruction).toEqual({
+      text: 'LD (IX-0x02),0x2A',
+      mnemonic: 'LD (IX+d),n',
+      group: 'load8',
+      operation: 'ld',
+      branch: undefined,
+    });
+    const place = {
+      kind: 'memory',
+      address: 0x8FFE,
+      area: 'ram',
+      source: { kind: 'register', register: 'IX', base: 0x9000, displacement: -2 },
+    };
+    expect(result.inputs).toEqual([{ place: { kind: 'immediate' }, value: 0x2A, width: 8 }]);
+    expect(result.outputs).toEqual([{ place, oldValue: 0x11, newValue: 0x2A, width: 8, writeStatus: 'written' }]);
+    expect(result.flows.filter((flow) => flow.role === 'fetch').map((flow) => flow.value)).toEqual([
+      0xDD, 0x36, 0xFE, 0x2A,
+    ]);
+    expect(dataFlows(result)).toEqual([
+      { from: { kind: 'control' }, to: { kind: 'memory', address: 0x8FFE, area: 'ram' }, value: 0x2A, width: 8, role: 'transfer' },
+    ]);
+    expect(result.flags).toEqual([]);
+  });
+
+  it('LD (nn),A: ROM の番地へは書けない（書けなかったことを writeStatus で示す）', () => {
+    const result = explain({ program: [0x32, 0x00, 0x10], state: { A: 0x55 }, memory: [[0x1000, [0x99]]] });
+    expect(result.outputs).toEqual([
+      {
+        place: { kind: 'memory', address: 0x1000, area: 'rom', source: { kind: 'immediate' } },
+        oldValue: 0x99,
+        newValue: 0x55,
+        width: 8,
+        writeStatus: 'rom-protected',
+      },
+    ]);
+  });
+
+  it('LD (nn),HL: 上位バイトだけ書けなかったときも、書けなかった理由を示す（0xFFFF の次は 0x0000）', () => {
+    const result = explain({ program: [0x22, 0xFF, 0xFF], state: { H: 0x12, L: 0x34 }, memory: [[0x0000, [0xAA]], [0xFFFF, [0xBB]]] });
+    expect(result.outputs).toEqual([
+      {
+        place: { kind: 'memory', address: 0xFFFF, area: 'ram', source: { kind: 'immediate' } },
+        oldValue: 0xAABB,
+        newValue: 0x1234,
+        width: 16,
+        writeStatus: 'rom-protected',
+      },
+    ]);
+  });
+
+  it('LD HL,(nn): 2 バイトを下位が先で読む', () => {
+    const result = explain({ program: [0x2A, 0x00, 0x90], memory: [[0x9000, [0x34, 0x12]]] });
+    expect(result.inputs).toEqual([
+      { place: { kind: 'memory', address: 0x9000, area: 'ram', source: { kind: 'immediate' } }, value: 0x1234, width: 16 },
+    ]);
+    expect(result.outputs.map((output) => [output.place, output.newValue])).toEqual([
+      [{ kind: 'register', name: 'HL' }, 0x1234],
+    ]);
+  });
+
+  it('LD A,I: P/V は IFF2 の写し、S・Z は読んだ値、H・N は 0', () => {
+    const result = explain({ program: [0xED, 0x57], state: { I: 0x80, IFF2: true, F: 0x00 } });
+    expect(result.flags).toEqual([
+      { flag: 'S', value: 1, changed: true, role: 'set', reason: 'sign' },
+      { flag: 'Z', value: 0, changed: false, role: 'set', reason: 'zero' },
+      { flag: 'H', value: 0, changed: false, role: 'set', reason: 'fixed-reset' },
+      { flag: 'PV', value: 1, changed: true, role: 'set', reason: 'copied-iff2' },
+      { flag: 'N', value: 0, changed: false, role: 'set', reason: 'fixed-reset' },
+    ]);
+  });
+
+  it('LD A,R: 読む R は、この命令の取り出しで進んだ後の値', () => {
+    const result = explain({ program: [0xED, 0x5F], state: { R: 0x7F } });
+    expect(result.inputs).toEqual([{ place: { kind: 'register', name: 'R' }, value: 0x01, width: 8 }]);
+    expect(result.outputs[0]?.newValue).toBe(0x01);
+  });
+});
+
+describe('スタックと交換', () => {
+  it('PUSH BC: SP を 2 減らした番地へ積む', () => {
+    const result = explain({ program: [0xC5], state: { B: 0x12, C: 0x34, SP: 0x9000 } });
+    const stack = {
+      kind: 'memory',
+      address: 0x8FFE,
+      area: 'ram',
+      source: { kind: 'register', register: 'SP', base: 0x8FFE, displacement: undefined },
+    };
+    expect(result.outputs.map((output) => [output.place, output.newValue])).toEqual([
+      [stack, 0x1234],
+      [{ kind: 'register', name: 'SP' }, 0x8FFE],
+    ]);
+    expect(dataFlows(result)).toEqual([
+      { from: { kind: 'register', name: 'BC' }, to: { kind: 'memory', address: 0x8FFE, area: 'ram' }, value: 0x1234, width: 16, role: 'stack' },
+    ]);
+  });
+
+  it('POP AF: 6 つのフラグをスタックから読み込む', () => {
+    const result = explain({ program: [0xF1], state: { SP: 0x9000, F: 0x00 }, memory: [[0x9000, [0xC5, 0x77]]] });
+    expect(result.flags.map((flag) => [flag.flag, flag.value, flag.reason])).toEqual([
+      ['S', 1, 'loaded'],
+      ['Z', 1, 'loaded'],
+      ['H', 0, 'loaded'],
+      ['PV', 1, 'loaded'],
+      ['N', 0, 'loaded'],
+      ['C', 1, 'loaded'],
+    ]);
+  });
+
+  it('EX (SP),IX: スタックの一番上と IX を入れ替える（SP は動かない）', () => {
+    const result = explain({
+      program: [0xDD, 0xE3],
+      state: { IX: 0xABCD, SP: 0x9000 },
+      memory: [[0x9000, [0x34, 0x12]]],
+    });
+    expect(result.outputs.map((output) => [output.place.kind, output.oldValue, output.newValue])).toEqual([
+      ['register', 0xABCD, 0x1234],
+      ['memory', 0x1234, 0xABCD],
+    ]);
+    expect(dataFlows(result).map((flow) => [flow.from.kind, flow.to.kind, flow.value, flow.role])).toEqual([
+      ['memory', 'register', 0x1234, 'exchange'],
+      ['register', 'memory', 0xABCD, 'exchange'],
+    ]);
+  });
+
+  it("EX AF,AF': フラグは裏の F' から来る", () => {
+    const result = explain({ program: [0x08], state: { F: 0x00, F_: 0x41 } });
+    expect(result.flags.filter((flag) => flag.value === 1).map((flag) => flag.flag)).toEqual(['Z', 'C']);
+    expect(result.flags.every((flag) => flag.reason === 'exchanged')).toBe(true);
+  });
+});
+
+describe('分岐', () => {
+  it('JR e: 後ろへの変位（飛び先は次の命令の番地 + e）', () => {
+    const result = explain({ program: [0x18, 0xFE] });
+    expect(result.instruction?.branch).toEqual({ kind: 'jump', condition: undefined, taken: true, target: 0x8000 });
+    expect(result.inputs).toEqual([{ place: { kind: 'immediate' }, value: 0xFE, width: 8 }]);
+  });
+
+  it('JP Z,nn: 判定に使った Z を挙げる（不成立なら PC を書かない）', () => {
+    const result = explain({ program: [0xCA, 0x34, 0x12], state: { F: 0x00 } });
+    expect(result.instruction?.branch).toEqual({ kind: 'jump', condition: 'Z', taken: false, target: 0x1234 });
+    expect(result.flags).toEqual([{ flag: 'Z', value: 0, changed: false, role: 'used', reason: 'condition' }]);
+    expect(result.outputs).toEqual([]);
+  });
+
+  it('DJNZ: B が 0 にならなければ飛ぶ', () => {
+    const taken = explain({ program: [0x10, 0x10], state: { B: 0x02 } });
+    expect(taken.instruction?.branch).toEqual({ kind: 'djnz', counter: 0x01, taken: true, target: 0x8012 });
+    expect(taken.tStates).toBe(13);
+    const ended = explain({ program: [0x10, 0x10], state: { B: 0x01 } });
+    expect(ended.instruction?.branch).toEqual({ kind: 'djnz', counter: 0x00, taken: false, target: 0x8012 });
+    expect(ended.outputs.map((output) => output.place)).toEqual([{ kind: 'register', name: 'B' }]);
+    expect(ended.tStates).toBe(8);
+  });
+
+  it('CALL nn: 戻り先を積んで飛ぶ', () => {
+    const result = explain({ program: [0xCD, 0x00, 0x90], state: { SP: 0xA000 } });
+    expect(result.instruction?.branch).toEqual({ kind: 'jump', condition: undefined, taken: true, target: 0x9000 });
+    expect(result.inputs.map((input) => [input.place, input.value])).toEqual([
+      [{ kind: 'immediate' }, 0x9000],
+      [{ kind: 'register', name: 'PC' }, 0x8003],
+    ]);
+    expect(result.outputs.map((output) => [output.place.kind, output.newValue])).toEqual([
+      ['memory', 0x8003],
+      ['register', 0x9FFE],
+      ['register', 0x9000],
+    ]);
+  });
+
+  it('RET NZ の不成立: 戻り先を読まない（飛び先は undefined）', () => {
+    const result = explain({ program: [0xC0], state: { F: 0x40, SP: 0x9000 } });
+    expect(result.instruction?.branch).toEqual({ kind: 'jump', condition: 'NZ', taken: false, target: undefined });
+    expect(result.inputs).toEqual([]);
+    expect(result.outputs).toEqual([]);
+    expect(result.tStates).toBe(5);
+  });
+
+  it('RETN: 戻り、IFF1 を IFF2 から戻す', () => {
+    const result = explain({
+      program: [0xED, 0x45],
+      state: { SP: 0x9000, IFF1: false, IFF2: true },
+      memory: [[0x9000, [0x00, 0x50]]],
+    });
+    expect(result.instruction?.branch).toEqual({ kind: 'jump', condition: undefined, taken: true, target: 0x5000 });
+    expect(result.outputs.map((output) => [output.place, output.oldValue, output.newValue])).toEqual([
+      [{ kind: 'register', name: 'PC' }, 0x8000, 0x5000],
+      [{ kind: 'register', name: 'SP' }, 0x9000, 0x9002],
+      [{ kind: 'cpu-state', name: 'IFF1' }, 0, 1],
+    ]);
+  });
+
+  it('RST 0x38: 戻り先を積んで 0x0038 へ', () => {
+    const result = explain({ program: [0xFF], state: { SP: 0x9000 } });
+    expect(result.instruction?.branch).toEqual({ kind: 'jump', condition: undefined, taken: true, target: 0x0038 });
+  });
+});
+
+describe('入出力と制御', () => {
+  it('IN B,(C): 読んだ値で S・Z・P/V（パリティ）を決め、H・N は 0', () => {
+    const result = explain({ program: [0xED, 0x40], state: { C: 0x11, F: 0xFF }, inputs: [[0x11, 0x00]] });
+    expect(result.inputs).toEqual([
+      { place: { kind: 'io', port: 0x11, device: 'dip-switch', source: 'C' }, value: 0x00, width: 8 },
+    ]);
+    expect(result.flags.map((flag) => [flag.flag, flag.value, flag.changed, flag.reason])).toEqual([
+      ['S', 0, true, 'sign'],
+      ['Z', 1, false, 'zero'],
+      ['H', 0, true, 'fixed-reset'],
+      ['PV', 1, false, 'parity'],
+      ['N', 0, true, 'fixed-reset'],
+    ]);
+  });
+
+  it('OUT (n),A: ポートには前の値が無い（oldValue は undefined）', () => {
+    const result = explain({ program: [0xD3, 0x10], state: { A: 0x0F } });
+    expect(result.outputs).toEqual([
+      {
+        place: { kind: 'io', port: 0x10, device: 'led', source: 'immediate' },
+        oldValue: undefined,
+        newValue: 0x0F,
+        width: 8,
+        writeStatus: undefined,
+      },
+    ]);
+    expect(dataFlows(result)).toEqual([
+      { from: { kind: 'register', name: 'A' }, to: { kind: 'io', port: 0x10, device: 'led' }, value: 0x0F, width: 8, role: 'transfer' },
+    ]);
+  });
+
+  it('DI: IFF1 と IFF2 を 0 にする', () => {
+    const result = explain({ program: [0xF3], state: { IFF1: true, IFF2: true } });
+    expect(result.outputs.map((output) => [output.place, output.oldValue, output.newValue])).toEqual([
+      [{ kind: 'cpu-state', name: 'IFF1' }, 1, 0],
+      [{ kind: 'cpu-state', name: 'IFF2' }, 1, 0],
+    ]);
+  });
+
+  it('HALT: 止まる', () => {
+    const result = explain({ program: [0x76] });
+    expect(result.outputs.map((output) => [output.place, output.newValue])).toEqual([
+      [{ kind: 'cpu-state', name: 'halted' }, 1],
+    ]);
+  });
+});
+
+describe('割り込みの受け付け', () => {
+  it('IM 2: I × 256 + データバスの値の番地から、飛び先を読む', () => {
+    const result = explain({
+      program: [0x00],
+      state: { IFF1: true, IFF2: true, IM: 2, I: 0x90, SP: 0xA000 },
+      memory: [[0x9010, [0x34, 0x12]]],
+      interrupts: { intRequested: true, busValue: 0x10 },
+    });
+    expect(result.kind).toBe('interrupt');
+    expect(result.interrupt).toEqual({
+      interrupt: 'INT',
+      mode: 2,
+      returnAddress: 0x8000,
+      target: 0x1234,
+      busValue: 0x10,
+      wasHalted: false,
+    });
+    expect(result.inputs).toEqual([
+      { place: { kind: 'register', name: 'PC' }, value: 0x8000, width: 16 },
+      {
+        place: { kind: 'memory', address: 0x9010, area: 'ram', source: { kind: 'interrupt-table', i: 0x90, busValue: 0x10 } },
+        value: 0x1234,
+        width: 16,
+      },
+    ]);
+    expect(result.flows.map((flow) => [flow.from.kind, flow.to.kind, flow.value, flow.role])).toEqual([
+      ['interrupt', 'control', 0x10, 'vector'],
+      ['register', 'memory', 0x8000, 'stack'],
+      ['memory', 'register', 0x1234, 'vector'],
+    ]);
+    expect(result.tStates).toBe(19);
+  });
+
+  it('IM 1: 0x0038 へ（データバスの値は使わない）', () => {
+    const result = explain({
+      program: [0x00],
+      state: { IFF1: true, IFF2: true, IM: 1, SP: 0xA000, halted: true },
+      interrupts: { intRequested: true, busValue: 0xFF },
+    });
+    expect(result.interrupt).toEqual({
+      interrupt: 'INT',
+      mode: 1,
+      returnAddress: 0x8000,
+      target: 0x0038,
+      busValue: undefined,
+      wasHalted: true,
+    });
+    expect(result.outputs.map((output) => output.place)).toContainEqual({ kind: 'cpu-state', name: 'halted' });
+  });
+});

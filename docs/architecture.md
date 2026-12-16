@@ -5604,7 +5604,7 @@ export function explainStep(step: StepResult, after: Readonly<CpuState>): StepEx
 * 公開の入口は `src/explain/index.ts`。UI（と将来の `src/mcp/`）は、ここからだけ import する。
 * 純粋な関数で、呼ぶたびに新しいオブジェクトを返す（呼ぶのは止まっているときだけなので、使い回さない）。
 
-**(b) 返す形**（要点。細かい名前は実装で整える）
+**(b) 返す形**（`src/explain/types.ts`。名前はステップ 1 で整えた。S2b-11）
 
 ```ts
 export interface StepExplanation {
@@ -5613,52 +5613,46 @@ export interface StepExplanation {
   readonly address: number;
   readonly bytes: readonly number[];
   readonly tStates: number;
-  /** `kind` が `'instruction'` のとき。 */
+  /** `kind` が `'instruction'` のとき: 逆アセンブルの文、表のニーモニック、グループ、命令の名前、分岐。 */
   readonly instruction: InstructionExplanation | undefined;
-  /** `kind` が `'interrupt'` のとき。 */
+  /** `kind` が `'interrupt'` のとき: 種類、モード、戻り先、飛び先、データバスの値、停止中だったか。 */
   readonly interrupt: InterruptExplanation | undefined;
+  /** 演算・転送の元（場所と値）。 */
+  readonly inputs: readonly ValueRead[];
+  /** 書き先（場所と、旧値・新値。メモリへの書き込みは、書けたか）。 */
+  readonly outputs: readonly ValueWrite[];
   /** 図の矢印。起きた順。 */
   readonly flows: readonly DataFlow[];
   /** S Z H P/V N C のうち、命令が決めたものと、判定・演算に使ったもの。 */
   readonly flags: readonly FlagExplanation[];
 }
 
-export interface InstructionExplanation {
-  /** 逆アセンブルの文（`ADD A,(IX+0x05)`）。 */
-  readonly text: string;
-  /** 文の型を選ぶ単位（(c)）。 */
-  readonly group: InstructionGroup;
-  /** 何をしたか（`'add'`・`'adc'`・`'load'`・`'push'`・`'rotate-left-carry'` など）。 */
-  readonly operation: Operation;
-  /** 演算・転送の元（場所と値）。 */
-  readonly inputs: readonly Operand[];
-  /** 書き先（場所と、旧値・新値）。 */
-  readonly outputs: readonly Operand[];
-  /** 分岐とくり返し: 条件、成立したか、飛び先、くり返すか。 */
-  readonly branch: BranchOutcome | undefined;
-}
-
 /** 値のある場所。 */
 export type Place =
-  | { readonly kind: 'register'; readonly name: RegisterName } // 'A'・'BC'・'IX'・'SP'・'PC'・'I'・'R'・'AF_' など
-  | { readonly kind: 'memory'; readonly address: number; readonly region: 'rom' | 'ram' }
-  | { readonly kind: 'io'; readonly port: number; readonly device: PortDevice }
-  | { readonly kind: 'immediate' }; // 命令の中の即値
+  | { kind: 'register'; name: RegisterName } // 'A'・'BC'・'IXH'・'SP'・'PC'・'I'・'R'・"AF'" など
+  | { kind: 'cpu-state'; name: 'IFF1' | 'IFF2' | 'IM' | 'halted' }
+  | { kind: 'memory'; address: number; area: 'rom' | 'ram' | 'unmapped'; source: AddressSource }
+  | { kind: 'io'; port: number; device: PortDevice; source: 'immediate' | 'C' }
+  | { kind: 'immediate' }; // 命令の中の即値
+
+/** 番地の決め方: レジスタの値（`(IX+d)` は変位も）、命令の中の番地（`(nn)`）、IM 2 の表（`I` とデータバスの値）。 */
+export type AddressSource =
+  | { kind: 'register'; register: 'BC' | 'DE' | 'HL' | 'SP' | 'IX' | 'IY'; base: number; displacement: number | undefined }
+  | { kind: 'immediate' }
+  | { kind: 'interrupt-table'; i: number; busValue: number };
 
 export interface DataFlow {
-  /** 図の箱（'registers' の中のレジスタ、'alu'、'flags'、'control'、'pc'、'sp'、'rom'、'ram'、'io'、割り込みの発生元）。 */
+  /** 図の箱: レジスタ、メモリ（番地と領域）、I/O（ポートと機器）、ALU、フラグ、制御部、割り込みの発生元。 */
   readonly from: FlowNode;
   readonly to: FlowNode;
   readonly value: number;
   readonly width: 8 | 16;
-  /** メモリの番地か、I/O のポート。 */
-  readonly address: number | undefined;
-  readonly role: 'fetch' | 'operand' | 'result' | 'address' | 'condition' | 'stack' | 'vector';
+  readonly role: 'fetch' | 'transfer' | 'operand' | 'result' | 'condition' | 'jump' | 'stack' | 'vector' | 'exchange';
 }
 
 export interface FlagExplanation {
   readonly flag: 'S' | 'Z' | 'H' | 'PV' | 'N' | 'C';
-  /** `'set'` は実行後の値、`'used'` は実行前の値。 */
+  /** `'set'` は実行後の値（意味から求めた値）、`'used'` は実行前の値。 */
   readonly value: 0 | 1;
   readonly changed: boolean;
   /** `'set'`: 命令が決めた。`'used'`: 判定・演算に使った。 */
@@ -5667,6 +5661,12 @@ export interface FlagExplanation {
 }
 ```
 
+* 分岐（`BranchOutcome`）: `JP`・`JR`・`CALL`・`RET`・`RST` は、条件・成立したか・飛び先（条件つきの `RET` の不成立では undefined。戻り先を読んでいないため）。`DJNZ` は、1 減らした後の `B`・成立したか・飛び先。ブロック命令は、1 減らした後の `BC`（入出力は `B`）・見つかったか（比較）・くり返す形か・まだ続けるか（ステップ 2）。
+* 読んだ値: `R` は、その命令の取り出しで進んだ後の値（`LD A,R` が読む値）。`CALL`・`RST` が積む `PC` は、次の命令の番地。
+* 書いた値: I/O のポートへの出力は、旧値が無い（`oldValue` は undefined）。16bit のメモリへの書き込みの `writeStatus` は、2 バイトとも書けたときだけ `'written'` で、そうでなければ、書けなかった最初のバイト（下位から）の理由（`0x3FFF`・`0x4000` にまたがる場合や、`0xFFFF` の次の `0x0000` が ROM の場合）。
+* 割り込みのデータバスの値（`busValue`）: IM 2 は、表の番地の下位バイト（読み出しの記録から）。IM 0 は、実行した `RST` の命令のバイト（この CPU は `RST` だけを受け付け、ほかの値は `RST 38H` として扱う。ボードは常に `0xFF`）。IM 1 と NMI は undefined。
+* 番地の領域の `'unmapped'` は、`STANDARD_MEMORY_MAP` の外（今のボードでは起きない）。
+* `explainStep` は、`step` と `after` が組でないとき（意味の表が求めた読み書きが記録に無いとき）に例外を出す。画面から呼ぶところ（ステップ 4）で受け止める。
 * 値は数のまま持ち、自然言語の文は持たない（要件）。
 * 番地の領域（ROM か RAM）は core の `STANDARD_MEMORY_MAP` から、ポートの機器（UART のデータ・状態と制御、LED、DIP スイッチ、7 セグメント LED の何桁目か、つながっていない）は core のポートの定数から決める。
 
@@ -5701,13 +5701,13 @@ export interface FlagExplanation {
 
 * 値の取り方: 元（`inputs`）は、実行前の状態・データの読み出しの記録・命令の中の即値から取る。書き先（`outputs`）は、実行後の状態・書き込みの記録から取る。「何が起きたか」は記録をそのまま使い、意味の表が受け持つのは「どこからどこへ」「何の演算か」「フラグがなぜその値か」（(d)）。
 * 分岐: 条件は、実行前の `F` を `testCondition`（core の公開 API）で調べる。`DJNZ` は実行後の `B`、ブロックのくり返しは実行後の `BC`（`CPIR` などは見つかったかも、`INIR` などは `B`）で決める。成立したか・飛び先・くり返すかを返す。
-* 取り出し: 命令のバイト列を、`PC` の番地の領域（ROM か RAM）から制御部への矢印（`'fetch'`）にする。
+* 取り出し: 記録の取り出し（`'fetch'` の読み出し）1 回ごとに、その番地（ROM か RAM）から制御部への矢印（`'fetch'`）にする。図では、同じ 2 つの箱のあいだの矢印として 1 本にまとまる（S2b-5 (b)）。
 
 **(d) フラグの理由**
 
 * 対象は `S Z H P/V N C` の 6 つ。ビット 3・5 は扱わない（要件）。
 * 命令が決めるフラグ（`role: 'set'`）は、値が変わらなかったものも含めて返す（`changed` で分ける。解説バーは、変わったものを先に出す）。判定・演算に使ったフラグ（`JR Z` の `Z`、`ADC` の `C`、`RL` の `C`、`CCF` の `C`）は `role: 'used'` で返す。決めもせず使いもしないフラグは返さない。
-* 理由の符号（`FlagReason`）の例:
+* 理由の符号（`FlagReason`。ステップ 1 で名前を整えた）:
 
 | 符号 | 意味 | 例 |
 | :--- | :--- | :--- |
@@ -5718,14 +5718,17 @@ export interface FlagExplanation {
 | `parity` | 結果の 1 のビットが偶数個か | `AND`・`OR`・`XOR`・ローテート・`IN r,(C)` の `P/V` |
 | `carry` / `borrow` | 最上位ビットからの桁上がり・桁借り | `ADD`・`SUB`・`CP` の `C` |
 | `shifted-out` | 押し出されたビット | ローテート・シフトの `C` |
-| `fixed-set` / `fixed-reset` | 命令が決まった値にする | `AND` の `H` = 1、`OR` の `C` = 0、`SCF` の `C` = 1 |
+| `fixed-set` / `fixed-reset` | 命令が決まった値にする | `AND` の `H` = 1、`OR` の `C` = 0、`SCF` の `C` = 1、`N`（引き算の命令は 1、それ以外は 0） |
 | `complemented` | 前の値を反転した | `CCF` の `C` |
-| `subtract` / `add` | 引き算の命令か | `N` |
-| `iff2` | `IFF2` を写した | `LD A,I`・`LD A,R` の `P/V` |
-| `counter-not-zero` | `BC`（`INIR` などは `B`）がまだ 0 でないか | ブロック命令の `P/V`・`Z` |
+| `copied-carry` | 前の `C` を写した | `CCF` の `H` |
+| `copied-iff2` | `IFF2` を写した | `LD A,I`・`LD A,R` の `P/V` |
+| `counter-not-zero` | `BC` がまだ 0 でないか | ブロックの転送と比較の `P/V` |
+| `counter-zero` | `B` が 0 になったか | ブロックの入出力の `Z` |
 | `bit-zero` | 調べたビットが 0 か | `BIT` の `Z` |
 | `daa-adjust` | `DAA` の補正のしかた | `DAA` の `H`・`C` |
 | `unspecified` | マニュアルが値を決めていない（この CPU は実機と同じ値にする） | `BIT` の `S`・`P/V` |
+| `loaded` / `exchanged` | スタックから読み込んだ・裏の `F'` と入れ替えた | `POP AF`・`EX AF,AF'` の 6 つ |
+| `condition` / `operand` | 判定・演算に使った（`role: 'used'`） | `JR Z` の `Z`、`ADC` の `C` |
 
 * 理由と値は、意味の表の側で、実行前の値から求める（例: `ADD` の `H` は `(a & 0x0F) + (b & 0x0F) > 0x0F`）。core の ALU は公開していないので使わない。求めた値が実際の `F` と合うことを、(e) のテストで確かめる。
 * ブロック入出力の `S`・`H`・`P/V`・`C` は、マニュアルでは不定だが、この CPU は変えない（P4-4）ので、決めたフラグに入れない。
@@ -5737,7 +5740,7 @@ export interface FlagExplanation {
 * 確かめること:
   1. 変わったレジスタ（`PC`・`R` と、`IFF1`・`halted` などの状態を除く）は、どれも `outputs` にある。`outputs` の旧値と新値は、実行前と実行後の値と同じ。
   2. `role: 'set'` のフラグの値は、実行後の `F` と同じで、理由から求めた値とも同じ。返さなかったフラグは変わっていない（ビット 3・5 を除く）。
-  3. メモリのデータの読み書きと I/O の矢印は、記録と、番地・値・順序が同じ。
+  3. メモリのデータの読み書きと I/O の矢印は、記録と、番地・値・順序が同じ。ただしメモリは、1 命令の中の順を問わない（16bit の値を 1 本の矢印にするので。`PUSH` は上位バイトを先に書くが、矢印は下位バイトの番地で表す。S2b-11 のステップ 1）。
   4. 分岐の「成立した」と飛び先は、実行後の `PC` と合う。T ステートは記録と同じ。
   5. 書き先が広すぎないこと: 形ごとに、`outputs` に挙げたレジスタが、でたらめな状態のどれかで実際に変わる（`LD B,B` のように同じ値を書き戻す形は除く）。
 * 割り込みの受け付け（INT の IM 0・1・2 と NMI）、停止中の 1 サイクル、未実装の並びも、同じ形で確かめる。
@@ -5841,3 +5844,39 @@ export interface FlagExplanation {
 * `architecture.md`: この Stage 2b の節（S2b-1〜S2b-10）と、状態の表。確認事項の答え（S2b-10）を入れた。
 * `CLAUDE.md`: ディレクトリの図に `src/explain/` を足した（S2b-10 の 3）。
 * その前に、Gemini の勧めで、Stage 2a までを `v1.1.0` として公開した（S2a-14）。
+
+**ステップ 1: explain の土台**（2026-12-16）
+
+* `src/explain/`（新規。`tsconfig.json` の `include` に入れ、DOM の型の無い設定で型を検査する）:
+
+| ファイル | 中身 |
+| :--- | :--- |
+| `types.ts` | 返す形（S2b-3 (b)）。言語によらない数と名前だけ |
+| `state.ts` | 実行前の状態の組み立て（`stateBefore`）、レジスタの値と幅、CPU の状態の値、番地の領域（`STANDARD_MEMORY_MAP`）、ポートの機器（core のポートの定数） |
+| `mnemonic.ts` | 表のニーモニックを、命令の名前と被演算子の種類に分け、グループを決める（S2b-3 (c)） |
+| `explainer.ts` | 1 命令の解説を組み立てる道具: 被演算子の場所（番地とポートは実行前の状態と即値から）、記録からの値の取り方、図の矢印、フラグ |
+| `bits.ts` | フラグの値を求めるビットの計算（最上位ビット・0 か・パリティ） |
+| `transfer.ts` | 8bit・16bit・特別なレジスタの転送、スタック、交換 |
+| `branch.ts` | ジャンプ、`DJNZ`、コールとリターン |
+| `io-control.ts` | 入出力、制御 |
+| `other-steps.ts` | 割り込みの受け付け（INT の IM 0・1・2 と NMI）、停止中の 1 サイクル |
+| `explain.ts` | 入口 `explainStep`。グループごとの解説の表 |
+| `index.ts` | 公開の入口（`explainStep` と型） |
+
+* 演算のグループ（8bit・16bit の算術と論理、増減、A の操作、ローテート・シフト、ビット、ブロック）は、ステップ 2 で入れる。それまでは、取り出しの矢印だけを返す（`explain.ts` の `pending`）。
+* 実装で決めたこと（S2b-3 (b)・(d) に反映した）:
+  * 名前を整えた: `inputs`・`outputs` は `StepExplanation` の直下。メモリの場所は、領域（`'unmapped'` を含む）と番地の決め方（`AddressSource`）を持つ。矢印は番地を箱（`FlowNode`）に持たせ、役目は `fetch`・`transfer`・`operand`・`result`・`condition`・`jump`・`stack`・`vector`・`exchange`。フラグの理由は、`N` を `fixed-set` / `fixed-reset` で表し、`iff2` を `copied-iff2` にし、`copied-carry`・`counter-zero`・`loaded`・`exchanged`・`condition`・`operand` を足した。
+  * `ValueWrite.oldValue` を `number | undefined` にした（I/O のポートへの出力には旧値が無い）。
+  * CPU の状態（`IFF1`・`IFF2`・`IM`・`halted`）の変化も、書き先（`cpu-state`）に挙げる（`DI`・`EI`・`IM`・`HALT`・`RETN`・割り込みの受け付け）。`PC` は、分岐が成立したときだけ書き先に挙げる。`R` は、停止中の 1 サイクルと `LD R,A` のときだけ。
+  * 条件の判定は、フラグ → 制御部の矢印（`condition`）と、判定に使ったフラグ（`role: 'used'`、理由 `condition`）で表す。`DJNZ` は、`B` → ALU → `B` と、`B` → 制御部の矢印。
+  * 割り込みの受け付けでは、IM 0・IM 2 のデータバスの値を、発生元 → 制御部の矢印（`vector`）にする。IM 2 は、表 → `PC` の矢印（`vector`）。
+* 命令の名前は 68（表の 798 の形が使う名前のすべて）。グループの形の数: 8bit の転送 159、16bit の転送 21、特別なレジスタの転送 4、スタック 12、交換 6、8bit の算術・論理 120、8bit の増減 28、16bit の算術 20、16bit の増減 12、A の操作 5、A のローテート 4、ローテート・シフト 80、4 ビットのローテート 2、ビットの検査 80、ビットのセット・リセット 160、ジャンプ 17、`DJNZ` 1、コール・リターン 28、入出力 16、ブロック 16、制御 7（計 798）。
+* テスト（`tests/explain/`、新規）:
+  * `consistency.test.ts`: S2b-3 (e) の突き合わせ。850 の並び（プレフィックスごとの数も確かめる）を、ROM と RAM のボードのメモリの割り当てで、でたらめなメモリ・ポートの入力・状態・即値・変位・置く番地で 6 回ずつ実行する。0 回目と 1 回目は、条件の 4 つのフラグをすべて 0 / 1 にし、`B` = 1 / `BC` = 1 にする（条件つきの命令と `DJNZ` は、成立と不成立の両方を必ず通る。テストで確かめる）。すべての並びで例外を出さないこと。意味を入れたグループでは: 元のレジスタの値が実行前の値と同じ。書き先の旧値・新値が実行の前後の値と同じで、実行前の状態に書き先と決めたフラグを当てると実行後の状態になる（`PC`・取り出しで進む `R`・ビット 3・5 を除く）。メモリの読み書き（元・書き先・矢印）と取り出しの矢印と I/O が記録と同じ。書けたか（`writeStatus`）が記録と同じ。分岐の成立・飛び先・`DJNZ` の `B`、判定に使ったフラグが条件の調べるフラグ。形ごとに、書き先のレジスタ・状態が、どれかの回で実際に変わる（同じレジスタへの転送 11 形を除く）。割り込みの受け付け（IM 0・1・2 と NMI、停止中からを含む）・停止中の 1 サイクル・未実装の並びも確かめる。
+  * `values.test.ts`: 代表の命令を、決めた値で（`LD (IX+d),n` の負の変位、ROM への書き込み、`0xFFFF` の次の `0x0000` が ROM の 16bit の書き込み、`LD HL,(nn)`、`LD A,I` の `P/V`、`LD A,R`、`PUSH`・`POP AF`・`EX (SP),IX`・`EX AF,AF'`、`JR` の後ろへの変位、`JP Z` の不成立、`DJNZ` の両方、`CALL`、`RET NZ` の不成立、`RETN`、`RST`、`IN B,(C)` のフラグ、`OUT (n),A`、`DI`、`HALT`、IM 2 と IM 1 の受け付け）。
+  * `mnemonic.test.ts`（798 の形がどれも 1 つのグループに入る。グループごとの数。被演算子の種類）、`state.test.ts`（実行前の状態。`IM` が 2 から変わる場合を含む）、`boundaries.test.ts`（explain は core と assembler の公開 API だけを import し、core・assembler・roms は explain を import しない）。
+  * `tests/ui/boundaries.test.ts`: UI と model は、explain の公開の入口だけを import してよい。explain は UI を import しない。
+  * `tests/helpers/instruction-table.ts`: 表のすべての並びを書き出す `tableSequences` を足した。
+* 突き合わせの違い（S2b-3 (e) の 3）: メモリの読み書きは、1 命令の中の順を問わずに比べる。16bit の値を 1 本の矢印・1 つの書き先にするので、バイトの順（`PUSH` は上位バイトを先に書く）は持たない。I/O は順も比べる。
+* 結果: 型の検査・lint が通る。テストは 168 ファイル、6,851 件が通る（ほかに 1 件を飛ばす。ステップ 0 の 6,714 件に、explain の 129 件と UI の境界の 8 件を足した）。
+* 変異チェック: わざと壊した 34 通り（転送の元と書き先の入れ替え、`PUSH` の番地、`POP` の `SP`、`LD A,I` の `P/V`・`S`、`EX AF,AF'` のフラグ、`EXX`・`EX (SP),HL` の片側、条件のフラグ、`DJNZ` の判定、戻り先、`RETN` の `IFF1`、不成立の `CALL`、条件の判定、`IN r,(C)` のパリティ、`DI` の `IFF2`、`IM`、取り出しの矢印、変位の向きと符号、16bit の書けたか、`R` と `PC` の読む値、フラグの `changed`、ポート `(C)`、IM 0 のデータバスの値、割り込みの `IFF2`・`halted`、停止中の `R`、`stateBefore` の `IM`、ポートの機器、条件の読み分け、グループの表）のうち、はじめは 32 通りを検出した。見逃した 2 通りのうち 1 つはテストの不足で（実行前の `IM` が 2 の場合が無かった）、CPU の状態の書き先の旧値を実際の実行前の値と比べる見方と、`IM 2` から `IM 1` へ移るテストを足して検出するようにした。もう 1 つは結果の変わらない書き換えだった（1 つだけの被演算子が条件の名前になるのは `RET cc` だけ）ので、条件の読み分けを簡単な形に書き直し、その形を壊すと検出することを確かめた。境界のテストは、explain から core の内部への import を 1 行足すと検出した。

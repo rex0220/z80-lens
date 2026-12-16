@@ -11,13 +11,14 @@ import {
 // src/ui/ が import してよいもの（docs/architecture.md P2-9）:
 //
 // - src/ui/ の中（スタイルシートを含む）
-// - core と assembler の公開 API（それぞれの index.ts）。内部のファイルは直接 import しない
+// - core と assembler と explain の公開 API（それぞれの index.ts）。内部のファイルは直接 import しない
+//   （explain は Stage 2b。docs/architecture.md S2b-3 (a)）
 // - src/roms/ の中
 // - UI 用のパッケージ（react、react-dom）
 // - CodeMirror（@codemirror/*）は、src/ui/editor/ の中だけ
 //
 // そのうち src/ui/model/ は React に依存しないロジックで、import してよいのは
-// src/ui/model/ の中、画面の言語の辞書（src/ui/i18n/）、core・assembler の公開 API だけ。
+// src/ui/model/ の中、画面の言語の辞書（src/ui/i18n/）、core・assembler・explain の公開 API だけ。
 // パッケージは import しない。
 //
 // src/ui/i18n/ は辞書と言語の決め方だけの純粋なデータ（docs/architecture.md S1-3 (a)）で、
@@ -28,6 +29,7 @@ const MODEL_DIR = join(UI_DIR, 'model');
 const I18N_DIR = join(UI_DIR, 'i18n');
 const CORE_DIR = join(SRC_DIR, 'core');
 const ASSEMBLER_DIR = join(SRC_DIR, 'assembler');
+const EXPLAIN_DIR = join(SRC_DIR, 'explain');
 const ROMS_DIR = join(SRC_DIR, 'roms');
 
 const EDITOR_DIR = join(UI_DIR, 'editor');
@@ -36,13 +38,15 @@ const UI_PACKAGES = new Set(['react', 'react/jsx-runtime', 'react-dom', 'react-d
 /** エディタのフォルダーだけが import してよいパッケージ。 */
 const EDITOR_PACKAGES = new Set(['@codemirror/state', '@codemirror/view', '@codemirror/commands']);
 
-/** `specifier` が、core か assembler の公開 API（フォルダーそのものか、その index）を指すか。 */
+/** `specifier` が、core・assembler・explain の公開 API（フォルダーそのものか、その index）を指すか。 */
 function isPublicApi(file: string, specifier: string): boolean {
   if (!specifier.startsWith('../')) {
     return false;
   }
   const target = resolveRelativeImport(file, specifier);
-  return [CORE_DIR, ASSEMBLER_DIR].some((dir) => target === dir || target === join(dir, 'index'));
+  return [CORE_DIR, ASSEMBLER_DIR, EXPLAIN_DIR].some(
+    (dir) => target === dir || target === join(dir, 'index'),
+  );
 }
 
 /** `specifier` が、画面の言語の辞書（src/ui/i18n/ のフォルダーそのもの、またはその中）を指すか。 */
@@ -115,6 +119,9 @@ describe('規則そのもの（検査が空振りしないことの確認）', (
     ['model/sub/file.ts', '../../i18n'],
     ['i18n/ja.ts', './en'],
     ['i18n/index.ts', './ja'],
+    ['model/explain-text.ts', '../../explain'],
+    ['model/explain-text.ts', '../../explain/index'],
+    ['panels/ExplainPanel.tsx', '../../explain'],
   ])('%s から %s は許可', (file, specifier) => {
     expect(isAllowed(file, specifier)).toBe(true);
   });
@@ -168,6 +175,10 @@ describe('規則そのもの（検査が空振りしないことの確認）', (
     ['i18n/index.ts', '..'],
     ['model/messages.ts', '../i18n-extra'],
     ['model/messages.ts', '..'],
+    ['model/explain-text.ts', '../../explain/explain'],
+    ['model/explain-text.ts', '../../explain/types'],
+    ['panels/ExplainPanel.tsx', '../../explain/transfer'],
+    ['i18n/en.ts', '../../explain'],
   ])('%s から %s は違反', (file, specifier) => {
     expect(isAllowed(file, specifier)).toBe(false);
   });
@@ -214,6 +225,7 @@ describe('src/ui の import の境界', () => {
   it.each([
     ['src/core', CORE_DIR],
     ['src/assembler', ASSEMBLER_DIR],
+    ['src/explain', EXPLAIN_DIR],
     ['src/roms', ROMS_DIR],
   ])('%s は src/ui を import していない（依存は ui → ほかの層の一方向）', (_name, dir) => {
     const backward = listImports(dir).filter(({ specifier }) => /(^|\/)ui(\/|$)/.test(specifier));
