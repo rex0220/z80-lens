@@ -277,7 +277,7 @@ export class RunScheduler {
       tStates += summary.tStates;
       last = summary.last ?? last;
       if (summary.stopReason !== 'limit') {
-        return { steps, tStates, stopReason: summary.stopReason, last };
+        return { steps, tStates, stopReason: summary.stopReason, last, watch: summary.watch };
       }
       if (tStateBudget !== undefined && tStates >= tStateBudget) {
         break;
@@ -286,7 +286,7 @@ export class RunScheduler {
         break;
       }
     }
-    return { steps, tStates, stopReason: 'limit', last };
+    return { steps, tStates, stopReason: 'limit', last, watch: undefined };
   }
 
   private executeBatch(limits: FrameLimits): RunSummary {
@@ -301,6 +301,7 @@ const NOTHING_EXECUTED: RunSummary = Object.freeze({
   tStates: 0,
   stopReason: 'limit',
   last: undefined,
+  watch: undefined,
 });
 
 function assertValidSpeed(speed: SpeedSetting): void {

@@ -41,6 +41,8 @@ export function describeRunState(source: RunStateSource, t: Messages['runState']
       return cpu.halted ? t.pausedHalted(address) : t.paused(address);
     case 'breakpoint':
       return t.breakpoint(address);
+    case 'watchpoint':
+      return t.watchpoint(address);
     case 'halted':
       return t.halted;
     case 'unimplemented':

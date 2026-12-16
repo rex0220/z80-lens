@@ -1,4 +1,4 @@
-// 連続実行: 上限とブレークポイントを見ながら、ボードを複数命令ぶん進める。
+// 連続実行: 上限・ブレークポイント・Watchpoint を見ながら、ボードを複数命令ぶん進める。
 //
 // 時刻や requestAnimationFrame はここでは扱わない。「1 フレームに何命令ぶん進めるか」は
 // 呼ぶ側（UI）が決め、この関数は言われた分だけ進める。
@@ -6,6 +6,7 @@
 import { decodeInstruction } from '../cpu/decode';
 import type { StepResult } from '../cpu/step-result';
 import type { Board } from './board';
+import type { WatchHit, WatchSet } from './watch';
 
 export interface RunLimits {
   /** 実行する命令数の上限（0 以上の整数）。 */
@@ -31,6 +32,13 @@ export interface RunLimits {
    * ブレークポイントで止まっている状態から実行を再開するときに使う。
    */
   readonly ignoreBreakpointAtStart?: boolean;
+  /**
+   * Watchpoint。ステップを進めた直後に、そのステップのアクセス（取り出しを除く）と割り込みの
+   * 受け付けを照合し、当たったら止まる（そのステップは実行済み）。
+   *
+   * 履歴の過去の位置から記録をなぞって進むときも、なぞった記録で同じに照合する。
+   */
+  readonly watchpoints?: WatchSet;
 }
 
 /**
@@ -38,13 +46,21 @@ export interface RunLimits {
  *
  * - `'limit'`: `maxSteps` または `maxTStates` に達した（続きは次の呼び出しで実行できる）
  * - `'breakpoint'`: 次に実行する命令がブレークポイントだった（その命令はまだ実行していない）
+ * - `'watchpoint'`: 進めたステップが Watchpoint に当たった（そのステップは実行済み。
+ *   当たったものは `RunSummary.watch`）
  * - `'halted'`: `HALT` で停止していて、INT では起きない（`IFF1` が 0）。ボードには NMI の発生元が
  *   無いので、`reset()` まで動かない（`cpu.requestNmi()` を呼べば、NMI で起きる）
  * - `'waiting'`: `HALT` で停止していて、割り込みを待っている（`IFF1` が 1 で、まだ来ていない）。
  *   何も進めずに戻る。割り込みが来た後で呼べば、受け付けて続きを実行する
  * - `'unimplemented'`: 未実装のオペコードに出会った（状態は変わっていない）
  */
-export type StopReason = 'limit' | 'breakpoint' | 'halted' | 'waiting' | 'unimplemented';
+export type StopReason =
+  | 'limit'
+  | 'breakpoint'
+  | 'watchpoint'
+  | 'halted'
+  | 'waiting'
+  | 'unimplemented';
 
 /** くり返す命令（1 回のステップで 1 回ぶんだけ進み、続けるあいだは `PC` が命令の先頭に戻る）。 */
 const REPEATING_MNEMONICS: ReadonlySet<string> = new Set([
@@ -123,6 +139,8 @@ export interface RunSummary {
    * 結果のオブジェクトは命令ごとには作らず、戻るときに 1 度だけ作る。
    */
   readonly last: StepResult | undefined;
+  /** `stopReason` が `'watchpoint'` のときの、当たったもの。ほかでは undefined。 */
+  readonly watch: WatchHit | undefined;
 }
 
 function validateLimits(maxSteps: number | undefined, maxTStates: number | undefined): void {
@@ -144,8 +162,9 @@ function validateLimits(maxSteps: number | undefined, maxTStates: number | undef
  * 1. ブレークポイント（次に実行する命令のアドレス。停止中のサイクル・割り込みの受け付けの前と、
  *    くり返す命令のくり返しの途中では止まらない。`RunLimits.breakpoints`）
  * 2. 上限（`maxSteps` / `maxTStates`）
- * 3. 命令を実行し（割り込みが来ていれば、受け付ける。これも 1 命令に数える）、未実装・停止
- *    （`HALT`）を確認
+ * 3. 命令を実行し（割り込みが来ていれば、受け付ける。これも 1 命令に数える）、未実装を確認
+ * 4. Watchpoint（実行したステップのアクセスと割り込みの受け付け。`RunLimits.watchpoints`）
+ * 5. 停止（`HALT`）を確認
  *
  * 停止（`HALT`）した CPU は、受け付けられる割り込みが来ていれば、受け付けて続ける。
  * 来ていなければ、何も進めずに戻る（`'waiting'` / `'halted'`）。ただし履歴の過去の位置では、
@@ -175,6 +194,11 @@ export function runBatch(board: Board, limits: RunLimits): RunSummary {
       ? limits.breakpoints
       : undefined;
   const ignoreBreakpointAtStart = limits.ignoreBreakpointAtStart === true;
+  // 空の Watchpoint は、渡さないのと同じ（1 命令ごとの手間を増やさない）。
+  const watchpoints =
+    limits.watchpoints !== undefined && limits.watchpoints.size > 0
+      ? limits.watchpoints
+      : undefined;
   const cpu = board.cpu;
 
   let steps = 0;
@@ -182,7 +206,7 @@ export function runBatch(board: Board, limits: RunLimits): RunSummary {
 
   // 停止した CPU は、割り込みが来ていなければ動かない。何も実行せずに返す。
   if (isStuckInHalt(board)) {
-    return { steps, tStates, stopReason: haltReason(cpu), last: undefined };
+    return { steps, tStates, stopReason: haltReason(cpu), last: undefined, watch: undefined };
   }
 
   // このループは必ず終わる: 1 周ごとに return するか、steps が 1、tStates が 4 以上増え、
@@ -194,21 +218,47 @@ export function runBatch(board: Board, limits: RunLimits): RunSummary {
       !(steps === 0 && ignoreBreakpointAtStart) &&
       !passesBreakpoint(board)
     ) {
-      return { steps, tStates, stopReason: 'breakpoint', last: lastOf(board, steps) };
+      return {
+        steps,
+        tStates,
+        stopReason: 'breakpoint',
+        last: lastOf(board, steps),
+        watch: undefined,
+      };
     }
     if (steps >= maxSteps || tStates >= maxTStates) {
-      return { steps, tStates, stopReason: 'limit', last: lastOf(board, steps) };
+      return { steps, tStates, stopReason: 'limit', last: lastOf(board, steps), watch: undefined };
     }
 
     const consumed = board.advance();
     if (consumed === 0) {
       // 未実装のオペコード。何も進めていなくても、そのオペコードを示す結果を返す。
-      return { steps, tStates, stopReason: 'unimplemented', last: board.lastStep };
+      return {
+        steps,
+        tStates,
+        stopReason: 'unimplemented',
+        last: board.lastStep,
+        watch: undefined,
+      };
     }
     steps++;
     tStates += consumed;
+    if (watchpoints !== undefined) {
+      // 照合はその場で済ませる（`lastTrace` は使い回しの領域。`lastStep` を読む前に照合する）。
+      const trace = board.lastTrace;
+      const hit = trace === undefined ? undefined : watchpoints.match(trace);
+      if (hit !== undefined) {
+        return { steps, tStates, stopReason: 'watchpoint', last: board.lastStep, watch: hit };
+      }
+    }
     if (isStuckInHalt(board)) {
-      return { steps, tStates, stopReason: haltReason(cpu), last: board.lastStep };
+      return {
+        steps,
+        tStates,
+        stopReason: haltReason(cpu),
+        last: board.lastStep,
+        watch: undefined,
+      };
     }
   }
 }

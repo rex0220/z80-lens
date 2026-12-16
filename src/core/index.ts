@@ -99,3 +99,5 @@ export { Board, INTERRUPT_BUS_VALUE, STANDARD_MEMORY_MAP } from './board/board';
 export type { BoardOptions, ProgramImage, ProgramSegment } from './board/board';
 export { runBatch } from './board/run';
 export type { RunLimits, RunSummary, StopReason } from './board/run';
+export { WatchSet } from './board/watch';
+export type { StepAccesses, WatchHit, WatchTarget } from './board/watch';

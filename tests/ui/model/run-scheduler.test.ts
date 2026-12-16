@@ -70,6 +70,7 @@ function createHarness(speed: SpeedSetting): Harness {
           tStates: steps * T_STATES_PER_STEP,
           stopReason: 'limit',
           last: undefined,
+          watch: undefined,
         };
         return { ...full, ...responses.shift() };
       },
@@ -800,7 +801,7 @@ describe('止まる理由', () => {
     let stopReason: StopReason = 'limit';
     const scheduler: RunScheduler = new RunScheduler(
       clock,
-      () => ({ steps: 1, tStates: 4, stopReason, last: undefined }),
+      () => ({ steps: 1, tStates: 4, stopReason, last: undefined, watch: undefined }),
       () => {
         seen.push(scheduler.running);
       },
@@ -832,7 +833,13 @@ describe('結果の知らせの中からの操作', () => {
       clock,
       (limits) => {
         executed++;
-        return { steps: limits.maxSteps ?? 0, tStates: 0, stopReason: 'limit', last: undefined };
+        return {
+          steps: limits.maxSteps ?? 0,
+          tStates: 0,
+          stopReason: 'limit',
+          last: undefined,
+          watch: undefined,
+        };
       },
       () => {
         scheduler.stop();
@@ -855,7 +862,7 @@ describe('結果の知らせの中からの操作', () => {
       clock,
       (limits) => {
         calls.push(limits);
-        return { steps: 1, tStates: 4, stopReason: 'breakpoint', last: undefined };
+        return { steps: 1, tStates: 4, stopReason: 'breakpoint', last: undefined, watch: undefined };
       },
       () => {
         if (restarts < 2) {
@@ -1082,6 +1089,7 @@ describe('SpeedMeter', () => {
         tStates: (limits.maxSteps ?? 0) * 10,
         stopReason: 'limit',
         last: undefined,
+        watch: undefined,
       }),
       (report) => {
         meter.add(report);

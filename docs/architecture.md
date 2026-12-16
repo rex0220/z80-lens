@@ -619,7 +619,8 @@ CPU・バス・デバイスを組み合わせた「仮想ワンボードマイ�
 ```
 src/core/board/
 ├── board.ts                    # Board、BoardOptions（Phase 3）、STANDARD_MEMORY_MAP、ProgramImage / ProgramSegment
-└── run.ts                      # runBatch と、RunLimits / RunSummary / StopReason
+├── run.ts                      # runBatch と、RunLimits / RunSummary / StopReason
+└── watch.ts                    # Watchpoint の照合: WatchSet、WatchTarget / WatchHit / StepAccesses（Stage 2a。S2a-3）
 ```
 
 #### P2-4.1 `Board`
@@ -681,15 +682,18 @@ interface RunLimits {
   readonly maxTStates?: number;                // T ステートの上限（0 以上の有限の数。整数でなくてよい）
   readonly breakpoints?: ReadonlySet<number>;  // これから実行する命令の PC と照合する
   readonly ignoreBreakpointAtStart?: boolean;  // ブレークポイント上から再開するとき用
+  readonly watchpoints?: WatchSet;             // Stage 2a（S2a-3 (c)）。当たったステップの後で止まる
 }
 
-type StopReason = 'limit' | 'breakpoint' | 'halted' | 'waiting' | 'unimplemented'; // 'waiting' は Phase 4（P4-6 (e)）
+// 'waiting' は Phase 4（P4-6 (e)）、'watchpoint' は Stage 2a（S2a-3 (c)）
+type StopReason = 'limit' | 'breakpoint' | 'watchpoint' | 'halted' | 'waiting' | 'unimplemented';
 
 interface RunSummary {
   readonly steps: number;                // 実行した命令数
   readonly tStates: number;              // 消費した T ステートの合計
   readonly stopReason: StopReason;
   readonly last: StepResult | undefined; // 最後に進めた命令の結果（ハイライト用）。1 命令も進めなければ undefined
+  readonly watch: WatchHit | undefined;  // 'watchpoint' のときの当たったもの。ほかでは undefined（Stage 2a）
 }
 
 function runBatch(board: Board, limits: RunLimits): RunSummary;
@@ -702,6 +706,7 @@ function runBatch(board: Board, limits: RunLimits): RunSummary;
   1. ブレークポイント（次に実行する命令のアドレス）→ `'breakpoint'`。その命令はまだ実行していない
   2. 上限（`steps >= maxSteps` または `tStates >= maxTStates`）→ `'limit'`
   3. 命令を実行し、未実装なら `'unimplemented'`、`HALT` を実行したら `'halted'`
+  （Stage 2a で、3 の実行の直後・`HALT` の確認の前に、Watchpoint の照合を足した → `'watchpoint'`。S2a-3 (c)）
 * ブレークポイントを上限より先に見るので、上限ちょうどでブレークポイントに着いた場合は `'breakpoint'` を返す（UI が「止まった」ことを 1 フレーム遅れずに知るため）。
 * **`maxTStates`**: 合計が上限に達するまで実行するので、最後の命令の分だけ越えることがある（命令の途中では止められない）。越えた分を次の呼び出しの上限から引けば、長い目で見た速度は一定になる（UI の実行ループ P2-8.3 がそうする）。
 * 上限が `0` の呼び出しは正当で、何も実行せず `'limit'` を返す（ただしブレークポイント上なら `'breakpoint'`）。
@@ -1656,6 +1661,8 @@ class History {
   seek(position: number): void;
   /** その位置へ着いた命令の結果（position 番目の記録から組み立てる）。位置 0 と範囲の外では undefined。 */
   resultAt(position: number): StepResult | undefined;
+  /** その位置へ着いたステップの記録を、使い回しの StepTrace に写して返す（Stage 2a。S2a-3 (d)）。 */
+  traceAt(position: number): StepTrace | undefined;
   /** 記録をすべて捨てる。ボードは変えない（今の状態が新しい出発点になる）。累計は変えない。 */
   clear(): void;
   /** 今の位置までに実行した命令数と T ステート数（reset() からの累計）。 */
@@ -1759,6 +1766,8 @@ class Board {
   advance(): number;
   /** 今の状態へ着いた命令の結果。呼ぶたびに作る。 */
   readonly lastStep: StepResult | undefined;
+  /** 今の状態へ着いたステップの記録（作らない。Stage 2a で足した。S2a-3 (d)）。 */
+  readonly lastTrace: StepTrace | undefined;
   /** Reset・配置の後に実行した命令数と T ステート数。過去の位置では、その時点の値。 */
   readonly totalSteps: number;
   readonly totalTStates: number;
@@ -4796,7 +4805,7 @@ export class WatchSet {
 * I/O のポートは、記録の下位 8 ビットと比べる（記録がもともと下位 8 ビット）。
 * 割り込みの受け付けで積む戻り先の書き込みも、書き込みとして当たる（スタックの番地に書き込みの Watchpoint を置いた場合）。
 * 1 つの命令が同じ番地を読んでから書く（`INC (HL)` など）とき、「読み書き」の条件では、先に起きた読み出しで当たる。
-* `WatchSet` は渡された条件の並びの写しを持ち、作った後は変わらない。条件の上限（16 件）は UI が決め、core は数を制限しない（表の値は 255 件まで入る。それより多い並びは RangeError）。
+* `WatchSet` は、条件を 1 度だけ読んで検査し、作るときに表を埋める。作った後は変わらない（渡した並びや条件を後で書き換えても、照合は変わらない。並びそのものは持たない）。条件の上限（16 件）は UI が決め、core は数を制限しない（表の値は 255 件まで入る。それより多い並びは RangeError）。
 
 **(c) 連続実行（`runBatch`）**
 
@@ -5004,3 +5013,18 @@ export interface Watchpoint {
 
 * `requirements.md`: 2 つのコミットに分けた。1 つ目は、Stage 1 の節の 8 件（S2a-10 の 1）。2 つ目は、Gemini が書き足した Stage 2a の節（そのまま）。
 * `architecture.md`: この Stage 2a の節（S2a-1〜S2a-10）と、状態の表。
+
+**ステップ 1: core の照合と連続実行**（2026-12-16）
+
+* `src/core/board/watch.ts`（新規）: `WatchSet`・`WatchTarget`・`WatchHit`・`StepAccesses`（S2a-3 (a)(b)）。
+* `src/core/board/run.ts`: `RunLimits.watchpoints`、`StopReason` の `'watchpoint'`、`RunSummary.watch`。照合は、実行して未実装でないことを確かめた直後、`HALT` の確認の前（S2a-3 (c)）。
+* `src/core/history/history.ts`: `traceAt`。`resultAt` は、記録の写しを `traceAt` に任せる形にした。`src/core/board/board.ts`: `lastTrace`（S2a-3 (d)）。`src/core/index.ts`: 新しい型と `WatchSet` を公開した。
+* 設計から変えたこと・足したこと:
+  1. `RunSummary.watch` を足したので、`RunSummary` を作る UI の `run-scheduler.ts`（何回かに分けた実行の合計、何も実行しないフレーム）と、そのテストの偽物にも `watch` を足した。止まった理由の型（`Workbench` の `StopCause`）にも `'watchpoint'` が要ったので、ステップ 1 では最小の文だけを足した（辞書の `runState.watchpoint`。「ウォッチポイントで停止（PC = 0x0124）」／「Stopped at a watchpoint (PC = 0x0124)」）。当たったものを書く文（S2a-5 (c)）と `FrameReport.watch` は、ステップ 3 で作る。`Workbench` はまだ Watchpoint を渡さないので、この文は画面に出ない。
+  2. `WatchSet` は、条件の並びの写しを持たない（表を作るときに埋めれば足りる）。S2a-3 (b) の文を直した。
+* テスト: 70 件を足した（5,820 件 → 5,890 件。ほかに 1 件を飛ばす）。
+  * `tests/core/board/watch.test.ts`（41 件）: 種類ごと、範囲の端、取り出し、書けなかった書き込み、I/O の向き、割り込みの種類、受け付けで積む書き込み、割り込みを先に見ること、1 命令の中の最初のアクセス、重なる条件、条件の検査、255 件、作った後に条件を書き換えた場合。
+  * `tests/core/board/run-watch.test.ts`（21 件）: 当たった命令の後で止まる（命令数・T ステート・`last`・`PC`）、続きの Run、読み出し・出力・`IN A,(C)` のポート・ROM への書き込み、記録を切った場合、上限とブレークポイントとの順序、当たらない・空の Watchpoint は結果を変えないこと、`LDIR` の各回、`HALT` で待っていて INT・NMI が来た場合、受け付けで積む書き込み、割り込み処理の中の I/O、過去の位置からなぞって当たる位置が実行したときと同じこと（途中の位置から、なぞって最新の位置に着いてから実行を続ける場合も）。
+  * `tests/core/history/trace-at.test.ts`（7 件）: 記録が実行したときの CPU の記録と同じこと（命令・停止中の 1 サイクル・INT・NMI）、範囲の外、容量を越えた後、`resultAt` と交互に呼んだ場合、`Board.lastTrace` の 3 つの場合。
+  * `tests/ui/model/messages.test.ts`: 止まった理由の文（日英）。
+* 変異（コードを 1 か所ずつわざと壊す）: 28 通りのうち 27 通りで、テストが気づいた。残る 1 通りは「`HALT` で止まったステップでは照合しない」で、結果が変わらない（`HALT` と停止中のサイクルのアクセスは、取り出しだけ）。I/O のポートの下位 8 ビットの切り出しを外す変異は、記録がもともと下位 8 ビットなので試していない。

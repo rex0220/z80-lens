@@ -7,6 +7,7 @@ import type { MemoryRegion } from '../bus/mapped-memory';
 import { PortIOBus } from '../bus/port-io-bus';
 import { MEMORY_SIZE } from '../bus/types';
 import type { StepResult } from '../cpu/step-result';
+import type { StepTrace } from '../cpu/step-trace';
 import { Z80Cpu } from '../cpu/z80';
 import { DipSwitch } from '../devices/dip-switch';
 import { LedArray } from '../devices/led-array';
@@ -273,6 +274,18 @@ export class Board {
    */
   get lastStep(): StepResult | undefined {
     return this.cpu.lastResult() ?? this.history.resultAt(this.history.position);
+  }
+
+  /**
+   * 今の状態へ着いたステップの記録（実行前の状態とアクセス）。`lastStep` と同じ考え方で、
+   * 実行した直後は CPU の記録、履歴の位置を動かした後と記録を当てて進んだ後は履歴の記録。
+   * 連続実行が Watchpoint を照合するために使う（オブジェクトを作らない）。
+   *
+   * 返すのは使い回しの領域で、次のステップか、次に履歴の記録を読むまでのあいだだけ使える。
+   * 書き換えてはならない。
+   */
+  get lastTrace(): StepTrace | undefined {
+    return this.cpu.lastTrace ?? this.history.traceAt(this.history.position);
   }
 
   /**

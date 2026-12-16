@@ -36,11 +36,12 @@ import type { TerminalScreen, TerminalSettings } from './terminal';
  *
  * - `'paused'`: Pause を押した
  * - `'breakpoint'`: ブレークポイントに着いた（その命令はまだ実行していない）
+ * - `'watchpoint'`: Watchpoint に当たった（当たった命令・割り込みの受け付けは実行済み）
  * - `'halted'`: `HALT` 命令で CPU が停止し、割り込みでも起きない（`IFF1` が 0。Reset するまで動かない）。
  *   `IFF1` が 1 の `HALT` は、止まった理由にしない（割り込みを待っている。Step と Run で進められる）
  * - `'unimplemented'`: 未実装の命令に出会った（その命令は実行していない）
  */
-export type StopCause = 'paused' | 'breakpoint' | 'halted' | 'unimplemented';
+export type StopCause = 'paused' | 'breakpoint' | 'watchpoint' | 'halted' | 'unimplemented';
 
 export interface StopNotice {
   readonly cause: StopCause;

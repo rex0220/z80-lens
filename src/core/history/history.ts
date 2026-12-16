@@ -84,7 +84,7 @@ export class History {
 
   /** 最新の位置の CPU の状態。最新の位置を離れるときに控える。 */
   private readonly latestState = new Uint16Array(PACKED_STATE_LENGTH);
-  /** `resultAt` が、記録を `StepResult` の組み立てに渡すために使い回す領域。 */
+  /** `resultAt` と `traceAt` が、記録を写すために使い回す領域。 */
   private readonly scratch = new StepTrace();
   /** `resultAt` が組み立てに使う「実行後の状態」の写し（NMI の控えを 0 にするため。`resultAt` を参照）。 */
   private readonly resultAfter = new Uint16Array(PACKED_STATE_LENGTH);
@@ -345,6 +345,40 @@ export class History {
    * @returns 位置 0（着いた命令の記録が無い）と、0〜`length` の整数でない位置では undefined。
    */
   resultAt(position: number): StepResult | undefined {
+    const scratch = this.traceAt(position);
+    if (scratch === undefined) {
+      return undefined;
+    }
+
+    // 実行後の状態は、次の記録の「実行前の状態」。最後の記録だけは、最新の位置の状態。
+    const after = this.resultAfter;
+    if (position < this.count) {
+      const afterBase = this.slotOf(position) * PACKED_STATE_LENGTH;
+      after.set(this.states.subarray(afterBase, afterBase + PACKED_STATE_LENGTH));
+    } else {
+      if (this.cursor === this.count) {
+        this.cpu.savePackedState(this.latestState, 0);
+      }
+      after.set(this.latestState);
+    }
+    // どのステップも、実行した直後の NMI の控えは 0（控えがあれば、そのステップは NMI の
+    // 受け付けになり、控えを消す。命令は控えを立てない）。記録のあいだに `requestNmi()` が
+    // 立てた控えは、次の記録の「実行前の状態」と最新の位置の状態に入る（戻れば控えも戻る）が、
+    // このステップの変化ではないので、ここで 0 にする。
+    after[PACKED_NMI_PENDING] = 0;
+    return buildStepResult(scratch, after, 0);
+  }
+
+  /**
+   * `position` へ着いたステップ（`position` 番目の記録）の、実行前の状態とアクセスの記録。
+   * 連続実行が、記録をなぞって進むあいだも Watchpoint を照合するために使う（オブジェクトを作らない）。
+   *
+   * 返すのは履歴の中の使い回しの領域で、次に `traceAt` か `resultAt` を呼ぶまでのあいだだけ使える。
+   * 書き換えてはならない。
+   *
+   * @returns 位置 0（着いたステップの記録が無い）と、1〜`length` の整数でない位置では undefined。
+   */
+  traceAt(position: number): StepTrace | undefined {
     if (!Number.isInteger(position) || position < 1 || position > this.count) {
       return undefined;
     }
@@ -372,24 +406,7 @@ export class History {
       scratch.status = statusCode === STATUS_HALTED ? 'halted' : 'executed';
     }
     scratch.tStates = this.tStates[slot] ?? 0;
-
-    // 実行後の状態は、次の記録の「実行前の状態」。最後の記録だけは、最新の位置の状態。
-    const after = this.resultAfter;
-    if (position < this.count) {
-      const afterBase = this.slotOf(position) * PACKED_STATE_LENGTH;
-      after.set(this.states.subarray(afterBase, afterBase + PACKED_STATE_LENGTH));
-    } else {
-      if (this.cursor === this.count) {
-        this.cpu.savePackedState(this.latestState, 0);
-      }
-      after.set(this.latestState);
-    }
-    // どのステップも、実行した直後の NMI の控えは 0（控えがあれば、そのステップは NMI の
-    // 受け付けになり、控えを消す。命令は控えを立てない）。記録のあいだに `requestNmi()` が
-    // 立てた控えは、次の記録の「実行前の状態」と最新の位置の状態に入る（戻れば控えも戻る）が、
-    // このステップの変化ではないので、ここで 0 にする。
-    after[PACKED_NMI_PENDING] = 0;
-    return buildStepResult(scratch, after, 0);
+    return scratch;
   }
 
   // -------------------------------------------------------------------------

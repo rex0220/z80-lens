@@ -28,6 +28,8 @@ export const en = {
     paused: (address: string) => `Paused (PC = ${address})`,
     pausedHalted: (address: string) => `Paused (PC = ${address}; waiting for an interrupt in HALT)`,
     breakpoint: (address: string) => `Stopped at a breakpoint (${address})`,
+    /** `address` は止まった後の `PC`（当たった命令の次）。 */
+    watchpoint: (address: string) => `Stopped at a watchpoint (PC = ${address})`,
     halted: 'Stopped by HALT (press Reset to run from the start)',
     unimplemented: (address: string) => `Stopped at an unimplemented instruction (${address})`,
     /** `bytes` は CPU が見たバイト（`0xED 0x00`）。 */

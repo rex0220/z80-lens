@@ -17,6 +17,7 @@ export const ja: Messages = {
     paused: (address) => `Pause で停止（PC = ${address}）`,
     pausedHalted: (address) => `Pause で停止（PC = ${address}。HALT で割り込み待ち）`,
     breakpoint: (address) => `ブレークポイントで停止（${address}）`,
+    watchpoint: (address) => `ウォッチポイントで停止（PC = ${address}）`,
     halted: 'HALT で停止（Reset で最初から実行できます）',
     unimplemented: (address) => `未実装の命令で停止（${address}）`,
     unimplementedBytes: (bytes, address) => `未実装の命令 ${bytes} で停止（${address}）`,

@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { en } from '../../../src/ui/i18n/en';
 import { ja } from '../../../src/ui/i18n/ja';
 import {
   describeLastStep,
@@ -79,12 +80,18 @@ describe('describeRunState', () => {
     );
   });
 
-  it('4 つの理由で、文がすべて違う', () => {
-    const causes = ['paused', 'breakpoint', 'halted', 'unimplemented'] as const;
+  it('ウォッチポイント（止まった後の PC を出す）', () => {
+    const stop = { cause: 'watchpoint', address: 0x0124, bytes: undefined } as const;
+    expect(describeRunState(source(false, stop), ja.runState)).toBe('ウォッチポイントで停止（PC = 0x0124）');
+    expect(describeRunState(source(false, stop), en.runState)).toBe('Stopped at a watchpoint (PC = 0x0124)');
+  });
+
+  it('5 つの理由で、文がすべて違う', () => {
+    const causes = ['paused', 'breakpoint', 'watchpoint', 'halted', 'unimplemented'] as const;
     const texts = causes.map((cause) =>
       describeRunState(source(false, { cause, address: 0x0000, bytes: [0x00] }), ja.runState),
     );
-    expect(new Set(texts).size).toBe(4);
+    expect(new Set(texts).size).toBe(5);
   });
 });
 
