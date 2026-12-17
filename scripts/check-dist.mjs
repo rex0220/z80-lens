@@ -62,10 +62,18 @@ const ZEXDOC_FILES = [
 const TEXT_MARKERS = ['zexdoc', 'zexall', 'instruction set exerciser', 'instruction exerciser', 'cringle'];
 
 /**
- * BSP の文字の目印（小文字で書く）。SDCC のポートの書き方（ヘッダ）、関数の名前（ヘッダ・C・README）、
- * 起動コードが使うリンカの記号、サンプルの挨拶（C）、README の見出し。
+ * BSP の文字の目印（小文字で書く）。このボードの UART のポートの定め（ヘッダ）、関数の名前（ヘッダ・C・README・
+ * `.noi`）、起動コードのラベル（`crt0.s` だけにある名前）、サンプルの挨拶（C）、README の見出し。どの SDCC の
+ * プログラムにもあるもの（`__sfr __at` の書き方だけ、リンカの記号 `s__INITIALIZER`）は使わない（S2c1-12 の 4 回目の
+ * 再レビュー）。
  */
-const BSP_TEXT_MARKERS = ['__sfr __at', 'uart_print', 's__initializer', 'hello from sdcc on z80 lens', 'sdcc bsp for z80 lens'];
+const BSP_TEXT_MARKERS = [
+  '__sfr __at 0x00 uart_data',
+  'uart_print',
+  'gsinit_compiler',
+  'hello from sdcc on z80 lens',
+  'sdcc bsp for z80 lens',
+];
 
 /**
  * バイト列の目印を取る、BSP のファイル（bsp/sdcc/ の下の、git が持つものすべて。`.gitignore` は除く）。ファイルを
@@ -257,11 +265,12 @@ function zexdocMarkers() {
 /**
  * BSP のファイル 1 つの、目印の窓の位置。`?raw` で JavaScript の文字列になっても、そのままの文字で残るところ
  * （BSP_PLAIN_RUN）のうち、違う文字が BSP_DISTINCT_CHARACTERS 種類以上ある最初の窓。そういうところが無ければ
- * （短い行だけのファイル。SDCC の記号の一覧 `.noi`）、ファイルの終わりの窓（Base64 のずれの 2 バイトを残す）。
- * `.noi` の頭は、どの SDCC のプログラムにもある行（`DEF l__BSEG 0x0` など）で、BSP と関係のないファイルにも当たる。
- * 終わりは、そのプログラムの大域変数と `LOAD examples/hello.ihx` の行で、ファイルごとに違う（S2c1-12 の 3 回目の
- * 再レビュー）。そのときも、別のファイルや Base64 で入ったものは見つかる。文字として入ったものは、BSP_TEXT_MARKERS
- * の語で見つける（テストが、ファイルごとに確かめる）。
+ * （長い行の無いファイル。今は `crt0.s`・サンプルの C 2 個・記号の一覧 `.noi` 2 個）、ファイルの終わりの窓（Base64 の
+ * ずれの 2 バイトを残す）。終わりは、どれも BSP に固有の行（日本語のコメント、`uart_print(…)` の行、そのプログラム
+ * の大域変数と `LOAD examples/hello.ihx` の行）で、ファイルごとに違う。`.noi` の頭は、どの SDCC のプログラムにも
+ * ある行（`DEF l__BSEG 0x0` など）で、BSP と関係のないファイルにも当たる（S2c1-12 の 3 回目と 4 回目の再レビュー）。
+ * そのときも、別のファイルや Base64 で入ったものは見つかる。文字として入ったものは、BSP_TEXT_MARKERS の語で
+ * 見つける（テストが、ファイルごとに確かめる）。
  *
  * @param {Buffer} content
  * @returns {number}

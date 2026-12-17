@@ -158,9 +158,9 @@ describe('check-dist', () => {
   });
 
   it.each([
-    ['__sfr __at', '__sfr __at 0x00 UART_DATA;'],
+    ['__sfr __at 0x00 uart_data', '__sfr __at 0x00 UART_DATA;'],
     ['uart_print', 'void uart_print(const char *text);'],
-    ['s__initializer', 'ld hl, #s__INITIALIZER'],
+    ['gsinit_compiler', 'jr z, gsinit_compiler'],
     ['hello from sdcc on z80 lens', '"Hello from SDCC on Z80 Lens!\\n"'],
     ['sdcc bsp for z80 lens', '# SDCC BSP for Z80 Lens'],
   ])('BSP の文字「%s」があれば 1（%j。S2c1-12）', (marker, content) => {
@@ -257,6 +257,29 @@ describe('check-dist', () => {
     ['Base64', Buffer.from(GENERIC_NOI).toString('base64')],
     ['16 進の文字', Buffer.from(GENERIC_NOI).toString('hex')],
   ])('SDCC の記号の一覧の、どのプログラムにもある行だけ（%s）なら、BSP の目印にしない（3 回目の再レビューの Minor-1）', (_label, content) => {
+    expect(bspLabels(content)).toEqual({ status: 0, labels: [] });
+  });
+
+  // どの SDCC のプログラムにもある書き方と記号（4 回目の再レビューの Minor-2。前は `s__initializer`・`__sfr __at` の
+  // 語の目印に当たった）。ほかのポートの番地の `__sfr __at`、起動コードのリンカの記号、記号の一覧の行。
+  const GENERIC_SDCC = [
+    '__sfr __at 0x10 PORT_A;',
+    '__sfr __at 0x00 SERIAL_DATA;',
+    '\t.globl\ts__INITIALIZER',
+    '\tld\thl, #s__INITIALIZER',
+    'DEF l__INITIALIZER 0x3',
+    'DEF s__INITIALIZER 0x220',
+    'DEF s__INITIALIZED 0x4000',
+    'DEF _main 0x190',
+    'LOAD examples/timer.ihx',
+    '',
+  ].join('\n');
+
+  it.each([
+    ['そのまま', Buffer.from(GENERIC_SDCC)],
+    ['?raw の文字', `export default ${JSON.stringify(GENERIC_SDCC)};`],
+    ['CRLF', Buffer.from(GENERIC_SDCC.replaceAll('\n', '\r\n'))],
+  ])('どの SDCC のプログラムにもある書き方と記号だけ（%s）なら、BSP の目印にしない（4 回目の再レビューの Minor-2）', (_label, content) => {
     expect(bspLabels(content)).toEqual({ status: 0, labels: [] });
   });
 

@@ -281,16 +281,22 @@ describe('サイトの側は bsp/ を読まない（docs/architecture.md S2c1-6�
    */
   const BSP_PATH = /(?:^|[\s'"`(/])bsp\/|\/bsp(?=[\s'"`)?#/;]|$)/;
 
-  /** 外の http(s) の URL。その中の `/bsp` は、このリポジトリの bsp/ でない。 */
-  const WEB_URL = /\bhttps?:\/\/[^\s'"`)]*/gi;
+  /**
+   * 引用符（`'`・`"`・`` ` ``）で囲んだ、外の http(s) の URL。閉じる引用符まで（中の `(`・`)`・`${…}` も URL の
+   * 一部。4 回目の再レビューの Minor-3）。その中の `/bsp` は、このリポジトリの bsp/ でない。
+   */
+  const QUOTED_WEB_URL = /(['"`])https?:\/\/(?:(?!\1)[^\n])*\1/gi;
+  /** 引用符の無い、外の http(s) の URL（CSS の `url(…)`・コメントの中）。空白・引用符・`)` で終わる。 */
+  const BARE_WEB_URL = /\bhttps?:\/\/[^\s'"`)]*/gi;
 
   /**
    * `text`（ソースの 1 行か、import の行き先）に、bsp/ への道筋があるか。http(s) の URL を除き、`\` の区切り
    * （Windows の形。ソースの文字列では `\\`）を `/` にしてから、BSP_PATH で見る（3 回目の再レビューの Minor-3）。
-   * 1 行に URL と道筋の両方があっても、URL だけを除く。
+   * 1 行に URL と道筋の両方があっても、URL だけを除く。引用符の無い URL の中の `)` の後ろ（`url(https://x/a(b)/bsp)`）
+   * は、URL の外として読む（多めに当たる側。今の `src/` には無い）。
    */
   function mentionsBsp(text: string): boolean {
-    return BSP_PATH.test(text.replace(WEB_URL, ' ').replace(/\\+/g, '/'));
+    return BSP_PATH.test(text.replace(QUOTED_WEB_URL, ' ').replace(BARE_WEB_URL, ' ').replace(/\\+/g, '/'));
   }
 
   /**
@@ -339,6 +345,9 @@ describe('サイトの側は bsp/ を読まない（docs/architecture.md S2c1-6�
       String.raw`const p = '..\\..\\bsp\\';`,
       String.raw`const p = 'C:\\work\\z80-lens\\bsp';`,
       "fetch('https://example.com/bsp?x'); import y from '../bsp/y';",
+      // URL の文字列と、つないだ道筋（4 回目の再レビュー）。
+      "const p = 'https://example.com/a(b)' + '../bsp/x';",
+      'background: url(https://example.com/a.png), url(../bsp/x.png);',
     ]) {
       expect(mentionsBsp(line), line).toBe(true);
     }
@@ -355,6 +364,11 @@ describe('サイトの側は bsp/ を読まない（docs/architecture.md S2c1-6�
       "const docs = 'https://example.com/bsp#intro';",
       "const docs = 'https://example.com/bsp/guide';",
       'const docs = `http://example.com/bsp`;',
+      // 括弧と `${…}` のある URL（4 回目の再レビューの Minor-3）。
+      "const docs = 'https://example.com/a(b)/bsp/x';",
+      'const docs = `https://${host()}/bsp/x`;',
+      'const docs = "HTTPS://example.com/(x)/bsp";',
+      '// https://example.com/bsp/guide',
       String.raw`const p = '..\\my-bsp\\x';`,
     ]) {
       expect(mentionsBsp(line), line).toBe(false);

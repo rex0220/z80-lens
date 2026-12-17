@@ -141,6 +141,101 @@ describe('listenForFileDrop', () => {
     expect(h.reached).toEqual([]);
   });
 
+  /** 送るだけの出来事（運んでいるものは `transfer` のまま）。 */
+  function send(target: HTMLElement, type: string, transfer: unknown): Event {
+    const event = new Event(type, { bubbles: true, cancelable: true });
+    Object.defineProperty(event, 'dataTransfer', { value: transfer });
+    target.dispatchEvent(event);
+    return event;
+  }
+
+  /** どの添え字も `value` を返す、`length` の並び（大きな並びを、作らずに表す）。 */
+  function filled(length: number, value: unknown): object {
+    return new Proxy({ length }, { get: (target, key) => (key === 'length' ? target.length : value) });
+  }
+
+  // 読めない・形の合わない並び（4 回目の再レビューの Minor-1・Minor-2）。どれも合成の出来事だけ。
+  const BROKEN_LISTS: readonly (readonly [string, () => unknown])[] = [
+    [
+      'length の読み取りが例外を投げる',
+      () => ({
+        get length(): number {
+          throw new Error('unreadable length');
+        },
+      }),
+    ],
+    ['反復子だけで length が無い', () => new Set(['Files'])],
+    [
+      '要素の読み取りが例外を投げる',
+      () =>
+        new Proxy(
+          { length: 1 },
+          {
+            get: (target, key) => {
+              if (key === '0') {
+                throw new Error('unreadable element');
+              }
+              return Reflect.get(target, key) as unknown;
+            },
+          },
+        ),
+    ],
+    ['length は 1 で、要素が無い', () => ({ length: 1 })],
+    ['length が 2^32', () => ({ length: 0x100000000 })],
+    ['length が整数でない', () => ({ length: 1.5, 0: 'Files' })],
+    ['length が数でない', () => ({ length: '1', 0: 'Files' })],
+  ];
+
+  it.each([
+    ...BROKEN_LISTS,
+    ['要素に文字でないもの', () => ['Files', 1]],
+    ['要素が null', () => [null]],
+    // 上限（65,536）を 1 つ越える。上限が無いと、文字だけを運ぶものとして枠を残す。
+    ['上限を越える長さ（どの要素も text/plain）', () => filled(0x10001, 'text/plain')],
+  ] as const)('types が %s なら、例外にせず、種類の読めないものとして数える', (_label, make) => {
+    const h = harness();
+    h.inner.dispatchEvent(dragEvent('dragenter', FILES));
+    expect(() => send(h.inner, 'dragleave', { types: make(), files: [] })).not.toThrow();
+    expect(h.dragging).toEqual([true, false]);
+    expect(h.reached).toEqual([]);
+    // 次のドラッグも、いつもどおり。
+    h.inner.dispatchEvent(dragEvent('dragenter', FILES));
+    h.inner.dispatchEvent(dragEvent('dragleave', FILES));
+    expect(h.dragging).toEqual([true, false, true, false]);
+  });
+
+  it.each([
+    ...BROKEN_LISTS,
+    ['要素が null', () => [null]],
+    ['一部が形の合わないもの', () => [file('a.ihx'), 'b.ihx']],
+    ['text の無いもの', () => [{ name: 'a.ihx', size: 1 }]],
+    ['上限を越える長さ', () => filled(0x10001, file('a.ihx'))],
+  ] as const)('落としたファイルが %s なら、例外にせず、0 個のファイルとして渡す', (_label, make) => {
+    const h = harness();
+    h.inner.dispatchEvent(dragEvent('dragenter', FILES));
+    const drop = send(h.inner, 'drop', { types: FILES, files: make() });
+    expect(drop.defaultPrevented).toBe(true);
+    expect(h.drops).toEqual([[]]);
+    expect(h.dragging).toEqual([true, false]);
+    expect(h.reached).toEqual([]);
+  });
+
+  it('配列でない並び（length と添え字。FileList・DOMStringList の形）も、そのまま読む', () => {
+    const h = harness();
+    const types = Object.freeze({ length: 2, 0: 'text/plain', 1: 'Files' });
+    const enter = send(h.inner, 'dragenter', { types });
+    expect(enter.defaultPrevented).toBe(true);
+    expect(h.dragging).toEqual([true]);
+    const drop = send(h.inner, 'drop', { types, files: Object.freeze({ length: 2, 0: file('a.ihx'), 1: file('b.hex') }) });
+    expect(drop.defaultPrevented).toBe(true);
+    expect(h.drops).toEqual([['a.ihx', 'b.hex']]);
+    // 上限ちょうどの長さは読む（どの要素も text/plain なので、文字だけを運ぶものとして数えない）。
+    h.inner.dispatchEvent(dragEvent('dragenter', FILES));
+    send(h.inner, 'dragleave', { types: filled(0x10000, 'text/plain') });
+    expect(h.dragging).toEqual([true, false, true]);
+    expect(h.reached).toEqual(['dragleave']);
+  });
+
   it('dragover で既定の動きを止め（落とせる場所にする）、写す印にし、中の要素へは伝えない', () => {
     const h = harness();
     const over = dragEvent('dragover', ['text/plain', 'Files']);

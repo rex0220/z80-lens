@@ -124,6 +124,14 @@ describe('extractModuleSpecifiers', () => {
   });
 
   it.each([
+    ["import('./x', { with: { type: 'json' } })", "'./x', { with: { type: 'json' } }"],
+    ["require('./x', options)", "'./x', options"],
+    ["import('./x', /* options */ opts)", "'./x', /* options */ opts"],
+  ])('2 つ目の引数のある %j は、閉じ括弧までの式をそのまま返す（4 回目の再レビューの Minor-01）', (source, expression) => {
+    expect(extractModuleSpecifiers(source)).toEqual([expression]);
+  });
+
+  it.each([
     ["import('../loader',)", '../loader'],
     ["import('../loader' , /* ) */ )", '../loader'],
     ["import('../loader', // )\r\n)", '../loader'],
