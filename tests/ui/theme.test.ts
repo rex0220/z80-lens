@@ -21,7 +21,7 @@ const COLOR_UTILITIES = [
 const OLD_NAME = ['cur', 'rent'].join('');
 
 /**
- * クラスの名前の前と後ろの区切り: 英数字と `-` 以外（行の頭・空白・引用符・変種の `:`・`!`・`/` の不透明度など）。
+ * クラスの名前の前と後ろの区切り: 英数字・`_`・`-` 以外（行の頭・空白・引用符・変種の `:`・`!`・`/` の不透明度など）。
  * 別の名前の一部（`-` でつながった名前の中）には当たらない。
  */
 const BEFORE = '(?<![\\w-])';
@@ -31,10 +31,14 @@ const AFTER = '(?![\\w-])';
 const OLD_CLASS = new RegExp(`${BEFORE}(?:${COLOR_UTILITIES})-${OLD_NAME}${AFTER}`, 'g');
 /** 前の名前の CSS の変数。 */
 const OLD_VARIABLE = new RegExp(`--color-${OLD_NAME}${AFTER}`, 'g');
-/** 文字列をつないで組み立てる色のクラス（テンプレートの `${…}` と、`+` でつなぐ形）。 */
+/**
+ * 文字列をつないで組み立てる色のクラス: テンプレートの `${…}` と、色のユーティリティと `-` で終わる文字列（後ろに
+ * `+`・`concat`・配列の `join('')` などで名前をつなぐ形。間の空白やコメントは問わない）。名前を `-` の前で分けて
+ * 書く形（配列の `join('-')` など）は見ない（今は無い。ほかの文字列と見分けられない。S2b-12）。
+ */
 const COMPOSED_CLASSES = [
   new RegExp(`${BEFORE}(?:${COLOR_UTILITIES})-\\$\\{`, 'g'),
-  new RegExp(`${BEFORE}(?:${COLOR_UTILITIES})-['"\`]\\s*\\+`, 'g'),
+  new RegExp(`${BEFORE}(?:${COLOR_UTILITIES})-['"\`]`, 'g'),
 ];
 
 /** 画面のソース（.ts・.tsx・.css）。 */
@@ -101,7 +105,15 @@ describe('theme.css の色の名前', () => {
       `${old('ring-offset')}/50`,
       `{${old('stroke')}}`,
     ];
-    const notFound = [`${old('text')}-line`, `con${old('text')}`, `cm-z80-${OLD_NAME}-line`, `aria-${OLD_NAME}`, 'text-here'];
+    const notFound = [
+      `${old('text')}-line`,
+      `con${old('text')}`,
+      `cm-${old('text')}`,
+      `custom-${old('bg')}`,
+      `cm-z80-${OLD_NAME}-line`,
+      `aria-${OLD_NAME}`,
+      'text-here',
+    ];
     expect(found.filter((text) => !matches([OLD_CLASS], text))).toEqual([]);
     expect(notFound.filter((text) => matches([OLD_CLASS], text))).toEqual([]);
 
@@ -115,8 +127,20 @@ describe('theme.css の色の名前', () => {
       '`stroke-${tone}`',
       '`font-mono fill-${tone}`',
       `'${topBorder}-' + tone`,
+      "'text-'+tone",
+      "'text-'\n  + tone",
+      "'text-' /* theme */ + tone",
+      "'text-'.concat(tone)",
+      "['fill-', tone].join('')",
     ];
-    const notComposed = ["'font-mono ' + toneClass", "'context-' + name", '`cm-text-${name}`', "'text-here ' + other"];
+    const notComposed = [
+      "'font-mono ' + toneClass",
+      "'context-' + name",
+      "'cm-text-' + name",
+      "'context-'.concat(name)",
+      '`cm-text-${name}`',
+      "'text-here ' + other",
+    ];
     expect(composed.filter((text) => !matches(COMPOSED_CLASSES, text))).toEqual([]);
     expect(notComposed.filter((text) => matches(COMPOSED_CLASSES, text))).toEqual([]);
   });

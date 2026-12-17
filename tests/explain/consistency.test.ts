@@ -267,6 +267,14 @@ function mismatches(executed: Executed): string[] {
   for (const input of named) {
     check(arrowStarts.has(input.name) || required.includes(input.entry), `input ${input.entry} without an arrow`);
   }
+  // 判定の矢印が運ぶレジスタ（書いた後の値）は、書く前の値も元に挙げる。判定の矢印を元の矢印に数えないので、元と
+  // その矢印がいっしょに消えても上の見方では分からない（`DJNZ` の `B`、くり返すブロック命令のカウンタ。S2b-12）。
+  for (const flow of explanation.flows) {
+    if (flow.role === 'condition' && flow.from.kind === 'register') {
+      const name = flow.from.name;
+      check(named.some((input) => input.name === name), `condition ${name} without an input`);
+    }
+  }
   // 即値の元: 命令の表の `n`・`nn`・`e` の数だけ、命令の終わりのバイトの値（S2b-12）。
   if (explanation.instruction !== undefined) {
     const immediates = explanation.inputs.filter((input) => input.place.kind === 'immediate');
@@ -449,6 +457,38 @@ function mismatches(executed: Executed): string[] {
         split ? byteOf(value).includes(flow.value) : flow.value === value && flow.width === registerWidth(end.name),
       );
       check(matches, `flow ${side} ${end.name}`);
+    }
+  }
+  // 16bit のメモリの値の番地の決め方は、命令から別に求めたものと同じ: `(nn)` の形は命令の中の番地、割り込みの
+  // 受け付けで読むのは IM 2 の表（実行前の `I`）、ほかは `SP`（読むのと `EX (SP)` は実行前の `SP`、積むのは 2 つ下）。
+  // 下の矢印の役目は、この決め方から求める（S2b-12）。
+  const absolute = explanation.instruction !== undefined && operandsOf(explanation.instruction.mnemonic).includes('(nn)');
+  for (const [values, reads] of [[explanation.inputs, true], [explanation.outputs, false]] as const) {
+    for (const value of values) {
+      const { place } = value;
+      if (place.kind !== 'memory' || value.width !== 16) {
+        continue;
+      }
+      const { source } = place;
+      if (absolute) {
+        const nn = (step.bytes.at(-2) ?? 0) | ((step.bytes.at(-1) ?? 0) << 8);
+        check(source.kind === 'immediate' && place.address === nn, 'word source (nn)');
+      } else if (explanation.kind === 'interrupt' && reads) {
+        check(
+          source.kind === 'interrupt-table' && source.i === before.I && place.address === ((before.I << 8) | source.busValue),
+          'word source (table)',
+        );
+      } else {
+        const base = reads || operation === 'ex' ? before.SP : (before.SP - 2) & 0xFFFF;
+        check(
+          source.kind === 'register' &&
+            source.register === 'SP' &&
+            source.base === base &&
+            source.displacement === undefined &&
+            place.address === base,
+          'word source (SP)',
+        );
+      }
     }
   }
   // 16bit のレジスタとメモリのあいだの矢印: 役目は、メモリの番地の決め方から（`(nn)` は転送、`SP` はスタック
