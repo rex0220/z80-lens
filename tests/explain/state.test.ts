@@ -73,7 +73,8 @@ describe('portDevice（ボードのポートの割り当て）', () => {
     [0x12, 'seven-segment'],
     [0x15, 'seven-segment'],
     [0x16, 'none'],
-    [0x20, 'reserved'],
+    [0x20, 'key-input'],
+    [0x21, 'none'],
     [0x112, 'seven-segment'],
     [0xFF, 'none'],
   ] as const)('ポート %i（10 進）: 読み書きで同じ', (port, device) => {

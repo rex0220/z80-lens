@@ -52,8 +52,8 @@ export type { Condition } from './cpu/flags';
 export type { Device, DeviceChange, DeviceChangeListener } from './devices/device';
 export {
   PORT_DIP_SWITCH,
+  PORT_KEY_INPUT,
   PORT_LED,
-  PORT_RESERVED_KEYPAD,
   PORT_SEVEN_SEGMENT_BASE,
   PORT_UART_DATA,
   PORT_UART_STATUS,
@@ -77,6 +77,19 @@ export type { LedArrayOptions, LedArrayState } from './devices/led-array';
 export { DipSwitch } from './devices/dip-switch';
 export type { DipSwitchOptions, DipSwitchState } from './devices/dip-switch';
 export {
+  KEY_A,
+  KEY_B,
+  KEY_C,
+  KEY_COUNT,
+  KEY_D,
+  KEY_DOWN,
+  KEY_LEFT,
+  KEY_RIGHT,
+  KEY_UP,
+  KeyInput,
+} from './devices/key-input';
+export type { KeyInputOptions, KeyInputState } from './devices/key-input';
+export {
   SEGMENT_A,
   SEGMENT_B,
   SEGMENT_C,
@@ -98,6 +111,15 @@ export type { HistoryQuery, RegisterTarget } from './history/search';
 
 export { Board, INTERRUPT_BUS_VALUE, STANDARD_MEMORY_MAP } from './board/board';
 export type { BoardOptions, ProgramImage, ProgramSegment } from './board/board';
+export {
+  SCREEN_BYTES_PER_ROW,
+  SCREEN_HEIGHT,
+  SCREEN_SIZE,
+  SCREEN_START,
+  SCREEN_WIDTH,
+  screenAddressOf,
+  screenMaskOf,
+} from './board/screen';
 export { runBatch } from './board/run';
 export type { RunLimits, RunSummary, StopReason } from './board/run';
 export { WatchSet } from './board/watch';

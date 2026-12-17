@@ -5,8 +5,8 @@ import {
   DipSwitch,
   LedArray,
   PORT_DIP_SWITCH,
+  PORT_KEY_INPUT,
   PORT_LED,
-  PORT_RESERVED_KEYPAD,
   PORT_SEVEN_SEGMENT_BASE,
   PORT_UART_DATA,
   PORT_UART_STATUS,
@@ -31,7 +31,7 @@ describe('ポートマップ（requirements.md の 4 節）', () => {
     expect(PORT_DIP_SWITCH).toBe(0x11);
     expect(PORT_SEVEN_SEGMENT_BASE).toBe(0x12);
     expect(SEVEN_SEGMENT_DIGIT_COUNT).toBe(4);
-    expect(PORT_RESERVED_KEYPAD).toBe(0x20);
+    expect(PORT_KEY_INPUT).toBe(0x20);
   });
 
   it('セグメントのビットは bit0 = a … bit6 = g、bit7 = DP', () => {

@@ -7537,3 +7537,14 @@ Codex の初回レビューと 2 回の再レビューへの対応、実際の�
   * Stage 3 の節（答えの (c)）を、答えの文のまま、ロードマップの前に足した。
 * `architecture.md`: 確認事項の答え（S3a-10）と、状態の行。
 * `CLAUDE.md`: 構成図の `devices/` の行に、キー入力を足した（S3a-10 の 6）。
+
+**ステップ 1: core のキー入力と画面の決まり**（2026-12-17）
+
+* `src/core/devices/key-input.ts`（新規）: `KeyInput`（S3a-3 (a)）。`setValue`・`setKey`・`isPressed`・`reset`、キーの定数（`KEY_UP`〜`KEY_D`、`KEY_COUNT`）。
+* `src/core/devices/ports.ts`: `PORT_RESERVED_KEYPAD` を `PORT_KEY_INPUT` に替えた。
+* `src/core/board/screen.ts`（新規）: 画面の定数と `screenAddressOf`・`screenMaskOf`（画面の外は `RangeError`）。
+* `src/core/board/board.ts`: `keys` を足し、バスに取り付け、履歴に渡す。`reset()`・`loadProgram()` はキーを変えない。`src/core/history/`・`src/core/bus/`・`src/core/cpu/` は変えていない。
+* `src/explain/`: ポート `0x20` の種類を `'key-input'` に（`'reserved'` は無くなった）。UI の辞書の「予約」を「キー入力」に。
+* `src/mcp/spec.ts`: ポートの一覧の `0x20` を、予約からキー入力に替えた（名前の付け替えで要る分だけ。`keys`・`screen` の仕様と `z80_input` はステップ 4）。
+* テスト（新規 3 ファイル、41 件）: `tests/core/devices/key-input.test.ts`、`tests/core/board/screen.test.ts`、`tests/core/board/stage3a.test.ts`（ポート `0x20` で読める・書いても変わらない・`IN A,(0x20)`・Reset と読み込みで変わらない・割り込みを出さない、巻き戻すと当時のキーの状態・なぞり直しても読んだ値は当時のまま・連続実行の途中の変更、VRAM が巻き戻しで戻る・Reset で残り読み込みで消える）。今あるテストは、予約のポートの 4 か所を直した（何も無いポートの例を `0x21` に）。
+* 確かめ: 変異チェック 21 件（キーの読み・押す・離す・変化の届け方・戻す・やり直す・値とキーの番号の検査・CPU からの書き込み・ビットの並び、ボードへの取り付け・履歴・Reset、画面の先頭・番地・ビットの向き・画面の外・高さ、解説の種類、ポートの番号）を、すべてテストが見つけた。型の検査・lint・ビルド（CSS は変わらない）・`check:dist`・`build:mcp` が通る。テストは 203 ファイル、8,072 件が通る（ほかに 1 件を飛ばす）。

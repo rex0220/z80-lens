@@ -46,6 +46,7 @@ function snapshot(board: Board) {
     leds: board.leds.getState(),
     dip: board.dip.getState(),
     sevenSegment: board.sevenSegment.getState(),
+    keys: board.keys.getState(),
   };
 }
 
@@ -122,10 +123,10 @@ describe('Board: ポートの結線（requirements.md の 4 節）', () => {
     expect(board.sevenSegment.getState().digits).toEqual([0x06, 0x5B, 0x4F, 0x66]);
   });
 
-  it('それ以外のポート（予約の 0x20 を含む）には何も無い: 読むと 0xFF、書いても何も変わらない', () => {
+  it('それ以外のポートには何も無い: 読むと 0xFF、書いても何も変わらない', () => {
     const board = new Board();
     const before = snapshot(board);
-    const assigned = new Set([0x00, 0x01, 0x10, 0x11, 0x12, 0x13, 0x14, 0x15]);
+    const assigned = new Set([0x00, 0x01, 0x10, 0x11, 0x12, 0x13, 0x14, 0x15, 0x20]);
 
     for (let port = 0x00; port <= 0xFF; port++) {
       if (assigned.has(port)) {

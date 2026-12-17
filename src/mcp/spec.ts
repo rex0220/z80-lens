@@ -8,8 +8,8 @@ import {
   DEFAULT_HISTORY_CAPACITY,
   INTERRUPT_BUS_VALUE,
   PORT_DIP_SWITCH,
+  PORT_KEY_INPUT,
   PORT_LED,
-  PORT_RESERVED_KEYPAD,
   PORT_SEVEN_SEGMENT_BASE,
   PORT_UART_DATA,
   PORT_UART_STATUS,
@@ -155,7 +155,7 @@ export const BOARD_SPEC: JsonObject = Object.freeze({
       read: null,
       write: 'Segment bits of this digit (see sevenSegment).',
     })),
-    { port: PORT_RESERVED_KEYPAD, name: 'Reserved', read: null, write: null },
+    { port: PORT_KEY_INPUT, name: 'Key input', read: 'Bit n is 1 while key n is held.', write: null },
   ] satisfies JsonObject[]) as JsonObject[],
   portNotes: [
     `Reading a port with no device, or a write-only device, returns 0x${OPEN_BUS_VALUE.toString(16).toUpperCase()}.`,

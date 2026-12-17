@@ -18,5 +18,5 @@ export const PORT_SEVEN_SEGMENT_BASE = 0x12;
 /** 7 セグメント LED の桁数。ポートは 0x12（左端）〜 0x15（右端）。 */
 export const SEVEN_SEGMENT_DIGIT_COUNT = 4;
 
-/** 予約（将来の 16 進キーパッド用）。デバイスは割り当てない。 */
-export const PORT_RESERVED_KEYPAD = 0x20;
+/** 8bit のキー入力（R。押されている間、そのキーのビットが 1。Stage 3a）。 */
+export const PORT_KEY_INPUT = 0x20;

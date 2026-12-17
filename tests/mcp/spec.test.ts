@@ -11,8 +11,8 @@ import {
   DEFAULT_HISTORY_CAPACITY,
   INTERRUPT_BUS_VALUE,
   PORT_DIP_SWITCH,
+  PORT_KEY_INPUT,
   PORT_LED,
-  PORT_RESERVED_KEYPAD,
   PORT_SEVEN_SEGMENT_BASE,
   PORT_UART_DATA,
   PORT_UART_STATUS,
@@ -55,24 +55,24 @@ describe('z80_get_board_spec', () => {
     );
   });
 
-  it('lists every port that has a device, plus the reserved port', () => {
+  it('lists every port that has a device', () => {
     const ports = (specJson().ports as { port: number }[]).map((entry) => entry.port);
     const board = new Board();
-    const devicePorts = [board.uart, board.leds, board.dip, board.sevenSegment].flatMap((device) => [...device.ports]);
-    expect(ports).toEqual([...devicePorts, PORT_RESERVED_KEYPAD]);
+    const devicePorts = [board.uart, board.leds, board.dip, board.sevenSegment, board.keys].flatMap((device) => [...device.ports]);
+    expect(ports).toEqual(devicePorts);
     expect(ports).toEqual([
       PORT_UART_DATA,
       PORT_UART_STATUS,
       PORT_LED,
       PORT_DIP_SWITCH,
       ...Array.from({ length: SEVEN_SEGMENT_DIGIT_COUNT }, (_, digit) => PORT_SEVEN_SEGMENT_BASE + digit),
-      PORT_RESERVED_KEYPAD,
+      PORT_KEY_INPUT,
     ]);
   });
 
   it('reads 0xFF from a port with no readable device', () => {
     const board = new Board();
-    for (const port of [PORT_LED, PORT_SEVEN_SEGMENT_BASE, PORT_RESERVED_KEYPAD, 0x7F]) {
+    for (const port of [PORT_LED, PORT_SEVEN_SEGMENT_BASE, 0x21, 0x7F]) {
       expect(board.io.read(port)).toBe(0xFF);
     }
     expect((specJson().portNotes as string[])[0]).toContain('0xFF');

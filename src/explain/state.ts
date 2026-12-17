@@ -3,8 +3,8 @@
 
 import {
   PORT_DIP_SWITCH,
+  PORT_KEY_INPUT,
   PORT_LED,
-  PORT_RESERVED_KEYPAD,
   PORT_SEVEN_SEGMENT_BASE,
   PORT_UART_DATA,
   PORT_UART_STATUS,
@@ -163,8 +163,8 @@ export function portDevice(port: number, direction: 'in' | 'out'): PortDevice {
   if (at >= PORT_SEVEN_SEGMENT_BASE && at < PORT_SEVEN_SEGMENT_BASE + SEVEN_SEGMENT_DIGIT_COUNT) {
     return 'seven-segment';
   }
-  if (at === PORT_RESERVED_KEYPAD) {
-    return 'reserved';
+  if (at === PORT_KEY_INPUT) {
+    return 'key-input';
   }
   return 'none';
 }

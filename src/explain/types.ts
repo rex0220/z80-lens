@@ -49,7 +49,8 @@ export type PortDevice =
   | 'led'
   | 'dip-switch'
   | 'seven-segment'
-  | 'reserved'
+  /** キー入力（ポート 0x20 から読む。Stage 3a）。 */
+  | 'key-input'
   | 'none';
 
 /** 番地の決め方。 */

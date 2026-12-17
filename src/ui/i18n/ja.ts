@@ -538,7 +538,7 @@ export const ja: Messages = {
       led: 'LED',
       'dip-switch': 'DIP スイッチ',
       'seven-segment': '7 セグ',
-      reserved: '予約',
+      'key-input': 'キー入力',
       none: 'つながっていない',
     },
     blockedWrite: (line, reason) => `${line}（書けなかった: ${reason}）`,

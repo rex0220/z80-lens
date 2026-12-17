@@ -11,6 +11,7 @@ import type { StepTrace } from '../cpu/step-trace';
 import { Z80Cpu } from '../cpu/z80';
 import { describeValue } from '../describe-value';
 import { DipSwitch } from '../devices/dip-switch';
+import { KeyInput } from '../devices/key-input';
 import { LedArray } from '../devices/led-array';
 import { SevenSegmentDisplay } from '../devices/seven-segment-display';
 import { Uart } from '../devices/uart';
@@ -135,8 +136,9 @@ function checkProgramImage(image: ProgramImage): CheckedProgramImage {
  * | `leds` | ポート 0x10 |
  * | `dip` | ポート 0x11 |
  * | `sevenSegment` | ポート 0x12（左端）〜 0x15（右端） |
+ * | `keys` | ポート 0x20（キー入力。Stage 3a） |
  *
- * ポート 0x20 は予約で、デバイスを割り当てない。
+ * RAM の 0xF000–0xF3FF は、128 × 64 ドットの簡易画面（VRAM）として読む（`screen.ts`。メモリとしては、ふつうの RAM）。
  *
  * 割り込み: INT の線は、UART の受信割り込み（`uart.interruptRequested`）だけにつながっている。
  * NMI の発生元は置かない（CPU の `requestNmi()` を直接呼ぶことはできるが、履歴の過去の位置では
@@ -153,6 +155,7 @@ export class Board {
   readonly leds = new LedArray();
   readonly dip = new DipSwitch();
   readonly sevenSegment = new SevenSegmentDisplay();
+  readonly keys = new KeyInput();
   readonly cpu: Z80Cpu;
   /** タイムトラベル用の履歴。位置を動かす操作（`stepBack` / `seek` など）は、ここを直接呼ぶ。 */
   readonly history: History;
@@ -167,6 +170,7 @@ export class Board {
     this.io.attach(this.leds.ports, this.leds);
     this.io.attach(this.dip.ports, this.dip);
     this.io.attach(this.sevenSegment.ports, this.sevenSegment);
+    this.io.attach(this.keys.ports, this.keys);
     const uart = this.uart;
     this.cpu = new Z80Cpu(this.memory, this.io, {
       interrupts: {
@@ -180,7 +184,7 @@ export class Board {
     this.history = new History(
       this.cpu,
       this.memory,
-      [this.uart, this.leds, this.dip, this.sevenSegment],
+      [this.uart, this.leds, this.dip, this.sevenSegment, this.keys],
       historyCapacity === undefined ? {} : { capacity: historyCapacity },
     );
   }
@@ -197,7 +201,7 @@ export class Board {
    * メモリをすべて消してからプログラムを置き、`reset()` する。
    *
    * ROM 領域にも置ける（ROM を焼くのと同じ扱い）。置いた後の ROM は、CPU からは書き換えられない。
-   * DIP スイッチの状態は変わらない。
+   * DIP スイッチとキー入力の状態は変わらない。
    *
    * 例外を投げた場合、メモリ・CPU・デバイスは一切変わっていない。
    *
@@ -221,7 +225,7 @@ export class Board {
    *
    * 初期化するもの: CPU の全レジスタ（`PC` は開始アドレスになる）、UART、LED、7 セグ、
    * 履歴（記録を捨てる。Reset をまたいでは戻れない）、命令数と T ステート数の累計。
-   * 変えないもの: メモリ（RAM の内容も残る）、DIP スイッチ（人が動かすまで変わらない）、
+   * 変えないもの: メモリ（RAM の内容も残る。画面の VRAM も）、DIP スイッチとキー入力（人が動かすまで変わらない）、
    * 履歴を記録するかどうかの設定。
    *
    * 過去の位置で呼んだ場合、メモリはその位置の内容のままになる。

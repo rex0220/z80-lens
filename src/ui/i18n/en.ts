@@ -709,7 +709,7 @@ export const en = {
       led: 'LEDs',
       'dip-switch': 'DIP switches',
       'seven-segment': '7-segment LED',
-      reserved: 'reserved',
+      'key-input': 'key input',
       none: 'nothing connected',
     },
     /** 書けなかった書き込み。`line` は転送や式の文、`reason` は `notWritten` の文。 */
