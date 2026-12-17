@@ -18,7 +18,7 @@
     "build": "vite build",
     "check:dist": "node scripts/check-dist.mjs dist",
     "preview": "vite preview",
-    "typecheck": "tsc --noEmit && tsc --noEmit -p src/ui && tsc --noEmit -p tests",
+    "typecheck": "tsc --noEmit && tsc --noEmit -p src/ui && tsc --noEmit -p src/mcp && tsc --noEmit -p tests",
     "lint": "oxlint",
     "test": "vitest run",
     "test:zexdoc": "vitest run --config vitest.zexdoc.config.ts",
@@ -44,7 +44,9 @@
     "@codemirror/commands": "^6.11.2",
     "@codemirror/state": "^6.7.6",
     "@codemirror/view": "^6.44.3",
+    "@modelcontextprotocol/server": "^2.5.0",
     "react": "^19.3.1",
-    "react-dom": "^19.3.1"
+    "react-dom": "^19.3.1",
+    "zod": "^4.6.7"
   }
 }
