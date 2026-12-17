@@ -36,18 +36,21 @@
     │   ├── requirements.md          # 要件定義書（正本・Gemini 策定）
     │   ├── architecture.md          # 詳細設計書（Claude Code 作成・更新）
     │   └── codex-review-prompt.md   # Codex レビュー用テンプレート
+    ├── os/
+    │   └── cpm/                     # CP/M 2.2 互換の小さな OS「Z80 Lens DOS」（C と薄いアセンブリ・SDCC。ソース・Makefile・ビルド済み。Stage 3b）
     ├── src/
     │   ├── core/                    # 純粋 TS（React/DOM 依存禁止）
     │   │   ├── cpu/                 # Z80 本体・レジスタ・フラグ・デコーダ
     │   │   ├── bus/                 # MemoryBus (ROM/RAM保護), IOBus
-    │   │   ├── devices/             # UART (FIFO/Break), LED, DIP, 7-Seg, キー入力 (Stage 3a)
+    │   │   ├── devices/             # UART (FIFO/Break), LED, DIP, 7-Seg, キー入力 (Stage 3a), 仮想ディスク (Stage 3b)
     │   │   ├── board/               # 仮想ワンボードマイコンの結線・連続実行 (Phase 2)
     │   │   └── history/             # タイムトラベル差分リングバッファ (Phase 3)
     │   ├── assembler/               # AssemblerAdapter + 逆アセンブラ (Phase 2)
+    │   ├── disk/                    # CP/M のディスクの形と、中のファイルの読み書き（純粋 TS。何も import しない。Stage 3b）
     │   ├── explain/                 # 命令の解説とデータの流れの解析（純粋 TS。core・assembler の公開 API だけを使う。Stage 2b）
     │   ├── loader/                  # Intel HEX の読み込み（純粋 TS。core の公開 API の型だけを使う。Stage 2c-1）
     │   ├── mcp/                     # ローカル MCP サーバー（Node.js・標準入出力だけ。各層の公開 API・MCP SDK・zod・node: だけを import。サイトには入れない。Stage 2c-2）
-    │   ├── roms/                    # プリセットサンプル・Z80 BASIC ROM (Phase 4)
+    │   ├── roms/                    # プリセットサンプル・Z80 BASIC ROM (Phase 4)・CP/M モードの部品 (Stage 3b)
     │   ├── share/                   # 共有 URL（#code=）の符号化と復号（純粋 TS。何も import しない。UI と MCP が使う。Stage 2c-2）
     │   └── ui/                      # React + Vite + Tailwind CSS (ダークテーマ)
     └── tests/                       # Vitest 単体・統合・境界値テスト
