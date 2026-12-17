@@ -204,6 +204,7 @@ describe('src/mcp の境界', () => {
     const css = readFileSync(join(SRC_DIR, 'ui', 'theme.css'), 'utf8');
     expect(css.split('\n').filter((line) => line.startsWith('@source'))).toEqual([
       "@source not '../../bsp';",
+      "@source not '../../os';",
       "@source not '../mcp';",
     ]);
   });

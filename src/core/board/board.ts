@@ -10,7 +10,9 @@ import type { StepResult } from '../cpu/step-result';
 import type { StepTrace } from '../cpu/step-trace';
 import { Z80Cpu } from '../cpu/z80';
 import { describeValue } from '../describe-value';
+import type { Device } from '../devices/device';
 import { DipSwitch } from '../devices/dip-switch';
+import { DiskController } from '../devices/disk-controller';
 import { KeyInput } from '../devices/key-input';
 import { LedArray } from '../devices/led-array';
 import { SevenSegmentDisplay } from '../devices/seven-segment-display';
@@ -23,7 +25,27 @@ export const STANDARD_MEMORY_MAP: readonly MemoryRegion[] = Object.freeze([
   Object.freeze({ start: 0x4000, size: 0xC000, kind: 'ram', name: 'RAM' } as const),
 ]);
 
+/** CP/M モードのメモリマップ（固定）: 全 64 KB が RAM（書き込み保護は無い。Stage 3b）。 */
+export const CPM_MEMORY_MAP: readonly MemoryRegion[] = Object.freeze([
+  Object.freeze({ start: 0x0000, size: 0x10000, kind: 'ram', name: 'RAM' } as const),
+]);
+
+/**
+ * ボードのモード。作るときに選び、後から変えない（切り替えは、ボードを作り直す）。
+ *
+ * - `'standard'`: ROM 0x0000–0x3FFF / RAM 0x4000–0xFFFF。キー入力（0x20）と画面（VRAM）がある。既定
+ * - `'cpm'`: 全 64 KB が RAM。仮想ディスク（0x30〜0x34）がある。キー入力はつながない（Stage 3b）
+ */
+export type BoardMode = 'standard' | 'cpm';
+
+/** モードのメモリマップ。 */
+export function memoryMapOf(mode: BoardMode): readonly MemoryRegion[] {
+  return mode === 'cpm' ? CPM_MEMORY_MAP : STANDARD_MEMORY_MAP;
+}
+
 export interface BoardOptions {
+  /** ボードのモード。既定は `'standard'`。 */
+  mode?: BoardMode;
   /** 履歴に持つ命令数の上限。既定は 10,000。 */
   historyCapacity?: number;
 }
@@ -129,16 +151,20 @@ function checkProgramImage(image: ProgramImage): CheckedProgramImage {
 /**
  * 仮想ワンボードマイコン。
  *
- * | 部品 | 割り当て |
- * | :--- | :--- |
- * | メモリ | ROM 0x0000–0x3FFF / RAM 0x4000–0xFFFF |
- * | `uart` | ポート 0x00（データ）/ 0x01（ステータス・制御） |
- * | `leds` | ポート 0x10 |
- * | `dip` | ポート 0x11 |
- * | `sevenSegment` | ポート 0x12（左端）〜 0x15（右端） |
- * | `keys` | ポート 0x20（キー入力。Stage 3a） |
+ * | 部品 | 標準モード（既定） | CP/M モード（Stage 3b） |
+ * | :--- | :--- | :--- |
+ * | メモリ | ROM 0x0000–0x3FFF / RAM 0x4000–0xFFFF | RAM 0x0000–0xFFFF |
+ * | `uart` | ポート 0x00（データ）/ 0x01（ステータス・制御） | 同じ |
+ * | `leds` | ポート 0x10 | 同じ |
+ * | `dip` | ポート 0x11 | 同じ |
+ * | `sevenSegment` | ポート 0x12（左端）〜 0x15（右端） | 同じ |
+ * | `keys` | ポート 0x20（キー入力。Stage 3a） | つながない（読むと 0xFF） |
+ * | `disk` | 無い（`undefined`。0x30〜0x34 を読むと 0xFF） | ポート 0x30〜0x34（仮想ディスク） |
  *
- * RAM の 0xF000–0xF3FF は、128 × 64 ドットの簡易画面（VRAM）として読む（`screen.ts`。メモリとしては、ふつうの RAM）。
+ * 標準モードでは、RAM の 0xF000–0xF3FF を、128 × 64 ドットの簡易画面（VRAM）として読む（`screen.ts`。
+ * メモリとしては、ふつうの RAM）。CP/M モードでは、OS が使うただの RAM。
+ *
+ * CP/M モードには ROM が無いので、OS は、ホストが `loadProgram` で RAM に置く。
  *
  * 割り込み: INT の線は、UART の受信割り込み（`uart.interruptRequested`）だけにつながっている。
  * NMI の発生元は置かない（CPU の `requestNmi()` を直接呼ぶことはできるが、履歴の過去の位置では
@@ -149,13 +175,17 @@ function checkProgramImage(image: ProgramImage): CheckedProgramImage {
  * `memory.load` でボードを直接書き換えたときは、`history.clear()` を呼ぶこと。
  */
 export class Board {
-  readonly memory = new MappedMemory(STANDARD_MEMORY_MAP);
+  readonly mode: BoardMode;
+  readonly memory: MappedMemory;
   readonly io = new PortIOBus();
   readonly uart = new Uart();
   readonly leds = new LedArray();
   readonly dip = new DipSwitch();
   readonly sevenSegment = new SevenSegmentDisplay();
+  /** キー入力。CP/M モードでは、バスにも履歴にもつながっていない（値を変えても、CPU からは見えない）。 */
   readonly keys = new KeyInput();
+  /** 仮想ディスク。CP/M モードのボードだけにある。 */
+  readonly disk: DiskController | undefined;
   readonly cpu: Z80Cpu;
   /** タイムトラベル用の履歴。位置を動かす操作（`stepBack` / `seek` など）は、ここを直接呼ぶ。 */
   readonly history: History;
@@ -163,14 +193,22 @@ export class Board {
   private entryAddress = 0x0000;
 
   /**
-   * @throws `historyCapacity` が 1 以上の整数でない場合。
+   * @throws `mode` が知らない値、`historyCapacity` が 1 以上の整数でない場合。
    */
   constructor(options: BoardOptions = {}) {
-    this.io.attach(this.uart.ports, this.uart);
-    this.io.attach(this.leds.ports, this.leds);
-    this.io.attach(this.dip.ports, this.dip);
-    this.io.attach(this.sevenSegment.ports, this.sevenSegment);
-    this.io.attach(this.keys.ports, this.keys);
+    const mode = options.mode ?? 'standard';
+    if (mode !== 'standard' && mode !== 'cpm') {
+      throw new RangeError(`Board mode must be 'standard' or 'cpm': ${describeValue(mode)}`);
+    }
+    this.mode = mode;
+    this.memory = new MappedMemory(memoryMapOf(mode));
+    this.disk = mode === 'cpm' ? new DiskController() : undefined;
+
+    const devices: Device<unknown>[] = [this.uart, this.leds, this.dip, this.sevenSegment];
+    devices.push(this.disk ?? this.keys);
+    for (const device of devices) {
+      this.io.attach(device.ports, device);
+    }
     const uart = this.uart;
     this.cpu = new Z80Cpu(this.memory, this.io, {
       interrupts: {
@@ -184,7 +222,7 @@ export class Board {
     this.history = new History(
       this.cpu,
       this.memory,
-      [this.uart, this.leds, this.dip, this.sevenSegment, this.keys],
+      devices,
       historyCapacity === undefined ? {} : { capacity: historyCapacity },
     );
   }
@@ -224,6 +262,7 @@ export class Board {
    * ボードの Reset ボタン。
    *
    * 初期化するもの: CPU の全レジスタ（`PC` は開始アドレスになる）、UART、LED、7 セグ、
+   * 仮想ディスクのレジスタとバッファ（CP/M モード。ディスクの中身は変えない）、
    * 履歴（記録を捨てる。Reset をまたいでは戻れない）、命令数と T ステート数の累計。
    * 変えないもの: メモリ（RAM の内容も残る。画面の VRAM も）、DIP スイッチとキー入力（人が動かすまで変わらない）、
    * 履歴を記録するかどうかの設定。
@@ -236,6 +275,7 @@ export class Board {
     this.uart.reset();
     this.leds.reset();
     this.sevenSegment.reset();
+    this.disk?.reset();
     this.history.reset();
   }
 

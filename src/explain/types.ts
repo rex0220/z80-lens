@@ -49,8 +49,18 @@ export type PortDevice =
   | 'led'
   | 'dip-switch'
   | 'seven-segment'
-  /** キー入力（ポート 0x20 から読む。Stage 3a）。 */
+  /** キー入力（ポート 0x20 から読む。Stage 3a。標準モードだけ）。 */
   | 'key-input'
+  /** 仮想ディスクのドライブ・トラック・セクタのレジスタ（ポート 0x30〜0x32。Stage 3b。CP/M モードだけ）。 */
+  | 'disk-drive'
+  | 'disk-track'
+  | 'disk-sector'
+  /** 仮想ディスクのステータス（ポート 0x33 から読む）。 */
+  | 'disk-status'
+  /** 仮想ディスクのコマンド（ポート 0x33 へ書く）。 */
+  | 'disk-command'
+  /** 仮想ディスクのデータ（ポート 0x34。128 バイトのバッファを 1 バイトずつ）。 */
+  | 'disk-data'
   | 'none';
 
 /** 番地の決め方。 */

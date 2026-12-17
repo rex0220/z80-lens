@@ -8048,3 +8048,25 @@ B: の初めは、空のディスク。
 * CP/M モードでは、ファイルのドロップを受けない。
 * ターミナルは変えない（ベルは、今のとおり `·`）。
 * MCP は変えない。
+
+### S3b-13. 実装の記録
+
+**ステップ 0（合意の結果）** — `80f351c`
+
+* 設計書に確認事項の答え（すべて勧める案）、要件書に合意の結果（BDOS の 0、ポート `0x30`–`0x34`、入れられるファイル、4 節のポートの表、ロードマップの行）、CLAUDE.md の構成図（`os/cpm/`・`src/disk/`・`devices/`・`roms/`）、`theme.css` の `@source not '../../os'`。
+* **このコミットでは、テストが 1 件落ちていた**（`tests/mcp/boundaries.test.ts` が、`theme.css` の `@source` の行の並びを見ている。ステップ 0 では `tests/scripts`・`tests/bsp` だけを走らせて、気づかなかった）。ステップ 1 で、期待する並びに `os` の行を足して直した。ステップの終わりには、テストの全部を走らせる。
+
+**ステップ 1（core: 仮想ディスク・ボードのモード、解説の層）**
+
+* `src/core/devices/disk-controller.ts`（新しい）: `DiskController`。S3b-4 のとおり。決めた細部:
+  * 電源を入れたときのレジスタは、ドライブ 0・トラック 0・セクタ 1。バッファは 0 で埋まっている。
+  * 読むコマンドは、新しい配列に読む（前のバッファの配列は、戻すときのために、変化が持つ）。データのポートの読み書きは、1 回につき変化を 1 つ届ける（読みは位置だけ、書きは位置と前の値）。
+  * コマンド 1 つの変化（誤りの印・位置・「入れ替わった」の印・バッファ）は、1 つにまとめて届ける。何も変わらないコマンドは、届けない。
+  * `reset()` は「入れ替わった」の印も消す（ボードの Reset の後、OS はどのみちディスクを選び直す）。ディスクの中身と版の番号は残す。
+  * 先頭のポートを替えられる（`basePort`。ほかのデバイスと同じ）。5 つが `0xFF` までに収まらなければ断る。
+* `src/core/devices/ports.ts`: `PORT_DISK_BASE`・`PORT_DISK_DRIVE`・`PORT_DISK_TRACK`・`PORT_DISK_SECTOR`・`PORT_DISK_COMMAND`・`PORT_DISK_DATA`。
+* `src/core/board/board.ts`: `BoardMode`、`CPM_MEMORY_MAP`、`memoryMapOf(mode)`、`BoardOptions.mode`、`board.mode`・`board.disk`。`mode` が 2 つの値のどちらでもなければ `RangeError`。CP/M モードでは、キー入力をバスにも履歴にも渡さない（デバイスの並びは、標準モードでは今までと同じ）。`reset()` がディスクのレジスタを戻す。
+* `src/explain/`: `explainStep(step, after, mode = 'standard')`、`memoryArea(address, mode)`、`portDevice(port, direction, mode)`。ポートの機器の種類に 6 つ（`'disk-drive'`・`'disk-track'`・`'disk-sector'`・`'disk-status'`（`0x33` を読む）・`'disk-command'`（`0x33` へ書く）・`'disk-data'`）を足した。UI の辞書（日・英）にも足した。**UI が `explainStep` にモードを渡すのは、ステップ 6**（今は、UI は標準モードだけ）。
+* テスト（足したもの）: `tests/core/devices/disk-controller.test.ts`（44 件）、`tests/core/board/stage3b.test.ts`（17 件）、`tests/explain/stage3b.test.ts`（12 件）、`tests/explain/state.test.ts`（CP/M モードの領域とポート）、`tests/ui/model/explain-text.test.ts`（辞書の使い残しの確かめに、ディスクのポートの場合）。
+* 確かめ: 型の検査 0、lint 0。テストは 213 ファイル・8,439 件が通過（1 件はスキップ）。ビルドの CSS は `index-Rfdu4-Oh.css` 28.12 kB のまま。JS は `index-OY_Xuaia.js` 330.39 kB（325.87 kB から。ディスクのデバイスと、辞書の文の分）。`check:dist` は問題なし（9 ファイル）。`build:mcp` は 1,513.32 kB。
+* 変異チェック: 49 件を当てて、48 件を検出。残る 1 件（命令の取り出しの矢印で、領域にモードを渡さない）は、同じ動きになる変異（矢印を作るところで、領域をモードから出し直すので、結果が変わらない）。途中で、解説の層の 3 件が生き残った（テストの助けの関数が、同じ番地の領域を、後に出てきた値で上書きしていた）ので、出てきた領域をすべて集める形に直した。

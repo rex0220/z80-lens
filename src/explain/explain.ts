@@ -2,7 +2,7 @@
 
 import { disassemble } from '../assembler';
 import { decodeInstruction } from '../core';
-import type { CpuState, StepResult } from '../core';
+import type { BoardMode, CpuState, StepResult } from '../core';
 import { explainAccumulator, explainAlu8, explainAlu16, explainIncDec8, explainIncDec16 } from './arithmetic';
 import { explainBlock } from './block';
 import { explainCallReturn, explainDjnz, explainJump } from './branch';
@@ -67,9 +67,15 @@ function parsed(mnemonic: string): ParsedMnemonic {
  *
  * @param step 説明するステップ（スナップショットの `lastStep`）。
  * @param after `step` の直後の状態（スナップショットの `cpu`）。
+ * @param mode ボードのモード（`board.mode`）。番地の領域（ROM・RAM）とポートの機器を、このモードの
+ *             割り当てで答える。既定は標準モード。
  * @throws `step` と `after` が組でない場合（記録に無い読み書きを意味の表が求めたとき）。
  */
-export function explainStep(step: StepResult, after: Readonly<CpuState>): StepExplanation {
+export function explainStep(
+  step: StepResult,
+  after: Readonly<CpuState>,
+  mode: BoardMode = 'standard',
+): StepExplanation {
   const before = stateBefore(step, after);
   const base = {
     address: step.pc & 0xFFFF,
@@ -84,7 +90,7 @@ export function explainStep(step: StepResult, after: Readonly<CpuState>): StepEx
         throw new Error(`The recorded bytes are not one instruction: ${bytesText(step.bytes)}`);
       }
       const mnemonic = parsed(info.mnemonic);
-      const x = new Explainer(step, before, after, info, mnemonic);
+      const x = new Explainer(step, before, after, info, mnemonic, mode);
       x.fetchFlows();
       GROUP_EXPLAINERS[mnemonic.group](x);
       const text = disassemble((address) => step.bytes[(address - step.pc) & 0xFFFF] ?? 0, step.pc & 0xFFFF).text;
@@ -106,7 +112,7 @@ export function explainStep(step: StepResult, after: Readonly<CpuState>): StepEx
       };
     }
     case 'interrupt': {
-      const x = new Explainer(step, before, after, undefined, undefined);
+      const x = new Explainer(step, before, after, undefined, undefined, mode);
       const interrupt = explainInterrupt(x);
       return {
         kind: 'interrupt',
@@ -120,7 +126,7 @@ export function explainStep(step: StepResult, after: Readonly<CpuState>): StepEx
       };
     }
     case 'halted': {
-      const x = new Explainer(step, before, after, undefined, undefined);
+      const x = new Explainer(step, before, after, undefined, undefined, mode);
       explainHaltCycle(x);
       return {
         kind: 'halted',

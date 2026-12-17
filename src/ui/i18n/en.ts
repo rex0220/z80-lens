@@ -736,6 +736,12 @@ export const en = {
       'dip-switch': 'DIP switches',
       'seven-segment': '7-segment LED',
       'key-input': 'key input',
+      'disk-drive': 'disk drive',
+      'disk-track': 'disk track',
+      'disk-sector': 'disk sector',
+      'disk-status': 'disk status',
+      'disk-command': 'disk command',
+      'disk-data': 'disk data',
       none: 'nothing connected',
     },
     /** 書けなかった書き込み。`line` は転送や式の文、`reason` は `notWritten` の文。 */

@@ -52,6 +52,12 @@ export type { Condition } from './cpu/flags';
 export type { Device, DeviceChange, DeviceChangeListener } from './devices/device';
 export {
   PORT_DIP_SWITCH,
+  PORT_DISK_BASE,
+  PORT_DISK_COMMAND,
+  PORT_DISK_DATA,
+  PORT_DISK_DRIVE,
+  PORT_DISK_SECTOR,
+  PORT_DISK_TRACK,
   PORT_KEY_INPUT,
   PORT_LED,
   PORT_SEVEN_SEGMENT_BASE,
@@ -109,8 +115,25 @@ export { DEFAULT_HISTORY_CAPACITY, History } from './history/history';
 export type { HistoryOptions } from './history/history';
 export type { HistoryQuery, RegisterTarget } from './history/search';
 
-export { Board, INTERRUPT_BUS_VALUE, STANDARD_MEMORY_MAP } from './board/board';
-export type { BoardOptions, ProgramImage, ProgramSegment } from './board/board';
+export { Board, CPM_MEMORY_MAP, INTERRUPT_BUS_VALUE, STANDARD_MEMORY_MAP, memoryMapOf } from './board/board';
+export type { BoardMode, BoardOptions, ProgramImage, ProgramSegment } from './board/board';
+export {
+  DISK_BLANK_BYTE,
+  DISK_COMMAND_ACKNOWLEDGE_CHANGE,
+  DISK_COMMAND_READ,
+  DISK_COMMAND_REWIND,
+  DISK_COMMAND_WRITE,
+  DISK_DRIVE_COUNT,
+  DISK_MEDIUM_SIZE,
+  DISK_PORT_COUNT,
+  DISK_SECTORS_PER_TRACK,
+  DISK_SECTOR_SIZE,
+  DISK_STATUS_CHANGED,
+  DISK_STATUS_ERROR,
+  DISK_TRACK_COUNT,
+  DiskController,
+} from './devices/disk-controller';
+export type { DiskControllerOptions, DiskControllerState } from './devices/disk-controller';
 export {
   SCREEN_BYTES_PER_ROW,
   SCREEN_HEIGHT,

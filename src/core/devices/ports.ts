@@ -20,3 +20,21 @@ export const SEVEN_SEGMENT_DIGIT_COUNT = 4;
 
 /** 8bit のキー入力（R。押されている間、そのキーのビットが 1。Stage 3a）。 */
 export const PORT_KEY_INPUT = 0x20;
+
+/** 仮想ディスクの先頭のポート（CP/M モードのボードだけにつなぐ。Stage 3b）。ここから 5 つが続く。 */
+export const PORT_DISK_BASE = 0x30;
+
+/** 仮想ディスク: ドライブ（R / W。0 = A:、1 = B:）。 */
+export const PORT_DISK_DRIVE = 0x30;
+
+/** 仮想ディスク: トラック（R / W。0〜76）。 */
+export const PORT_DISK_TRACK = 0x31;
+
+/** 仮想ディスク: セクタ（R / W。1〜26）。 */
+export const PORT_DISK_SECTOR = 0x32;
+
+/** 仮想ディスク: コマンド（W）/ ステータス（R）。 */
+export const PORT_DISK_COMMAND = 0x33;
+
+/** 仮想ディスク: データ（R / W。128 バイトのバッファを 1 バイトずつ）。 */
+export const PORT_DISK_DATA = 0x34;

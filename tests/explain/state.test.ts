@@ -64,6 +64,56 @@ describe('memoryArea（ボードのメモリの割り当て）', () => {
   });
 });
 
+describe('memoryArea（CP/M モード: 全部 RAM。Stage 3b）', () => {
+  it.each([0x0000, 0x0100, 0x3FFF, 0x4000, 0xD000, 0xFFFF, 0x10000])('番地 %i（10 進）は RAM', (address) => {
+    expect(memoryArea(address, 'cpm')).toBe('ram');
+  });
+
+  it('モードを渡さなければ、標準モード', () => {
+    expect(memoryArea(0x0000)).toBe(memoryArea(0x0000, 'standard'));
+    expect(memoryArea(0x0000, 'standard')).toBe('rom');
+  });
+});
+
+describe('portDevice（CP/M モード: キー入力が無く、ディスクがある。Stage 3b）', () => {
+  it.each([
+    [0x00, 'uart-data'],
+    [0x10, 'led'],
+    [0x11, 'dip-switch'],
+    [0x12, 'seven-segment'],
+    [0x15, 'seven-segment'],
+    [0x20, 'none'],
+    [0x2F, 'none'],
+    [0x30, 'disk-drive'],
+    [0x31, 'disk-track'],
+    [0x32, 'disk-sector'],
+    [0x34, 'disk-data'],
+    [0x35, 'none'],
+    [0x3F, 'none'],
+    [0x130, 'disk-drive'],
+  ] as const)('ポート %i（10 進）: 読み書きで同じ', (port, device) => {
+    expect(portDevice(port, 'in', 'cpm')).toBe(device);
+    expect(portDevice(port, 'out', 'cpm')).toBe(device);
+  });
+
+  it('ポート 0x33 は、読むとステータス、書くとコマンド。ポート 0x01 は標準モードと同じ', () => {
+    expect(portDevice(0x33, 'in', 'cpm')).toBe('disk-status');
+    expect(portDevice(0x33, 'out', 'cpm')).toBe('disk-command');
+    expect(portDevice(0x01, 'in', 'cpm')).toBe('uart-status');
+    expect(portDevice(0x01, 'out', 'cpm')).toBe('uart-control');
+  });
+
+  it('標準モードでは、ポート 0x30〜0x34 に何も無い（モードを渡さないときも）', () => {
+    for (let port = 0x30; port <= 0x34; port++) {
+      for (const direction of ['in', 'out'] as const) {
+        expect(portDevice(port, direction)).toBe('none');
+        expect(portDevice(port, direction, 'standard')).toBe('none');
+      }
+    }
+    expect(portDevice(0x20, 'in', 'standard')).toBe('key-input');
+  });
+});
+
 describe('portDevice（ボードのポートの割り当て）', () => {
   it.each([
     [0x00, 'uart-data'],

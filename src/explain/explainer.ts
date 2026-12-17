@@ -6,7 +6,14 @@
 // 「どこからどこへ」「何の演算か」「フラグがなぜその値か」だけを決める。
 
 import { FLAG_C, FLAG_H, FLAG_N, FLAG_PV, FLAG_S, FLAG_Z } from '../core';
-import type { CpuState, InstructionInfo, MemoryWriteStatus, OperandSymbol, StepResult } from '../core';
+import type {
+  BoardMode,
+  CpuState,
+  InstructionInfo,
+  MemoryWriteStatus,
+  OperandSymbol,
+  StepResult,
+} from '../core';
 import type { OperandSpec, ParsedMnemonic } from './mnemonic';
 import { cpuFlagValue, memoryArea, portDevice, registerValue, registerWidth } from './state';
 import type {
@@ -54,6 +61,8 @@ export class Explainer {
     readonly after: Readonly<CpuState>,
     readonly info: InstructionInfo | undefined,
     readonly parsed: ParsedMnemonic | undefined,
+    /** ボードのモード（番地の領域とポートの機器を決める）。 */
+    readonly mode: BoardMode = 'standard',
   ) {}
 
   // ---- 命令の中の値 ----
@@ -167,9 +176,9 @@ export class Explainer {
       case 'absolute':
         return this.memoryPlace(this.immediate16(), { kind: 'immediate' });
       case 'port-immediate':
-        return ioPlace(this.immediate8(), 'immediate', access);
+        return ioPlace(this.immediate8(), 'immediate', access, this.mode);
       case 'port-c':
-        return ioPlace(this.before.C, 'C', access);
+        return ioPlace(this.before.C, 'C', access, this.mode);
       case 'relative':
       case 'condition':
       case 'number':
@@ -179,7 +188,7 @@ export class Explainer {
 
   memoryPlace(address: number, source: AddressSource): Place {
     const at = address & 0xFFFF;
-    return { kind: 'memory', address: at, area: memoryArea(at), source };
+    return { kind: 'memory', address: at, area: memoryArea(at, this.mode), source };
   }
 
   /** スタックの番地（`SP` の値）の場所。 */
@@ -343,7 +352,7 @@ export class Explainer {
     }
     return {
       address,
-      area: memoryArea(address),
+      area: memoryArea(address, this.mode),
       oldValue: write.oldValue & 0xFF,
       newValue: write.newValue & 0xFF,
       status: write.status,
@@ -367,14 +376,15 @@ export class Explainer {
    * バイトごとの 2 本（下位のバイトから）にする。2 バイトの箱が違い、書き込みなら片方だけが書けるため。
    */
   flow(from: Place | FlowNode, to: Place | FlowNode, value: number, width: 8 | 16, role: FlowRole): void {
-    if (width === 16 && (spansAreas(from) || spansAreas(to))) {
+    const { mode } = this;
+    if (width === 16 && (spansAreas(from, mode) || spansAreas(to, mode))) {
       this.flows.push(
-        { from: nodeOf(from, 0), to: nodeOf(to, 0), value: value & 0xFF, width: 8, role },
-        { from: nodeOf(from, 1), to: nodeOf(to, 1), value: (value >> 8) & 0xFF, width: 8, role },
+        { from: nodeOf(from, 0, mode), to: nodeOf(to, 0, mode), value: value & 0xFF, width: 8, role },
+        { from: nodeOf(from, 1, mode), to: nodeOf(to, 1, mode), value: (value >> 8) & 0xFF, width: 8, role },
       );
       return;
     }
-    this.flows.push({ from: nodeOf(from, 0), to: nodeOf(to, 0), value, width, role });
+    this.flows.push({ from: nodeOf(from, 0, mode), to: nodeOf(to, 0, mode), value, width, role });
   }
 
   /** 読んだ値を、そのまま書き先へ運ぶ矢印。 */
@@ -417,7 +427,7 @@ export class Explainer {
     for (const read of this.step.memoryReads) {
       if (read.kind === 'fetch') {
         const address = read.address & 0xFFFF;
-        this.flow({ kind: 'memory', address, area: memoryArea(address) }, CONTROL, read.value & 0xFF, 8, 'fetch');
+        this.flow({ kind: 'memory', address, area: memoryArea(address, this.mode) }, CONTROL, read.value & 0xFF, 8, 'fetch');
       }
     }
   }
@@ -482,13 +492,13 @@ export const FLAGS: FlowNode = Object.freeze({ kind: 'flags' });
  *
  * @param byte メモリなら、何バイト目の番地か（16bit の値を 2 本に分けるとき、上位のバイトは 1）。
  */
-function nodeOf(target: Place | FlowNode, byte: 0 | 1): FlowNode {
+function nodeOf(target: Place | FlowNode, byte: 0 | 1, mode: BoardMode): FlowNode {
   switch (target.kind) {
     case 'register':
       return { kind: 'register', name: target.name };
     case 'memory': {
       const address = (target.address + byte) & 0xFFFF;
-      return { kind: 'memory', address, area: memoryArea(address) };
+      return { kind: 'memory', address, area: memoryArea(address, mode) };
     }
     case 'io':
       return { kind: 'io', port: target.port, device: target.device };
@@ -506,13 +516,16 @@ function nodeOf(target: Place | FlowNode, byte: 0 | 1): FlowNode {
 }
 
 /** メモリの場所で、16bit の値の 2 バイトが、別の領域（ROM と RAM）にあるか。 */
-function spansAreas(target: Place | FlowNode): boolean {
-  return target.kind === 'memory' && memoryArea(target.address) !== memoryArea((target.address + 1) & 0xFFFF);
+function spansAreas(target: Place | FlowNode, mode: BoardMode): boolean {
+  return (
+    target.kind === 'memory' &&
+    memoryArea(target.address, mode) !== memoryArea((target.address + 1) & 0xFFFF, mode)
+  );
 }
 
-function ioPlace(port: number, source: 'immediate' | 'C', direction: 'in' | 'out'): Place {
+function ioPlace(port: number, source: 'immediate' | 'C', direction: 'in' | 'out', mode: BoardMode): Place {
   const at = port & 0xFF;
-  return { kind: 'io', port: at, device: portDevice(at, direction), source };
+  return { kind: 'io', port: at, device: portDevice(at, direction, mode), source };
 }
 
 /** 符号つき 8bit として読む（0x80–0xFF は負）。 */

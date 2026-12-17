@@ -6,7 +6,7 @@
 
 import { describe, expect, it } from 'vitest';
 import { Board, STANDARD_MEMORY_MAP, runBatch } from '../../../src/core';
-import type { CpuState, InterruptSource, MemoryRegion, StepResult } from '../../../src/core';
+import type { BoardMode, CpuState, InterruptSource, MemoryRegion, StepResult } from '../../../src/core';
 import { explainStep } from '../../../src/explain';
 import type { FlagReason, Operation, StepExplanation } from '../../../src/explain';
 import type { Messages } from '../../../src/ui/i18n';
@@ -35,6 +35,8 @@ interface Setup {
   inputs?: [number, number][];
   interrupts?: InterruptSource;
   regions?: readonly MemoryRegion[];
+  /** ボードのモード（解説に渡す。既定は標準）。 */
+  mode?: BoardMode;
 }
 
 function explain(setup: Setup): StepExplanation {
@@ -53,7 +55,7 @@ function explain(setup: Setup): StepExplanation {
     machine.ioDevice.setInput(port, value);
   }
   const step = machine.step();
-  return explainStep(step, machine.state());
+  return explainStep(step, machine.state(), setup.mode);
 }
 
 function lines(setup: Setup, messages: Messages = ja): ExplainLines {
@@ -937,6 +939,9 @@ describe('表のすべての並び', () => {
       { program: [0x32, 0x00, 0x40], regions: [{ start: 0x8000, size: 0x8000, kind: 'ram' }] },
       { program: [0x22, 0xFF, 0x3F] },
       ...[0x00, 0x01, 0x10, 0x11, 0x12, 0x20, 0x30].map((port) => ({ program: [0xD3, port] })),
+      // CP/M モードの仮想ディスク（Stage 3b）: ドライブ・トラック・セクタ・コマンド・データへ書く、ステータスを読む。
+      ...[0x30, 0x31, 0x32, 0x33, 0x34].map((port): Setup => ({ program: [0xD3, port], mode: 'cpm' })),
+      { program: [0xDB, 0x33], mode: 'cpm' },
     ];
     for (const setup of extra) {
       describeExplanation(explain(setup), t);

@@ -3,15 +3,20 @@
 
 import {
   PORT_DIP_SWITCH,
+  PORT_DISK_COMMAND,
+  PORT_DISK_DATA,
+  PORT_DISK_DRIVE,
+  PORT_DISK_SECTOR,
+  PORT_DISK_TRACK,
   PORT_KEY_INPUT,
   PORT_LED,
   PORT_SEVEN_SEGMENT_BASE,
   PORT_UART_DATA,
   PORT_UART_STATUS,
   SEVEN_SEGMENT_DIGIT_COUNT,
-  STANDARD_MEMORY_MAP,
+  memoryMapOf,
 } from '../core';
-import type { CpuState, CpuStateKey, StepResult } from '../core';
+import type { BoardMode, CpuState, CpuStateKey, StepResult } from '../core';
 import type { CpuFlagName, MemoryArea, PortDevice, RegisterName } from './types';
 
 /**
@@ -131,10 +136,14 @@ function pair(high: number, low: number): number {
   return ((high & 0xFF) << 8) | (low & 0xFF);
 }
 
-/** 番地の領域（ボードのメモリの割り当て `STANDARD_MEMORY_MAP`）。 */
-export function memoryArea(address: number): MemoryArea {
+/**
+ * 番地の領域（ボードのメモリの割り当て）。
+ *
+ * @param mode ボードのモード。既定は標準モード（ROM 0x0000–0x3FFF / RAM 0x4000–0xFFFF）。CP/M モードは全部 RAM。
+ */
+export function memoryArea(address: number, mode: BoardMode = 'standard'): MemoryArea {
   const at = address & 0xFFFF;
-  for (const region of STANDARD_MEMORY_MAP) {
+  for (const region of memoryMapOf(mode)) {
     if (at >= region.start && at < region.start + region.size) {
       return region.kind;
     }
@@ -145,8 +154,11 @@ export function memoryArea(address: number): MemoryArea {
 /**
  * ポートにつながっている機器（ボードのポートの割り当て）。ポート 0x01 は、読むと UART のステータス、
  * 書くと UART の制御レジスタ（要件のポートの表）。
+ *
+ * @param mode ボードのモード。既定は標準モード。CP/M モードでは、キー入力（0x20）が無く、
+ *             仮想ディスク（0x30〜0x34）がある（ポート 0x33 は、読むとステータス、書くとコマンド）。
  */
-export function portDevice(port: number, direction: 'in' | 'out'): PortDevice {
+export function portDevice(port: number, direction: 'in' | 'out', mode: BoardMode = 'standard'): PortDevice {
   const at = port & 0xFF;
   if (at === PORT_UART_DATA) {
     return 'uart-data';
@@ -162,6 +174,22 @@ export function portDevice(port: number, direction: 'in' | 'out'): PortDevice {
   }
   if (at >= PORT_SEVEN_SEGMENT_BASE && at < PORT_SEVEN_SEGMENT_BASE + SEVEN_SEGMENT_DIGIT_COUNT) {
     return 'seven-segment';
+  }
+  if (mode === 'cpm') {
+    switch (at) {
+      case PORT_DISK_DRIVE:
+        return 'disk-drive';
+      case PORT_DISK_TRACK:
+        return 'disk-track';
+      case PORT_DISK_SECTOR:
+        return 'disk-sector';
+      case PORT_DISK_COMMAND:
+        return direction === 'in' ? 'disk-status' : 'disk-command';
+      case PORT_DISK_DATA:
+        return 'disk-data';
+      default:
+        return 'none';
+    }
   }
   if (at === PORT_KEY_INPUT) {
     return 'key-input';
