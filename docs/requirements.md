@@ -357,7 +357,7 @@ Stage 2c は互いに独立した 2 つのサブステージ（2c-1・2c-2）に
 ### Stage 2c-2: ローカル MCP サーバー（`src/mcp/`、目標版: v1.4.0）
 
 - **位置づけと通信:** 開発者の手元で `npm run mcp` 等から起動する **ローカル専用の任意 CLI ツール** とし、通信は標準入出力（stdio）のみとする（ネットワークポートは開かない。ブラウザアプリの「外部バックエンド不要」方針を維持する）。npm 公開は行わない（`private: true` 維持）。
-- **依存と境界:** 公式 2 系の `@modelcontextprotocol/server`（Apache-2.0）と `zod`（MIT）等（計 4 パッケージ）を採用する。`src/mcp/` は `src/core/index.ts`・`src/assembler/index.ts`・`src/loader/index.ts`・`src/explain/index.ts` のみ import 可とし、React・DOM・`src/ui/` には依存しない。Web ビルド（`dist/`）へ混入しないことを `check:dist` で検証する。
+- **依存と境界:** 公式 2 系の `@modelcontextprotocol/server`（Apache-2.0）と `zod`（MIT）等（計 4 パッケージ）を採用する。`src/mcp/` は `src/core/index.ts`・`src/assembler/index.ts`・`src/loader/index.ts`・`src/explain/index.ts`・`src/share/index.ts` のみ import 可とし、React・DOM・`src/ui/` には依存しない。Web ビルド（`dist/`）へ混入しないことを `check:dist` で検証する。
 - **ボード管理と入力制限:** 1 プロセスにつき 1 ボードを保持する。セキュリティのためファイルパスは受け取らず、アセンブリソースや Intel HEX は文字列として直接引数で受け取る。
 - **提供ツール:**
   1. `z80_get_board_spec`（メモリマップ・I/O ポート・アセンブラ制約）

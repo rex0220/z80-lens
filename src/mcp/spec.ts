@@ -205,7 +205,7 @@ export const BOARD_SPEC: JsonObject = Object.freeze({
     ]),
     notes: [
       'A bit is 1 while that key is held. Reading the port changes nothing, and no key causes an interrupt.',
-      'z80_input sets the held keys (keys: 0-255). They stay as set until the next z80_input with keys: 0 releases them.',
+      'z80_input replaces the whole key state with keys (0-255): the bits you leave out are released. The value stays until keys is given again; keys: 0 releases every key.',
       'Reset and loading a program keep the keys.',
     ],
   },

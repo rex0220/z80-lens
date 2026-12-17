@@ -88,6 +88,9 @@ MOVE:   LD   HL,COOL
         DEC  (HL)            ; It has just moved: rest, so that a tap is one column
         RET
 MOVE1:  IN   A,(KEYS)
+        AND  0x0C            ; Keep only Left (bit2) and Right (bit3)
+        CP   0x0C
+        RET  Z               ; Both held: stay (this also holds at the edges)
         LD   C,A             ; C = keys
         LD   A,(DISHX)       ; A = column now
         LD   B,A             ; B = column to move to

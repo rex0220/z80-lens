@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
-import { describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import {
   Board,
   KEY_A,
@@ -127,6 +127,12 @@ describe('sketch.ihx の形', () => {
 });
 
 describe('sketch.ihx を走らせる', () => {
+  /** `loops` で走らせたあいだの、スタックのいちばん深い位置。テストごとに戻す。 */
+  let lowestSp = 0x10000;
+  beforeEach(() => {
+    lowestSp = 0x10000;
+  });
+
   /** HEX を載せ、RAM（画面も）をでたらめな値で埋めたボード。 */
   function sketchBoard(): Board {
     const board = new Board({ historyCapacity: 1 });
@@ -149,6 +155,9 @@ describe('sketch.ihx を走らせる', () => {
         throw new Error(`the main loop did not come round ${count} times`);
       }
       const result = board.step();
+      // スタックのいちばん深い位置（どの命令の後でも見る。0x0000 は、何も積んでいない 0x10000）。
+      const sp = board.cpu.getState().SP;
+      lowestSp = Math.min(lowestSp, sp === 0x0000 ? 0x10000 : sp);
       for (const event of result.ioEvents) {
         if (event.direction !== 'out') {
           continue;
@@ -215,13 +224,26 @@ describe('sketch.ihx を走らせる', () => {
     expect(segments(board)).toEqual(segmentsOf(64 + 10 * dx, 32 + 10 * dy));
   });
 
-  it('B・C・D のキーでは、何も起きない（LED には出る）', () => {
+  it.each([
+    ['B', KEY_B],
+    ['C', KEY_C],
+    ['D', KEY_D],
+    ['B・C・D', KEY_B | KEY_C | KEY_D],
+  ])('%s のキーでは、何も起きない（線は消えず、点も動かない。LED には出る）', (_label, keys) => {
     const board = sketchBoard();
     loops(board, 1);
-    board.keys.setValue(KEY_B | KEY_C | KEY_D);
-    expect(loops(board, 3)).toEqual([0xE0, 0xE0, 0xE0]);
-    expect(position(board)).toEqual([64, 32]);
-    expect(screenOf(board)).toEqual(screenWith([[64, 32]]));
+    // 先に線を引いておく（画面を消したら、線が無くなるので分かる）。
+    board.keys.setValue(KEY_RIGHT);
+    loops(board, 5);
+    board.keys.setValue(0x00);
+    loops(board, 1);
+    const line = screenWith(Array.from({ length: 6 }, (_, n): [number, number] => [64 + n, 32]));
+    expect(screenOf(board)).toEqual(line);
+
+    board.keys.setValue(keys);
+    expect(loops(board, 3)).toEqual([keys, keys, keys]);
+    expect(position(board)).toEqual([69, 32]);
+    expect(screenOf(board)).toEqual(line);
   });
 
   it('画面の端で止まる（外へ出ない・反対の端へ回り込まない）', () => {
@@ -248,8 +270,11 @@ describe('sketch.ihx を走らせる', () => {
     loops(board, 1);
     expect(screenOf(board)).toEqual(screenWith(path));
     expect(segments(board)).toEqual(segmentsOf(0, 0));
-    // スタックは RAM の終わりの近くだけ（画面に届かない）。
+    // スタックは RAM の終わりの近くだけ（画面に届かない）。走っているあいだの、いちばん深い位置で見る。
     expect(board.cpu.getState().SP).toBeGreaterThan(0xFFE0);
+    expect(lowestSp).toBeLessThan(0x10000);
+    expect(lowestSp).toBeGreaterThanOrEqual(0xFFE0);
+    expect(lowestSp).toBeGreaterThanOrEqual(SCREEN_START + SCREEN_SIZE);
   }, 30_000);
 
   it('A のキーで画面を消す。線は消え、今の位置の点だけが打ち直される', () => {
@@ -375,7 +400,7 @@ describe('画面の関数を直接呼ぶ', () => {
       }
     });
 
-    it('vram_plot: 1 行のすべての点（128 個）が、左から順に 16 バイトの MSB から並ぶ', () => {
+    it('vram_plot: 1 行の 3 点おきの点が、左から順に 16 バイトの MSB から並ぶ', () => {
       const board = freshBoard();
       for (let x = 0; x < SCREEN_WIDTH; x += 3) {
         call(board, harness, '_vram_plot', { A: x, L: 20 }, [1]);
@@ -383,6 +408,31 @@ describe('画面の関数を直接呼ぶ', () => {
       const dots = Array.from({ length: Math.ceil(SCREEN_WIDTH / 3) }, (_, n): [number, number] => [n * 3, 20]);
       expect(screenOf(board)).toEqual(screenWith(dots));
       expect(screenOf(board).slice(20 * SCREEN_BYTES_PER_ROW, 21 * SCREEN_BYTES_PER_ROW)[0]).toBe(0b1001_0010);
+    });
+
+    it('vram_plot: 1 行のすべての点（128 個）を、1 つずつ点けて、1 つずつ消せる', () => {
+      const board = freshBoard();
+      const dots: [number, number][] = [];
+      for (let x = 0; x < SCREEN_WIDTH; x++) {
+        call(board, harness, '_vram_plot', { A: x, L: 20 }, [1]);
+        dots.push([x, 20]);
+        expect(screenOf(board), `on x=${x}`).toEqual(screenWith(dots));
+      }
+      for (let x = 0; x < SCREEN_WIDTH; x++) {
+        call(board, harness, '_vram_plot', { A: x, L: 20 }, [0]);
+        dots.shift();
+        expect(screenOf(board), `off x=${x}`).toEqual(screenWith(dots));
+      }
+    });
+
+    it('vram_plot: 1 列のすべての点（64 個）を、1 つずつ点けられる', () => {
+      const board = freshBoard();
+      const dots: [number, number][] = [];
+      for (let y = 0; y < SCREEN_HEIGHT; y++) {
+        call(board, harness, '_vram_plot', { A: 77, L: y }, [1]);
+        dots.push([77, y]);
+        expect(screenOf(board), `y=${y}`).toEqual(screenWith(dots));
+      }
     });
 
     it.each([

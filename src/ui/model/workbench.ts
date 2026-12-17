@@ -7,7 +7,7 @@
 // React にも DOM にも依存しない。時計とフレームの予約は FrameClock として外から受け取る。
 
 import type { AssembleError, AssembledProgram, AssemblerAdapter } from '../../assembler';
-import { Board, WatchSet, runBatch } from '../../core';
+import { Board, KEY_COUNT, WatchSet, runBatch } from '../../core';
 import type { CpuState, HistoryQuery, InterruptKind, StepResult, WatchHit, WatchTarget } from '../../core';
 import { parseIntelHex } from '../../loader';
 import type { IntelHexError, IntelHexProgram } from '../../loader';
@@ -247,6 +247,8 @@ export class Workbench {
   private assembleErrors: readonly AssembleError[] = NO_ERRORS;
   /** `loadSource` を呼ぶたびに 1 増える。古いアセンブル結果を捨てるための番号。 */
   private loadGeneration = 0;
+  /** 履歴の過去の位置にいるあいだに離したキー（ビットの集まり）。最新の位置に着いたときに離す。 */
+  private pendingKeyRelease = 0x00;
   private readonly terminal = new TerminalBuffer();
   private terminalSettings: TerminalSettings = DEFAULT_TERMINAL_SETTINGS;
   private devices: DeviceSnapshot;
@@ -747,12 +749,18 @@ export class Workbench {
 
   /**
    * キー `bit`（0〜7）を押す・離す（ポート 0x20。Stage 3a）。連続実行中でも受ける。
-   * 履歴の過去の位置を表示中は、何もしない（DIP スイッチと同じ）。
+   *
+   * 履歴の過去の位置を表示中は、ボードを変えない（過去は見るだけ。DIP スイッチと同じ）。押すのは
+   * 受けない。離すのは覚えておき、最新の位置に着いたときに離す（最新の位置では押されたままなので、
+   * 覚えておかないと、戻ったときに押しっぱなしになる）。
    *
    * @throws `bit` が 0〜7 の整数でない場合（値は変わらない）。過去の位置では検査しない。
    */
   setKey(bit: number, pressed: boolean): void {
     if (!this.board.history.isAtLatest) {
+      if (!pressed && Number.isInteger(bit) && bit >= 0 && bit < KEY_COUNT) {
+        this.pendingKeyRelease |= 1 << bit;
+      }
       return;
     }
     const before = this.board.keys.value;
@@ -763,10 +771,15 @@ export class Workbench {
   }
 
   /**
-   * すべてのキーを離す（パネルがフォーカスを失ったとき・閉じたとき）。過去の位置では、何もしない。
+   * すべてのキーを離す（パネルがフォーカスを失ったとき・閉じたとき）。過去の位置では、覚えておき、
+   * 最新の位置に着いたときに離す。
    */
   releaseAllKeys(): void {
-    if (!this.board.history.isAtLatest || this.board.keys.value === 0x00) {
+    if (!this.board.history.isAtLatest) {
+      this.pendingKeyRelease = 0xFF;
+      return;
+    }
+    if (this.board.keys.value === 0x00) {
       return;
     }
     this.board.keys.setValue(0x00);
@@ -1025,8 +1038,26 @@ export class Workbench {
     }
   }
 
+  /**
+   * 過去の位置にいるあいだに離したキーを、最新の位置に着いていれば離す。
+   *
+   * 履歴の中の当時の値は変えない（離したのは、最新の位置での出来事になる）。写しを作り直す前に呼ぶので、
+   * 位置を動かす操作（最新へ・Step・Run・読み込み・Reset）のどれで着いても、その知らせに入る。
+   */
+  private applyPendingKeyRelease(): void {
+    if (this.pendingKeyRelease === 0x00 || !this.board.history.isAtLatest) {
+      return;
+    }
+    const released = this.board.keys.value & ~this.pendingKeyRelease & 0xFF;
+    this.pendingKeyRelease = 0x00;
+    if (released !== this.board.keys.value) {
+      this.board.keys.setValue(released);
+    }
+  }
+
   /** スナップショットを作り直して、購読している側に知らせる。 */
   private publish(): void {
+    this.applyPendingKeyRelease();
     this.version += 1;
     this.collectUartOutput();
     this.devices = readDevices(this.board, this.devices);

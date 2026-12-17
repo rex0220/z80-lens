@@ -38,7 +38,7 @@ Everything runs in the browser. There is no server.
   | 8 keys | port `0x20` (a bit is 1 while that key is held: Up, Down, Left, Right, A, B, C, D) |
   | Screen (128 × 64 dots) | RAM `0xF000`–`0xF3FF` (1 bit per dot; bit 7 of a byte is its leftmost dot) |
 
-- **Screen and keys**: the **Screen and keys** panel shows RAM `0xF000`–`0xF3FF` as a 128 × 64 dot screen, with 8 buttons for the keys. A program draws by writing to that RAM, so going back through the history rewinds the screen too. The panel starts closed; choosing the sample game opens it.
+- **Screen and keys**: the **Screen and keys** panel shows RAM `0xF000`–`0xF3FF` as a 128 × 64 dot screen, with 8 buttons for the keys. A program draws by writing to that RAM, so going back through the history rewinds the screen too. The panel is closed at first and remembers whether you left it open; choosing the sample game opens it.
 - **Speed**: 1 to 10,000 instructions per second, 4 MHz (4,000,000 T-states per second), or Max.
 - **Assembler**: [ASM80](https://github.com/asm80/asm80-core) (`@asm80/core`). Errors are listed with their line numbers.
 - **Samples**: 10 small programs (LEDs, flags, stack, shadow registers, UART, 7-segment, interrupts, and a small game for the screen and keys) and **Palo Alto Tiny BASIC 2.0**. BASIC runs as Z80 machine code on the simulated CPU; type `PRINT 1+2` in the terminal.
@@ -58,6 +58,7 @@ Everything runs in the browser. There is no server.
 | UART terminal | <kbd>Backspace</kbd> | Send BS (`0x08`) |
 | Screen and keys panel | <kbd>↑</kbd> <kbd>↓</kbd> <kbd>←</kbd> <kbd>→</kbd> | Hold the Up, Down, Left and Right keys of the board (only while the panel has the focus) |
 | Screen and keys panel | <kbd>Z</kbd> <kbd>X</kbd> <kbd>C</kbd> <kbd>V</kbd> | Hold the A, B, C and D keys of the board |
+| Screen and keys panel | <kbd>Space</kbd> or <kbd>Enter</kbd> on a key button | Hold that key of the board |
 | History search | <kbd>Enter</kbd> | Find previous |
 | Copy URL result | <kbd>Escape</kbd> | Close ("Copied" goes away by itself) |
 

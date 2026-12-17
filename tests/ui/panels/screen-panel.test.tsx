@@ -274,20 +274,28 @@ describe('キー', () => {
     expect(keyButton(4).getAttribute('aria-label')).toBe('Aキー（ビット 4）');
     expect(keyButton(2).getAttribute('aria-pressed')).toBe('false');
 
-    fireEvent.pointerDown(keyButton(2));
+    // 2 本の指（ポインターの番号が違う）で、2 つのボタンを押す。
+    fireEvent.pointerDown(keyButton(2), { pointerId: 1 });
     expect(workbench.board.keys.value).toBe(0x04);
     expect(keyButton(2).getAttribute('aria-pressed')).toBe('true');
     expect(panel().textContent).toContain('0x20 → 04（0000 0100）');
-    fireEvent.pointerDown(keyButton(4));
+    fireEvent.pointerDown(keyButton(4), { pointerId: 2 });
     expect(workbench.board.keys.value).toBe(0x14);
-    fireEvent.pointerUp(keyButton(2));
+    fireEvent.pointerUp(keyButton(2), { pointerId: 1 });
     expect(workbench.board.keys.value).toBe(0x10);
-    fireEvent.pointerCancel(keyButton(4));
+    fireEvent.pointerCancel(keyButton(4), { pointerId: 2 });
     expect(workbench.board.keys.value).toBe(0x00);
 
-    fireEvent.pointerDown(keyButton(7));
+    fireEvent.pointerDown(keyButton(7), { pointerId: 3 });
     expect(workbench.board.keys.value).toBe(0x80);
-    fireEvent.lostPointerCapture(keyButton(7));
+    fireEvent.lostPointerCapture(keyButton(7), { pointerId: 3 });
+    expect(workbench.board.keys.value).toBe(0x00);
+
+    // 離した知らせが届かないまま、同じポインターが別のボタンを押したら、前のキーは離れる。
+    fireEvent.pointerDown(keyButton(0), { pointerId: 4 });
+    fireEvent.pointerDown(keyButton(1), { pointerId: 4 });
+    expect(workbench.board.keys.value).toBe(0x02);
+    fireEvent.pointerUp(keyButton(1), { pointerId: 4 });
     expect(workbench.board.keys.value).toBe(0x00);
   });
 
@@ -452,9 +460,335 @@ describe('キー', () => {
     await renderApp(KEYS_TO_SCREEN);
     fireEvent.click(toggle());
     expect(panel().textContent).toContain('0x20 → 00（0000 0000）');
-    fireEvent.pointerDown(keyButton(0));
-    fireEvent.pointerDown(keyButton(7));
+    fireEvent.pointerDown(keyButton(0), { pointerId: 1 });
+    fireEvent.pointerDown(keyButton(7), { pointerId: 2 });
     expect(panel().textContent).toContain('0x20 → 81（1000 0001）');
+  });
+});
+
+describe('キーの入力元（重ねて押す・離し忘れ）', () => {
+  async function opened(source = KEYS_TO_SCREEN): Promise<{ workbench: Workbench; clock: FakeClock }> {
+    fakeCanvas();
+    const result = await renderApp(source);
+    fireEvent.click(toggle());
+    act(() => region().focus());
+    return result;
+  }
+
+  it.each([
+    ['Ctrl', { ctrlKey: true }],
+    ['Alt', { altKey: true }],
+    ['⌘', { metaKey: true }],
+  ])('押した後で %s を押しても、離せば離れる', async (_name, modifiers) => {
+    const { workbench } = await opened();
+    fireEvent.keyDown(region(), { code: 'KeyZ', key: 'z' });
+    expect(workbench.board.keys.value).toBe(0x10);
+    expect(fireEvent.keyUp(region(), { code: 'KeyZ', key: 'z', ...modifiers })).toBe(false);
+    expect(workbench.board.keys.value).toBe(0x00);
+  });
+
+  it('⌘ を押したら、キーボードで押していたキーを離す（⌘ の間は、離した知らせが届かないことがある）', async () => {
+    const { workbench } = await opened();
+    fireEvent.keyDown(region(), { code: 'ArrowLeft', key: 'ArrowLeft' });
+    fireEvent.keyDown(region(), { code: 'KeyX', key: 'x' });
+    fireEvent.pointerDown(keyButton(7), { pointerId: 1 });
+    expect(workbench.board.keys.value).toBe(0xA4);
+    // 既定の動き（ブラウザの操作）は止めない。ポインターで押しているキーは、そのまま。
+    expect(fireEvent.keyDown(region(), { code: 'MetaLeft', key: 'Meta', metaKey: true })).toBe(true);
+    expect(workbench.board.keys.value).toBe(0x80);
+    // 後から届いた「離した」は、何もしない。
+    expect(fireEvent.keyUp(region(), { code: 'ArrowLeft', key: 'ArrowLeft' })).toBe(true);
+    expect(workbench.board.keys.value).toBe(0x80);
+
+    fireEvent.keyDown(region(), { code: 'KeyZ', key: 'z' });
+    fireEvent.keyDown(region(), { code: 'MetaRight', key: 'Meta', metaKey: true });
+    expect(workbench.board.keys.value).toBe(0x80);
+    // Ctrl・Alt・Shift を押しても、離さない（離した知らせは届く）。
+    fireEvent.keyDown(region(), { code: 'KeyZ', key: 'z' });
+    for (const code of ['ControlLeft', 'AltLeft', 'ShiftLeft']) {
+      fireEvent.keyDown(region(), { code, key: code });
+    }
+    expect(workbench.board.keys.value).toBe(0x90);
+  });
+
+  it('キーボードで押している間は、同じキーのボタンを離しても押されたまま', async () => {
+    const { workbench } = await opened();
+    fireEvent.keyDown(region(), { code: 'KeyZ', key: 'z' });
+    fireEvent.pointerDown(keyButton(4), { pointerId: 11 });
+    fireEvent.pointerUp(keyButton(4), { pointerId: 11 });
+    fireEvent.lostPointerCapture(keyButton(4), { pointerId: 11 });
+    expect(workbench.board.keys.value).toBe(0x10);
+    expect(keyButton(4).getAttribute('aria-pressed')).toBe('true');
+    fireEvent.keyUp(region(), { code: 'KeyZ', key: 'z' });
+    expect(workbench.board.keys.value).toBe(0x00);
+  });
+
+  it('ボタンを押している間は、同じキーをキーボードで離しても押されたまま', async () => {
+    const { workbench } = await opened();
+    fireEvent.pointerDown(keyButton(4), { pointerId: 12 });
+    fireEvent.keyDown(region(), { code: 'KeyZ', key: 'z' });
+    fireEvent.keyUp(region(), { code: 'KeyZ', key: 'z' });
+    expect(workbench.board.keys.value).toBe(0x10);
+    fireEvent.pointerUp(keyButton(4), { pointerId: 12 });
+    expect(workbench.board.keys.value).toBe(0x00);
+  });
+
+  it('受けなかったキー（Ctrl と一緒に押した）を離しても、ボタンで押しているキーは離れない', async () => {
+    const { workbench } = await opened();
+    fireEvent.pointerDown(keyButton(6), { pointerId: 13 });
+    fireEvent.keyDown(region(), { code: 'KeyC', key: 'c', ctrlKey: true });
+    // 既定の動きも止めない（押したと覚えていないキー）。
+    expect(fireEvent.keyUp(region(), { code: 'KeyC', key: 'c' })).toBe(true);
+    expect(workbench.board.keys.value).toBe(0x40);
+    fireEvent.pointerUp(keyButton(6), { pointerId: 13 });
+    expect(workbench.board.keys.value).toBe(0x00);
+  });
+
+  it('同じボタンを 2 本の指で押したら、両方を離すまで押されたまま', async () => {
+    const { workbench } = await opened();
+    fireEvent.pointerDown(keyButton(7), { pointerId: 21 });
+    fireEvent.pointerDown(keyButton(7), { pointerId: 22 });
+    expect(workbench.board.keys.value).toBe(0x80);
+    fireEvent.pointerCancel(keyButton(7), { pointerId: 21 });
+    fireEvent.lostPointerCapture(keyButton(7), { pointerId: 21 });
+    expect(workbench.board.keys.value).toBe(0x80);
+    fireEvent.pointerUp(keyButton(7), { pointerId: 22 });
+    expect(workbench.board.keys.value).toBe(0x00);
+    // 離した知らせが 2 つ（離す・捕まえが外れる）届いても、ほかの指のキーは離れない。
+    fireEvent.pointerDown(keyButton(7), { pointerId: 23 });
+    fireEvent.lostPointerCapture(keyButton(7), { pointerId: 22 });
+    expect(workbench.board.keys.value).toBe(0x80);
+  });
+
+  it('ポインターを捕まえられなくても押せる。そのときは、ボタンの外へ出たところで離れる', async () => {
+    const { workbench } = await opened();
+    const capture = vi.fn(() => {
+      throw new DOMException('No active pointer with the given id is found.', 'NotFoundError');
+    });
+    Object.defineProperty(keyButton(5), 'setPointerCapture', { configurable: true, value: capture });
+    fireEvent.pointerDown(keyButton(5), { pointerId: 71 });
+    expect(capture).toHaveBeenCalledWith(71);
+    expect(workbench.board.keys.value).toBe(0x20);
+    // ほかのポインターが外へ出ても、離れない。
+    fireEvent.pointerLeave(keyButton(5), { pointerId: 72 });
+    expect(workbench.board.keys.value).toBe(0x20);
+    fireEvent.pointerLeave(keyButton(5), { pointerId: 71 });
+    expect(workbench.board.keys.value).toBe(0x00);
+  });
+
+  it('ボタンを押すと、そのポインターを捕まえる（外へ出ても、離すまで受け続ける）', async () => {
+    const { workbench } = await opened();
+    const capture = vi.fn();
+    Object.defineProperty(keyButton(6), 'setPointerCapture', { configurable: true, value: capture });
+    fireEvent.pointerDown(keyButton(6), { pointerId: 73 });
+    expect(capture).toHaveBeenCalledWith(73);
+    expect(workbench.board.keys.value).toBe(0x40);
+    fireEvent.pointerUp(keyButton(6), { pointerId: 73 });
+    expect(workbench.board.keys.value).toBe(0x00);
+  });
+
+  it('すべて離した後は、押しっぱなしの繰り返しだけでは押されない', async () => {
+    const { workbench } = await opened();
+    fireEvent.keyDown(region(), { code: 'ArrowLeft', key: 'ArrowLeft' });
+    fireEvent.blur(region());
+    expect(workbench.board.keys.value).toBe(0x00);
+    act(() => region().focus());
+    expect(fireEvent.keyDown(region(), { code: 'ArrowLeft', key: 'ArrowLeft', repeat: true })).toBe(false);
+    expect(workbench.board.keys.value).toBe(0x00);
+    // フォーカスを失う前に押していたキーの「離した」が後から届いても、何もしない。
+    fireEvent.pointerDown(keyButton(2), { pointerId: 31 });
+    fireEvent.keyUp(region(), { code: 'ArrowLeft', key: 'ArrowLeft' });
+    expect(workbench.board.keys.value).toBe(0x04);
+  });
+
+  it('日本語入力などの変換中のキーは受けず、既定の動きも止めない', async () => {
+    const { workbench } = await opened();
+    expect(fireEvent.keyDown(region(), { code: 'ArrowRight', key: 'ArrowRight', isComposing: true })).toBe(true);
+    expect(fireEvent.keyDown(region(), { code: 'KeyZ', key: 'Process', isComposing: true })).toBe(true);
+    expect(workbench.board.keys.value).toBe(0x00);
+    act(() => keyButton(5).focus());
+    expect(fireEvent.keyDown(keyButton(5), { code: 'Enter', key: 'Enter', isComposing: true })).toBe(true);
+    expect(workbench.board.keys.value).toBe(0x00);
+  });
+
+  it.each([
+    ['Space', ' '],
+    ['Enter', 'Enter'],
+    ['NumpadEnter', 'Enter'],
+  ])('フォーカスのあるボタンは、%s で押している間だけ押される', async (code, key) => {
+    const { workbench } = await opened();
+    act(() => keyButton(5).focus());
+    expect(fireEvent.keyDown(keyButton(5), { code, key })).toBe(false);
+    expect(workbench.board.keys.value).toBe(0x20);
+    expect(keyButton(5).getAttribute('aria-pressed')).toBe('true');
+    expect(fireEvent.keyDown(keyButton(5), { code, key, repeat: true })).toBe(false);
+    expect(workbench.board.keys.value).toBe(0x20);
+    expect(fireEvent.keyUp(keyButton(5), { code, key })).toBe(false);
+    expect(workbench.board.keys.value).toBe(0x00);
+    expect(keyButton(5).getAttribute('aria-pressed')).toBe('false');
+    // 押しっぱなしの繰り返しだけでは、押されない。
+    fireEvent.keyDown(keyButton(5), { code, key, repeat: true });
+    expect(workbench.board.keys.value).toBe(0x00);
+  });
+
+  it('ボタンの上のキーは、そのボタンだけを押す。ほかのキー・Ctrl と一緒の Space は受けない', async () => {
+    const { workbench } = await opened();
+    act(() => keyButton(0).focus());
+    expect(fireEvent.keyDown(keyButton(0), { code: 'Tab', key: 'Tab' })).toBe(true);
+    expect(fireEvent.keyDown(keyButton(0), { code: 'Space', key: ' ', ctrlKey: true })).toBe(true);
+    expect(fireEvent.keyDown(keyButton(0), { code: 'Enter', key: 'Enter', metaKey: true })).toBe(true);
+    expect(fireEvent.keyDown(keyButton(0), { code: 'Enter', key: 'Enter', altKey: true })).toBe(true);
+    expect(workbench.board.keys.value).toBe(0x00);
+    // 押していないキーの「離した」は、既定の動きを止めない。
+    expect(fireEvent.keyUp(keyButton(0), { code: 'Space', key: ' ' })).toBe(true);
+
+    // ボタンの上でも、矢印と Z X C V は領域のキーとして働く。
+    fireEvent.keyDown(keyButton(0), { code: 'KeyV', key: 'v' });
+    expect(workbench.board.keys.value).toBe(0x80);
+    fireEvent.keyUp(keyButton(0), { code: 'KeyV', key: 'v' });
+
+    // Space と Enter を重ねて押したら、両方を離すまで押されたまま。
+    fireEvent.keyDown(keyButton(0), { code: 'Space', key: ' ' });
+    fireEvent.keyDown(keyButton(0), { code: 'Enter', key: 'Enter' });
+    fireEvent.keyUp(keyButton(0), { code: 'Space', key: ' ' });
+    expect(workbench.board.keys.value).toBe(0x01);
+    fireEvent.keyUp(keyButton(0), { code: 'Enter', key: 'Enter' });
+    expect(workbench.board.keys.value).toBe(0x00);
+  });
+
+  it('Space で押したままフォーカスを隣のボタンへ移すと、元のボタンは離れる（ほかの入力元は残る）', async () => {
+    const { workbench } = await opened();
+    fireEvent.keyDown(region(), { code: 'ArrowUp', key: 'ArrowUp' });
+    fireEvent.pointerDown(keyButton(6), { pointerId: 41 });
+    act(() => keyButton(4).focus());
+    fireEvent.keyDown(keyButton(4), { code: 'Space', key: ' ' });
+    expect(workbench.board.keys.value).toBe(0x51);
+    fireEvent.blur(keyButton(4), { relatedTarget: keyButton(5) });
+    expect(workbench.board.keys.value).toBe(0x41);
+    // 移った先に届く「離した」は、何もしない。
+    fireEvent.keyUp(keyButton(5), { code: 'Space', key: ' ' });
+    expect(workbench.board.keys.value).toBe(0x41);
+  });
+
+  it('押したまま過去の位置へ動いて離すと、その位置では変わらず、最新へ戻ると離れている', async () => {
+    const { workbench } = await opened();
+    step(1);
+    fireEvent.keyDown(region(), { code: 'KeyZ', key: 'z' });
+    act(() => {
+      workbench.step();
+      workbench.stepBack();
+    });
+    expect(workbench.board.history.isAtLatest).toBe(false);
+    expect(workbench.board.keys.value).toBe(0x10);
+    fireEvent.keyUp(region(), { code: 'KeyZ', key: 'z' });
+    // 当時の値は変えない。
+    expect(workbench.board.keys.value).toBe(0x10);
+    act(() => workbench.goToLatest());
+    expect(workbench.board.keys.value).toBe(0x00);
+    expect(panel().textContent).toContain('0x20 → 00（0000 0000）');
+    expect(workbench.board.history.length).toBe(2);
+    act(() => {
+      workbench.stepBack();
+    });
+    expect(workbench.board.keys.value).toBe(0x10);
+  });
+
+  it('過去の位置でのキーは、押したと覚えない（最新へ戻ってから離しても、ほかの入力元のキーを離さない）', async () => {
+    const { workbench } = await opened();
+    step(2);
+    act(() => {
+      workbench.stepBack();
+    });
+    fireEvent.keyDown(region(), { code: 'KeyZ', key: 'z' });
+    expect(workbench.board.keys.value).toBe(0x00);
+    act(() => workbench.goToLatest());
+    expect(workbench.board.keys.value).toBe(0x00);
+    // 押したと覚えていないので、離した知らせは受けない（既定の動きを止めない）。
+    expect(fireEvent.keyUp(region(), { code: 'KeyZ', key: 'z' })).toBe(true);
+    fireEvent.pointerDown(keyButton(4), { pointerId: 51 });
+    fireEvent.keyUp(region(), { code: 'KeyZ', key: 'z' });
+    expect(workbench.board.keys.value).toBe(0x10);
+  });
+
+  it('すべて離したとき（フォーカスを失う・ページが見えなくなる・閉じる）は、入力元の覚えも消す', async () => {
+    const { workbench } = await opened();
+    /** A のボタンを押して離す。前の覚えが残っていると、離しても押されたままになる。 */
+    const tapA = (pointerId: number): number => {
+      fireEvent.pointerDown(keyButton(4), { pointerId });
+      fireEvent.pointerUp(keyButton(4), { pointerId });
+      return workbench.board.keys.value;
+    };
+
+    fireEvent.keyDown(region(), { code: 'KeyZ', key: 'z' });
+    fireEvent.blur(region());
+    expect(workbench.board.keys.value).toBe(0x00);
+    expect(tapA(61)).toBe(0x00);
+
+    fireEvent.keyDown(region(), { code: 'KeyZ', key: 'z' });
+    vi.spyOn(document, 'hidden', 'get').mockReturnValue(true);
+    act(() => {
+      document.dispatchEvent(new Event('visibilitychange'));
+    });
+    expect(workbench.board.keys.value).toBe(0x00);
+    expect(tapA(62)).toBe(0x00);
+
+    fireEvent.keyDown(region(), { code: 'KeyZ', key: 'z' });
+    fireEvent.click(toggle());
+    fireEvent.click(toggle());
+    expect(workbench.board.keys.value).toBe(0x00);
+    expect(tapA(63)).toBe(0x00);
+  });
+
+  it('押したまま過去の位置へ動いてパネルを閉じても、最新へ戻ると離れている', async () => {
+    const { workbench } = await opened();
+    step(1);
+    fireEvent.keyDown(region(), { code: 'KeyV', key: 'v' });
+    act(() => {
+      workbench.step();
+      workbench.stepBack();
+    });
+    fireEvent.click(toggle());
+    expect(workbench.board.keys.value).toBe(0x80);
+    act(() => workbench.goToLatest());
+    expect(workbench.board.keys.value).toBe(0x00);
+  });
+
+  it('連続実行中にキーを押す・離すたびに画面を読むのは、1 回（1,024 バイト）まで', async () => {
+    // 画面に触れないプログラムにする（メモリのパネルが、読み書きした場所として画面の番地を読まないように）。
+    const { workbench, clock } = await opened(COUNT);
+    act(() => {
+      workbench.setSpeed('4mhz');
+      workbench.run();
+      clock.frames(2);
+    });
+    const peek = vi.spyOn(workbench.board.memory, 'peek');
+    const screenReads = (): number =>
+      peek.mock.calls.filter(([address]) => address >= 0xF000 && address <= 0xF3FF).length;
+    fireEvent.keyDown(region(), { code: 'KeyZ', key: 'z' });
+    expect(screenReads()).toBe(1024);
+    fireEvent.keyUp(region(), { code: 'KeyZ', key: 'z' });
+    expect(screenReads()).toBe(2048);
+    // 値が変わらない出来事（繰り返し・受けないキー）では、読まない。
+    const before = screenReads();
+    fireEvent.keyDown(region(), { code: 'KeyA', key: 'a' });
+    fireEvent.keyUp(region(), { code: 'KeyZ', key: 'z' });
+    expect(screenReads()).toBe(before);
+    act(() => workbench.pause());
+  });
+});
+
+describe('画面の大きさ', () => {
+  it('幅は、ページの幅に合わせて 2 倍・3 倍・4 倍（256・384・512 px）', async () => {
+    fakeCanvas();
+    await renderApp(DRAW);
+    fireEvent.click(toggle());
+    // クラスの名前は、ここで組み立てる（そのまま書くと、ビルドがテストの文字からクラスを作る）。
+    const widths = [['w', 64].join('-'), ['sm', ['w', 96].join('-')].join(':'), ['xl', ['w', '[32rem]'].join('-')].join(':')];
+    const classes = canvas().className.split(' ');
+    for (const width of widths) {
+      expect(classes).toContain(width);
+    }
+    expect(classes.filter((name) => /(^|:)w-/.test(name))).toHaveLength(3);
   });
 });
 

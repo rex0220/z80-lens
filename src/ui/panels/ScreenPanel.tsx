@@ -1,8 +1,16 @@
-import { memo, useEffect, useId, useRef } from 'react';
+import { memo, useEffect, useId, useRef, useState } from 'react';
 import type { FocusEvent, KeyboardEvent, PointerEvent } from 'react';
 import { SCREEN_HEIGHT, SCREEN_WIDTH } from '../../core';
 import { useMessages } from '../hooks/use-lang';
 import { formatBinary, hex8 } from '../model/format';
+import {
+  HeldKeys,
+  buttonSource,
+  buttonSourcePrefix,
+  isKeyboardSource,
+  keyboardSource,
+  pointerSource,
+} from '../model/held-keys';
 import {
   countLitPixels,
   fillScreenRgba,
@@ -43,14 +51,21 @@ const BUTTON_ROWS: readonly (readonly number[])[] = [
 /** 方向のキーの印（見た目だけ。名前は読み上げで伝える）。 */
 const DIRECTION_MARKS: Readonly<Record<number, string>> = { 0: '▲', 1: '▼', 2: '◀', 3: '▶' };
 
+/** フォーカスのあるボタンを押すキー（`KeyboardEvent.code`）。ふつうのボタンと同じ、Space と Enter。 */
+const BUTTON_PRESS_CODES: ReadonlySet<string> = new Set(['Space', 'Enter', 'NumpadEnter']);
+
+/** ⌘（Windows キー）の `KeyboardEvent.code`。 */
+const META_CODES: ReadonlySet<string> = new Set(['MetaLeft', 'MetaRight', 'OSLeft', 'OSRight']);
+
 /**
  * 画面（VRAM）とキー入力のパネル（docs/architecture.md S3a-4）。
  *
  * - 見出しのボタンで開閉する。閉じているあいだは、画面を読まず、描かない
  * - 開いているあいだ、写しが変わるたびに RAM の 0xF000–0xF3FF を読み、中身が変わったときだけ描き直す。
  *   履歴の過去の位置では、その時点の画面になる（メモリが履歴で戻るため）
- * - キーは、ボタンを押している間と、この領域にフォーカスがあるときのキーボード（矢印・Z X C V）。
- *   フォーカスを失ったとき・ページが見えなくなったとき・閉じたときに、すべて離す
+ * - キーは、ボタンを押している間（ポインター、フォーカスのあるボタンの上の Space・Enter）と、この領域に
+ *   フォーカスがあるときのキーボード（矢印・Z X C V）。入力元ごとに覚え、どれかが押している間はビットを
+ *   1 にする。フォーカスを失ったとき・ページが見えなくなったとき・閉じたときに、すべて離す
  */
 export const ScreenPanel = memo(function ScreenPanel({
   workbench,
@@ -66,6 +81,8 @@ export const ScreenPanel = memo(function ScreenPanel({
   const canvasRef = useRef<HTMLCanvasElement>(null);
   /** 最後に描いた中身（同じなら描き直さない）。 */
   const painted = useRef<Uint8Array>(undefined);
+  /** 押している入力元（キーボードのキー・ポインター・ボタンの上のキー）。 */
+  const [held] = useState(() => new HeldKeys());
 
   // 開いているあいだだけ、写しが変わるたび（`version` が合図）に読み、中身が変わったときだけ描き直す。
   // 描くのは React の外（canvas）なので、描き直しのたびに画面全体を組み立て直さない。
@@ -97,19 +114,67 @@ export const ScreenPanel = memo(function ScreenPanel({
     if (!open) {
       return undefined;
     }
+    const releaseAll = (): void => {
+      held.clear();
+      workbench.releaseAllKeys();
+    };
     const releaseWhenHidden = (): void => {
       if (document.hidden) {
-        workbench.releaseAllKeys();
+        releaseAll();
       }
     };
     document.addEventListener('visibilitychange', releaseWhenHidden);
     return () => {
       document.removeEventListener('visibilitychange', releaseWhenHidden);
-      workbench.releaseAllKeys();
+      releaseAll();
     };
-  }, [open, workbench]);
+  }, [held, open, workbench]);
+
+  /** キー `bit` を押している入力元が残っていなければ、離す（過去の位置なら、最新へ戻ったときに離れる）。 */
+  const releaseUnlessHeld = (bit: number): void => {
+    if (!held.isHeld(bit)) {
+      workbench.setKey(bit, false);
+    }
+  };
+
+  /** 入力元 `source` がキー `bit` を押した。過去の位置では受けない（覚えもしない）。 */
+  const pressFrom = (source: string, bit: number): void => {
+    if (inPast) {
+      return;
+    }
+    const replaced = held.press(source, bit);
+    workbench.setKey(bit, true);
+    if (replaced !== undefined) {
+      // 離した知らせが届かないまま、同じ入力元が別のキーを押した。前のキーは、もう押していない。
+      releaseUnlessHeld(replaced);
+    }
+  };
+
+  /** 入力元 `source` が離した。押したと覚えていない入力元なら、何もしない。 */
+  const releaseFrom = (source: string): void => {
+    const bit = held.release(source);
+    if (bit !== undefined) {
+      releaseUnlessHeld(bit);
+    }
+  };
+
+  /** `matches` に当たる入力元を、すべて離す。 */
+  const releaseSources = (matches: (source: string) => boolean): void => {
+    for (const bit of held.releaseWhere(matches)) {
+      releaseUnlessHeld(bit);
+    }
+  };
 
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>): void => {
+    // 日本語入力などの変換中のキーは、変換のためのものなので受けない。
+    if (event.nativeEvent.isComposing) {
+      return;
+    }
+    if (META_CODES.has(event.code)) {
+      // ⌘ を押している間は、ほかのキーを離した知らせが届かないことがある（macOS）。先に離しておく。
+      releaseSources(isKeyboardSource);
+      return;
+    }
     const bit = keyBitOf(event);
     if (bit === undefined) {
       return;
@@ -117,17 +182,18 @@ export const ScreenPanel = memo(function ScreenPanel({
     // ページのスクロールや、ボタンの上での既定の動きを止める。
     event.preventDefault();
     if (!event.repeat) {
-      workbench.setKey(bit, true);
+      pressFrom(keyboardSource(event.code), bit);
     }
   };
 
   const onKeyUp = (event: KeyboardEvent<HTMLDivElement>): void => {
-    const bit = keyBitOf(event);
-    if (bit === undefined) {
+    // 押したと覚えたキーは、離すときに Ctrl・⌘・Alt が押されていても離す（押したままにしない）。
+    const source = keyboardSource(event.code);
+    if (!held.has(source)) {
       return;
     }
     event.preventDefault();
-    workbench.setKey(bit, false);
+    releaseFrom(source);
   };
 
   const onBlur = (event: FocusEvent<HTMLDivElement>): void => {
@@ -135,15 +201,50 @@ export const ScreenPanel = memo(function ScreenPanel({
     if (event.relatedTarget instanceof Node && event.currentTarget.contains(event.relatedTarget)) {
       return;
     }
+    held.clear();
     workbench.releaseAllKeys();
   };
 
   const press = (bit: number) => (event: PointerEvent<HTMLButtonElement>) => {
-    // 押したまま指やポインターがボタンの外へ出ても、離すまで受け続ける。
-    event.currentTarget.setPointerCapture?.(event.pointerId);
-    workbench.setKey(bit, true);
+    // 押したまま指やポインターがボタンの外へ出ても、離すまで受け続ける（ポインターを捕まえる）。
+    // 捕まえられないとき（そのポインターがもう無い、など）も、押すのは受ける。そのときは、ボタンの外へ
+    // 出たところで離す（下の onPointerLeave。捕まえている間は、外へ出た知らせは来ない）。
+    try {
+      event.currentTarget.setPointerCapture?.(event.pointerId);
+    } catch {
+      // 何もしない。
+    }
+    pressFrom(pointerSource(event.pointerId), bit);
   };
-  const release = (bit: number) => () => workbench.setKey(bit, false);
+  const release = (event: PointerEvent<HTMLButtonElement>): void => releaseFrom(pointerSource(event.pointerId));
+
+  // フォーカスのあるボタンは、Space・Enter でも押せる（押している間だけ）。
+  const pressByKey = (bit: number) => (event: KeyboardEvent<HTMLButtonElement>) => {
+    if (!BUTTON_PRESS_CODES.has(event.code) || event.nativeEvent.isComposing) {
+      return;
+    }
+    if (event.ctrlKey || event.metaKey || event.altKey) {
+      return;
+    }
+    // ボタンの既定の動き（クリック）と、ページのスクロールを止める。
+    event.preventDefault();
+    if (!event.repeat) {
+      pressFrom(buttonSource(bit, event.code), bit);
+    }
+  };
+  const releaseByKey = (bit: number) => (event: KeyboardEvent<HTMLButtonElement>) => {
+    const source = buttonSource(bit, event.code);
+    if (!held.has(source)) {
+      return;
+    }
+    event.preventDefault();
+    releaseFrom(source);
+  };
+  /** ボタンからフォーカスが外れたら、その上で押していたキーを離す（離した知らせは、移った先に届く）。 */
+  const releaseButtonKeys = (bit: number) => () => {
+    const prefix = buttonSourcePrefix(bit);
+    releaseSources((source) => source.startsWith(prefix));
+  };
 
   const views = keysOf(keys);
   const keyButton = (view: KeyView | undefined) => {
@@ -160,9 +261,13 @@ export const ScreenPanel = memo(function ScreenPanel({
         aria-describedby={inPast ? noticeId : undefined}
         disabled={inPast}
         onPointerDown={press(view.bit)}
-        onPointerUp={release(view.bit)}
-        onPointerCancel={release(view.bit)}
-        onLostPointerCapture={release(view.bit)}
+        onPointerUp={release}
+        onPointerCancel={release}
+        onLostPointerCapture={release}
+        onPointerLeave={release}
+        onKeyDown={pressByKey(view.bit)}
+        onKeyUp={releaseByKey(view.bit)}
+        onBlur={releaseButtonKeys(view.bit)}
         className={`h-9 w-9 touch-none rounded border font-mono text-sm font-bold select-none disabled:cursor-not-allowed disabled:opacity-60 ${
           view.pressed ? 'border-ok bg-ok text-canvas' : 'border-line bg-raised text-ink'
         }`}

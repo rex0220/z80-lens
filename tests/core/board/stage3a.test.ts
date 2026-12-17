@@ -149,6 +149,38 @@ describe('Board: キー入力と履歴', () => {
     runBatch(board, { maxSteps: 30 });
     expect(board.memory.peek(0xF000)).toBe(0x0F);
   });
+
+  it('連続実行の区切りで変えたキーは、すぐ次の IN から読め、なぞり直しても同じ命令から見える', () => {
+    const board = new Board();
+    board.loadProgram(MIRROR);
+    board.keys.setValue(0x01);
+    runBatch(board, { maxSteps: 3 }); // IN・LD・JR
+    expect(board.memory.peek(0xF000)).toBe(0x01);
+
+    // 区切りで変える。すぐ次の 1 命令（IN）が新しい値を読む（古い値を 1 回読むことは無い）。
+    board.keys.setValue(0x80);
+    runBatch(board, { maxSteps: 1 });
+    expect(board.cpu.getState().A).toBe(0x80);
+    expect(board.memory.peek(0xF000)).toBe(0x01);
+    runBatch(board, { maxSteps: 1 });
+    expect(board.memory.peek(0xF000)).toBe(0x80);
+    expect(board.history.length).toBe(5);
+
+    // 位置 2（LD の後）へ戻し、連続実行でなぞる。キーの変化は、3 つ目の記録（JR）の後ろに付いている。
+    board.history.seek(2);
+    expect(board.keys.value).toBe(0x01);
+    runBatch(board, { maxSteps: 1 });
+    expect(board.keys.value).toBe(0x80);
+    expect(board.cpu.getState().A).toBe(0x01);
+    runBatch(board, { maxSteps: 1 });
+    expect(board.cpu.getState().A).toBe(0x80);
+    expect(board.memory.peek(0xF000)).toBe(0x01);
+    runBatch(board, { maxSteps: 1 });
+    expect(board.memory.peek(0xF000)).toBe(0x80);
+    expect(board.history.isAtLatest).toBe(true);
+    // なぞっただけで、記録は増えていない。
+    expect(board.history.length).toBe(5);
+  });
 });
 
 describe('Board: 画面（VRAM）はふつうの RAM', () => {

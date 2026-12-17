@@ -88,7 +88,7 @@ describe('Workbench のキー入力', () => {
     expect(notifications()).toBe(3);
   });
 
-  it('過去の位置では、押す・離す・すべて離すのどれも受けない（その位置のキーの状態を表す）', async () => {
+  it('過去の位置では、ボードを変えず、知らせない（その位置のキーの状態を表す）。押すのは受けない', async () => {
     const { workbench, notifications } = await loaded();
     workbench.step();
     workbench.setKey(3, true);
@@ -104,13 +104,136 @@ describe('Workbench のキー入力', () => {
     const before = notifications();
 
     workbench.setKey(0, true);
-    workbench.setKey(3, false);
-    workbench.releaseAllKeys();
-    // 番号の検査もしない（何もしない）。
+    // 押してあるキーを、過去の位置でもう一度押しても、何も起きない（最新へ戻ったときに離れたりしない）。
+    workbench.setKey(3, true);
+    // 番号の検査もしない（何もしない）。0〜7 でない番号の「離す」は、覚えない
+    // （シフトの数が 32 で回って、ビット 3 に当たる番号を選んである）。
     workbench.setKey(99, true);
+    workbench.setKey(99, false);
+    workbench.setKey(35, false);
+    workbench.setKey(-29, false);
+    workbench.setKey(3.5, false);
     expect(workbench.board.keys.value).toBe(0x08);
     expect(notifications()).toBe(before);
     expect(workbench.board.history.length).toBe(3);
+
+    // 最新へ戻っても、過去の位置で押したキーは押されていない。押してあったキーは、そのまま。
+    workbench.goToLatest();
+    expect(workbench.getSnapshot().devices.keys).toBe(0x08);
+  });
+
+  it('過去の位置で離したキーは、その位置では変わらず、最新へ戻ったときに離れる', async () => {
+    const { workbench, notifications } = await loaded();
+    workbench.step();
+    workbench.setKey(3, true);
+    workbench.setKey(4, true);
+    workbench.step();
+    workbench.stepBack();
+    expect(workbench.board.keys.value).toBe(0x18);
+    const before = notifications();
+
+    workbench.setKey(3, false);
+    expect(workbench.board.keys.value).toBe(0x18);
+    expect(notifications()).toBe(before);
+
+    workbench.goToLatest();
+    // 離したキーだけが離れ、ほかのキーは押されたまま。その知らせ 1 回に入っている。
+    expect(workbench.getSnapshot().devices.keys).toBe(0x10);
+    expect(notifications()).toBe(before + 1);
+    expect(workbench.board.history.length).toBe(2);
+
+    // 履歴の中の当時の値は変わらない。離したのは、最新の位置での出来事。
+    workbench.stepBack();
+    expect(workbench.getSnapshot().devices.keys).toBe(0x18);
+    workbench.goToLatest();
+    expect(workbench.getSnapshot().devices.keys).toBe(0x10);
+
+    // 覚えは 1 度きり。後から押したキーを、次に過去から戻ったときに離さない。
+    workbench.setKey(3, true);
+    workbench.step();
+    workbench.stepBack();
+    workbench.goToLatest();
+    expect(workbench.getSnapshot().devices.keys).toBe(0x18);
+  });
+
+  it('過去の位置で 2 つのキーを順に離すと、最新へ戻ったときに両方が離れる', async () => {
+    const { workbench } = await loaded();
+    workbench.setKey(1, true);
+    workbench.setKey(3, true);
+    workbench.setKey(6, true);
+    workbench.step();
+    workbench.stepBack();
+    workbench.setKey(3, false);
+    workbench.setKey(6, false);
+    workbench.goToLatest();
+    expect(workbench.getSnapshot().devices.keys).toBe(0x02);
+  });
+
+  it('過去の位置での「すべて離す」も、最新へ戻ったときに効く', async () => {
+    const { workbench } = await loaded();
+    workbench.setKey(0, true);
+    workbench.setKey(7, true);
+    workbench.step();
+    workbench.stepBack();
+    workbench.releaseAllKeys();
+    expect(workbench.board.keys.value).toBe(0x81);
+    workbench.goToLatest();
+    expect(workbench.getSnapshot().devices.keys).toBe(0x00);
+  });
+
+  it.each([
+    ['スライダーで最新へ', (workbench: Workbench) => workbench.seekHistory(workbench.board.history.length)],
+    ['Step で最新に着く', (workbench: Workbench) => workbench.step()],
+    ['Reset', (workbench: Workbench) => workbench.reset()],
+    ['Intel HEX の読み込み', (workbench: Workbench) => workbench.loadHex('a.hex', ':0100000076 89\n:00000001FF'.replace(' ', ''))],
+    ['履歴の記録を切る', (workbench: Workbench) => workbench.setHistoryRecording(false)],
+  ])('過去の位置で離したキーは、%s でも離れる', async (_name, arrive) => {
+    const { workbench } = await loaded();
+    workbench.setKey(5, true);
+    workbench.step();
+    workbench.stepBack();
+    workbench.setKey(5, false);
+    expect(workbench.board.keys.value).toBe(0x20);
+    arrive(workbench);
+    expect(workbench.board.history.isAtLatest).toBe(true);
+    expect(workbench.board.keys.value).toBe(0x00);
+    expect(workbench.getSnapshot().devices.keys).toBe(0x00);
+  });
+
+  it('過去の位置で離し、まだ過去にいるあいだは離れない。Run でなぞって最新に着くと離れる', async () => {
+    const { workbench, clock } = await loaded();
+    workbench.setKey(2, true);
+    for (let count = 0; count < 8; count++) {
+      workbench.step();
+    }
+    workbench.seekHistory(2);
+    workbench.setKey(2, false);
+    // 過去の中を動いても、離れない。
+    workbench.seekHistory(5);
+    expect(workbench.getSnapshot().devices.keys).toBe(0x04);
+    expect(workbench.board.history.isAtLatest).toBe(false);
+
+    workbench.setSpeed('4mhz');
+    workbench.run();
+    clock.frames(3);
+    workbench.pause();
+    expect(workbench.board.history.isAtLatest).toBe(true);
+    expect(workbench.getSnapshot().devices.keys).toBe(0x00);
+    // 離した後に実行した命令は、離れた値を読む（LED に写る）。
+    for (let count = 0; count < 4; count++) {
+      workbench.step();
+    }
+    expect(workbench.board.leds.value).toBe(0x00);
+  });
+
+  it('プログラムの読み込み（アセンブル）でも、過去の位置で離したキーは離れる', async () => {
+    const { workbench } = await loaded();
+    workbench.setKey(6, true);
+    workbench.step();
+    workbench.stepBack();
+    workbench.setKey(6, false);
+    expect((await workbench.loadSource(MIRROR)).status).toBe('loaded');
+    expect(workbench.getSnapshot().devices.keys).toBe(0x00);
   });
 
   it('最新の位置では、キーの番号を検査する', async () => {

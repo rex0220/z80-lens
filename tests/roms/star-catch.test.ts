@@ -426,6 +426,29 @@ describe('流れ星キャッチ: 受け皿', () => {
     start(game);
     expect(columnsWhile(game, KEY_LEFT | KEY_RIGHT, 5)).toEqual([8, 8, 8, 8, 8]);
     expect(columnsWhile(game, 0xFF & ~(KEY_LEFT | KEY_RIGHT), 5)).toEqual([8, 8, 8, 8, 8]);
+    // ほかのキーと一緒でも、左右が両方なら動かない。
+    expect(columnsWhile(game, 0xFF, 5)).toEqual([8, 8, 8, 8, 8]);
+  });
+
+  it.each([
+    ['左の端', 0, KEY_RIGHT, 1],
+    ['右の端', 15, KEY_LEFT, 14],
+  ])('%s にいても、左右を一緒に押すと動かない（動いた後の休みにも入らない）', async (_name, edge, inward, next) => {
+    const game = await boot();
+    start(game);
+    game.board.memory.write(VARS.LIVES, 0xFF); // 端まで動くあいだに、ゲームが終わらないように
+    moveDishTo(game, edge);
+    expect(columnsWhile(game, 0x00, REST)).toEqual(Array.from({ length: REST }, () => edge));
+    expect(variable(game, 'COOL')).toBe(0);
+
+    expect(columnsWhile(game, KEY_LEFT | KEY_RIGHT, 4)).toEqual([edge, edge, edge, edge]);
+    expect(variable(game, 'COOL')).toBe(0);
+    // ほかのキー（A など）が一緒でも、左右が両方なら動かない。
+    expect(columnsWhile(game, KEY_LEFT | KEY_RIGHT | KEY_A, 2)).toEqual([edge, edge]);
+    expect(columnsWhile(game, 0xFF, 2)).toEqual([edge, edge]);
+    expect(variable(game, 'COOL')).toBe(0);
+    // 休みに入っていないので、次のフレームですぐ動ける。
+    expect(columnsWhile(game, inward, 1)).toEqual([next]);
   });
 
   it('動く途中のどの命令の後でも、受け皿は画面から消えない（新しい場所に描いてから、古いほうを消す）', async () => {
@@ -434,11 +457,13 @@ describe('流れ星キャッチ: 受け皿', () => {
     game.board.keys.setValue(KEY_LEFT);
     let fewest = Number.POSITIVE_INFINITY;
     let most = 0;
-    while (runToStep(game, 'WAIT')) {
+    // 命令の数に上限を置く（ゲームを壊したときに、テストが終わらなくならないように）。
+    for (let steps = 0; steps < 10_000 && runToStep(game, 'WAIT'); steps++) {
       const dots = litDots(game, DISHY);
       fewest = Math.min(fewest, dots);
       most = Math.max(most, dots);
     }
+    expect(game.board.cpu.pc).toBe(addressOf(game, 'WAIT'));
     expect(variable(game, 'DISHX')).toBe(7);
     expect(fewest).toBe(DISH_DOTS);
     expect(most).toBe(DISH_DOTS * 2);
@@ -568,5 +593,71 @@ describe('流れ星キャッチ: 履歴', () => {
     board.history.seek(end.position);
     expect(screenBytes(game)).toEqual(end.screen);
     expect(board.keys.value).toBe(KEY_LEFT);
+  });
+
+  /** 巻き戻しで比べるもの（画面・LED・7 セグメント・変数）。 */
+  function seen(game: Game) {
+    return {
+      screen: screenBytes(game),
+      leds: game.board.leds.value,
+      digits: score(game),
+      variables: Object.fromEntries(Object.keys(VARS).map((name) => [name, variable(game, name as keyof typeof VARS)])),
+    };
+  }
+
+  it.each([
+    ['受ける（得点 09 → 10）', true],
+    ['のがす（LED 0x07 → 0x03）', false],
+  ])('星が着くところをまたいで巻き戻すと、得点・LED・画面が戻る: %s', async (_name, caught) => {
+    const game = await boot(200_000);
+    const { board } = game;
+    start(game);
+    // 受け皿を星の列（受ける）か隣の列（のがす）へ動かし、着く 2 フレーム前まで、待ちを縮めて進める。
+    const column = variable(game, 'STARX');
+    moveDishTo(game, caught ? column : column === 0 ? 1 : column - 1);
+    for (let count = 0; count < LANDY && variable(game, 'STARY') < LANDY - 2; count++) {
+      expect(frame(game)).toBe('frame');
+    }
+    expect(variable(game, 'STARY')).toBe(LANDY - 2);
+    game.board.memory.write(VARS.SCORE, 0x09);
+    const startPosition = board.history.position;
+    const before = seen(game);
+    expect(before.leds).toBe(0x07);
+    expect(before.digits.slice(2)).toEqual([DIGITS[0], DIGITS[0]]);
+
+    // ここからは、待ちを縮めない（メモリを外から書き換えない）で、着くところをまたぐ 3 フレーム。
+    for (let index = 0; index < 3; index++) {
+      expect(frame(game, true)).toBe('frame');
+    }
+    const endPosition = board.history.position;
+    const after = seen(game);
+    if (caught) {
+      expect(after.digits.slice(2)).toEqual([DIGITS[1], DIGITS[0]]);
+      expect(after.variables.SCORE).toBe(0x10);
+      expect(after.variables.SPEED).toBe(SLOW - 1);
+      expect(after.leds).toBe(0x07);
+    } else {
+      expect(after.leds).toBe(0x03);
+      expect(after.variables.LIVES).toBe(0x03);
+      expect(after.digits).toEqual(before.digits);
+      expect(after.variables.SPEED).toBe(SLOW);
+    }
+    // 次の星が、上に出ている。
+    expect(after.variables.STARY).toBeLessThan(3);
+    expect(after.screen).not.toEqual(before.screen);
+
+    board.history.seek(startPosition);
+    expect(seen(game)).toEqual(before);
+    board.history.seek(endPosition);
+    expect(seen(game)).toEqual(after);
+
+    // 1 命令ずつなぞり直しても、同じところに着く。
+    board.history.seek(startPosition);
+    for (let steps = startPosition; steps < endPosition; steps++) {
+      board.step();
+    }
+    expect(board.history.position).toBe(endPosition);
+    expect(board.history.isAtLatest).toBe(true);
+    expect(seen(game)).toEqual(after);
   });
 });
