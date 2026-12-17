@@ -1,4 +1,6 @@
-import { readFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { readdirSync, readFileSync, statSync } from 'node:fs';
+import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import {
@@ -23,6 +25,7 @@ import { codeBlocks, inlineCode, links, sections, tableRows } from '../helpers/m
 
 const BSP_DIR = fileURLToPath(new URL('../../bsp', import.meta.url));
 const SRC_DIR = fileURLToPath(new URL('../../src', import.meta.url));
+const SDCC_DIR = fileURLToPath(new URL('../../bsp/sdcc', import.meta.url));
 
 function read(path: string): string {
   return readFileSync(new URL(`../../bsp/sdcc/${path}`, import.meta.url), 'utf8');
@@ -98,6 +101,31 @@ describe('ビルドの設定', () => {
       .filter((line) => line !== '' && !line.startsWith('#'));
     expect(ignored).not.toContain('*.ihx');
     expect(ignored).toEqual(expect.arrayContaining(['*.rel', '*.lst', '*.sym', '*.asm', '*.map', '*.noi', '*.lk']));
+    // サンプルの記号の一覧は入れる（tests/bsp/functions.test.ts が、関数の番地を名前で読む）。*.noi の後で戻す。
+    expect(ignored.indexOf('!examples/hello.noi')).toBeGreaterThan(ignored.indexOf('*.noi'));
+    expect(ignored.indexOf('!examples/counter.noi')).toBeGreaterThan(ignored.indexOf('*.noi'));
+  });
+
+  it('make clean は、サンプルの .ihx と .noi・手で書いたアセンブリを消さない（S2c1-12）', () => {
+    const makefile = read('Makefile');
+    const clean = /^clean:\n((?:\t.*\n)+)/m.exec(makefile)?.[1] ?? '';
+    const removed = clean.replace(/\\\n/g, ' ').split(/\s+/).filter((word) => word !== '' && word !== 'rm' && word !== '-f');
+    expect(removed).toEqual(expect.arrayContaining(['*.rel', '$(GENERATED_ASM)', '$(CLEAN_NOI)', 'examples/*.map']));
+    for (const kept of ['*.asm', '*.s', '*.noi', '*.ihx', 'examples/*.asm', 'examples/*.noi', 'examples/*.ihx']) {
+      expect(removed).not.toContain(kept);
+    }
+    // 消すのは、C から作ったアセンブリと、サンプルでない .noi だけ。
+    expect(makefile).toContain('GENERATED_ASM := $(patsubst %.c,%.asm,z80lens.c $(wildcard examples/*.c))');
+    expect(makefile).toContain('CLEAN_NOI := $(filter-out $(EXAMPLES:.ihx=.noi),$(wildcard examples/*.noi))');
+  });
+
+  it('リンクの後に、ROM に入るかを確かめ、越えたら .ihx を消して止まる', () => {
+    const link = /^examples\/%\.ihx: .*\n((?:\t.*\n)+)/m.exec(read('Makefile'))?.[1] ?? '';
+    expect(link.split('\n').map((line) => line.trim())).toEqual([
+      '$(SDCC) $(LDFLAGS) -o $@ crt0.rel z80lens.rel examples/$*.rel',
+      '@awk -f check-rom.awk $@ || { rm -f $@; exit 1; }',
+      '',
+    ]);
   });
 
   it.each([
@@ -105,10 +133,48 @@ describe('ビルドの設定', () => {
     ['z80lens.h', '/* SPDX-License-Identifier: MIT */'],
     ['z80lens.c', '/* SPDX-License-Identifier: MIT */'],
     ['Makefile', '# SPDX-License-Identifier: MIT'],
+    ['check-rom.awk', '# SPDX-License-Identifier: MIT'],
     ['examples/hello.c', '/* SPDX-License-Identifier: MIT */'],
     ['examples/counter.c', '/* SPDX-License-Identifier: MIT */'],
   ])('%s の 1 行目は SPDX の行', (path, line) => {
     expect(read(path).split('\n')[0]).toBe(line);
+  });
+});
+
+describe('ROM の検査（check-rom.awk。S2c1-12）', () => {
+  /** `check-rom.awk` に Intel HEX を渡した結果（終わりの値と、出した文）。 */
+  function checkRom(hex: string): { status: number | null; output: string } {
+    const result = spawnSync('awk', ['-f', 'check-rom.awk'], { cwd: SDCC_DIR, input: hex, encoding: 'utf8' });
+    return { status: result.status, output: result.stdout };
+  }
+
+  /** 番地の欄が `address` で、`length` バイト（中身は 0）のレコード。チェックサムは検査で見ない。 */
+  function record(type: number, address: number, length: number): string {
+    const hex = (value: number, digits: number): string => value.toString(16).toUpperCase().padStart(digits, '0');
+    return `:${hex(length, 2)}${hex(address, 4)}${hex(type, 2)}${'00'.repeat(length)}00\n`;
+  }
+
+  /** データのレコード（種類 00）。 */
+  function data(address: number, length: number): string {
+    return record(0x00, address, length);
+  }
+
+  const EOF = ':00000001FF\n';
+
+  it.each(['hello.ihx', 'counter.ihx'])('サンプルの %s は通る', (name) => {
+    expect(checkRom(read(`examples/${name}`))).toEqual({ status: 0, output: '' });
+  });
+
+  it('0x3FFF で終わるデータは通り、0x4000 に掛かれば、いちばん後ろの番地を出して止まる', () => {
+    expect(checkRom(`${data(0x3FF0, 16)}${EOF}`)).toEqual({ status: 0, output: '' });
+    const over = checkRom(`${data(0x0100, 4)}${data(0x3FF1, 16)}${data(0x0200, 4)}${EOF}`);
+    expect(over.status).toBe(1);
+    expect(over.output).toContain('the program reaches 0x4000, past the end of ROM (0x3FFF)');
+  });
+
+  it('長さ 0 のデータのレコードと、ほかの種類のレコードは、番地の欄が ROM の外でも数えない', () => {
+    expect(checkRom(`${data(0x4800, 0)}${EOF}`)).toEqual({ status: 0, output: '' });
+    expect(checkRom(`${record(0x04, 0x4800, 2)}${record(0x05, 0x4800, 4)}${EOF}`)).toEqual({ status: 0, output: '' });
   });
 });
 
@@ -146,6 +212,21 @@ describe('サイトの側は bsp/ を読まない（docs/architecture.md S2c1-6�
       ({ file, specifier }) => isRelativeImportInside(BSP_DIR, file, specifier) || specifier.includes('bsp/'),
     );
     expect(references.map(({ relativeFile, specifier }) => `${relativeFile} -> ${specifier}`)).toEqual([]);
+  });
+
+  it('src/ のどのファイルにも、bsp/ の道筋は無い（new URL・import.meta.glob も）。CSS の読み取りから外す行だけ', () => {
+    const files = readdirSync(SRC_DIR, { recursive: true, encoding: 'utf8' })
+      .map((path) => join(SRC_DIR, path))
+      .filter((path) => statSync(path).isFile());
+    expect(files.length).toBeGreaterThan(100);
+    const lines = files.flatMap((path) =>
+      readFileSync(path, 'utf8')
+        .split('\n')
+        .filter((line) => /\bbsp\b/.test(line))
+        .map((line) => `${path.slice(SRC_DIR.length + 1)}: ${line.trim()}`),
+    );
+    // Tailwind は、リポジトリのファイルからクラス名を拾う。bsp/ の C とアセンブリの語を拾わないよう外す。
+    expect(lines).toEqual([`ui/theme.css: @source not '../../bsp';`]);
   });
 
   it('見分け方そのもの: src/ から bsp/ への参照は、中に入ると判定される', () => {

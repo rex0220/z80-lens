@@ -361,13 +361,14 @@ export async function openStartup<T extends StartupPreset>(
 /**
  * `#` の後ろが変わったときにすること。
  *
- * - `none`: `#code=` が無い、または今のソースと同じ（何もしない）
+ * - `none`: `#code=` が無い（何もしない）
+ * - `same`: 今のソースと同じ（ソースは入れ替えない。Intel HEX を表示していれば、エディタを出す。S2c1-12）
  * - `warning`: `#code=` を読めない（今のソースはそのまま）
  * - `open`: エディタに入れる（今のソースは、失われても困らない）。アセンブルはしない
  * - `confirm`: エディタに入れると、手を加えた内容が失われる（入れる前に確かめる）
  */
 export type HashChangePlan =
-  | { readonly kind: 'none' }
+  | { readonly kind: 'none' | 'same' }
   | { readonly kind: 'warning'; readonly warning: Exclude<ShareWarning, 'unknownSample'> }
   | { readonly kind: 'open' | 'confirm'; readonly source: string };
 
@@ -394,7 +395,7 @@ export async function planHashChange(
   }
   const current = currentSource();
   if (decoded.source === current) {
-    return { kind: 'none' };
+    return { kind: 'same' };
   }
   return { kind: wouldLoseEdits(presets, current) ? 'confirm' : 'open', source: decoded.source };
 }

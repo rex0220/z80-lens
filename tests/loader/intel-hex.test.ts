@@ -226,7 +226,7 @@ describe('誤り（種類・行・数）', () => {
     expect(error(parseIntelHex(text))).toEqual(expected);
   });
 
-  it('1 行の中の順: 長さはチェックサムより先、チェックサムは終わりの後ろより先、終わりの後ろは種類より先、2 つ目の開始番地は範囲より先、範囲は重なりより先', () => {
+  it('1 行の中の順: 長さはチェックサムより先、チェックサムは終わりの後ろより先、終わりの後ろは種類より先、範囲は 2 つ目の開始番地より先、範囲は重なりより先', () => {
     // 長さもチェックサムも違う。
     expect(error(parseIntelHex(':0300000001FF')).kind).toBe('length');
     // 終わりの後ろで、チェックサムが違う。
@@ -236,10 +236,26 @@ describe('誤り（種類・行・数）', () => {
       kind: 'after-eof',
       line: 3,
     });
-    // 2 つ目の開始番地で、範囲の外（2 つ目が先）。
-    expect(
-      error(parseIntelHex(lines(startRecord(0x05, 0, 0), startRecord(0x05, 0x0001, 0), EOF_RECORD))).kind,
-    ).toBe('start-twice');
+    // 2 つ目の開始番地で、範囲の外（範囲が先。S2c1-3 (c) の表の順。S2c1-12 で直した）。
+    expect(error(parseIntelHex(lines(startRecord(0x05, 0, 0), startRecord(0x05, 0x0001, 0), EOF_RECORD)))).toEqual({
+      kind: 'beyond-64k',
+      line: 2,
+      target: 'start',
+      first: 0x10000,
+      last: 0x10000,
+    });
+    expect(error(parseIntelHex(lines(startRecord(0x05, 0, 0), startRecord(0x03, 0x0FFF, 0x0010), EOF_RECORD)))).toEqual({
+      kind: 'beyond-64k',
+      line: 2,
+      target: 'start',
+      first: 0x10000,
+      last: 0x10000,
+    });
+    // 2 つ目の開始番地で、範囲の中（2 つ目の誤り）。
+    expect(error(parseIntelHex(lines(startRecord(0x05, 0, 0), startRecord(0x03, 0x0FFF, 0x000F), EOF_RECORD)))).toEqual({
+      kind: 'start-twice',
+      line: 2,
+    });
     // 範囲の外で、前のデータと重なる（範囲が先）。
     expect(
       error(parseIntelHex(lines(dataRecord(0xFFFF, [1]), dataRecord(0xFFFF, [1, 2]), EOF_RECORD))).kind,
@@ -341,5 +357,104 @@ describe('返すもの', () => {
       { address: 0x8000, bytes: [4] },
     ]);
     expect(second.segments[0]?.bytes).not.toBe(first.segments[0]?.bytes);
+  });
+});
+
+describe('レビューで足した境目（S2c1-12）', () => {
+  const record = dataRecord(0x1234, [0xAB]);
+
+  it.each([
+    ['BOM が 2 つ', `\uFEFF\uFEFF${record}`, 1],
+    ['空白の後ろの BOM', ` \uFEFF${record}`, 1],
+    ['2 行目の BOM', `\n\uFEFF${record}`, 2],
+    ['先頭の NBSP', `\u00A0${record}`, 1],
+    ['先頭の全角の空白', `\u3000${record}`, 1],
+  ])('%s は、レコードの始まりと認めない', (_name, text, line) => {
+    expect(error(parseIntelHex(lines(text, EOF_RECORD)))).toEqual({ kind: 'not-record', line });
+  });
+
+  it.each([
+    ['終わりの BOM', `${record}\uFEFF`],
+    ['終わりの NBSP', `${record}\u00A0`],
+    ['途中のタブ', ':0100\t0000FF00'],
+    ['途中の垂直タブ', ':0100\u000B0000FF00'],
+    ['Unicode の行の区切り（改行に数えない）', `${record}\u2028${EOF_RECORD}`],
+  ])('%s は書式の誤り', (_name, text) => {
+    expect(error(parseIntelHex(text))).toEqual({ kind: 'syntax', line: 1 });
+  });
+
+  it('行の途中の長い空白でも、手間は行の長さに比例する（前後の空白を取る処理）', () => {
+    // 2 乗の手間なら、10 万文字で数秒かかる（直す前の正規表現。S2c1-12 の M-01）。
+    const text = `:${' '.repeat(100_000)}0`;
+    const started = performance.now();
+    expect(error(parseIntelHex(text))).toEqual({ kind: 'syntax', line: 1 });
+    expect(performance.now() - started).toBeLessThan(500);
+    // 前後の長い空白は取る。
+    expect(program(parseIntelHex(lines(`${' \t'.repeat(50_000)}${record}${'\t '.repeat(50_000)}`, EOF_RECORD))).byteCount).toBe(1);
+  });
+
+  it('巨大な行でも、長さの欄は 8 ビットに丸めずに比べ、書式の誤りを先に返す', () => {
+    expect(error(parseIntelHex(`:${'00'.repeat(100_005)}`))).toEqual({
+      kind: 'length',
+      line: 1,
+      declared: 0,
+      actual: 100_000,
+    });
+    expect(error(parseIntelHex(`:${'00'.repeat(100_005)}GG`))).toEqual({ kind: 'syntax', line: 1 });
+    // 終わりの後ろでも、長さが先。
+    expect(error(parseIntelHex(lines(EOF_RECORD, ':0300000001FF')))).toEqual({
+      kind: 'length',
+      line: 2,
+      declared: 3,
+      actual: 1,
+    });
+  });
+
+  it('チェックサムの正しい値が 0x00 でも、その値を返す', () => {
+    expect(error(parseIntelHex(':01000000FF01'))).toEqual({ kind: 'checksum', line: 1, written: 0x01, expected: 0x00 });
+    expect(Array.from(program(parseIntelHex(lines(':01000000FF00', EOF_RECORD))).segments[0]?.bytes ?? [])).toEqual([0xFF]);
+  });
+
+  it('開始番地: 明示した 0 はいちばん小さい番地で置き換えない。03 と 05 の大きな値を 16 ビットに切り詰めない', () => {
+    const zero = program(parseIntelHex(lines(dataRecord(0x8000, [0x76]), startRecord(0x03, 0, 0), EOF_RECORD)));
+    expect([zero.entry, zero.entrySource]).toEqual([0, 'start-record']);
+    expect(error(parseIntelHex(startRecord(0x03, 0xFFFF, 0xFFFF)))).toEqual({
+      kind: 'beyond-64k',
+      line: 1,
+      target: 'start',
+      first: 0x10FFEF,
+      last: 0x10FFEF,
+    });
+    expect(error(parseIntelHex(startRecord(0x05, 0x8000, 0)))).toEqual({
+      kind: 'beyond-64k',
+      line: 1,
+      target: 'start',
+      first: 0x80000000,
+      last: 0x80000000,
+    });
+  });
+
+  it('前の行の 2 つ以上と重なるときは、いちばん小さい番地と、そこを書いた行を返す', () => {
+    const text = lines(
+      dataRecord(0x4004, [0xA0]),
+      dataRecord(0x4002, [0xB0]),
+      dataRecord(0x4003, [0xC0]),
+      dataRecord(0x4000, [0, 1, 2, 3, 4]),
+      EOF_RECORD,
+    );
+    expect(error(parseIntelHex(text))).toEqual({ kind: 'overlap', line: 4, address: 0x4002, previousLine: 2 });
+  });
+
+  it('255 バイトのレコードで 0xFFFF ちょうどまで置ける（1 つ後ろからは範囲の外）', () => {
+    const bytes = Array.from({ length: 0xFF }, (_, index) => index);
+    const image = program(parseIntelHex(lines(dataRecord(0xFF01, bytes), EOF_RECORD)));
+    expect(plain(image.segments)).toEqual([{ address: 0xFF01, bytes }]);
+    expect(error(parseIntelHex(lines(dataRecord(0xFF02, bytes), EOF_RECORD)))).toEqual({
+      kind: 'beyond-64k',
+      line: 1,
+      target: 'data',
+      first: 0xFF02,
+      last: 0x10000,
+    });
   });
 });

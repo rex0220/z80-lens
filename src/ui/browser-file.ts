@@ -33,7 +33,8 @@ function carriesFiles(transfer: DataTransfer | undefined): transfer is DataTrans
  * `target`（ページでは `window`）に落とされたファイルを受ける。戻り値を呼ぶと、受けるのをやめる。
  *
  * ファイルを運んでいるときだけ、ブラウザの既定の動き（ファイルを開く）を止め、中の部品へは伝えない
- * （エディタは、落とされたファイルの中身を文書に入れる。ページのどこに落としても、Intel HEX の読み込みにする）。
+ * （`dragenter`・`dragover`・`dragleave`・`drop` のすべて。エディタは、落とされたファイルの中身を文書に入れる。
+ * ページのどこに落としても、Intel HEX の読み込みにする）。
  * 中の部品より先に受けるので、捕まえる段階（capture）で受ける。文字などを運んでいるときは何もしない
  * （エディタへの文字のドロップは、今までどおり）。
  */
@@ -54,6 +55,7 @@ export function listenForFileDrop(target: EventTarget, handlers: FileDropHandler
       return;
     }
     event.preventDefault();
+    event.stopPropagation();
     setDepth(depth + 1);
   };
   const over = (event: Event): void => {
@@ -67,9 +69,11 @@ export function listenForFileDrop(target: EventTarget, handlers: FileDropHandler
     transfer.dropEffect = 'copy';
   };
   const leave = (event: Event): void => {
-    if (depth === 0 || !carriesFiles(transferOf(event))) {
+    // 運んでいる途中なら、運んでいるものの種類は見ずに数える（終わりの出来事で種類が読めなくても、枠を残さない）。
+    if (depth === 0) {
       return;
     }
+    event.stopPropagation();
     setDepth(depth - 1);
   };
   const drop = (event: Event): void => {

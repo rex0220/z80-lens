@@ -263,6 +263,19 @@ describe('Workbench: ソースのパネルに出すもの（sourceView）', () =
     expect(h.snapshot().program?.kind).toBe('assembly');
   });
 
+  it('アセンブルを待つあいだに HEX を出しても、エラーならエディタを出す（誤りはエディタのソースのもの。S2c1-12 の M-3）', async () => {
+    const h = await withSource();
+    loadHex(h);
+    const program = h.snapshot().program;
+    const pending = h.workbench.loadSource(BROKEN);
+    h.workbench.showHex();
+    expect(h.snapshot().sourceView).toBe('hex');
+    expect((await pending).status).toBe('failed');
+    expect(h.snapshot()).toMatchObject({ sourceView: 'editor', dirty: true, source: BROKEN });
+    expect(h.snapshot().assembleErrors.length).toBeGreaterThan(0);
+    expect(h.snapshot().program).toBe(program);
+  });
+
   it('アセンブルがエラーなら、エディタを出したまま、HEX は載ったまま', async () => {
     const h = await withSource();
     loadHex(h);

@@ -28,7 +28,8 @@ const FIXED_LENGTHS: ReadonlyMap<number, number> = new Map([
 ]);
 
 /** 行の前後で取る空白（空白とタブ）。 */
-const EDGE_BLANKS = /^[ \t]+|[ \t]+$/g;
+const SPACE = 0x20;
+const TAB = 0x09;
 const HEX_DIGITS = /^[0-9A-Fa-f]*$/;
 const BYTE_ORDER_MARK = '﻿';
 
@@ -38,15 +39,17 @@ interface TextLine {
   readonly text: string;
 }
 
-/** 改行（LF・CRLF・CR）で分ける。エディタ・アセンブラと同じ数え方（`countLines`）。 */
-function splitLines(text: string): TextLine[] {
-  const lines: TextLine[] = [];
+/**
+ * 改行（LF・CRLF・CR）で分ける。エディタ・アセンブラと同じ数え方（`countLines`）。
+ * 1 行ずつ渡す（最初の誤りで止めるので、後ろの行は作らない）。
+ */
+function* splitLines(text: string): Generator<TextLine> {
   let start = 0;
   let line = 1;
   for (let index = 0; index < text.length; index++) {
     const code = text.charCodeAt(index);
     if (code === 0x0A || code === 0x0D) {
-      lines.push({ line, text: text.slice(start, index) });
+      yield { line, text: text.slice(start, index) };
       if (code === 0x0D && text.charCodeAt(index + 1) === 0x0A) {
         index++;
       }
@@ -54,8 +57,28 @@ function splitLines(text: string): TextLine[] {
       line++;
     }
   }
-  lines.push({ line, text: text.slice(start) });
-  return lines;
+  yield { line, text: text.slice(start) };
+}
+
+/**
+ * 前後の空白とタブを取る。両端から数えるので、行の途中に長い空白があっても、行の長さに比例した手間で済む
+ * （正規表現の `[ \t]+$` は、途中の空白のそれぞれから行の終わりまでを試し、2 乗の手間になる）。
+ * BOM・NBSP・全角の空白などは取らない（`String.prototype.trim` と違う）。
+ */
+function trimEdgeBlanks(text: string): string {
+  let start = 0;
+  let end = text.length;
+  while (start < end && isBlank(text.charCodeAt(start))) {
+    start++;
+  }
+  while (end > start && isBlank(text.charCodeAt(end - 1))) {
+    end--;
+  }
+  return text.slice(start, end);
+}
+
+function isBlank(code: number): boolean {
+  return code === SPACE || code === TAB;
 }
 
 /** 書式とチェックサムを確かめた 1 つのレコード。 */
@@ -76,14 +99,15 @@ function readRecord(text: string, line: number): RecordResult {
   if (!HEX_DIGITS.test(digits) || digits.length % 2 !== 0 || digits.length < RECORD_OVERHEAD * 2) {
     return { ok: false, error: { kind: 'syntax', line } };
   }
+  // 長さの欄は 1 バイトなので、データは 255 バイトまで。バイトに直す前に、文字の数で比べる（巨大な行を配列にしない）。
+  const declared = Number.parseInt(digits.slice(0, 2), 16);
+  const actual = digits.length / 2 - RECORD_OVERHEAD;
+  if (declared !== actual) {
+    return { ok: false, error: { kind: 'length', line, declared, actual } };
+  }
   const bytes: number[] = [];
   for (let index = 0; index < digits.length; index += 2) {
     bytes.push(Number.parseInt(digits.slice(index, index + 2), 16));
-  }
-  const declared = bytes[0] ?? 0;
-  const actual = bytes.length - RECORD_OVERHEAD;
-  if (declared !== actual) {
-    return { ok: false, error: { kind: 'length', line, declared, actual } };
   }
   const written = bytes[bytes.length - 1] ?? 0;
   const sum = bytes.slice(0, -1).reduce((total, byte) => (total + byte) & 0xFF, 0);
@@ -124,7 +148,7 @@ export function parseIntelHex(text: string): IntelHexResult {
 
   const source = text.startsWith(BYTE_ORDER_MARK) ? text.slice(BYTE_ORDER_MARK.length) : text;
   for (const { line, text: raw } of splitLines(source)) {
-    const trimmed = raw.replace(EDGE_BLANKS, '');
+    const trimmed = trimEdgeBlanks(raw);
     if (trimmed === '') {
       continue;
     }
@@ -182,15 +206,16 @@ export function parseIntelHex(text: string): IntelHexResult {
       }
       case START_SEGMENT_ADDRESS:
       case START_LINEAR_ADDRESS: {
-        if (entry !== undefined) {
-          return fail({ kind: 'start-twice', line });
-        }
         const high = word(data, 0);
         const low = word(data, 2);
         // 03 は CS × 16 + IP、05 は 32 ビットの値。
         const start = type === START_SEGMENT_ADDRESS ? high * 16 + low : high * 0x10000 + low;
+        // レコードの中身の誤り（範囲）を、前のレコードとの関係の誤り（2 つ目）より先に見る（S2c1-3 (c) の表の順）。
         if (start > 0xFFFF) {
           return fail({ kind: 'beyond-64k', line, target: 'start', first: start, last: start });
+        }
+        if (entry !== undefined) {
+          return fail({ kind: 'start-twice', line });
         }
         entry = start;
         break;

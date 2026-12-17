@@ -36,7 +36,7 @@ __sfr __at 0x15 SEG3_PORT;
 
 /* ---- UART（z80lens.c） ---- */
 
-/** 1 文字を送る（'\n' は CR LF にして送る。ほかのバイトはそのまま）。受けた文字を返す。 */
+/** 1 文字を送る（unsigned char に直し、'\n' は CR LF にして送る。ほかのバイトはそのまま）。直した値を返す。 */
 int putchar(int c);
 /** 1 文字を受けるまで待ち、その文字を返す。 */
 int getchar(void);

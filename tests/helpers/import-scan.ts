@@ -2,6 +2,12 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 
 /**
+ * 語と語の間（空白・改行と、`/* … *\/`・`// …` のコメント）。正規表現の一部。
+ * ブロックのコメントは、最初の `*\/` で必ず終わる形（後ろの `*\/` まで伸ばして、間の `(` などを飲み込まない）。
+ */
+export const GAP = String.raw`(?:\s|/\*[^*]*\*+(?:[^/*][^*]*\*+)*/|//[^\n]*\n)*`;
+
+/**
  * ソースコードから、ほかのモジュールへの参照先（モジュール指定子）をすべて取り出す。
  *
  * 対象は `import … from`、`export … from`、副作用だけの `import '…'`、
@@ -9,6 +15,7 @@ import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
  *
  * 構文解析はせず正規表現で拾う。コメントや文字列の中に書かれた import 文も拾うが、
  * 見逃すより多めに拾うほうが検査として安全なので、そのままにしている。
+ * 語と語の間には、空白のほかにコメント（`/* … *\/`・`// …`）があってもよい（`from /* API *\/ '../core'`）。
  *
  * 動的 import / require の引数が文字列リテラルでない場合は、引数の式をそのまま返す。
  * 式は相対パスの形をしていないので、呼び出し側の検査で必ず違反になる。
@@ -17,17 +24,17 @@ export function extractModuleSpecifiers(source: string): string[] {
   const specifiers: string[] = [];
 
   // import … from '…' / export … from '…'
-  for (const match of source.matchAll(/\bfrom\s*(['"])([^'"\n]*)\1/g)) {
+  for (const match of source.matchAll(new RegExp(String.raw`\bfrom${GAP}(['"])([^'"\n]*)\1`, 'g'))) {
     specifiers.push(match[2] ?? '');
   }
 
   // import '…'（副作用だけの import）
-  for (const match of source.matchAll(/\bimport\s*(['"])([^'"\n]*)\1/g)) {
+  for (const match of source.matchAll(new RegExp(String.raw`\bimport${GAP}(['"])([^'"\n]*)\1`, 'g'))) {
     specifiers.push(match[2] ?? '');
   }
 
   // import(…) / require(…)
-  for (const match of source.matchAll(/\b(?:import|require)\s*\(\s*([^)]*?)\s*\)/g)) {
+  for (const match of source.matchAll(new RegExp(String.raw`\b(?:import|require)${GAP}\(${GAP}([^)]*?)${GAP}\)`, 'g'))) {
     const argument = match[1] ?? '';
     const literal = /^(['"])([^'"\n]*)\1$/.exec(argument);
     specifiers.push(literal ? (literal[2] ?? '') : argument);

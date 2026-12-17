@@ -19,6 +19,7 @@ import {
   visibleDisassemblyWindow,
 } from '../../../src/ui/model/code-view';
 import type { DisassemblyView } from '../../../src/ui/model/code-view';
+import type { LoadedProgram } from '../../../src/ui/model/workbench';
 import { Workbench } from '../../../src/ui/model/workbench';
 import type { WorkbenchSnapshot } from '../../../src/ui/model/workbench';
 import { FakeClock } from '../../helpers/fake-clock';
@@ -688,6 +689,39 @@ describe('buildDisassemblyView', () => {
       const view = buildDisassemblyView(peek, at(0x0100));
       expect(view.blocks).toHaveLength(3);
       expect(view.blocks[2]?.rows[0]).toMatchObject({ address: 0x0100, current: true, sourceLine: undefined });
+    });
+
+    it('範囲の一覧は、プログラムごとに 1 回だけ作る（離れたバイトの多い HEX。S2c1-12 の m-4）', () => {
+      // 0x0000 から 2 バイトごとに 1 バイト（セグメント 4,096 個）。
+      const segments = Array.from({ length: 4096 }, (_, index) => ({ address: index * 2, bytes: Uint8Array.of(0x00) }));
+      let reads = 0;
+      const sparse = (): LoadedProgram => ({
+        kind: 'hex',
+        fileName: 'sparse.ihx',
+        text: '',
+        hex: {
+          get segments() {
+            reads++;
+            return segments;
+          },
+          entry: 0,
+          entrySource: 'lowest-address',
+          byteCount: segments.length,
+        },
+      });
+      const { peek, at } = create();
+      const program = sparse();
+      const frame = (pc: number): DisassemblyView => buildDisassemblyView(peek, { ...at(pc), program });
+
+      // 合計が上限を越えるので、PC を含む範囲（1 バイト）だけ。
+      expect(textOf(frame(0x1000))).toEqual([['1000 NOP']]);
+      // PC が範囲の外（間の番地）なら、次の範囲の手前までの短い範囲。
+      expect(textOf(frame(0x1001))).toEqual([['1001 NOP']]);
+      expect(frame(0x1FFE).truncated).toBe(true);
+      expect(reads).toBe(1);
+      // 別のプログラムなら、作り直す。
+      buildDisassemblyView(peek, { ...at(0x1000), program: sparse() });
+      expect(reads).toBe(2);
     });
   });
 });

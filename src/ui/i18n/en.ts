@@ -318,6 +318,9 @@ export const en = {
     /** HEX を出しているあいだの案内（Assemble と共有を押せない理由でもある）。 */
     hexHint:
       'Showing Intel HEX. Assemble and Copy URL work only with assembly source (use "Back to editing the source"). Disassembly, address breakpoints, watchpoints, history and the explanation work as usual.',
+    /** エディタを出していて、ボードに Intel HEX が載っているときの案内（行のブレークポイントは使えない。S2c1-12）。 */
+    hexOnBoardHint:
+      'Intel HEX is on the board. Breakpoints on lines work once you assemble this source / Ctrl+Enter (⌘+Enter on macOS): Assemble',
   },
 
   /** 逆アセンブルのパネル。 */

@@ -213,7 +213,7 @@ type DisassemblyInput = Pick<WorkbenchSnapshot, 'program' | 'cpu' | 'breakpoints
 export function buildDisassemblyView(peek: PeekFunction, snapshot: DisassemblyInput): DisassemblyView {
   const pc = snapshot.cpu.PC & 0xFFFF;
   const sourceMap = programSourceMap(snapshot.program);
-  const regions = listRegions(programSegments(snapshot.program), pc);
+  const regions = listRegions(programRegions(snapshot.program), pc);
   const totalBytes = regions.reduce((sum, { start, end }) => sum + (end - start), 0);
 
   const truncated = totalBytes > MAX_DISASSEMBLY_BYTES;
@@ -233,24 +233,38 @@ export function buildDisassemblyView(peek: PeekFunction, snapshot: DisassemblyIn
   return { blocks, truncated };
 }
 
-/** 表示する範囲: プログラムのセグメントと、`PC` がその外にあるなら `PC` からの短い範囲。 */
-function listRegions(
-  segments: readonly { readonly address: number; readonly bytes: ArrayLike<number> }[],
-  pc: number,
-): Region[] {
-  const regions: Region[] = segments
-    .filter(({ bytes }) => bytes.length > 0)
-    .map(({ address, bytes }) => ({ start: address, end: address + bytes.length }))
-    .sort((a, b) => a.start - b.start);
+/**
+ * プログラムを置いた範囲（番地の昇順。空のセグメントは除く）。プログラムごとに 1 回だけ作って覚えておく
+ * （連続実行中はフレームごとに呼ばれる。離れたバイトの多い Intel HEX では、セグメントが数万になる。S2c1-12 の m-4）。
+ */
+const regionsOfProgram = new WeakMap<LoadedProgram, readonly Region[]>();
 
-  if (!regions.some(({ start, end }) => start <= pc && pc < end)) {
-    // 次のセグメントに重ならず、メモリの終わりも越えないところまで。
-    const nextStart = regions.find(({ start }) => start > pc)?.start ?? ADDRESS_SPACE_SIZE;
-    const end = Math.min(pc + UNMAPPED_WINDOW_BYTES, nextStart);
-    regions.push({ start: pc, end });
-    regions.sort((a, b) => a.start - b.start);
+function programRegions(program: LoadedProgram | undefined): readonly Region[] {
+  if (program === undefined) {
+    return [];
+  }
+  let regions = regionsOfProgram.get(program);
+  if (regions === undefined) {
+    regions = Object.freeze(
+      programSegments(program)
+        .filter(({ bytes }) => bytes.length > 0)
+        .map(({ address, bytes }) => Object.freeze({ start: address, end: address + bytes.length }))
+        .sort((a, b) => a.start - b.start),
+    );
+    regionsOfProgram.set(program, regions);
   }
   return regions;
+}
+
+/** 表示する範囲: プログラムのセグメントと、`PC` がその外にあるなら `PC` からの短い範囲。 */
+function listRegions(programRanges: readonly Region[], pc: number): readonly Region[] {
+  if (programRanges.some(({ start, end }) => start <= pc && pc < end)) {
+    return programRanges;
+  }
+  // 次のセグメントに重ならず、メモリの終わりも越えないところまで。
+  const nextStart = programRanges.find(({ start }) => start > pc)?.start ?? ADDRESS_SPACE_SIZE;
+  const end = Math.min(pc + UNMAPPED_WINDOW_BYTES, nextStart);
+  return [...programRanges, { start: pc, end }].sort((a, b) => a.start - b.start);
 }
 
 /** `PC` を含む範囲のうち、`PC` の少し手前から `MAX_DISASSEMBLY_BYTES` バイトぶん。 */

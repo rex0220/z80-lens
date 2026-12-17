@@ -17,11 +17,20 @@ export interface HexLoad {
  * Intel HEX のファイルの読み込み（docs/architecture.md S2c1-5 (c)(d)）。
  *
  * - 読んでいるあいだに次のファイルが来たら、後のほうだけを使う（前のほうは、読めても載せない）
+ * - 読んでいるあいだに画面を外した・Workbench が替わったら、読めても載せない
  * - 次の読み込み（HEX・サンプル・アセンブル）が載ったら、帯を消す（`program` が替わったとき）
  */
 export function useHexLoad(workbench: Workbench, program: LoadedProgram | undefined): HexLoad {
   const [failure, setFailure] = useState<HexLoadFailure>();
   const request = useRef(0);
+
+  // 画面を外したとき・Workbench が替わったときは、読んでいるファイルを載せない（帯も出さない。S2c1-12 の M-1）。
+  useEffect(
+    () => () => {
+      request.current++;
+    },
+    [workbench],
+  );
 
   const shownProgram = useRef(program);
   useEffect(() => {

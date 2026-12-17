@@ -1,5 +1,5 @@
 import { EditorView } from '@codemirror/view';
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, renderHook, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createAsm80Adapter } from '../../../src/assembler';
 import { PRESET_PROGRAMS } from '../../../src/roms/presets';
@@ -7,7 +7,9 @@ import { App } from '../../../src/ui/App';
 import type { HexFile } from '../../../src/ui/browser-file';
 import { MESSAGES } from '../../../src/ui/i18n';
 import type { Lang } from '../../../src/ui/i18n';
+import { useHexLoad } from '../../../src/ui/hooks/use-hex-load';
 import { MAX_HEX_FILE_BYTES } from '../../../src/ui/model/hex-load-text';
+import { encodeSharedSource } from '../../../src/ui/url-share';
 import { Workbench } from '../../../src/ui/model/workbench';
 import { FakeClock } from '../../helpers/fake-clock';
 import { EOF_RECORD, dataRecord, hexRecord, startRecord } from '../../helpers/intel-hex';
@@ -35,6 +37,7 @@ LOOP:   INC  (HL)
 afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
+  window.history.replaceState(null, '', '/');
 });
 
 interface Screen {
@@ -346,6 +349,44 @@ describe('読めないとき', () => {
   });
 });
 
+describe('読み込みの寿命（S2c1-12 の M-1）', () => {
+  it('読んでいるあいだに画面を外したら、読めても載せない', async () => {
+    const { workbench } = await renderApp();
+    const program = workbench.getSnapshot().program;
+    const pending = deferred();
+    await drop([hexFile('slow.ihx', () => pending.promise)]);
+    cleanup();
+    pending.resolve(HEX_TEXT);
+    await pending.promise;
+    await Promise.resolve();
+    expect(workbench.getSnapshot().program).toBe(program);
+    expect(workbench.board.memory.peek(0x0100)).not.toBe(0x3E);
+  });
+
+  it('読んでいるあいだに Workbench が替わったら、どちらにも載せず、帯も出さない', async () => {
+    const first = new Workbench({ clock: new FakeClock(), assembler: createAsm80Adapter() });
+    const second = new Workbench({ clock: new FakeClock(), assembler: createAsm80Adapter() });
+    const hook = renderHook(({ workbench }: { workbench: Workbench }) => useHexLoad(workbench, workbench.getSnapshot().program), {
+      initialProps: { workbench: first },
+    });
+    const pending = deferred();
+    act(() => hook.result.current.load([hexFile('slow.ihx', () => pending.promise)]));
+    hook.rerender({ workbench: second });
+    await act(async () => {
+      pending.resolve(BROKEN_TEXT);
+      await pending.promise;
+    });
+    expect(hook.result.current.failure).toBeUndefined();
+    // 替わった後に来たファイルは、新しいほうに載せる。
+    await act(async () => {
+      hook.result.current.load([hexFile('next.ihx', HEX_TEXT)]);
+      await Promise.resolve();
+    });
+    expect(first.getSnapshot().program).toBeUndefined();
+    expect(second.getSnapshot().program?.kind).toBe('hex');
+  });
+});
+
 describe('ソースのパネル', () => {
   async function loaded(lang: Lang = 'ja'): Promise<Screen> {
     const screenState = await renderApp(lang);
@@ -395,12 +436,50 @@ describe('ソースのパネル', () => {
     expect(sourceState()).toEqual({ state: 'hexOnBoard', text: 'ボードには hello.ihx（Intel HEX）' });
     expect(within(panel).getByRole<HTMLButtonElement>('button', { name: 'Assemble' }).disabled).toBe(false);
     expect(within(panel).getByRole<HTMLButtonElement>('button', { name: t.share.button }).disabled).toBe(false);
-    expect(within(panel).getByText(t.source.hint)).toBeTruthy();
+    // HEX が載っているあいだは、行のブレークポイントが使えないことを案内する（S2c1-12 の m-1）。
+    expect(within(panel).getByText(t.source.hexOnBoardHint)).toBeTruthy();
+    expect(within(panel).queryByText(t.source.hint)).toBeNull();
     expect(workbench.getSnapshot().program?.kind).toBe('hex');
 
     fireEvent.click(toggle);
     expect(toggle.textContent).toBe(t.source.showEditor);
     expect(isHidden(hexViewer())).toBe(false);
+  });
+
+  it('HEX を表示しているときに、今のソースと同じ #code= を開くと、エディタに戻る（確かめは出さない。S2c1-12 の M-2）', async () => {
+    const { workbench, t } = await renderApp();
+    await drop([hexFile('hello.ihx', HEX_TEXT)]);
+    expect(workbench.getSnapshot().sourceView).toBe('hex');
+    const encoded = await encodeSharedSource(SOURCE);
+    if (!encoded.ok) {
+      throw new Error(encoded.reason);
+    }
+    act(() => {
+      window.history.replaceState(null, '', `/#code=${encoded.code}`);
+      window.dispatchEvent(new HashChangeEvent('hashchange'));
+    });
+    await waitFor(() => expect(workbench.getSnapshot().sourceView).toBe('editor'));
+    expect(workbench.getSnapshot()).toMatchObject({ source: SOURCE, dirty: true });
+    expect(workbench.getSnapshot().program?.kind).toBe('hex');
+    expect(sourceState().state).toBe('hexOnBoard');
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+    expect(screen.queryByText(t.source.showEditor)).toBeNull();
+  });
+
+  it('アセンブルの誤りは、HEX を出しているあいだは隠し、エディタに戻ると出す（S2c1-12 の M-3）', async () => {
+    const { workbench, t } = await renderApp();
+    await drop([hexFile('hello.ihx', HEX_TEXT)]);
+    await act(async () => {
+      expect((await workbench.loadSource('        ORG  0x0000\n        LD   A,\n')).status).toBe('failed');
+    });
+    const panel = sourcePanel(t);
+    expect(sourceState().state).toBe('hexOnBoard');
+    expect(within(panel).getByRole('alert').textContent).toContain(t.source.errors('1'));
+    act(() => workbench.showHex());
+    expect(within(panel).queryByRole('alert')).toBeNull();
+    expect(workbench.getSnapshot().assembleErrors).toHaveLength(1);
+    act(() => workbench.showEditor());
+    expect(within(panel).getByRole('alert')).toBeTruthy();
   });
 
   it('エディタから Assemble すると、エディタのソースを載せ、HEX の表示とボタンが無くなる', async () => {

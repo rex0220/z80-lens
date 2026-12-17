@@ -233,6 +233,8 @@ export const ja: Messages = {
     showHex: 'Intel HEX を表示',
     hexHint:
       'Intel HEX を表示しています。Assemble と共有は、アセンブリのソースのときだけ使えます（「ソースの編集に戻る」で戻れます）。逆アセンブル・番地のブレークポイント・ウォッチポイント・履歴・解説は、そのまま使えます。',
+    hexOnBoardHint:
+      'ボードには Intel HEX が載っています。行のブレークポイントは、このソースを Assemble すると使えます ／ Ctrl+Enter（macOS は ⌘+Enter）: Assemble',
   },
 
   disassembly: {

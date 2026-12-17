@@ -1,4 +1,5 @@
 # ビルドの途中のもの（make clean で消える）。ビルド済みの .ihx は入れる。
+# サンプルの記号の一覧（.noi）も .ihx と一緒に入れる（テストが、関数の番地を名前で読む）。
 *.rel
 *.lst
 *.sym
@@ -6,6 +7,8 @@
 *.rst
 *.map
 *.noi
+!examples/hello.noi
+!examples/counter.noi
 *.lk
 *.mem
 *.cdb

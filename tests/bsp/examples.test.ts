@@ -70,13 +70,14 @@ function outs(steps: readonly StepResult[], port: number): number[] {
   );
 }
 
-/** 7 セグの 4 桁ずつの書き込みを、16 進の値に読み戻す。 */
+/** 7 セグの 4 桁ずつの書き込みを、16 進の値に読み戻す（4 桁に満たない書き込みが残れば誤り）。 */
 function segmentValues(steps: readonly StepResult[]): number[] {
   const writes = steps.flatMap((step) =>
     step.ioEvents.filter((event) => event.direction === 'out' && event.port >= PORT_SEG_FIRST && event.port <= PORT_SEG_FIRST + 3),
   );
+  expect(writes.length % 4).toBe(0);
   const values: number[] = [];
-  for (let index = 0; index + 3 < writes.length; index += 4) {
+  for (let index = 0; index < writes.length; index += 4) {
     const group = writes.slice(index, index + 4);
     expect(group.map(({ port }) => port)).toEqual([0x12, 0x13, 0x14, 0x15]);
     values.push(group.reduce((value, { value: bits }) => (value << 4) | SEG_HEX.indexOf(bits), 0));

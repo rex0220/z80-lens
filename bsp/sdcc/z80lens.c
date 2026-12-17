@@ -28,14 +28,19 @@ static void uart_send(unsigned char value)
     UART_DATA = value;
 }
 
-/* '\n' の前に CR を送る（ターミナルは LF で次の行へ進むだけで、桁は戻さない）。 */
+/*
+ * '\n' の前に CR を送る（ターミナルは LF で次の行へ進むだけで、桁は戻さない）。
+ * C の決まりどおり、unsigned char に直してから比べて送り、直した値を返す（putchar(-1) は 255 を返し、EOF にならない）。
+ */
 int putchar(int c)
 {
-    if (c == '\n') {
+    unsigned char value = (unsigned char)c;
+
+    if (value == '\n') {
         uart_send('\r');
     }
-    uart_send((unsigned char)c);
-    return c;
+    uart_send(value);
+    return value;
 }
 
 int getchar(void)
@@ -72,10 +77,11 @@ void seg_write(unsigned char digit, unsigned char segments)
     }
 }
 
+/* 上の桁から、左端（桁 0）へ順に書く（桁の選び方は seg_write と同じ）。 */
 void seg_hex16(unsigned int value)
 {
-    SEG0_PORT = SEG_HEX[(value >> 12) & 0x0F];
-    SEG1_PORT = SEG_HEX[(value >> 8) & 0x0F];
-    SEG2_PORT = SEG_HEX[(value >> 4) & 0x0F];
-    SEG3_PORT = SEG_HEX[value & 0x0F];
+    seg_write(0, SEG_HEX[(value >> 12) & 0x0F]);
+    seg_write(1, SEG_HEX[(value >> 8) & 0x0F]);
+    seg_write(2, SEG_HEX[(value >> 4) & 0x0F]);
+    seg_write(3, SEG_HEX[value & 0x0F]);
 }

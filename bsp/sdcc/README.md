@@ -16,8 +16,10 @@ Build a program into an Intel HEX file (`.ihx`) and load it into Z80 Lens.
 cd bsp/sdcc
 make                      # build examples/hello.ihx and examples/counter.ihx
 make examples/mine.ihx    # build your own examples/mine.c
-make clean                # remove intermediate files (the .ihx files are kept)
+make clean                # remove intermediate files (keeps the .ihx files, the examples' .noi files and hand-written assembly)
 ```
+
+`make` stops with an error if a program does not fit in ROM: after linking, `check-rom.awk` checks the addresses in the `.ihx` file (the linker does not).
 
 ## Load into Z80 Lens
 
@@ -36,6 +38,8 @@ make clean                # remove intermediate files (the .ihx files are kept)
 
 The HEX file holds only ROM. Before calling `main`, the startup code clears the global variables that have no initial value, and copies the initial values from ROM to RAM.
 
+Everything in the HEX file (the code, the constants, the initial values and the startup code's `gsinit`) must fit in ROM, from `0x0100` to `0x3FFF` (16,128 bytes). The `.map` file written next to the `.ihx` shows the address of each area. Global variables grow up from `0x4000` and the stack grows down from the end of RAM; the BSP does not check that they stay apart.
+
 ## Ports and functions
 
 | Port | Name in `z80lens.h` | Functions and bits |
@@ -49,8 +53,9 @@ The HEX file holds only ROM. Before calling `main`, the startup code clears the 
 ## Rules
 
 - `main` takes no arguments. When it returns, the startup code disables interrupts and stops with `HALT`.
-- Interrupts stay disabled. The BSP has no interrupt entry, and `getchar` waits by reading the UART status. To use interrupts, add the entry to `crt0.s` (`0x0038` for `IM 1`, `0x0066` for NMI) and enable them with `EI`.
+- Maskable interrupts stay disabled (`DI`). The BSP has no interrupt entry, and `getchar` waits by reading the UART status. To use `IM 1` interrupts, add a handler at `0x0038` to `crt0.s`, set the interrupt mode, and enable them with `EI`. `DI` does not stop an NMI: to use one, add a handler at `0x0066` that returns with `RETN`. The Z80 Lens board has nothing that raises an NMI.
 - `putchar` sends `'\n'` as CR LF and every other byte as it is. Lines then start at the left edge with either newline setting of the Z80 Lens terminal (by default, LF only moves down one line). To send a byte as it is (LF alone, for example), wait until `UART_STATUS` has `UART_TX_READY` set, then write it to `UART_DATA`.
+- Write hand-written assembly in `.s` files, like `crt0.s`. Git ignores `.asm` files (SDCC writes one for each C file), and `make clean` removes the ones made from C.
 - The examples do not use the SDCC library (`--nostdlib`), so their `.ihx` files contain only MIT code. Your own programs may use the SDCC library (`printf` and so on, which print through `putchar`): remove `--nostdlib` from `LDFLAGS` in the `Makefile`. The SDCC library has its own license (GPL with a linking exception); check it before you distribute the result.
 
 ## Examples
@@ -59,6 +64,8 @@ The HEX file holds only ROM. Before calling `main`, the startup code clears the 
 | :--- | :--- |
 | `examples/hello.c` | Prints a greeting on the UART, waits for one key, prints it back, and stops |
 | `examples/counter.c` | Counts 16 times from the DIP switch value, showing the count on the LEDs and on the 7-segment display (4 hexadecimal digits), prints `counter: done` and stops |
+
+Each example's `.noi` file (the linker's list of symbols) is kept with its `.ihx`: the repository's tests read the function addresses from it.
 
 ## License
 

@@ -580,9 +580,9 @@ describe('planHashChange', () => {
     expect(await plan(hash, 'edited')).toEqual({ kind: 'none' });
   });
 
-  it('今のソースと同じなら、何もしない', async () => {
+  it('今のソースと同じなら、入れ替えない（same。Intel HEX を表示していれば、呼び出し側がエディタを出す）', async () => {
     const code = await encodeOk('edited');
-    expect(await plan(`#code=${code}`, 'edited')).toEqual({ kind: 'none' });
+    expect(await plan(`#code=${code}`, 'edited')).toEqual({ kind: 'same' });
   });
 
   it.each([

@@ -114,7 +114,8 @@ export function SourcePanel({ workbench, snapshot }: SourcePanelProps) {
         )}
       </div>
 
-      {assembleErrors.length === 0 ? null : (
+      {/* アセンブルの誤りは、エディタのソースのもの。HEX を出しているあいだは隠す（エディタに戻れば、また出す）。 */}
+      {showingHex || assembleErrors.length === 0 ? null : (
         <div
           role="alert"
           className="max-h-40 overflow-y-auto rounded border border-error/60 bg-error/10 px-3 py-2 text-sm"
@@ -145,7 +146,7 @@ export function SourcePanel({ workbench, snapshot }: SourcePanelProps) {
       )}
 
       <p id={hintId} className="m-0 text-xs text-muted">
-        {showingHex ? t.source.hexHint : t.source.hint}
+        {showingHex ? t.source.hexHint : hex !== undefined ? t.source.hexOnBoardHint : t.source.hint}
       </p>
     </Panel>
   );

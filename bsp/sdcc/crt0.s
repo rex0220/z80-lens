@@ -9,6 +9,7 @@
 ;   ROM: _HEADER（0x0000 の起動）、_CODE（--code-loc 0x0100 から）、_HOME、_INITIALIZER、_GSINIT、_GSFINAL
 ;   RAM: _DATA（--data-loc 0x4000 から）、_INITIALIZED、_BSEG、_BSS、_HEAP
 ; 割り込みの入口（0x0038・0x0066）は持たない。0x0100 より前は、後で入口を置けるように空けておく。
+; DI が止めるのは、マスクできる割り込みだけ（NMI は止まらない。NMI を使うなら、0x0066 に RETN で戻る処理を置く）。
 
 	.module	crt0
 	.globl	_main
@@ -28,7 +29,7 @@ start:
 	di
 stop:
 	halt
-	jr	stop			; NMI から戻っても、止まったままにする
+	jr	stop			; NMI の処理（0x0066 に置いたとき）が RETN で戻っても、止まったままにする
 
 	;; 領域の並び
 	.area	_CODE

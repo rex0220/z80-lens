@@ -432,6 +432,8 @@ export class Workbench {
 
   private failLoad(errors: readonly AssembleError[]): LoadOutcome {
     this.assembleErrors = Object.freeze(errors.slice());
+    // 誤りは、エディタのソースのもの。待つあいだに HEX を出されていても、エディタを出す（S2c1-12 の M-3）。
+    this.sourceView = 'editor';
     this.publish();
     return { status: 'failed', errors: this.assembleErrors };
   }

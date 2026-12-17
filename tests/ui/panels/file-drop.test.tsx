@@ -62,7 +62,7 @@ function harness(): Harness {
 const FILES = ['Files'];
 
 describe('listenForFileDrop', () => {
-  it('ファイルを運び込むと案内を出し、出ていくと消す。中の要素の出入りでは消さない', () => {
+  it('ファイルを運び込むと案内を出し、出ていくと消す。中の要素の出入りでは消さず、中の要素へは伝えない', () => {
     const h = harness();
     h.inner.dispatchEvent(dragEvent('dragenter', FILES));
     h.inner.dispatchEvent(dragEvent('dragenter', FILES));
@@ -70,9 +70,22 @@ describe('listenForFileDrop', () => {
     expect(h.dragging).toEqual([true]);
     h.inner.dispatchEvent(dragEvent('dragleave', FILES));
     expect(h.dragging).toEqual([true, false]);
-    // 余った dragleave では、何もしない。
+    expect(h.reached).toEqual([]);
+    // 余った dragleave では、何もしない（中の要素へも、そのまま伝わる）。
     h.inner.dispatchEvent(dragEvent('dragleave', FILES));
     expect(h.dragging).toEqual([true, false]);
+    expect(h.reached).toEqual(['dragleave']);
+  });
+
+  it('運んでいる途中の dragleave は、運んでいるものの種類が読めなくても数える（枠を残さない。S2c1-12 の m-3）', () => {
+    const h = harness();
+    h.inner.dispatchEvent(dragEvent('dragenter', FILES));
+    h.inner.dispatchEvent(dragEvent('dragenter', FILES));
+    h.inner.dispatchEvent(dragEvent('dragleave', []));
+    expect(h.dragging).toEqual([true]);
+    h.inner.dispatchEvent(new Event('dragleave', { bubbles: true, cancelable: true }));
+    expect(h.dragging).toEqual([true, false]);
+    expect(h.reached).toEqual([]);
   });
 
   it('dragover で既定の動きを止め（落とせる場所にする）、写す印にし、中の要素へは伝えない', () => {
@@ -93,7 +106,7 @@ describe('listenForFileDrop', () => {
     expect(h.drops).toEqual([['a.ihx', 'b.hex']]);
     expect(h.dragging).toEqual([true, false]);
     expect(drop.defaultPrevented).toBe(true);
-    expect(h.reached).toEqual(['dragenter', 'dragenter']);
+    expect(h.reached).toEqual([]);
     // 落とした後は、数え直す。
     h.inner.dispatchEvent(dragEvent('dragenter', FILES));
     expect(h.dragging).toEqual([true, false, true]);

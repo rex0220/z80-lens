@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import {
+  GAP,
   isRelativeImportInside,
   listImports,
   listTypeScriptFiles,
@@ -40,7 +41,8 @@ function isAllowed(relativeFile: string, specifier: string): boolean {
  * 型だけの文は `import type …`・`export type …`。`import { type A }` は、実行のときにも残るので型だけでない。
  */
 function listFromStatements(source: string): { readonly typeOnly: boolean; readonly specifier: string }[] {
-  return Array.from(source.matchAll(/\b(?:import|export)\b(\s+type\b)?[^'";]*?\bfrom\s*(['"])([^'"\n]*)\2/g), (match) => ({
+  const statement = new RegExp(String.raw`\b(?:import|export)\b(\s+type\b)?[^'";]*?\bfrom${GAP}(['"])([^'"\n]*)\2`, 'g');
+  return Array.from(source.matchAll(statement), (match) => ({
     typeOnly: match[1] !== undefined,
     specifier: match[3] ?? '',
   }));
@@ -99,6 +101,13 @@ describe('規則そのもの（検査が空振りしないことの確認）', (
     ]);
     expect(listFromStatements("export { Board } from '../core';")).toEqual([{ typeOnly: false, specifier: '../core' }]);
     expect(listFromStatements("import typeface from '../core';")).toEqual([{ typeOnly: false, specifier: '../core' }]);
+    // from と行き先の間のコメント（S2c1-12 の m-01）。
+    expect(listFromStatements("import { Board } from /* API */ '../core';")).toEqual([
+      { typeOnly: false, specifier: '../core' },
+    ]);
+    expect(listFromStatements("import type { ProgramImage } from // core\n '../core';")).toEqual([
+      { typeOnly: true, specifier: '../core' },
+    ]);
   });
 });
 

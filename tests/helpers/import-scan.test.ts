@@ -49,6 +49,17 @@ describe('extractModuleSpecifiers', () => {
     expect(extractModuleSpecifiers(source)).toEqual(['name', '`./${name}`']);
   });
 
+  it('語と語の間のコメントを飛ばして拾う（S2c1-12 の m-01）', () => {
+    const source = [
+      "import { Board } from /* API */ '../core';",
+      "export { parseIntelHex } from // internal\n  '../../loader/intel-hex';",
+      "import /* side effect */ './setup';",
+      "const a = await import /* lazy */ ( /* chunk */ './lazy' /* end */ );",
+      "const b = require(// fs\n'fs');",
+    ].join('\n');
+    expect(extractModuleSpecifiers(source)).toEqual(['../core', '../../loader/intel-hex', './setup', './lazy', 'fs']);
+  });
+
   it('import の無いコードでは空になる', () => {
     const source = [
       `export const x = 1;`,

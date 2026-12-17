@@ -138,6 +138,10 @@ export function useHashShare(
           switch (plan.kind) {
             case 'none':
               return;
+            case 'same':
+              // ソースは今のまま。Intel HEX を表示していれば、URL のソース（= エディタのソース）を出す（S2c1-4 (c)）。
+              workbench.showEditor();
+              return;
             case 'warning':
               setNotice({ kind: 'warning', warnings: [plan.warning], fallbackTitle: undefined, keptCurrent: true });
               return;
