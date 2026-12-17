@@ -33,13 +33,14 @@ const MAX_LIST_LENGTH = 0x10000;
 
 /**
  * 運んでいるものの、並び（`types`・`files`。`read` で読む）の中身。`length` が 0 から上限までの整数のオブジェクトで、
- * どの要素も `accept` に合うときだけ、添え字で読んだ要素を返す。ほかは空: 無い・`null`・文字列（1 文字ずつに分け
- * ない）・`length` の無いもの・要素が合わないもの（一部だけを除くと、複数のファイルを 1 つとして読みうる）・読むと
+ * どの要素も `convert` で値にできるときだけ、その値の並びを返す（要素は添え字で 1 回だけ読み、`convert` が読んだ値を
+ * 持つ。後から読み直さない。6 回目の再レビューの Minor-1）。ほかは空: 無い・`null`・文字列（1 文字ずつに分けない）・
+ * `length` の無いもの・値にできない要素があるもの（一部だけを除くと、複数のファイルを 1 つとして読みうる）・読むと
  * 例外になるもの（並びそのものを読むところも。5 回目の再レビューの Minor-1）。型の上ではいつも並び（配列・
- * `FileList`。古いブラウザの `types` は `DOMStringList`）で、ほかの形は合成の出来事だけ（S2c1-12 の 2 回目〜5 回目の
+ * `FileList`。古いブラウザの `types` は `DOMStringList`）で、ほかの形は合成の出来事だけ（S2c1-12 の 2 回目〜6 回目の
  * 再レビュー）。
  */
-function listOf<T>(read: () => unknown, accept: (value: unknown) => value is T): T[] {
+function listOf<T>(read: () => unknown, convert: (value: unknown) => T | undefined): T[] {
   try {
     const list = read();
     if (list === null || typeof list !== 'object') {
@@ -51,8 +52,8 @@ function listOf<T>(read: () => unknown, accept: (value: unknown) => value is T):
     }
     const values: T[] = [];
     for (let index = 0; index < length; index += 1) {
-      const value: unknown = (list as Readonly<Record<number, unknown>>)[index];
-      if (!accept(value)) {
+      const value = convert((list as Readonly<Record<number, unknown>>)[index]);
+      if (value === undefined) {
         return [];
       }
       values.push(value);
@@ -63,31 +64,38 @@ function listOf<T>(read: () => unknown, accept: (value: unknown) => value is T):
   }
 }
 
-function isString(value: unknown): value is string {
-  return typeof value === 'string';
+function stringOf(value: unknown): string | undefined {
+  return typeof value === 'string' ? value : undefined;
 }
 
 /**
- * 読み込むファイルの形（名前・大きさ・`text`）を持つか（`File` は合う）。大きさは、バイトの数（0 以上の安全な整数）
- * だけ（`NaN`・負・小数・無限は、合成のファイルだけ。5 回目の再レビューの Minor-2）。
+ * 読み込むファイル（`File` は合う）の、名前・大きさ・`text` を 1 回ずつ読んだもの。形が合わなければ undefined。
+ * 大きさは、バイトの数（0 以上の安全な整数）だけ（`NaN`・負・小数・無限は、合成のファイルだけ。5 回目の再レビューの
+ * Minor-2）。読んだ値を持つ新しいオブジェクトにする（読み込みの側が名前・大きさを読み直すと、2 回目に例外を投げる
+ * 合成のファイルで、例外が外へ出る。6 回目の再レビューの Minor-1）。`text` は、元のファイルを `this` にして呼ぶ
+ * （`File` の `text` は、`Blob` の上でだけ動く）。
  */
-function isHexFile(value: unknown): value is HexFile {
+function hexFileOf(value: unknown): HexFile | undefined {
   if (value === null || typeof value !== 'object') {
-    return false;
+    return undefined;
   }
-  const file = value as { readonly name?: unknown; readonly size?: unknown; readonly text?: unknown };
-  return (
-    typeof file.name === 'string' &&
-    typeof file.size === 'number' &&
-    Number.isSafeInteger(file.size) &&
-    file.size >= 0 &&
-    typeof file.text === 'function'
-  );
+  const { name, size, text } = value as { readonly name?: unknown; readonly size?: unknown; readonly text?: unknown };
+  if (
+    typeof name !== 'string' ||
+    typeof size !== 'number' ||
+    !Number.isSafeInteger(size) ||
+    size < 0 ||
+    typeof text !== 'function'
+  ) {
+    return undefined;
+  }
+  // 戻り値は、読み込みの側（readText）が確かめる。
+  return { name, size, text: () => Reflect.apply(text, value, []) as Promise<string> };
 }
 
 /** 運んでいるものの種類。読めなければ空。 */
 function typesOf(transfer: DataTransfer | undefined): readonly string[] {
-  return listOf(() => (transfer as { readonly types?: unknown } | undefined)?.types, isString);
+  return listOf(() => (transfer as { readonly types?: unknown } | undefined)?.types, stringOf);
 }
 
 /** 運んでいるものに、ファイルがあるか（`types` に `Files`）。 */
@@ -161,7 +169,7 @@ export function listenForFileDrop(target: EventTarget, handlers: FileDropHandler
     event.preventDefault();
     event.stopPropagation();
     setDepth(0);
-    handlers.onDrop(listOf(() => (transfer as { readonly files?: unknown }).files, isHexFile));
+    handlers.onDrop(listOf(() => (transfer as { readonly files?: unknown }).files, hexFileOf));
   };
 
   const listeners: readonly (readonly [string, (event: Event) => void])[] = [

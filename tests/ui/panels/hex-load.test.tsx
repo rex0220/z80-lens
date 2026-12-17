@@ -346,7 +346,7 @@ describe('読めないとき', () => {
       'sync.ihx を読み込めませんでした。ファイルを読めませんでした。ボードはそのままです。',
     ],
     [
-      'text が Promise でないものを返す',
+      'text が undefined を返す',
       () => [hexFile('plain.ihx', (() => undefined) as unknown as () => Promise<string>)],
       'plain.ihx を読み込めませんでした。ファイルを読めませんでした。ボードはそのままです。',
     ],

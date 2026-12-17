@@ -3,6 +3,7 @@ import { copyFileSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { parseSync } from 'vite';
 import { describe, expect, it } from 'vitest';
 import {
   PORT_DIP_SWITCH,
@@ -284,115 +285,137 @@ describe('サイトの側は bsp/ を読まない（docs/architecture.md S2c1-6�
   /** 引用符の無い、外の http(s) の URL（CSS の `url(…)`・コメントの中）。空白・引用符・`)` で終わる。 */
   const BARE_WEB_URL = /\bhttps?:\/\/[^\s'"`)]*/gi;
 
+  /** 外の http(s) の URL の文字か（頭が `http://`・`https://`。大文字も）。 */
+  const isWebUrl = (text: string): boolean => /^https?:\/\//i.test(text);
+
+  /** TypeScript・JavaScript のファイル（構文木で読む）。ほか（CSS・JSON など）は、webUrlRangesInText で読む。 */
+  const SCRIPT_FILE = /\.[cm]?[jt]sx?$/;
+
+  type AstNode = Readonly<Record<string, unknown>>;
+  const isNode = (value: unknown): value is AstNode => value !== null && typeof value === 'object';
+  const spanOf = (node: AstNode): readonly [number, number] | undefined =>
+    typeof node.start === 'number' && typeof node.end === 'number' ? [node.start, node.end] : undefined;
+
   /**
-   * `text`（ソースの 1 行か、import の行き先）から、外の http(s) の URL を除いたもの（URL の文字を空白にする）。
-   * その中の `/bsp` は、このリポジトリの bsp/ でない。引用符（`'`・`"`・`` ` ``）の文字列は、`\` のエスケープと、
-   * テンプレート文字列の `${…}`（入れ子も）を読んで、閉じる引用符までを 1 つとする（中の `(`・`)`・ほかの引用符も
-   * 文字列の一部。4 回目の再レビューの Minor-3）。頭が http(s):// の文字列は、文字の部分だけを空白にし、`${…}` の式は
-   * コードとして残す（式の中の文字列も、同じに読む。5 回目の再レビューの Major-1・Minor-1）。閉じない文字列（行を
-   * またぐもの・コメントの中の `'`）は、そのまま残す。最後に、引用符の無い URL（BARE_WEB_URL）を除く。
+   * TypeScript・TSX のソースの、外の URL の文字列の範囲。構文木（Vite の `parseSync`。oxc）で読む: 値が http(s):// で
+   * 始まる文字列のリテラルと、頭の文字の部分が http(s):// のテンプレート文字列の文字の部分（区切りの `` ` ``・`${`・
+   * `}` を含む。`${…}` の式は範囲に入れない。式の中の文字列とテンプレート文字列も、同じに読む）。コメントと正規表現は
+   * 文字列でないので、範囲に入れない（コメントの中の URL は、引用符の無い URL として除く）。読めないソースは例外に
+   * する（検査を素通りさせない）。前は 1 行の文字を順に読む小さな読み手で、正規表現・コメントの中の `}`・引用符を、
+   * 式の終わり・文字列の始まりと読み違えた（6 回目の再レビューの Major-1・Minor-1）。
    */
-  function withoutWebUrls(text: string): string {
-    let index = 0;
-    const isWebUrl = (body: string): boolean => /^https?:\/\//i.test(body);
-    /** コード（`${…}` の中なら、対の無い `}` の手前まで）。 */
-    const readCode = (inside: boolean): string => {
-      let out = '';
-      let depth = 0;
-      while (index < text.length) {
-        const char = text.charAt(index);
-        if (char === "'" || char === '"') {
-          out += readQuoted(char);
-          continue;
+  function webUrlRangesInScript(file: string, source: string): (readonly [number, number])[] {
+    const result = parseSync(file, source);
+    if (result.errors.length > 0) {
+      throw new Error(`${file} を読めない: ${result.errors.map((error) => error.message).join(' / ')}`);
+    }
+    const ranges: (readonly [number, number])[] = [];
+    const visit = (value: unknown): void => {
+      if (Array.isArray(value)) {
+        for (const item of value) {
+          visit(item);
         }
-        if (char === '`') {
-          out += readTemplate();
-          continue;
+        return;
+      }
+      if (!isNode(value)) {
+        return;
+      }
+      if (value.type === 'Literal' && typeof value.value === 'string' && isWebUrl(value.value)) {
+        const span = spanOf(value);
+        if (span !== undefined) {
+          ranges.push(span);
         }
-        if (char === '{') {
-          depth += 1;
-        } else if (char === '}' && inside) {
-          if (depth === 0) {
-            return out;
+      } else if (value.type === 'TemplateLiteral' && Array.isArray(value.quasis)) {
+        const quasis: readonly unknown[] = value.quasis;
+        const head = quasis[0];
+        const text = isNode(head) && isNode(head.value) ? (head.value.cooked ?? head.value.raw) : undefined;
+        if (typeof text === 'string' && isWebUrl(text)) {
+          for (const quasi of quasis) {
+            const span = isNode(quasi) ? spanOf(quasi) : undefined;
+            if (span !== undefined) {
+              ranges.push(span);
+            }
           }
-          depth -= 1;
-        }
-        out += char;
-        index += 1;
-      }
-      return out;
-    };
-    /** `'…'`・`"…"`（頭の引用符から）。 */
-    const readQuoted = (quote: string): string => {
-      const start = index;
-      for (index += 1; index < text.length; index += 1) {
-        const char = text.charAt(index);
-        if (char === '\\') {
-          index += 1;
-        } else if (char === quote) {
-          index += 1;
-          const body = text.slice(start + 1, index - 1);
-          return isWebUrl(body) ? `${quote}${' '.repeat(body.length)}${quote}` : text.slice(start, index);
         }
       }
-      index = text.length;
-      return text.slice(start);
-    };
-    /** `` `…` ``（頭の `` ` `` から）。頭の文字の部分が http(s):// なら、文字の部分をすべて空白にする。 */
-    const readTemplate = (): string => {
-      const start = index;
-      let out = '`';
-      let piece = '';
-      let url: boolean | undefined;
-      const flush = (): void => {
-        url ??= isWebUrl(piece);
-        out += url ? ' '.repeat(piece.length) : piece;
-        piece = '';
-      };
-      for (index += 1; index < text.length; ) {
-        const char = text.charAt(index);
-        if (char === '\\') {
-          piece += text.slice(index, index + 2);
-          index += 2;
-        } else if (char === '`') {
-          index += 1;
-          flush();
-          return `${out}\``;
-        } else if (char === '$' && text.charAt(index + 1) === '{') {
-          flush();
-          index += 2;
-          out += `\${${readCode(true)}`;
-          if (index < text.length) {
-            out += '}';
-            index += 1;
-          }
-        } else {
-          piece += char;
-          index += 1;
-        }
+      for (const child of Object.values(value)) {
+        visit(child);
       }
-      index = text.length;
-      return text.slice(start);
     };
-    return readCode(false).replace(BARE_WEB_URL, ' ');
+    visit(result.program);
+    return ranges;
   }
 
   /**
-   * `text`（ソースの 1 行か、import の行き先）に、bsp/ への道筋があるか。http(s) の URL を除き、`\` の区切り
-   * （Windows の形。ソースの文字列では `\\`）を `/` にしてから、BSP_PATH で見る（3 回目の再レビューの Minor-3）。
-   * 1 行に URL と道筋の両方があっても、URL だけを除く（withoutWebUrls）。引用符の無い URL の中の `)` の後ろ
-   * （`url(https://x/a(b)/bsp)`）は、URL の外として読む（多めに当たる側。今の `src/` には無い）。
+   * CSS・JSON ほか（TypeScript・JavaScript でないもの）の、外の URL の文字列の範囲。`/* … *\/` のコメントは飛ばす
+   * （中の引用符を、文字列の始まりと読まない）。`'…'`・`"…"` の文字列は、`\` のエスケープを読んで、閉じる引用符まで
+   * （行の中。閉じないものは範囲にしない）。中が http(s):// で始まる文字列を、範囲にする。
    */
-  function mentionsBsp(text: string): boolean {
-    return BSP_PATH.test(withoutWebUrls(text).replace(/\\+/g, '/'));
+  function webUrlRangesInText(source: string): (readonly [number, number])[] {
+    const ranges: (readonly [number, number])[] = [];
+    let index = 0;
+    while (index < source.length) {
+      if (source.startsWith('/*', index)) {
+        const close = source.indexOf('*/', index + 2);
+        index = close < 0 ? source.length : close + 2;
+        continue;
+      }
+      const quote = source.charAt(index);
+      if (quote !== "'" && quote !== '"') {
+        index += 1;
+        continue;
+      }
+      let end = index + 1;
+      while (end < source.length && source.charAt(end) !== quote && source.charAt(end) !== '\n') {
+        end += source.charAt(end) === '\\' ? 2 : 1;
+      }
+      if (source.charAt(end) === quote && isWebUrl(source.slice(index + 1, end))) {
+        ranges.push([index, end + 1]);
+      }
+      index = end + 1;
+    }
+    return ranges;
+  }
+
+  /**
+   * `file` に書かれた `source` から、外の http(s) の URL を除いたもの。文字列の URL（ファイルの言語ごとに読む）の文字を
+   * 空白にし（改行は残すので、行と位置は変わらない）、残りの引用符の無い URL（BARE_WEB_URL）を除く。その中の `/bsp`
+   * は、このリポジトリの bsp/ でない。
+   */
+  function withoutWebUrls(file: string, source: string): string {
+    const ranges = SCRIPT_FILE.test(file) ? webUrlRangesInScript(file, source) : webUrlRangesInText(source);
+    let text = '';
+    let last = 0;
+    for (const [start, end] of [...ranges].sort((a, b) => a[0] - b[0])) {
+      if (start < last) {
+        continue;
+      }
+      text += source.slice(last, start) + source.slice(start, end).replace(/[^\n]/g, ' ');
+      last = end;
+    }
+    return (text + source.slice(last)).replace(BARE_WEB_URL, ' ');
+  }
+
+  /**
+   * `file` に書かれた `source` の行のうち、bsp/ への道筋があるもの（前後の空白を除いた元の行）。外の URL を除き、`\` の
+   * 区切り（Windows の形。ソースの文字列では `\\`）を `/` にしてから、BSP_PATH で見る（3 回目の再レビューの Minor-3）。
+   * 1 行に URL と道筋の両方があっても、URL だけを除く。引用符の無い URL の中の `)` の後ろ（`url(https://x/a(b)/bsp)`）
+   * は、URL の外として読む（多めに当たる側。今の `src/` には無い）。
+   */
+  function bspLines(file: string, source: string): string[] {
+    const lines = source.split('\n');
+    return withoutWebUrls(file, source)
+      .split('\n')
+      .flatMap((line, index) => (BSP_PATH.test(line.replace(/\\+/g, '/')) ? [(lines[index] ?? '').trim()] : []));
   }
 
   /**
    * `file` に書かれた import の行き先 `specifier` が、bsp/ を指すか: 中に入る相対パスか、bsp/ への道筋（行の検査と
-   * 同じ見分け方。名前の一部の `my-bsp/` は当たらない。3 回目の再レビューの Minor-2）。
+   * 同じ見分け方。行き先は文字列の中身なので、文として読む。名前の一部の `my-bsp/` は当たらない。3 回目の再レビューの
+   * Minor-2）。
    */
   function importsBsp(file: string, specifier: string): boolean {
-    return isRelativeImportInside(BSP_DIR, file, specifier) || mentionsBsp(specifier);
+    return isRelativeImportInside(BSP_DIR, file, specifier) || bspLines('specifier.txt', specifier).length > 0;
   }
 
   it('src/ のどのファイルも、bsp/ の中を import しない', () => {
@@ -417,69 +440,105 @@ describe('サイトの側は bsp/ を読まない（docs/architecture.md S2c1-6�
     ]);
   });
 
-  it('見分け方そのもの: 道筋の形だけに当たる', () => {
-    for (const line of [
-      "new URL('../../bsp/sdcc/examples/hello.ihx', import.meta.url)",
-      "import.meta.glob('../../bsp/**/*.ihx')",
-      "@source '../../bsp';",
-      "import hex from '/bsp/x.ihx?raw';",
-      'import dir from "../../bsp/";',
-      "@import '../../bsp/x.css';",
-      'background: url(../../bsp/x.png);',
-      "import raw from '../../bsp?raw';",
-      'bsp/sdcc/README.md',
-      // `\` の区切りと、URL と道筋の両方がある行（3 回目の再レビューの Minor-3）。
-      String.raw`const p = '..\\bsp\\sdcc\\hello.c';`,
-      String.raw`const p = '..\\..\\bsp\\';`,
-      String.raw`const p = 'C:\\work\\z80-lens\\bsp';`,
-      "fetch('https://example.com/bsp?x'); import y from '../bsp/y';",
-      // URL の文字列と、つないだ道筋（4 回目の再レビュー）。
-      "const p = 'https://example.com/a(b)' + '../bsp/x';",
-      'background: url(https://example.com/a.png), url(../bsp/x.png);',
-      // URL のテンプレート文字列の `${…}` の中の道筋（5 回目の再レビューの Major-1）と、URL と並ぶ道筋。
-      "const u = `https://example.com/${new URL('../../bsp/sdcc/crt0.s', import.meta.url)}`;",
-      "const u = `https://example.com/${Object.keys(import.meta.glob('../../bsp/sdcc/*.c')).length}`;",
-      "const u = `https://example.com/${ok ? '../bsp/x' : 'public'}`;",
-      "const u = `https://example.com/${read('..\\\\bsp\\\\sdcc\\\\crt0.s')}`;",
-      "const u = `https://example.com/${f('https://cdn.example/a', '../bsp/x')}`;",
-      "const u = `https://example.com/${{ a: '../bsp/x' }.a}`;",
-      'const u = `https://${host()}/a` + `../bsp/x`;',
-      "const u = ['../bsp/x', 'https://x/(a)/bsp/y'];",
-      "const u = ['https://a/bsp', '../bsp/x', 'https://b/bsp'];",
-      "// don't read '../bsp/x' here",
-    ]) {
-      expect(mentionsBsp(line), line).toBe(true);
-    }
-    for (const line of [
-      '// The bsp is distributed separately.',
-      '* BOM・NBSP・全角の空白',
-      "const name = 'bspline';",
-      "const docs = 'https://example.com/bsp-docs';",
-      "import x from '../bsp-utils/index';",
-      "import y from '../my-bsp/example';",
-      "const z = 'mybsp/x';",
-      // 外の URL（3 回目の再レビューの Minor-3）。
-      "const docs = 'https://example.com/bsp?x';",
-      "const docs = 'https://example.com/bsp#intro';",
-      "const docs = 'https://example.com/bsp/guide';",
-      'const docs = `http://example.com/bsp`;',
-      // 括弧と `${…}` のある URL（4 回目の再レビューの Minor-3）。
-      "const docs = 'https://example.com/a(b)/bsp/x';",
-      'const docs = `https://${host()}/bsp/x`;',
-      'const docs = "HTTPS://example.com/(x)/bsp";',
-      '// https://example.com/bsp/guide',
-      String.raw`const p = '..\\my-bsp\\x';`,
-      // エスケープした引用符と、入れ子のテンプレート文字列（5 回目の再レビューの Minor-1）。
-      String.raw`const u = 'https://example.com/a\'/bsp/x';`,
-      String.raw`const u = "https://example.com/a\"/bsp/x";`,
-      'const u = `https://${`example.com`}/bsp/x`;',
-      'const u = `https://${`${host()}.example.com`}/bsp/x`;',
-      "const u = `https://${hosts['main']}/bsp/x`;",
-      'const u = "https://example.com/\'a\'/bsp/x";',
-      "// it's at https://example.com/bsp/guide",
-    ]) {
-      expect(mentionsBsp(line), line).toBe(false);
-    }
+  // 見分け方そのもの。行は、その言語のファイルに書いたものとして読む（TypeScript は構文木、ほかは文字列とコメント）。
+  const TS = 'line.ts';
+  const TSX = 'line.tsx';
+  const CSS = 'line.css';
+  const TEXT = 'line.txt';
+
+  it.each([
+    [TS, "new URL('../../bsp/sdcc/examples/hello.ihx', import.meta.url)"],
+    [TS, "import.meta.glob('../../bsp/**/*.ihx')"],
+    [CSS, "@source '../../bsp';"],
+    [TS, "import hex from '/bsp/x.ihx?raw';"],
+    [TS, 'import dir from "../../bsp/";'],
+    [CSS, "@import '../../bsp/x.css';"],
+    [CSS, 'a { background: url(../bsp/x.png); }'],
+    [TS, "import raw from '../../bsp?raw';"],
+    [TEXT, 'bsp/sdcc/README.md'],
+    // `\` の区切りと、URL と道筋の両方がある行（3 回目の再レビューの Minor-3）。
+    [TS, String.raw`const p = '..\\bsp\\sdcc\\hello.c';`],
+    [TS, String.raw`const p = '..\\..\\bsp\\';`],
+    [TS, String.raw`const p = 'C:\\work\\z80-lens\\bsp';`],
+    [TS, "fetch('https://example.com/bsp?x'); import y from '../bsp/y';"],
+    // URL の文字列と、つないだ道筋（4 回目の再レビュー）。
+    [TS, "const p = 'https://example.com/a(b)' + '../bsp/x';"],
+    [CSS, 'a { background: url(https://example.com/a.png), url(../bsp/x.png); }'],
+    // URL のテンプレート文字列の `${…}` の中の道筋（5 回目の再レビューの Major-1）と、URL と並ぶ道筋。
+    [TS, "const u = `https://example.com/${new URL('../../bsp/sdcc/crt0.s', import.meta.url)}`;"],
+    [TS, "const u = `https://example.com/${Object.keys(import.meta.glob('../../bsp/sdcc/*.c')).length}`;"],
+    [TS, "const u = `https://example.com/${ok ? '../bsp/x' : 'public'}`;"],
+    [TS, "const u = `https://example.com/${read('..\\\\bsp\\\\sdcc\\\\crt0.s')}`;"],
+    [TS, "const u = `https://example.com/${f('https://cdn.example/a', '../bsp/x')}`;"],
+    [TS, "const u = `https://example.com/${{ a: '../bsp/x' }.a}`;"],
+    [TS, 'const u = `https://${host()}/a` + `../bsp/x`;'],
+    [TS, "const u = ['../bsp/x', 'https://x/(a)/bsp/y'];"],
+    [TS, "const u = ['https://a/bsp', '../bsp/x', 'https://b/bsp'];"],
+    [TS, "// don't read '../bsp/x' here"],
+    // 式の中の正規表現・コメントの `}` と、入れ子の URL のテンプレート文字列の式（6 回目の再レビューの Major-1・Minor-3）。
+    [TS, "const u = `https://x/${/[}]/.test(v) ? new URL('../../bsp/x', import.meta.url) : ''}`;"],
+    [TS, "const u = `https://x/${/* } */ import.meta.glob('../../bsp/*.c')}`;"],
+    [TS, "const u = `https://x/${/* } */ ok ? '../bsp/x' : 'public'}`;"],
+    [TS, "const u = `https://x/${`https://y/${new URL('../../bsp/x', import.meta.url)}`}`;"],
+    [TS, "const u = `https://x/${`https://y/${import.meta.glob('../../bsp/*.c')}`}`;"],
+    [TS, "const u = `https://x/${`https://y/${ok ? '../bsp/x' : 'public'}`}`;"],
+    [TS, `const r = /['"]/; const u = new URL('../../bsp/x', import.meta.url);`],
+    [TSX, "const img = <img src={new URL('../bsp/x.png', import.meta.url).href} alt='' />;"],
+    [CSS, "/* it's */ a { background: url('../bsp/x.png'); }"],
+    [CSS, "/* 'https://x/ */ a { background: url('../bsp/x.png'); }"],
+  ])('%s の %j は、bsp/ への道筋に当たる', (file, line) => {
+    expect(bspLines(file, line)).toEqual([line.trim()]);
+  });
+
+  it.each([
+    [TS, '// The bsp is distributed separately.'],
+    [TEXT, '* BOM・NBSP・全角の空白'],
+    [TS, "const name = 'bspline';"],
+    [TS, "const docs = 'https://example.com/bsp-docs';"],
+    [TS, "import x from '../bsp-utils/index';"],
+    [TS, "import y from '../my-bsp/example';"],
+    [TS, "const z = 'mybsp/x';"],
+    // 外の URL（3 回目の再レビューの Minor-3）。
+    [TS, "const docs = 'https://example.com/bsp?x';"],
+    [TS, "const docs = 'https://example.com/bsp#intro';"],
+    [TS, "const docs = 'https://example.com/bsp/guide';"],
+    [TS, 'const docs = `http://example.com/bsp`;'],
+    // 括弧と `${…}` のある URL（4 回目の再レビューの Minor-3）。
+    [TS, "const docs = 'https://example.com/a(b)/bsp/x';"],
+    [TS, 'const docs = `https://${host()}/bsp/x`;'],
+    [TS, 'const docs = "HTTPS://example.com/(x)/bsp";'],
+    [TS, '// https://example.com/bsp/guide'],
+    [TS, String.raw`const p = '..\\my-bsp\\x';`],
+    // エスケープした引用符と、入れ子のテンプレート文字列（5 回目の再レビューの Minor-1）。
+    [TS, String.raw`const u = 'https://example.com/a\'/bsp/x';`],
+    [TS, String.raw`const u = "https://example.com/a\"/bsp/x";`],
+    [TS, 'const u = `https://${`example.com`}/bsp/x`;'],
+    [TS, 'const u = `https://${`${host()}.example.com`}/bsp/x`;'],
+    [TS, "const u = `https://${hosts['main']}/bsp/x`;"],
+    [TS, 'const u = "https://example.com/\'a\'/bsp/x";'],
+    [TS, "// it's at https://example.com/bsp/guide"],
+    // 正規表現・コメントの中の引用符の後ろの URL と、入れ子の URL の文字の部分（6 回目の再レビューの Minor-1・Minor-3）。
+    [TS, `const r = /['"]/; const u = 'https://x/(a)/bsp/x';`],
+    [TS, "/* don't */ const u = 'https://x/(a)/bsp/x';"],
+    [TS, '/* ` */ const u = `https://x/${host()}/bsp/x`;'],
+    [TS, 'const u = `https://x/${`https://y/${host()}/bsp/x`}`;'],
+    [TS, 'const u = String.raw`https://x/(a)/bsp/${name}`;'],
+    [TSX, 'const a = <a href="https://x/(a)/bsp">docs</a>;'],
+    [CSS, "/* don't */ a { background: url('https://x/(a)/bsp/x'); }"],
+    [CSS, String.raw`a { background: url("https://x/a\"/bsp/x"); }`],
+    [CSS, "a { background: url('https://x/(a)/bsp/x'); } /* ' */"],
+  ])('%s の %j は、bsp/ への道筋に当たらない', (file, line) => {
+    expect(bspLines(file, line)).toEqual([]);
+  });
+
+  it('行をまたぐ URL のテンプレート文字列も、文字の部分だけを除き、式の中の道筋の行を見つける', () => {
+    const source = ['const u = `https://x/', "${new URL('../../bsp/x', import.meta.url)}", '/bsp/y`;'].join('\n');
+    expect(bspLines(TS, source)).toEqual(["${new URL('../../bsp/x', import.meta.url)}"]);
+  });
+
+  it('読めない TypeScript は、例外にする（検査を素通りさせない）', () => {
+    expect(() => bspLines(TS, "const u = '../bsp/x")).toThrow(/line\.ts を読めない/);
+    expect(() => bspLines(TS, 'const = ;')).toThrow(/line\.ts を読めない/);
   });
 
   it('src/ のどのファイルにも、bsp/ の道筋は無い（new URL・import.meta.glob も）。CSS の読み取りから外す行だけ', () => {
@@ -488,10 +547,7 @@ describe('サイトの側は bsp/ を読まない（docs/architecture.md S2c1-6�
       .filter((path) => statSync(path).isFile());
     expect(files.length).toBeGreaterThan(100);
     const lines = files.flatMap((path) =>
-      readFileSync(path, 'utf8')
-        .split('\n')
-        .filter((line) => mentionsBsp(line))
-        .map((line) => `${path.slice(SRC_DIR.length + 1)}: ${line.trim()}`),
+      bspLines(path, readFileSync(path, 'utf8')).map((line) => `${path.slice(SRC_DIR.length + 1)}: ${line}`),
     );
     // Tailwind は、リポジトリのファイルからクラス名を拾う。bsp/ の C とアセンブリの語を拾わないよう外す。
     // 道筋の書き方によらず（広い glob・組み立てた文字など）、ビルドに中身が入らないことは、check:dist が見る。

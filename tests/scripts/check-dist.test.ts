@@ -294,6 +294,16 @@ describe('check-dist', () => {
   ].join('\n');
 
   it.each([
+    ['n', String.raw`x\ngsinit_compiler:`],
+    ['r', String.raw`x\rgsinit_compiler:`],
+    ['t', String.raw`x\tgsinit_compiler:`],
+    ['n（文字の \\ が 2 つ）', String.raw`x\\ngsinit_compiler:`],
+    ['n（ファイルの頭）', String.raw`\ngsinit_compiler:`],
+  ])('?raw の文字の、文字の \\ と %s で始まる別の名前は、語の目印にしない（6 回目の再レビューの Minor-2）', (_label, text) => {
+    expect(bspLabels(JSON.stringify(text))).toEqual({ status: 0, labels: [] });
+  });
+
+  it.each([
     ['そのまま', Buffer.from(OTHER_NAMES)],
     ['?raw の文字', `export default ${JSON.stringify(OTHER_NAMES)};`],
     ['CRLF の ?raw の文字', `export default ${JSON.stringify(OTHER_NAMES.replaceAll('\n', '\r\n'))};`],
@@ -305,6 +315,10 @@ describe('check-dist', () => {
     ['行の頭のラベル（?raw の文字の \\n の後ろ）', JSON.stringify('\tret\ngsinit_compiler:\n'), 'gsinit_compiler'],
     ['タブの後ろ（?raw の文字の \\t の後ろ）', JSON.stringify('\tjp\tgsinit_compiler\n'), 'gsinit_compiler'],
     ['CRLF の行の頭（?raw の文字の \\r\\n の後ろ）', JSON.stringify('\tret\r\ngsinit_compiler:\r\n'), 'gsinit_compiler'],
+    // CR だけの改行と、文字の `\` の後ろの本物の改行（6 回目の再レビューの Minor-2・Minor-4）。
+    ['CR だけの行の頭（?raw の文字の \\r の後ろ）', JSON.stringify('\tret\rgsinit_compiler:\r'), 'gsinit_compiler'],
+    ['文字の \\ の後ろの改行の後ろ', JSON.stringify('x\\\ngsinit_compiler:'), 'gsinit_compiler'],
+    ['ファイルの頭の \\n の後ろ', JSON.stringify('\ngsinit_compiler:').slice(1), 'gsinit_compiler'],
     ['大文字', 'GSINIT_COMPILER:', 'gsinit_compiler'],
     ['ファイルの終わり', 'jr z, gsinit_compiler', 'gsinit_compiler'],
     [

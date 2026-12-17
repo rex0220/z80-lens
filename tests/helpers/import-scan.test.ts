@@ -63,6 +63,64 @@ describe('extractModuleSpecifiers', () => {
     },
   );
 
+  // コメントの中の語から読み始めた偽の一致が、`/* … */` として後ろの本物の import を飲み込んでも、本物を拾う
+  // （6 回目の再レビューの Major-01。`require)` は 5 回目の直しで入り、`import(`・`from`・`require(` は前からあった）。
+  it.each([
+    ['// require) /*', "import('../assembler'); // */ ('./types')", '../assembler'],
+    ['// require) /*', 'import("../assembler"); // */ ("./types")', '../assembler'],
+    ['// require! /*', "import('../loader'); // */ ('./types')", '../loader'],
+    ['// require?. /*', "import('../loader'); // */ ('./types')", '../loader'],
+    ['// import( /*', "import('../assembler'); // */ )", '../assembler'],
+    ['// require( /*', "import('../assembler'); // */ ('./types'))", '../assembler'],
+    ['// from /*', "import x from '../assembler'; // */ './types'", '../assembler'],
+    ['// import /*', "export * from '../assembler'; // */ './types'", '../assembler'],
+  ])('%j の次の行の本物の参照を拾う: %j', (comment, line, specifier) => {
+    for (const newline of ['\n', '\r\n', '\r', '\u2028', '\u2029']) {
+      expect(extractModuleSpecifiers(`${comment}${newline}${line}`)).toContain(specifier);
+    }
+  });
+
+  it('`// require)` の次の行の、括弧で包んだ動的 import を拾う（逆向きの検査の形で）', () => {
+    const specifiers = extractModuleSpecifiers("// require)\n(import('../loader'));");
+    expect(specifiers.filter((specifier) => /(^|\/)loader(\/|$)/.test(specifier))).toEqual(['../loader']);
+  });
+
+  it('前後の参照も、間の偽の一致に飲み込まれない', () => {
+    const source = ["import('./before');", '// require) /*', "(import('../loader')); // */ ('./types')", "import('./after');"].join(
+      '\n',
+    );
+    expect(extractModuleSpecifiers(source)).toEqual(expect.arrayContaining(['./before', '../loader', './after']));
+  });
+
+  it('重なりを探し直しても、1 つの参照を 2 回は拾わない', () => {
+    expect(extractModuleSpecifiers("import { A } from '../core';\nexport * from './types';\nimport('./x');")).toEqual([
+      '../core',
+      './types',
+      './x',
+    ]);
+    expect(extractModuleSpecifiers("(require)('./first');\nimport('./second');\nrequire!('./third');")).toEqual([
+      './first',
+      './second',
+      './third',
+    ]);
+  });
+
+  it.each([
+    'if (obj.require) (run)();',
+    'if (obj.require)\n  (run)();',
+    'if (obj.require) /* enabled */\n  (run)();',
+    'if (obj . require) (run)();',
+    "(obj.require)('../core');",
+    "obj.require!('../core');",
+  ])('前が `.` の require（%j）は、包んだ呼び出しとして拾わない（6 回目の再レビューの Minor-01）', (source) => {
+    expect(extractModuleSpecifiers(source)).toEqual([]);
+  });
+
+  it('包まない obj.require(…) は、今までどおり拾う（module.require も読み込み）', () => {
+    expect(extractModuleSpecifiers("module.require('../core');")).toEqual(['../core']);
+    expect(extractModuleSpecifiers("if (obj.require) (run)();\nimport('./types');")).toEqual(['./types']);
+  });
+
   it('require の後ろに `)` が並んで `(` が無くても、長さに比例する手間で終わる', () => {
     const source = `require${' )'.repeat(20_000)}`;
     const started = performance.now();

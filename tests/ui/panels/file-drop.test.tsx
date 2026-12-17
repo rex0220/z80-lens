@@ -174,7 +174,8 @@ describe('listenForFileDrop', () => {
         },
       }),
     ],
-    ['反復子だけで length が無い', () => new Set(['Files'])],
+    // 要素は element（読めてしまったら結果が変わる。6 回目の再レビューの Minor-2）。
+    ['反復子だけで length が無い', () => new Set([element])],
     [
       '要素の読み取りが例外を投げる',
       () =>
@@ -353,6 +354,71 @@ describe('listenForFileDrop', () => {
     } finally {
       window.removeEventListener('error', onError);
     }
+  });
+
+  /** 落とされたファイルそのものを受ける（名前でなく）。 */
+  function dropFiles(files: unknown): readonly HexFile[] {
+    const outer = document.createElement('div');
+    const received: (readonly HexFile[])[] = [];
+    const stop = listenForFileDrop(outer, { onDraggingChange: () => undefined, onDrop: (value) => received.push(value) });
+    try {
+      send(outer, 'drop', { types: FILES, files });
+    } finally {
+      stop();
+    }
+    expect(received).toHaveLength(1);
+    return received[0] ?? [];
+  }
+
+  it('名前と大きさは、確かめたときに 1 回だけ読み、その値を渡す（6 回目の再レビューの Minor-1）', () => {
+    const reads = { name: 0, size: 0 };
+    const file = {
+      get name(): string {
+        reads.name += 1;
+        if (reads.name > 1) {
+          throw new Error('second read');
+        }
+        return 'a.hex';
+      },
+      get size(): number {
+        reads.size += 1;
+        if (reads.size > 1) {
+          throw new Error('second read');
+        }
+        return 1;
+      },
+      text: () => Promise.resolve(':00000001FF'),
+    };
+    const [received] = dropFiles([file]);
+    expect(received?.name).toBe('a.hex');
+    expect(received?.size).toBe(1);
+    expect(reads).toEqual({ name: 1, size: 1 });
+  });
+
+  it('text は、元のファイルを this にして呼ぶ（File の text は Blob の上でだけ動く）', async () => {
+    class PrototypeFile {
+      readonly #text = ':00000001FF';
+      get name(): string {
+        return 'a.ihx';
+      }
+      get size(): number {
+        return this.#text.length;
+      }
+      text(): Promise<string> {
+        return Promise.resolve(this.#text);
+      }
+    }
+    const [received] = dropFiles(Object.freeze({ length: 1, 0: new PrototypeFile() }));
+    expect(received?.name).toBe('a.ihx');
+    expect(received?.size).toBe(11);
+    await expect(received?.text()).resolves.toBe(':00000001FF');
+  });
+
+  it('本物の File も、名前・大きさ・中身を読める', async () => {
+    const [received] = dropFiles([new File([':00000001FF\n'], 'real.ihx')]);
+    expect(received?.name).toBe('real.ihx');
+    expect(received?.size).toBe(12);
+    await expect(received?.text()).resolves.toBe(':00000001FF\n');
   });
 
   it('配列でない並び（length と添え字。FileList・DOMStringList の形）も、そのまま読む', () => {

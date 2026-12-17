@@ -80,7 +80,8 @@ const BSP_TEXT_MARKERS = [
 /**
  * 小文字の文字に `marker` があるかを見る関数。`word` なら、識別子の語として（前後が英数字と `_` でない）。JSON の
  * 文字列（`?raw`）の `\n`・`\r`・`\t` の後ろも、語の始まりとする（`crt0.s` の行の頭のラベルは `\ngsinit_compiler:`
- * になる）。
+ * になる）。そう読むのは、`n`・`r`・`t` の前のバックスラッシュが奇数個のときだけ（偶数個の `\\n` は、文字の `\` と、
+ * `n` で始まる別の名前。6 回目の再レビューの Minor-2）。
  *
  * @param {string} marker
  * @param {boolean} word
@@ -91,7 +92,7 @@ function textFinder(marker, word) {
     return (text) => text.includes(marker);
   }
   const escaped = marker.replace(/[.*+?^${}()|[\]\\]/g, String.raw`\$&`);
-  const pattern = new RegExp(String.raw`(?:(?<![a-z0-9_])|(?<=\\[nrt]))${escaped}(?![a-z0-9_])`);
+  const pattern = new RegExp(String.raw`(?:(?<![a-z0-9_])|(?<=(?:^|[^\\])(?:\\\\)*\\[nrt]))${escaped}(?![a-z0-9_])`);
   return (text) => pattern.test(text);
 }
 
