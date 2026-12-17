@@ -16,9 +16,10 @@ export const GAP = String.raw`(?:\s|/\*[^*]*\*+(?:[^/*][^*]*\*+)*/|//[^\r\n\u202
 /**
  * `import(…)`・`require(…)`。`require` と `(` の間の `)`・`!`・`?.`（`(require)(…)`・`(0, require)(…)`・
  * `require!(…)`・`require?.(…)`）も、実行のときは require を呼ぶので拾う（5 回目の再レビューの Major-01。括弧の中の
- * `as`・`satisfies`・`<T>` は追わない。src/ には `require` の型が無いので、型チェックが通さない）。包んだ形は、前が
- * `.` のもの（`if (obj.require) (run)()`）を拾わない（6 回目の再レビューの Minor-01）。包まない `obj.require(…)` は、
- * 今までどおり拾う（`module.require(…)` も読み込みなので、多めに拾う側）。
+ * `as`・`satisfies`・`<T>` は追わない。src/ には `require` の型が無いので、型チェックが通さない）。`obj.require(…)` も
+ * 拾う（`module.require(…)` も読み込みなので、多めに拾う側）。前が `.` の包んだ形（`if (obj.require) (run)()`）からは
+ * 無い行き先（`run`）を作るが、それも多めに拾う側として残す（既知の限界。前の `.` で外す形は、`// Load.` の後ろ・
+ * スプレッド・数の `1.` の後ろの本物の `require!(…)` を見逃したので、7 回目の再レビューで戻した。S2c1-12）。
  * 括弧の中の頭の空白とコメントは、読み直さない形（先読みと後方参照）で飛ばす。
  * 引数が文字列リテラル 1 つと、後ろの空白とコメント（と、`,` 1 つとその後ろの空白とコメント。`import('./x',)` は
  * `import('./x')` と同じ。S2c1-12 の 3 回目の再レビュー）だけなら、その中身（3 つ目の組）を取る（後ろのコメントの
@@ -27,8 +28,7 @@ export const GAP = String.raw`(?:\s|/\*[^*]*\*+(?:[^/*][^*]*\*+)*/|//[^\r\n\u202
  * 移る）。組の 1 つ目・4 つ目・5 つ目は、読み直さないための先読み。
  */
 const DYNAMIC_IMPORT = new RegExp(
-  // 包まない require を先に試す（`obj.require(…)` を拾う）。包んだ形は、前に `.` が無いときだけ。
-  String.raw`\b(?:import|require|(?<!\.\s*)require(?:${GAP}(?:\)|!|\?\.))+)${GAP}\((?=(${GAP}))\1(?:(['"])([^'"\n]*)\2(?=(${GAP}))\4(?:,(?=(${GAP}))\5)?\)|([^)]*)\))`,
+  String.raw`\b(?:import|require(?:${GAP}(?:\)|!|\?\.))*)${GAP}\((?=(${GAP}))\1(?:(['"])([^'"\n]*)\2(?=(${GAP}))\4(?:,(?=(${GAP}))\5)?\)|([^)]*)\))`,
 );
 
 /**
@@ -36,6 +36,8 @@ const DYNAMIC_IMPORT = new RegExp(
  * `matchAll` は当たった範囲の中を探さないので、コメントの中の `import(`・`from`・`require)` から読み始めた偽の
  * 一致が、`/* … *\/` の中として後ろの本物の import を飲み込んで隠した（6 回目の再レビューの Major-01。前からあった）。
  * 当たるところは語（`import`・`require`・`from`）で始まるので、探し直す回数は語の数まで。
+ * コメントの中の語から読み始めた一致が、後ろの本物と同じ文字列リテラルに届くと、同じ参照を 2 回返す
+ * （`import x from // from` の次の行の `'./types'`。多めに拾う側として残す既知の限界。S2c1-12 の 7 回目の再レビュー）。
  */
 function* allMatches(pattern: RegExp, source: string): Generator<RegExpExecArray> {
   const regex = new RegExp(pattern.source, 'g');
@@ -53,7 +55,7 @@ function* allMatches(pattern: RegExp, source: string): Generator<RegExpExecArray
  *
  * 構文解析はせず正規表現で拾う。コメントや文字列の中に書かれた import 文も拾うが、
  * 見逃すより多めに拾うほうが検査として安全なので、そのままにしている。当たったところが重なっても、すべて拾う
- * （allMatches。偽の一致が本物を隠さない）。
+ * （allMatches。偽の一致が本物を隠さない。コメントの中の語から同じ参照に届くと、2 回返すことがある）。
  * 語と語の間には、空白のほかにコメント（`/* … *\/`・`// …`）があってもよい（`from /* API *\/ '../core'`）。
  *
  * 動的 import / require の引数が文字列リテラルでない場合は、引数の式を、最初の閉じ括弧までそのまま返す

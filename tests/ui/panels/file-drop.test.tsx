@@ -414,6 +414,47 @@ describe('listenForFileDrop', () => {
     await expect(received?.text()).resolves.toBe(':00000001FF');
   });
 
+  it('text も、確かめたときに 1 回だけ読み、その関数を元のファイルの上で呼ぶ（7 回目の再レビューの Minor-1）', async () => {
+    const called: string[] = [];
+    let reads = 0;
+    const file = {
+      name: 'once.ihx',
+      size: 11,
+      get text(): () => Promise<string> {
+        reads += 1;
+        if (reads > 1) {
+          throw new Error('second read');
+        }
+        return function (this: unknown): Promise<string> {
+          called.push(this === file ? 'first on file' : 'first elsewhere');
+          return Promise.resolve(':00000001FF');
+        };
+      },
+    };
+    const [received] = dropFiles([file]);
+    expect(reads).toBe(1);
+    expect(called).toEqual([]);
+    await expect(received?.text()).resolves.toBe(':00000001FF');
+    expect(reads).toBe(1);
+    expect(called).toEqual(['first on file']);
+  });
+
+  it('落とした後で元のファイルの text を差し替えても、確かめたときの関数を呼ぶ', async () => {
+    class ReplaceableFile {
+      readonly name = 'replace.ihx';
+      readonly size = 11;
+      readonly #text = ':00000001FF';
+      text(): Promise<string> {
+        return Promise.resolve(this.#text);
+      }
+    }
+    const file = new ReplaceableFile();
+    const [received] = dropFiles([file]);
+    Object.defineProperty(file, 'text', { configurable: true, value: () => Promise.resolve(':0100000042BD') });
+    await expect(file.text()).resolves.toBe(':0100000042BD');
+    await expect(received?.text()).resolves.toBe(':00000001FF');
+  });
+
   it('本物の File も、名前・大きさ・中身を読める', async () => {
     const [received] = dropFiles([new File([':00000001FF\n'], 'real.ihx')]);
     expect(received?.name).toBe('real.ihx');

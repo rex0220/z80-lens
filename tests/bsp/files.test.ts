@@ -541,6 +541,25 @@ describe('サイトの側は bsp/ を読まない（docs/architecture.md S2c1-6�
     expect(() => bspLines(TS, 'const = ;')).toThrow(/line\.ts を読めない/);
   });
 
+  // 構文木の位置（start・end）は、JavaScript の文字列と同じ UTF-16 の位置。バイトの位置などに変わると、範囲がずれて
+  // 道筋を消すか URL を残すので、ここで捕まえる（7 回目の再レビューの Minor-3）。
+  it('構文木の範囲は、前に日本語・絵文字があってもずれない（文字列そのもの・区切りを含むテンプレートの文字の部分）', () => {
+    const prefix = '// 日本😀日本\n';
+    const literal = `${prefix}const u = 'https://x/(a)/bsp/x';`;
+    expect(webUrlRangesInScript(TS, literal).map(([from, to]) => literal.slice(from, to))).toEqual([
+      "'https://x/(a)/bsp/x'",
+    ]);
+    expect(bspLines(TS, literal)).toEqual([]);
+    const line = 'const u = `https://x/${"../bsp/x"}/bsp/${b}/end`;';
+    const template = `${prefix}${line}`;
+    expect(webUrlRangesInScript(TS, template).map(([from, to]) => template.slice(from, to))).toEqual([
+      '`https://x/${',
+      '}/bsp/${',
+      '}/end`',
+    ]);
+    expect(bspLines(TS, template)).toEqual([line]);
+  });
+
   it('src/ のどのファイルにも、bsp/ の道筋は無い（new URL・import.meta.glob も）。CSS の読み取りから外す行だけ', () => {
     const files = readdirSync(SRC_DIR, { recursive: true, encoding: 'utf8' })
       .map((path) => join(SRC_DIR, path))

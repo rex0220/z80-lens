@@ -92,7 +92,14 @@ describe('extractModuleSpecifiers', () => {
     expect(extractModuleSpecifiers(source)).toEqual(expect.arrayContaining(['./before', '../loader', './after']));
   });
 
-  it('重なりを探し直しても、1 つの参照を 2 回は拾わない', () => {
+  it('副作用だけの import の偽の一致（コメントの中）も、後ろの本物の副作用だけの import を隠さない（7 回目の再レビューの Minor-03）', () => {
+    for (const newline of ['\n', '\r\n', '\r', '\u2028', '\u2029']) {
+      expect(extractModuleSpecifiers(`// import /*${newline}import '../loader'; // */ './types'`)).toContain('../loader');
+    }
+  });
+
+  it('重なりを探し直しても、重ならない参照は 1 回ずつ拾う（別の場所の同じ行き先は、それぞれ）', () => {
+    expect(extractModuleSpecifiers("import './types';\nimport('./types');")).toEqual(['./types', './types']);
     expect(extractModuleSpecifiers("import { A } from '../core';\nexport * from './types';\nimport('./x');")).toEqual([
       '../core',
       './types',
@@ -105,20 +112,40 @@ describe('extractModuleSpecifiers', () => {
     ]);
   });
 
+  // 前の `.` で包んだ形を外すと、プロパティを読む `.` でないもの（文の終わりの `.` のコメント・スプレッド・数）の後ろの
+  // 本物を見逃した（7 回目の再レビューの Major-01）。見逃すより多めに拾う側に戻した。
   it.each([
-    'if (obj.require) (run)();',
-    'if (obj.require)\n  (run)();',
-    'if (obj.require) /* enabled */\n  (run)();',
-    'if (obj . require) (run)();',
-    "(obj.require)('../core');",
-    "obj.require!('../core');",
-  ])('前が `.` の require（%j）は、包んだ呼び出しとして拾わない（6 回目の再レビューの Minor-01）', (source) => {
-    expect(extractModuleSpecifiers(source)).toEqual([]);
+    ['// Load.', "require!('react');", 'react'],
+    ['// Load.', "require?.('react');", 'react'],
+    ['// Load.', "(require)('react');", 'react'],
+    ['1.', "require!('../loader');", '../loader'],
+  ])('%j の次の行の包んだ require を拾う: %j', (before, call, specifier) => {
+    for (const newline of ['\n', '\r\n', '\r', '\u2028', '\u2029']) {
+      expect(extractModuleSpecifiers(`${before}${newline}${call}`)).toEqual([specifier]);
+    }
   });
 
-  it('包まない obj.require(…) は、今までどおり拾う（module.require も読み込み）', () => {
+  it.each([
+    "[...require!('../loader')]",
+    "[... require?.('../loader')]",
+    "fn(...(require)('../loader'));",
+  ])('スプレッドの後ろの包んだ require を拾う: %j', (source) => {
+    expect(extractModuleSpecifiers(source)).toEqual(['../loader']);
+  });
+
+  it('obj.require(…) も拾う（module.require も読み込み）', () => {
     expect(extractModuleSpecifiers("module.require('../core');")).toEqual(['../core']);
-    expect(extractModuleSpecifiers("if (obj.require) (run)();\nimport('./types');")).toEqual(['./types']);
+    expect(extractModuleSpecifiers("obj.require!('../core');")).toEqual(['../core']);
+  });
+
+  // 既知の限界（多めに拾う側。S2c1-12 の 7 回目の再レビュー）。直したら、この期待を変える。
+  it('既知の限界: 前が `.` の包んだ require からは、無い行き先を作る', () => {
+    expect(extractModuleSpecifiers('if (obj.require) (run)();')).toEqual(['run']);
+    expect(extractModuleSpecifiers('if (obj. /* enabled */ require) (run)();')).toEqual(['run']);
+  });
+
+  it('既知の限界: コメントの中の語から同じ文字列リテラルに届くと、同じ参照を 2 回返す', () => {
+    expect(extractModuleSpecifiers("import x from // from\n'./types';")).toEqual(['./types', './types']);
   });
 
   it('require の後ろに `)` が並んで `(` が無くても、長さに比例する手間で終わる', () => {
