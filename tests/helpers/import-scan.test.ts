@@ -1,6 +1,7 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
   extractModuleSpecifiers,
@@ -8,260 +9,213 @@ import {
   isRelativeImportInside,
   listImports,
   listTypeScriptFiles,
+  moduleReferences,
   resolveRelativeImport,
 } from './import-scan';
+import type { ModuleReference } from './import-scan';
 
-describe('extractModuleSpecifiers', () => {
-  it('import … from を拾う', () => {
+const SRC_DIR = fileURLToPath(new URL('../../src', import.meta.url));
+
+/** `source` の参照の、行き先・書き方・型だけか・文字列か（位置を除く）。 */
+function shapesOf(source: string, file = 'module.ts'): Omit<ModuleReference, 'start'>[] {
+  return moduleReferences(file, source).map(({ specifier, literal, kind, typeOnly }) => ({ specifier, literal, kind, typeOnly }));
+}
+
+const value = (kind: ModuleReference['kind'], specifier: string): Omit<ModuleReference, 'start'> => ({
+  specifier,
+  literal: true,
+  kind,
+  typeOnly: false,
+});
+const typeOnly = (kind: ModuleReference['kind'], specifier: string): Omit<ModuleReference, 'start'> => ({
+  specifier,
+  literal: true,
+  kind,
+  typeOnly: true,
+});
+
+describe('moduleReferences（構文木で読む。S2c2-3）', () => {
+  it('import 文: 名前・既定・名前空間・副作用だけ・型だけ・複数行', () => {
     const source = [
-      `import { a } from './a';`,
-      `import type { B } from "../b";`,
-      `import * as c from './c';`,
-      `import d from 'react';`,
+      "import { a } from './a';",
+      'import type { B } from "../b";',
+      "import * as c from './c';",
+      "import d from 'react';",
+      "import './setup';",
+      'import"node:fs";',
+      "import {\n  e,\n  f,\n} from\n  './multi';",
+      "import { type G } from '../core';",
     ].join('\n');
-    expect(extractModuleSpecifiers(source)).toEqual(['./a', '../b', './c', 'react']);
-  });
-
-  it('複数行にまたがる import を拾う', () => {
-    const source = `import {\n  a,\n  b,\n} from\n  './multi';`;
-    expect(extractModuleSpecifiers(source)).toEqual(['./multi']);
-  });
-
-  it('export … from を拾う', () => {
-    const source = [`export { a } from './a';`, `export * from 'react-dom';`].join('\n');
-    expect(extractModuleSpecifiers(source)).toEqual(['./a', 'react-dom']);
-  });
-
-  it('副作用だけの import を拾う', () => {
-    expect(extractModuleSpecifiers(`import './setup';\nimport"node:fs";`)).toEqual([
-      './setup',
-      'node:fs',
+    expect(shapesOf(source)).toEqual([
+      value('import', './a'),
+      typeOnly('import', '../b'),
+      value('import', './c'),
+      value('import', 'react'),
+      value('import', './setup'),
+      value('import', 'node:fs'),
+      value('import', './multi'),
+      // 名前ごとの type は値の参照（厳しい側）。
+      value('import', '../core'),
     ]);
   });
 
-  it('動的 import と require を拾う', () => {
-    const source = `const a = await import('./lazy');\nconst b = require( "fs" );`;
-    expect(extractModuleSpecifiers(source)).toEqual(['./lazy', 'fs']);
-  });
-
-  it.each([
-    ["(require)('../core')", '../core'],
-    ["(0, require)('../core')", '../core'],
-    ["((require))('../core')", '../core'],
-    ["require!('../core')", '../core'],
-    ["require?.('../core')", '../core'],
-    ["(require /* ) */)!('../core')", '../core'],
-    ["require\n)\n('../core')", '../core'],
-  ])('包んだ require の呼び出し %j も拾う（5 回目の再レビューの Major-01）', (source, specifier) => {
-    expect(extractModuleSpecifiers(source)).toEqual([specifier]);
-  });
-
-  it.each(['required(x)', "obj.required('../core')", 'requires(x)', "import)('../core')", "import!('../core')"])(
-    '%j は require・import の呼び出しでない',
-    (source) => {
-      expect(extractModuleSpecifiers(source)).toEqual([]);
-    },
-  );
-
-  // コメントの中の語から読み始めた偽の一致が、`/* … */` として後ろの本物の import を飲み込んでも、本物を拾う
-  // （6 回目の再レビューの Major-01。`require)` は 5 回目の直しで入り、`import(`・`from`・`require(` は前からあった）。
-  it.each([
-    ['// require) /*', "import('../assembler'); // */ ('./types')", '../assembler'],
-    ['// require) /*', 'import("../assembler"); // */ ("./types")', '../assembler'],
-    ['// require! /*', "import('../loader'); // */ ('./types')", '../loader'],
-    ['// require?. /*', "import('../loader'); // */ ('./types')", '../loader'],
-    ['// import( /*', "import('../assembler'); // */ )", '../assembler'],
-    ['// require( /*', "import('../assembler'); // */ ('./types'))", '../assembler'],
-    ['// from /*', "import x from '../assembler'; // */ './types'", '../assembler'],
-    ['// import /*', "export * from '../assembler'; // */ './types'", '../assembler'],
-  ])('%j の次の行の本物の参照を拾う: %j', (comment, line, specifier) => {
-    for (const newline of ['\n', '\r\n', '\r', '\u2028', '\u2029']) {
-      expect(extractModuleSpecifiers(`${comment}${newline}${line}`)).toContain(specifier);
-    }
-  });
-
-  it('`// require)` の次の行の、括弧で包んだ動的 import を拾う（逆向きの検査の形で）', () => {
-    const specifiers = extractModuleSpecifiers("// require)\n(import('../loader'));");
-    expect(specifiers.filter((specifier) => /(^|\/)loader(\/|$)/.test(specifier))).toEqual(['../loader']);
-  });
-
-  it('前後の参照も、間の偽の一致に飲み込まれない', () => {
-    const source = ["import('./before');", '// require) /*', "(import('../loader')); // */ ('./types')", "import('./after');"].join(
-      '\n',
-    );
-    expect(extractModuleSpecifiers(source)).toEqual(expect.arrayContaining(['./before', '../loader', './after']));
-  });
-
-  it('副作用だけの import の偽の一致（コメントの中）も、後ろの本物の副作用だけの import を隠さない（7 回目の再レビューの Minor-03）', () => {
-    for (const newline of ['\n', '\r\n', '\r', '\u2028', '\u2029']) {
-      expect(extractModuleSpecifiers(`// import /*${newline}import '../loader'; // */ './types'`)).toContain('../loader');
-    }
-  });
-
-  it('重なりを探し直しても、重ならない参照は 1 回ずつ拾う（別の場所の同じ行き先は、それぞれ）', () => {
-    expect(extractModuleSpecifiers("import './types';\nimport('./types');")).toEqual(['./types', './types']);
-    expect(extractModuleSpecifiers("import { A } from '../core';\nexport * from './types';\nimport('./x');")).toEqual([
-      '../core',
-      './types',
-      './x',
-    ]);
-    expect(extractModuleSpecifiers("(require)('./first');\nimport('./second');\nrequire!('./third');")).toEqual([
-      './first',
-      './second',
-      './third',
-    ]);
-  });
-
-  // 前の `.` で包んだ形を外すと、プロパティを読む `.` でないもの（文の終わりの `.` のコメント・スプレッド・数）の後ろの
-  // 本物を見逃した（7 回目の再レビューの Major-01）。見逃すより多めに拾う側に戻した。
-  it.each([
-    ['// Load.', "require!('react');", 'react'],
-    ['// Load.', "require?.('react');", 'react'],
-    ['// Load.', "(require)('react');", 'react'],
-    ['1.', "require!('../loader');", '../loader'],
-  ])('%j の次の行の包んだ require を拾う: %j', (before, call, specifier) => {
-    for (const newline of ['\n', '\r\n', '\r', '\u2028', '\u2029']) {
-      expect(extractModuleSpecifiers(`${before}${newline}${call}`)).toEqual([specifier]);
-    }
-  });
-
-  it.each([
-    "[...require!('../loader')]",
-    "[... require?.('../loader')]",
-    "fn(...(require)('../loader'));",
-  ])('スプレッドの後ろの包んだ require を拾う: %j', (source) => {
-    expect(extractModuleSpecifiers(source)).toEqual(['../loader']);
-  });
-
-  it('obj.require(…) も拾う（module.require も読み込み）', () => {
-    expect(extractModuleSpecifiers("module.require('../core');")).toEqual(['../core']);
-    expect(extractModuleSpecifiers("obj.require!('../core');")).toEqual(['../core']);
-  });
-
-  // 既知の限界（多めに拾う側。S2c1-12 の 7 回目の再レビュー）。直したら、この期待を変える。
-  it('既知の限界: 前が `.` の包んだ require からは、無い行き先を作る', () => {
-    expect(extractModuleSpecifiers('if (obj.require) (run)();')).toEqual(['run']);
-    expect(extractModuleSpecifiers('if (obj. /* enabled */ require) (run)();')).toEqual(['run']);
-  });
-
-  it('既知の限界: コメントの中の語から同じ文字列リテラルに届くと、同じ参照を 2 回返す', () => {
-    expect(extractModuleSpecifiers("import x from // from\n'./types';")).toEqual(['./types', './types']);
-  });
-
-  it('require の後ろに `)` が並んで `(` が無くても、長さに比例する手間で終わる', () => {
-    const source = `require${' )'.repeat(20_000)}`;
-    const started = performance.now();
-    expect(extractModuleSpecifiers(source)).toEqual([]);
-    expect(performance.now() - started).toBeLessThan(1_000);
-  });
-
-  it('文字列リテラルでない動的 import は、引数の式をそのまま返す', () => {
-    const source = 'const a = await import(name);\nconst b = await import(`./${name}`);';
-    expect(extractModuleSpecifiers(source)).toEqual(['name', '`./${name}`']);
-  });
-
-  it('語と語の間のコメントを飛ばして拾う（S2c1-12 の m-01）', () => {
+  it('export … from・export * from（型だけのものも）。行き先の無い export は参照でない', () => {
     const source = [
-      "import { Board } from /* API */ '../core';",
-      "export { parseIntelHex } from // internal\n  '../../loader/intel-hex';",
-      "import /* side effect */ './setup';",
-      "const a = await import /* lazy */ ( /* chunk */ './lazy' /* end */ );",
-      "const b = require(// fs\n'fs');",
+      "export { a } from './a';",
+      "export * from 'react-dom';",
+      "export * as ns from './ns';",
+      "export type { T } from './types';",
+      "export type * from './more-types';",
+      'export const x = 1;',
+      'export { x as y };',
     ].join('\n');
-    expect(extractModuleSpecifiers(source)).toEqual(['../core', '../../loader/intel-hex', './setup', './lazy', 'fs']);
+    expect(shapesOf(source)).toEqual([
+      value('export', './a'),
+      value('export', 'react-dom'),
+      value('export', './ns'),
+      typeOnly('export', './types'),
+      typeOnly('export', './more-types'),
+    ]);
   });
 
-  it.each([
-    ['CR', '\r'],
-    ['CRLF', '\r\n'],
-    ['U+2028', '\u2028'],
-    ['U+2029', '\u2029'],
-  ])('行のコメントは %s でも終わる（再レビューの m-01）', (_label, newline) => {
-    expect(extractModuleSpecifiers(`export * from // x${newline}'react';`)).toEqual(['react']);
-    expect(extractModuleSpecifiers(`import // x${newline}'./setup';`)).toEqual(['./setup']);
-    // 行のコメントが、後ろの文と閉じ括弧を飲み込まない（前の作りでは、後ろの import を見逃した）。
-    expect(extractModuleSpecifiers(`import('./ok' // c${newline}); import('react'\n);`)).toEqual(['./ok', 'react']);
+  it('動的 import: 文字列・テンプレート文字列・2 つ目の引数があるもの', () => {
+    const source = [
+      "const a = await import('./lazy');",
+      'const b = await import(`./template`);',
+      "const c = await import('./json', { with: { type: 'json' } });",
+      "const d = await import('./x',);",
+    ].join('\n');
+    expect(shapesOf(source)).toEqual([
+      value('dynamic-import', './lazy'),
+      value('dynamic-import', './template'),
+      value('dynamic-import', './json'),
+      value('dynamic-import', './x'),
+    ]);
   });
 
-  it('動的 import の括弧の中: 頭のコメントの閉じ括弧は飛ばし、文字列でない引数は後ろのコメントごと返す', () => {
-    expect(extractModuleSpecifiers("import(/* ) */ './x');")).toEqual(['./x']);
-    expect(extractModuleSpecifiers("import('./x' /* a */ // b\n);")).toEqual(['./x']);
-    expect(extractModuleSpecifiers('import(name /* a */);')).toEqual(['name /* a */']);
-  });
-
-  it.each([
-    "import('./x' /* ) */)",
-    "import('./x' /* )) */)",
-    "import('./x' // )\n)",
-    "import('./x' // )\r)",
-    "import('./x' // )\r\n)",
-    "import('./x' // )\u2028)",
-    "import('./x' // )\u2029)",
-    "require('./x' /* ) */)",
-    'require("./x" // )\n)',
-    "import(/* ( */ './x' /* ) */)",
-    "import('./x' /* ) */ /* ( */)",
-  ])('文字列の後ろのコメントの閉じ括弧で切らない: %j（2 回目の再レビューの Minor-01）', (source) => {
-    expect(extractModuleSpecifiers(source)).toEqual(['./x']);
-  });
-
-  it('文字列の後ろのコメントの閉じ括弧の後も、続きの import を拾う。文字列の中の閉じ括弧も切らない', () => {
-    const source = ["import('./first' /* ) */);", "import('./second' // )\r\n);", "import('react');"].join('\n');
-    expect(extractModuleSpecifiers(source)).toEqual(['./first', './second', 'react']);
-    // 逆向きの検査（loader を import しない）は、指定子の終わりの loader を見る。前の作りは `'../loader' // ` を返した。
-    expect(extractModuleSpecifiers("import('../loader' // )\n);")).toEqual(['../loader']);
-    expect(extractModuleSpecifiers("import('./dir)/file');")).toEqual(['./dir)/file']);
-  });
-
-  it.each([
-    'import(fn(x))',
-    'import(`./${a(b)}`)',
-    'import(`./${name}`)',
-    "import('./x' /* ) */ + suffix)",
-    "import('./x' // )\n + suffix)",
-    "import('./x' + fn(name))",
-    "require('./x' /* ) */ + suffix)",
-    "import(\n'./x'\n+ suffix\n)",
-    'import()',
-    // 2 つ目の引数があるもの（3 回目の再レビュー）。式として返し、違反の側に倒す。
-    "import('./x', { with: { type: 'json' } })",
-    "import('./x', './y')",
-    "import('./x',, )",
-  ])('文字列でない引数 %j は、中の相対パスとして通さない（何かは返す）', (source) => {
+  it('文字列でない行き先は、式のソースの文字をそのまま返す（相対パスの形にならない）', () => {
+    const source = "const a = await import(name);\nconst b = await import(`./${name}`);\nconst c = require('./x' + suffix);";
+    const references = shapesOf(source);
+    expect(references).toEqual([
+      { specifier: 'name', literal: false, kind: 'dynamic-import', typeOnly: false },
+      { specifier: '`./${name}`', literal: false, kind: 'dynamic-import', typeOnly: false },
+      { specifier: "'./x' + suffix", literal: false, kind: 'require', typeOnly: false },
+    ]);
     const root = '/project/src/loader';
-    const specifiers = extractModuleSpecifiers(source);
-    expect(specifiers).toHaveLength(1);
-    expect(specifiers.filter((specifier) => isRelativeImportInside(root, `${root}/intel-hex.ts`, specifier))).toEqual([]);
+    expect(references.filter(({ specifier }) => isRelativeImportInside(root, `${root}/intel-hex.ts`, specifier))).toEqual([]);
   });
 
   it.each([
-    ["import('./x', { with: { type: 'json' } })", "'./x', { with: { type: 'json' } }"],
-    ["require('./x', options)", "'./x', options"],
-    ["import('./x', /* options */ opts)", "'./x', /* options */ opts"],
-  ])('2 つ目の引数のある %j は、閉じ括弧までの式をそのまま返す（4 回目の再レビューの Minor-01）', (source, expression) => {
-    expect(extractModuleSpecifiers(source)).toEqual([expression]);
+    "require('../core')",
+    "require( \"../core\" )",
+    "(require)('../core')",
+    "((require))('../core')",
+    "(0, require)('../core')",
+    "require!('../core')",
+    "require?.('../core')",
+    "(require as (path: string) => unknown)('../core')",
+    "(require satisfies unknown)('../core')",
+    "(<never>require)('../core')",
+    "(require<string>)('../core')",
+    "(require /* ) */)!('../core')",
+    "require\n(\n'../core'\n)",
+    "[...require!('../core')]",
+    "fn(...(require)('../core'));",
+  ])('require の呼び出し %j（包んだ呼び出し先も）', (source) => {
+    expect(shapesOf(source)).toEqual([value('require', '../core')]);
   });
 
   it.each([
-    ["import('../loader',)", '../loader'],
-    ["import('../loader' , /* ) */ )", '../loader'],
-    ["import('../loader', // )\r\n)", '../loader'],
-    ['require("./x",\n)', './x'],
-    ["import(/* ( */ './x' /* , */ ,)", './x'],
-  ])('文字列の後ろの `,` 1 つは区切りとして読み、中身を返す: %j（3 回目の再レビューの Minor-02）', (source, specifier) => {
-    expect(extractModuleSpecifiers(source)).toEqual([specifier]);
-    // 逆向きの検査（loader を import しない）は、指定子の終わりの loader を見る。前の作りは `'../loader',` を返した。
-    expect(extractModuleSpecifiers(`${source}; import('react');`)).toEqual([specifier, 'react']);
+    "obj.require('../core')",
+    "module.require('../core')",
+    "(obj.require)('../core')",
+    "obj.require!('../core')",
+    "(require, other)('../core')",
+    "required('../core')",
+    "requires('../core')",
+    'if (obj.require) (run)();',
+    'if (obj. /* enabled */ require) (run)();',
+  ])('%j はモジュールの読み込みでない（参照なし）', (source) => {
+    expect(shapesOf(source)).toEqual([]);
+  });
+
+  it('import X = require(…)（型だけのものも）と、型の位置の import(…)', () => {
+    const source = [
+      "import C = require('../core');",
+      "import type D = require('../core/index');",
+      "type E = typeof import('./e');",
+      "type F = import('./f').Board;",
+    ].join('\n');
+    expect(shapesOf(source)).toEqual([
+      value('import-equals', '../core'),
+      typeOnly('import-equals', '../core/index'),
+      typeOnly('import-type', './e'),
+      typeOnly('import-type', './f'),
+    ]);
+  });
+
+  it('new URL(…, import.meta.url) と import.meta.glob(…)。import.meta.url の無い URL は参照でない', () => {
+    const source = [
+      "const a = new URL('./a.wasm', import.meta.url);",
+      "const b = new URL('https://example.com/x');",
+      'const c = new URL(href);',
+      'const d = new URL(name, import.meta.url);',
+      "const e = import.meta.glob('./e/*.ts');",
+      "const f = import.meta.glob(['./f/*.ts', '!./f/skip.ts']);",
+      "const g = new URL('./g', location.href);",
+    ].join('\n');
+    expect(shapesOf(source)).toEqual([
+      value('url', './a.wasm'),
+      { specifier: 'name', literal: false, kind: 'url', typeOnly: false },
+      value('glob', './e/*.ts'),
+      value('glob', './f/*.ts'),
+      value('glob', '!./f/skip.ts'),
+    ]);
+  });
+
+  it('コメント・文字列・テンプレート文字列・正規表現の中は、参照でない', () => {
+    const source = [
+      "// import x from './a';",
+      "/* require('./b') */",
+      'const s = "import(\'./c\')";',
+      "const t = `import './d'`;",
+      "const r = /import '.\\/e'/;",
+      "export const n = 1; // export * from './f'",
+    ].join('\n');
+    expect(shapesOf(source)).toEqual([]);
+  });
+
+  it('行き先の文字は、エスケープを戻した値（Stage 2c-1 の正規表現の走査は、エスケープで書いた行き先を見逃した）', () => {
+    expect(extractModuleSpecifiers(String.raw`import('./\x2e./\x6Coader');`)).toEqual(['./../loader']);
+    expect(extractModuleSpecifiers(String.raw`import('\x2e./loader');`)).toEqual(['../loader']);
+    expect(extractModuleSpecifiers(String.raw`import x from './types';`)).toEqual(['./types']);
+    expect(extractModuleSpecifiers(String.raw`require('..\\bsp\\x');`)).toEqual([String.raw`..\bsp\x`]);
+  });
+
+  // Stage 2c-1 の正規表現の走査の既知の限界（S2c1-8・S2c1-12 の 7 回目の再レビュー）と、直すたびに見つかった誤りの
+  // 書き方。構文木で読むので、どれも正しく読める。
+  it.each([
+    ["import x from // from\n'./types';", ['./types']],
+    ["// require) /*\nimport('../assembler'); // */ ('./types')", ['../assembler']],
+    ["// import( /*\nimport('../assembler'); // */ )", ['../assembler']],
+    ["// from /*\nimport x from '../assembler'; // */ './types'", ['../assembler']],
+    ["// import /*\nimport '../loader'; // */ './types'", ['../loader']],
+    ["// Load.\nrequire!('react');", ['react']],
+    ["1.\nrequire!('../loader');", ['../loader']],
+    ["import('./x' /* ) */);\nimport('./y' // )\r\n);", ['./x', './y']],
+    ["import(/* ( */ './x' /* , */ ,)", ['./x']],
+  ] as const)('%j は %j', (source, specifiers) => {
+    expect(extractModuleSpecifiers(source)).toEqual(specifiers);
   });
 
   it.each([
     ['LF', '\n'],
     ['CR', '\r'],
     ['CRLF', '\r\n'],
-    ['U+2028', '\u2028'],
-    ['U+2029', '\u2029'],
-  ])('%s で終わる行のコメントが続いても、それぞれの形の指定子を拾う', (_label, newline) => {
-    const comments = `// comment${newline}`.repeat(5);
+    ['U+2028', ' '],
+    ['U+2029', ' '],
+  ])('%s で終わる行のコメントが語の間にあっても読む', (_label, newline) => {
+    const comments = `// comment${newline}`.repeat(3);
     const source = [
       `export * from ${comments}'../core';`,
       `import ${comments}'./setup';`,
@@ -271,26 +225,24 @@ describe('extractModuleSpecifiers', () => {
     expect(extractModuleSpecifiers(source)).toEqual(['../core', './setup', './lazy', 'node:fs']);
   });
 
-  it('CRLF の行のコメントが続いても、長さに比例した手間で済む（2 回目の再レビューの Major-01）', () => {
-    // 前の作りは、CRLF を「CRLF」とも「CR と、空白としての LF」とも読めたので、行が 2 つ増えるごとに約 4 倍かかった
-    // （26 行で 1 つ 1 秒ほど。行を増やしすぎると、前の作りに戻ったときに、失敗せずに終わらなくなる）。
-    const comments = '//x\r\n'.repeat(26);
-    const started = performance.now();
-    expect(extractModuleSpecifiers(`import ${comments}'./ok';`)).toEqual(['./ok']);
-    expect(extractModuleSpecifiers(`export * from ${comments}name`)).toEqual([]);
-    expect(extractModuleSpecifiers(`import('./ok' ${comments}+ suffix)`)).toEqual([`'./ok' ${comments}+ suffix`]);
-    expect(performance.now() - started).toBeLessThan(500);
+  it('書かれた順に並べる（入れ子の中の参照も）', () => {
+    const source = [
+      "import './a';",
+      "function f() { return require('./b'); }",
+      "export * from './c';",
+      "const g = async () => [await import('./d'), new URL('./e', import.meta.url)];",
+    ].join('\n');
+    expect(extractModuleSpecifiers(source)).toEqual(['./a', './b', './c', './d', './e']);
   });
 
-  it('コメントの長い並びでも、長さに比例した手間で済む（再レビューの m-03）', () => {
-    const count = 40_000;
-    const started = performance.now();
-    expect(extractModuleSpecifiers(`import(name${'/**/'.repeat(count)}+ suffix)`)).toEqual([`name${'/**/'.repeat(count)}+ suffix`]);
-    // 閉じ括弧の無い動的 import と、行き先の無い from も。
-    expect(extractModuleSpecifiers(`import(${'/**/'.repeat(count)} name`)).toEqual([]);
-    expect(extractModuleSpecifiers(`import x from ${'/**/'.repeat(count)} name`)).toEqual([]);
-    // 前の作りは、1 つ目だけで約 8 秒かかった（2 乗の手間）。
-    expect(performance.now() - started).toBeLessThan(500);
+  it('言語はファイルの名前で決まる（TSX の JSX、TypeScript の `<T>` の型の注釈）', () => {
+    expect(extractModuleSpecifiers("import { A } from './a';\nexport const B = () => <A />;", 'view.tsx')).toEqual(['./a']);
+    expect(extractModuleSpecifiers("const r = (<never>require)('./b');", 'cast.ts')).toEqual(['./b']);
+    expect(() => extractModuleSpecifiers("const r = (<never>require)('./b');", 'cast.tsx')).toThrow(/cast\.tsx を読めない/);
+  });
+
+  it('読めないソースは、例外にする（ファイルの名前つき。数えずに素通りさせない）', () => {
+    expect(() => moduleReferences('/project/src/loader/types.ts', "import { Board from '../core';")).toThrow(/types\.ts を読めない/);
   });
 
   it('import の無いコードでは空になる', () => {
@@ -300,6 +252,14 @@ describe('extractModuleSpecifiers', () => {
       `export function important(): number { return x; }`,
     ].join('\n');
     expect(extractModuleSpecifiers(source)).toEqual([]);
+  });
+});
+
+describe('src/ のすべてのファイル', () => {
+  it('読めて、参照の行き先はすべて文字列（式の行き先は、どの境界のテストでも確かめられないため）', () => {
+    const references = listImports(SRC_DIR);
+    expect(references.length).toBeGreaterThan(0);
+    expect(references.filter(({ literal }) => !literal).map(({ relativeFile, specifier }) => `${relativeFile} -> ${specifier}`)).toEqual([]);
   });
 });
 

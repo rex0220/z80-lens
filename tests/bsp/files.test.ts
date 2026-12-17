@@ -433,10 +433,11 @@ describe('サイトの側は bsp/ を読まない（docs/architecture.md S2c1-6�
       "const docs = import('https://example.com/bsp?x');",
       String.raw`const crt0 = import('..\\..\\bsp\\sdcc\\crt0.s?raw');`,
     ].join('\n');
-    expect(extractModuleSpecifiers(source).filter((specifier) => importsBsp(file, specifier))).toEqual([
+    // 行き先は構文木の値（エスケープを戻した文字。`\\` は `\` 1 つ）。
+    expect(extractModuleSpecifiers(source, file).filter((specifier) => importsBsp(file, specifier))).toEqual([
       '../../bsp/sdcc/examples/hello.ihx?raw',
       'bsp/sdcc/z80lens.h?raw',
-      String.raw`..\\..\\bsp\\sdcc\\crt0.s?raw`,
+      String.raw`..\..\bsp\sdcc\crt0.s?raw`,
     ]);
   });
 
