@@ -19,23 +19,29 @@ export interface FileDropHandlers {
   onDrop(files: readonly HexFile[]): void;
 }
 
-/** 運んでいるもの。ドラッグの出来事でなければ（ほかの出来事なら）undefined。 */
+/** 運んでいるもの。ドラッグの出来事でなければ（ほかの出来事なら）、読むと例外になれば（合成の出来事）、undefined。 */
 function transferOf(event: Event): DataTransfer | undefined {
-  return (event as Partial<DragEvent>).dataTransfer ?? undefined;
+  try {
+    return (event as Partial<DragEvent>).dataTransfer ?? undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 /** 並びの長さの上限（合成の出来事の、大きすぎる `length` で長く止まらないように）。 */
 const MAX_LIST_LENGTH = 0x10000;
 
 /**
- * 運んでいるものの、並び（`types`・`files`）の中身。`length` が 0 から上限までの整数のオブジェクトで、どの要素も
- * `accept` に合うときだけ、添え字で読んだ要素を返す。ほかは空: 無い・`null`・文字列（1 文字ずつに分けない）・
- * `length` の無いもの・要素が合わないもの（一部だけを除くと、複数のファイルを 1 つとして読みうる）・読むと例外に
- * なるもの。型の上ではいつも並び（配列・`FileList`。古いブラウザの `types` は `DOMStringList`）で、ほかの形は
- * 合成の出来事だけ（S2c1-12 の 2 回目〜4 回目の再レビュー）。
+ * 運んでいるものの、並び（`types`・`files`。`read` で読む）の中身。`length` が 0 から上限までの整数のオブジェクトで、
+ * どの要素も `accept` に合うときだけ、添え字で読んだ要素を返す。ほかは空: 無い・`null`・文字列（1 文字ずつに分け
+ * ない）・`length` の無いもの・要素が合わないもの（一部だけを除くと、複数のファイルを 1 つとして読みうる）・読むと
+ * 例外になるもの（並びそのものを読むところも。5 回目の再レビューの Minor-1）。型の上ではいつも並び（配列・
+ * `FileList`。古いブラウザの `types` は `DOMStringList`）で、ほかの形は合成の出来事だけ（S2c1-12 の 2 回目〜5 回目の
+ * 再レビュー）。
  */
-function listOf<T>(list: unknown, accept: (value: unknown) => value is T): T[] {
+function listOf<T>(read: () => unknown, accept: (value: unknown) => value is T): T[] {
   try {
+    const list = read();
     if (list === null || typeof list !== 'object') {
       return [];
     }
@@ -61,18 +67,27 @@ function isString(value: unknown): value is string {
   return typeof value === 'string';
 }
 
-/** 読み込むファイルの形（名前・大きさ・`text`）を持つか（`File` は合う）。 */
+/**
+ * 読み込むファイルの形（名前・大きさ・`text`）を持つか（`File` は合う）。大きさは、バイトの数（0 以上の安全な整数）
+ * だけ（`NaN`・負・小数・無限は、合成のファイルだけ。5 回目の再レビューの Minor-2）。
+ */
 function isHexFile(value: unknown): value is HexFile {
   if (value === null || typeof value !== 'object') {
     return false;
   }
   const file = value as { readonly name?: unknown; readonly size?: unknown; readonly text?: unknown };
-  return typeof file.name === 'string' && typeof file.size === 'number' && typeof file.text === 'function';
+  return (
+    typeof file.name === 'string' &&
+    typeof file.size === 'number' &&
+    Number.isSafeInteger(file.size) &&
+    file.size >= 0 &&
+    typeof file.text === 'function'
+  );
 }
 
 /** 運んでいるものの種類。読めなければ空。 */
 function typesOf(transfer: DataTransfer | undefined): readonly string[] {
-  return listOf((transfer as { readonly types?: unknown } | undefined)?.types, isString);
+  return listOf(() => (transfer as { readonly types?: unknown } | undefined)?.types, isString);
 }
 
 /** 運んでいるものに、ファイルがあるか（`types` に `Files`）。 */
@@ -123,7 +138,11 @@ export function listenForFileDrop(target: EventTarget, handlers: FileDropHandler
     // 既定の動きを止めると、落とせる場所になる。
     event.preventDefault();
     event.stopPropagation();
-    transfer.dropEffect = 'copy';
+    try {
+      transfer.dropEffect = 'copy';
+    } catch {
+      // 書けない（凍結した合成の出来事）。既定の動きは止めたので、落とせる場所のまま。
+    }
   };
   const leave = (event: Event): void => {
     // 運んでいる途中なら、種類が読めないとき（`types` が空・無い、運んでいるものが無い）も数える（終わりの出来事で種類が
@@ -142,7 +161,7 @@ export function listenForFileDrop(target: EventTarget, handlers: FileDropHandler
     event.preventDefault();
     event.stopPropagation();
     setDepth(0);
-    handlers.onDrop(listOf((transfer as { readonly files?: unknown }).files, isHexFile));
+    handlers.onDrop(listOf(() => (transfer as { readonly files?: unknown }).files, isHexFile));
   };
 
   const listeners: readonly (readonly [string, (event: Event) => void])[] = [

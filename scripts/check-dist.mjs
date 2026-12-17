@@ -9,7 +9,7 @@
 //    見つかったら、ZEXDOC が入っていないかを人が確かめる（コメントで名前に触れただけ、のこともある）。
 //    ビルドに入る道（読み込む・`new URL` で置く・埋め込む）は、vite.config.ts が tests/ の下を断って塞ぐ。
 //    SDCC の BSP（bsp/sdcc/。サイトに入れない。docs/architecture.md S2c1-6）の目印も、同じに探す:
-//    - 文字: BSP_TEXT_MARKERS（C・アセンブリ・README にだけある語）
+//    - 文字: BSP_TEXT_MARKERS（ヘッダ・C・起動コード・README・`.noi` にだけある語）
 //    - BSP のファイルすべて（BSP_FILES）の一部（45 バイト）の、そのままのバイト列・16 進の文字・Base64・Base64URL
 //      （`?raw` で文字として、`?url` で別のファイルか `data:` URL として入ったもの。目印の取り方は bspMarkerStart）
 //    src/ が bsp/ の道筋を書かないことはテスト（tests/bsp/files.test.ts）が見る。こちらは、書き方によらず
@@ -65,15 +65,35 @@ const TEXT_MARKERS = ['zexdoc', 'zexall', 'instruction set exerciser', 'instruct
  * BSP の文字の目印（小文字で書く）。このボードの UART のポートの定め（ヘッダ）、関数の名前（ヘッダ・C・README・
  * `.noi`）、起動コードのラベル（`crt0.s` だけにある名前）、サンプルの挨拶（C）、README の見出し。どの SDCC の
  * プログラムにもあるもの（`__sfr __at` の書き方だけ、リンカの記号 `s__INITIALIZER`）は使わない（S2c1-12 の 4 回目の
- * 再レビュー）。
+ * 再レビュー）。`word` は、識別子の語としてだけ当てるもの（前後が英数字と `_` でない。`UART_DATA_READY`・
+ * `gsinit_compiler2`・`other_gsinit_compiler` は別の名前。5 回目の再レビューの Minor-2）。`uart_print` は、`.noi` の
+ * `_uart_print` を拾うので、語の一部でも当てる。
  */
 const BSP_TEXT_MARKERS = [
-  '__sfr __at 0x00 uart_data',
-  'uart_print',
-  'gsinit_compiler',
-  'hello from sdcc on z80 lens',
-  'sdcc bsp for z80 lens',
+  { marker: '__sfr __at 0x00 uart_data', word: true },
+  { marker: 'uart_print', word: false },
+  { marker: 'gsinit_compiler', word: true },
+  { marker: 'hello from sdcc on z80 lens', word: false },
+  { marker: 'sdcc bsp for z80 lens', word: false },
 ];
+
+/**
+ * 小文字の文字に `marker` があるかを見る関数。`word` なら、識別子の語として（前後が英数字と `_` でない）。JSON の
+ * 文字列（`?raw`）の `\n`・`\r`・`\t` の後ろも、語の始まりとする（`crt0.s` の行の頭のラベルは `\ngsinit_compiler:`
+ * になる）。
+ *
+ * @param {string} marker
+ * @param {boolean} word
+ * @returns {(text: string) => boolean}
+ */
+function textFinder(marker, word) {
+  if (!word) {
+    return (text) => text.includes(marker);
+  }
+  const escaped = marker.replace(/[.*+?^${}()|[\]\\]/g, String.raw`\$&`);
+  const pattern = new RegExp(String.raw`(?:(?<![a-z0-9_])|(?<=\\[nrt]))${escaped}(?![a-z0-9_])`);
+  return (text) => pattern.test(text);
+}
 
 /**
  * バイト列の目印を取る、BSP のファイル（bsp/sdcc/ の下の、git が持つものすべて。`.gitignore` は除く）。ファイルを
@@ -560,8 +580,8 @@ function checkDist(dir, base) {
     ...bspMarkers().map((marker) => ({ ...marker, note: BSP_NOTE })),
   ];
   const textMarkers = [
-    ...TEXT_MARKERS.map((marker) => ({ marker, note: ZEXDOC_NOTE })),
-    ...BSP_TEXT_MARKERS.map((marker) => ({ marker, note: BSP_NOTE })),
+    ...TEXT_MARKERS.map((marker) => ({ marker, note: ZEXDOC_NOTE, found: textFinder(marker, false) })),
+    ...BSP_TEXT_MARKERS.map(({ marker, word }) => ({ marker, note: BSP_NOTE, found: textFinder(marker, word) })),
   ];
   /** @type {string[]} */
   const others = [];
@@ -586,8 +606,8 @@ function checkDist(dir, base) {
     // 空白と改行を除いたもの（折り返した Base64 や 16 進の文字を見つける）。
     const compact = Buffer.from(latin1.replace(/\s+/g, ''), 'latin1');
     const compactLower = Buffer.from(text.replace(/\s+/g, ''), 'latin1');
-    for (const { marker, note } of textMarkers) {
-      if (name.toLowerCase().includes(marker) || text.includes(marker)) {
+    for (const { marker, note, found } of textMarkers) {
+      if (found(name.toLowerCase()) || found(text)) {
         problems.push(`${name}: 「${marker}」がある${note}`);
       }
     }

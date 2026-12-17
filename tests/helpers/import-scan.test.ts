@@ -44,6 +44,32 @@ describe('extractModuleSpecifiers', () => {
     expect(extractModuleSpecifiers(source)).toEqual(['./lazy', 'fs']);
   });
 
+  it.each([
+    ["(require)('../core')", '../core'],
+    ["(0, require)('../core')", '../core'],
+    ["((require))('../core')", '../core'],
+    ["require!('../core')", '../core'],
+    ["require?.('../core')", '../core'],
+    ["(require /* ) */)!('../core')", '../core'],
+    ["require\n)\n('../core')", '../core'],
+  ])('包んだ require の呼び出し %j も拾う（5 回目の再レビューの Major-01）', (source, specifier) => {
+    expect(extractModuleSpecifiers(source)).toEqual([specifier]);
+  });
+
+  it.each(['required(x)', "obj.required('../core')", 'requires(x)', "import)('../core')", "import!('../core')"])(
+    '%j は require・import の呼び出しでない',
+    (source) => {
+      expect(extractModuleSpecifiers(source)).toEqual([]);
+    },
+  );
+
+  it('require の後ろに `)` が並んで `(` が無くても、長さに比例する手間で終わる', () => {
+    const source = `require${' )'.repeat(20_000)}`;
+    const started = performance.now();
+    expect(extractModuleSpecifiers(source)).toEqual([]);
+    expect(performance.now() - started).toBeLessThan(1_000);
+  });
+
   it('文字列リテラルでない動的 import は、引数の式をそのまま返す', () => {
     const source = 'const a = await import(name);\nconst b = await import(`./${name}`);';
     expect(extractModuleSpecifiers(source)).toEqual(['name', '`./${name}`']);

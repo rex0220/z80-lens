@@ -60,6 +60,37 @@ function literalOf(value: unknown): string | undefined {
   return undefined;
 }
 
+/** 式を包むだけで、値は中の式と同じ節（括弧・`!`・`as`・`satisfies`・`<T>` の型の注釈・型の引数）。 */
+const WRAPPERS: ReadonlySet<string> = new Set([
+  'ParenthesizedExpression',
+  'TSNonNullExpression',
+  'TSAsExpression',
+  'TSSatisfiesExpression',
+  'TSTypeAssertion',
+  'TSInstantiationExpression',
+]);
+
+/**
+ * 呼び出し先の式の、値になる節。包む節（WRAPPERS）を外し、`,` の並び（`(0, require)`）は最後の式を見る。
+ * `(require)(…)`・`require!(…)`・`(require as R)(…)` も、実行のときは `require(…)` を呼ぶ（5 回目の再レビューの
+ * Major-01）。
+ */
+function calleeOf(value: unknown): unknown {
+  let current = value;
+  for (;;) {
+    if (!isNode(current)) {
+      return current;
+    }
+    if (WRAPPERS.has(current.type)) {
+      current = current.expression;
+    } else if (current.type === 'SequenceExpression' && Array.isArray(current.expressions)) {
+      current = current.expressions.at(-1);
+    } else {
+      return current;
+    }
+  }
+}
+
 /** 節 1 つが参照なら、その行き先と型だけか（行き先が文字列でなければ、空の行き先）。参照でなければ undefined。 */
 function referenceOf(node: AstNode): ModuleReference | undefined {
   switch (node.type) {
@@ -75,10 +106,12 @@ function referenceOf(node: AstNode): ModuleReference | undefined {
         : undefined;
     case 'ImportExpression':
       return { specifier: literalOf(node.source) ?? '', typeOnly: false };
-    case 'CallExpression':
-      return isNode(node.callee) && node.callee.type === 'Identifier' && node.callee.name === 'require'
+    case 'CallExpression': {
+      const callee = calleeOf(node.callee);
+      return isNode(callee) && callee.type === 'Identifier' && callee.name === 'require'
         ? { specifier: literalOf(Array.isArray(node.arguments) ? node.arguments[0] : undefined) ?? '', typeOnly: false }
         : undefined;
+    }
     default:
       return undefined;
   }
@@ -86,10 +119,13 @@ function referenceOf(node: AstNode): ModuleReference | undefined {
 
 /**
  * `file` に書かれた `source` の、ほかのモジュールへの参照を、構文木から取る（Vite の `parseSync`。oxc。言語は
- * `file` の拡張子で決まる）。型だけの参照は、`import type …`・`export type … from`・`import type X = require(…)`。
- * ほかはすべて値の参照: `import … from`（`import { type A }` も。verbatimModuleSyntax では行き先の import が残る）・
- * 副作用だけの import・`export … from`（`export { type A } from` も）・`import X = require(…)`・動的 import・
- * `require(…)`。型の中の `import('…')`（`typeof import('…')`）は、実行のときに読まないので数えない。
+ * `file` の拡張子で決まる）。型だけの参照は、文の全体が型だけのもの（`import type …`・`export type … from`・
+ * `import type X = require(…)`）。ほかはすべて値の参照: `import … from`・副作用だけの import・`export … from`・
+ * `import X = require(…)`・動的 import・`require(…)`（包んだ呼び出し先も。calleeOf）。名前ごとの `type`
+ * （`import { type A }`・`export { type A } from`）は、変換によって行き先の import が残ることも消えることもある
+ * （Vite 8 の oxc では、前者は `import '../core'` が残り、後者は消える）ので、厳しい側に倒して値の参照とする
+ * （5 回目の再レビューの Minor-01）。型の中の `import('…')`（`typeof import('…')`）は、実行のときに読まないので
+ * 数えない。
  * コメントと文字列の中は参照でない。読めないソースは例外にする（検査を素通りさせない）。
  * 前は、参照の全体と型だけの文を別々の正規表現で数えて引いたので、コメントの中や値の文の中のコメントから組み
  * 立てた型だけの文が、本物の値の参照を打ち消した（S2c1-12 の 4 回目の再レビュー）。行き先の規則の検査
@@ -210,7 +246,7 @@ describe('規則そのもの（検査が空振りしないことの確認）', (
     ["export { /* import type { */ Board } from '../core';", false],
     ["import { // import type {\n  Board } from '../core';", false],
     ["export { // export type {\r\n Board } from '../core';", false],
-    // 実行のときに行き先の import が残るもの。
+    // 名前ごとの type は、値の参照とする（変換によって行き先が残るものも消えるものもある。厳しい側）。
     ["export { type A } from '../core';", false],
     ["import C = require('../core');", false],
   ] as const)('%j の参照は 1 つで、型だけの印は %s', (source, typeOnly) => {
@@ -239,6 +275,24 @@ describe('規則そのもの（検査が空振りしないことの確認）', (
     ["const core = require('../core');", 1],
     ['const core = import(`../core`);', 1],
     ["type Core = typeof import('../core');", 0],
+    // 包んだ require の呼び出し（実行のときは require を呼ぶ。5 回目の再レビューの Major-01）。
+    ["(require)('../core');", 1],
+    ["((require))('../core/index');", 1],
+    ["require!('../core');", 1],
+    ["(require as (path: string) => unknown)('../core');", 1],
+    ["(require satisfies unknown)('../core');", 1],
+    ["(<never>require)('../core');", 1],
+    ["(require<string>)('../core');", 1],
+    ["(0, require)('../core');", 1],
+    ["require?.('../core');", 1],
+    // require でない呼び出しと、型の中の import は数えない。
+    ["obj.require('../core');", 0],
+    ["(obj.require)('../core');", 0],
+    ["(require, other)('../core');", 0],
+    // 2 つ目の引数のある動的 import も、1 つ目の引数を行き先として読む（5 回目の再レビューの Minor-02）。
+    ["import('../core', { with: { type: 'json' } });", 1],
+    ["import('../core', options);", 1],
+    ["import('./types', { with: { type: '../core' } });", 0],
   ] as const)('%j の、core の値の参照は %i 個（取り出しから数えるまでを通す）', (source, count) => {
     expect(valueReferencesToCore(TYPES_FILE, source)).toBe(count);
   });
@@ -250,9 +304,15 @@ describe('規則そのもの（検査が空振りしないことの確認）', (
 
 describe('src/loader の import の境界', () => {
   it('検査対象のファイルが存在し、core の公開 API の型を実際に import している', () => {
-    expect(listTypeScriptFiles(LOADER_DIR).length).toBeGreaterThan(0);
-    const specifiers = listImports(LOADER_DIR).map(({ specifier }) => specifier);
-    expect(specifiers).toContain('../core');
+    // 構文木で見る（コメントに残った import の文では通らない。5 回目の再レビューの Minor-03）。
+    const files = listTypeScriptFiles(LOADER_DIR);
+    expect(files.length).toBeGreaterThan(0);
+    const typeReferences = files.flatMap((file) =>
+      moduleReferences(file, readFileSync(file, 'utf8')).filter(
+        ({ specifier, typeOnly }) => typeOnly && isCoreApi(file, specifier),
+      ),
+    );
+    expect(typeReferences.length).toBeGreaterThan(0);
   });
 
   it('行き先の規則に合わない import が無い', () => {

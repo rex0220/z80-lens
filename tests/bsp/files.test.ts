@@ -281,22 +281,110 @@ describe('サイトの側は bsp/ を読まない（docs/architecture.md S2c1-6�
    */
   const BSP_PATH = /(?:^|[\s'"`(/])bsp\/|\/bsp(?=[\s'"`)?#/;]|$)/;
 
-  /**
-   * 引用符（`'`・`"`・`` ` ``）で囲んだ、外の http(s) の URL。閉じる引用符まで（中の `(`・`)`・`${…}` も URL の
-   * 一部。4 回目の再レビューの Minor-3）。その中の `/bsp` は、このリポジトリの bsp/ でない。
-   */
-  const QUOTED_WEB_URL = /(['"`])https?:\/\/(?:(?!\1)[^\n])*\1/gi;
   /** 引用符の無い、外の http(s) の URL（CSS の `url(…)`・コメントの中）。空白・引用符・`)` で終わる。 */
   const BARE_WEB_URL = /\bhttps?:\/\/[^\s'"`)]*/gi;
 
   /**
+   * `text`（ソースの 1 行か、import の行き先）から、外の http(s) の URL を除いたもの（URL の文字を空白にする）。
+   * その中の `/bsp` は、このリポジトリの bsp/ でない。引用符（`'`・`"`・`` ` ``）の文字列は、`\` のエスケープと、
+   * テンプレート文字列の `${…}`（入れ子も）を読んで、閉じる引用符までを 1 つとする（中の `(`・`)`・ほかの引用符も
+   * 文字列の一部。4 回目の再レビューの Minor-3）。頭が http(s):// の文字列は、文字の部分だけを空白にし、`${…}` の式は
+   * コードとして残す（式の中の文字列も、同じに読む。5 回目の再レビューの Major-1・Minor-1）。閉じない文字列（行を
+   * またぐもの・コメントの中の `'`）は、そのまま残す。最後に、引用符の無い URL（BARE_WEB_URL）を除く。
+   */
+  function withoutWebUrls(text: string): string {
+    let index = 0;
+    const isWebUrl = (body: string): boolean => /^https?:\/\//i.test(body);
+    /** コード（`${…}` の中なら、対の無い `}` の手前まで）。 */
+    const readCode = (inside: boolean): string => {
+      let out = '';
+      let depth = 0;
+      while (index < text.length) {
+        const char = text.charAt(index);
+        if (char === "'" || char === '"') {
+          out += readQuoted(char);
+          continue;
+        }
+        if (char === '`') {
+          out += readTemplate();
+          continue;
+        }
+        if (char === '{') {
+          depth += 1;
+        } else if (char === '}' && inside) {
+          if (depth === 0) {
+            return out;
+          }
+          depth -= 1;
+        }
+        out += char;
+        index += 1;
+      }
+      return out;
+    };
+    /** `'…'`・`"…"`（頭の引用符から）。 */
+    const readQuoted = (quote: string): string => {
+      const start = index;
+      for (index += 1; index < text.length; index += 1) {
+        const char = text.charAt(index);
+        if (char === '\\') {
+          index += 1;
+        } else if (char === quote) {
+          index += 1;
+          const body = text.slice(start + 1, index - 1);
+          return isWebUrl(body) ? `${quote}${' '.repeat(body.length)}${quote}` : text.slice(start, index);
+        }
+      }
+      index = text.length;
+      return text.slice(start);
+    };
+    /** `` `…` ``（頭の `` ` `` から）。頭の文字の部分が http(s):// なら、文字の部分をすべて空白にする。 */
+    const readTemplate = (): string => {
+      const start = index;
+      let out = '`';
+      let piece = '';
+      let url: boolean | undefined;
+      const flush = (): void => {
+        url ??= isWebUrl(piece);
+        out += url ? ' '.repeat(piece.length) : piece;
+        piece = '';
+      };
+      for (index += 1; index < text.length; ) {
+        const char = text.charAt(index);
+        if (char === '\\') {
+          piece += text.slice(index, index + 2);
+          index += 2;
+        } else if (char === '`') {
+          index += 1;
+          flush();
+          return `${out}\``;
+        } else if (char === '$' && text.charAt(index + 1) === '{') {
+          flush();
+          index += 2;
+          out += `\${${readCode(true)}`;
+          if (index < text.length) {
+            out += '}';
+            index += 1;
+          }
+        } else {
+          piece += char;
+          index += 1;
+        }
+      }
+      index = text.length;
+      return text.slice(start);
+    };
+    return readCode(false).replace(BARE_WEB_URL, ' ');
+  }
+
+  /**
    * `text`（ソースの 1 行か、import の行き先）に、bsp/ への道筋があるか。http(s) の URL を除き、`\` の区切り
    * （Windows の形。ソースの文字列では `\\`）を `/` にしてから、BSP_PATH で見る（3 回目の再レビューの Minor-3）。
-   * 1 行に URL と道筋の両方があっても、URL だけを除く。引用符の無い URL の中の `)` の後ろ（`url(https://x/a(b)/bsp)`）
-   * は、URL の外として読む（多めに当たる側。今の `src/` には無い）。
+   * 1 行に URL と道筋の両方があっても、URL だけを除く（withoutWebUrls）。引用符の無い URL の中の `)` の後ろ
+   * （`url(https://x/a(b)/bsp)`）は、URL の外として読む（多めに当たる側。今の `src/` には無い）。
    */
   function mentionsBsp(text: string): boolean {
-    return BSP_PATH.test(text.replace(QUOTED_WEB_URL, ' ').replace(BARE_WEB_URL, ' ').replace(/\\+/g, '/'));
+    return BSP_PATH.test(withoutWebUrls(text).replace(/\\+/g, '/'));
   }
 
   /**
@@ -348,6 +436,17 @@ describe('サイトの側は bsp/ を読まない（docs/architecture.md S2c1-6�
       // URL の文字列と、つないだ道筋（4 回目の再レビュー）。
       "const p = 'https://example.com/a(b)' + '../bsp/x';",
       'background: url(https://example.com/a.png), url(../bsp/x.png);',
+      // URL のテンプレート文字列の `${…}` の中の道筋（5 回目の再レビューの Major-1）と、URL と並ぶ道筋。
+      "const u = `https://example.com/${new URL('../../bsp/sdcc/crt0.s', import.meta.url)}`;",
+      "const u = `https://example.com/${Object.keys(import.meta.glob('../../bsp/sdcc/*.c')).length}`;",
+      "const u = `https://example.com/${ok ? '../bsp/x' : 'public'}`;",
+      "const u = `https://example.com/${read('..\\\\bsp\\\\sdcc\\\\crt0.s')}`;",
+      "const u = `https://example.com/${f('https://cdn.example/a', '../bsp/x')}`;",
+      "const u = `https://example.com/${{ a: '../bsp/x' }.a}`;",
+      'const u = `https://${host()}/a` + `../bsp/x`;',
+      "const u = ['../bsp/x', 'https://x/(a)/bsp/y'];",
+      "const u = ['https://a/bsp', '../bsp/x', 'https://b/bsp'];",
+      "// don't read '../bsp/x' here",
     ]) {
       expect(mentionsBsp(line), line).toBe(true);
     }
@@ -370,6 +469,14 @@ describe('サイトの側は bsp/ を読まない（docs/architecture.md S2c1-6�
       'const docs = "HTTPS://example.com/(x)/bsp";',
       '// https://example.com/bsp/guide',
       String.raw`const p = '..\\my-bsp\\x';`,
+      // エスケープした引用符と、入れ子のテンプレート文字列（5 回目の再レビューの Minor-1）。
+      String.raw`const u = 'https://example.com/a\'/bsp/x';`,
+      String.raw`const u = "https://example.com/a\"/bsp/x";`,
+      'const u = `https://${`example.com`}/bsp/x`;',
+      'const u = `https://${`${host()}.example.com`}/bsp/x`;',
+      "const u = `https://${hosts['main']}/bsp/x`;",
+      'const u = "https://example.com/\'a\'/bsp/x";',
+      "// it's at https://example.com/bsp/guide",
     ]) {
       expect(mentionsBsp(line), line).toBe(false);
     }

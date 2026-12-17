@@ -335,6 +335,26 @@ describe('読めないとき', () => {
       () => [hexFile('lost.ihx', () => Promise.reject(new Error('gone')))],
       'lost.ihx を読み込めませんでした。ファイルを読めませんでした。ボードはそのままです。',
     ],
+    // 合成のファイル: text がその場で例外を投げる・文字でないものを返す（5 回目の再レビューの Minor-3）。
+    [
+      'text がその場で例外',
+      () => [
+        hexFile('sync.ihx', () => {
+          throw new Error('sync');
+        }),
+      ],
+      'sync.ihx を読み込めませんでした。ファイルを読めませんでした。ボードはそのままです。',
+    ],
+    [
+      'text が Promise でないものを返す',
+      () => [hexFile('plain.ihx', (() => undefined) as unknown as () => Promise<string>)],
+      'plain.ihx を読み込めませんでした。ファイルを読めませんでした。ボードはそのままです。',
+    ],
+    [
+      'text が文字でないものに解決する',
+      () => [hexFile('number.ihx', () => Promise.resolve(1 as unknown as string))],
+      'number.ihx を読み込めませんでした。ファイルを読めませんでした。ボードはそのままです。',
+    ],
     [
       'Intel HEX として読めない',
       () => [hexFile('bad.ihx', BROKEN_TEXT)],

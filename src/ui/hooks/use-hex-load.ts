@@ -72,7 +72,7 @@ export function useHexLoad(workbench: Workbench, program: LoadedProgram | undefi
         return;
       }
       const { file } = check;
-      file.text().then(
+      readText(file).then(
         (text) => {
           if (id !== request.current || life.current !== token) {
             return;
@@ -95,4 +95,16 @@ export function useHexLoad(workbench: Workbench, program: LoadedProgram | undefi
 
   const dismiss = useCallback(() => setFailure(undefined), []);
   return { failure, load, dismiss };
+}
+
+/**
+ * ファイルの中身を文字として読む。`text` がその場で例外を投げても、文字でないものを返しても（合成のファイル）、
+ * 拒否された Promise にする（読めないものとして帯を出す。5 回目の再レビューの Minor-3）。
+ */
+async function readText(file: HexFile): Promise<string> {
+  const text: unknown = await file.text();
+  if (typeof text !== 'string') {
+    throw new TypeError(`${file.name} の中身が文字でない`);
+  }
+  return text;
 }

@@ -283,6 +283,39 @@ describe('check-dist', () => {
     expect(bspLabels(content)).toEqual({ status: 0, labels: [] });
   });
 
+  // 語の目印と、名前の一部だけが同じ、別の名前（5 回目の再レビューの Minor-2）。
+  const OTHER_NAMES = [
+    '__sfr __at 0x00 UART_DATA_READY;',
+    '__sfr __at 0x00 UART_DATA2;',
+    'gsinit_compiler2:',
+    'other_gsinit_compiler:',
+    '\tcall\tgsinit_compiler_helper',
+    '',
+  ].join('\n');
+
+  it.each([
+    ['そのまま', Buffer.from(OTHER_NAMES)],
+    ['?raw の文字', `export default ${JSON.stringify(OTHER_NAMES)};`],
+    ['CRLF の ?raw の文字', `export default ${JSON.stringify(OTHER_NAMES.replaceAll('\n', '\r\n'))};`],
+  ])('語の目印と名前の一部だけが同じ、別の名前（%s）は、BSP の目印にしない', (_label, content) => {
+    expect(bspLabels(content)).toEqual({ status: 0, labels: [] });
+  });
+
+  it.each([
+    ['行の頭のラベル（?raw の文字の \\n の後ろ）', JSON.stringify('\tret\ngsinit_compiler:\n'), 'gsinit_compiler'],
+    ['タブの後ろ（?raw の文字の \\t の後ろ）', JSON.stringify('\tjp\tgsinit_compiler\n'), 'gsinit_compiler'],
+    ['CRLF の行の頭（?raw の文字の \\r\\n の後ろ）', JSON.stringify('\tret\r\ngsinit_compiler:\r\n'), 'gsinit_compiler'],
+    ['大文字', 'GSINIT_COMPILER:', 'gsinit_compiler'],
+    ['ファイルの終わり', 'jr z, gsinit_compiler', 'gsinit_compiler'],
+    [
+      'ポートの定め（?raw の文字の \\n の後ろ）',
+      JSON.stringify('#include <stdint.h>\n__sfr __at 0x00 UART_DATA;\n'),
+      '__sfr __at 0x00 uart_data',
+    ],
+  ])('語の目印は、%s でも見つける', (_label, content, marker) => {
+    expect(bspLabels(content)).toEqual({ status: 1, labels: [`「${marker}」`] });
+  });
+
   it.each([
     ['hello', 'counter'],
     ['counter', 'hello'],
