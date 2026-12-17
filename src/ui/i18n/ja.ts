@@ -347,6 +347,22 @@ export const ja: Messages = {
     switchLabel: (bit) => `スイッチ ${bit}`,
   },
 
+  screen: {
+    title: '画面とキー',
+    location: '0xF000–0xF3FF・ポート 0x20',
+    canvasLabel: '128 × 64 ドットの画面（RAM 0xF000–0xF3FF）',
+    regionLabel: '画面とキー入力。ここにフォーカスがあるとき、キーボードで操作できます。',
+    valueTitle: 'ポート 0x20 を読むと返る値',
+    directions: {
+      up: '上',
+      down: '下',
+      left: '左',
+      right: '右',
+    },
+    keyLabel: (name, bit) => `${name}キー（ビット ${bit}）`,
+    keyboardHint: 'キーボード（このパネルにフォーカスがあるとき）: 矢印キー、Z X C V = A B C D',
+  },
+
   sevenSegment: {
     title: '7 セグメント LED',
     ports: '0x12〜0x15',

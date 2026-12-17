@@ -746,6 +746,34 @@ export class Workbench {
   }
 
   /**
+   * キー `bit`（0〜7）を押す・離す（ポート 0x20。Stage 3a）。連続実行中でも受ける。
+   * 履歴の過去の位置を表示中は、何もしない（DIP スイッチと同じ）。
+   *
+   * @throws `bit` が 0〜7 の整数でない場合（値は変わらない）。過去の位置では検査しない。
+   */
+  setKey(bit: number, pressed: boolean): void {
+    if (!this.board.history.isAtLatest) {
+      return;
+    }
+    const before = this.board.keys.value;
+    this.board.keys.setKey(bit, pressed);
+    if (this.board.keys.value !== before) {
+      this.publish();
+    }
+  }
+
+  /**
+   * すべてのキーを離す（パネルがフォーカスを失ったとき・閉じたとき）。過去の位置では、何もしない。
+   */
+  releaseAllKeys(): void {
+    if (!this.board.history.isAtLatest || this.board.keys.value === 0x00) {
+      return;
+    }
+    this.board.keys.setValue(0x00);
+    this.publish();
+  }
+
+  /**
    * ターミナルで打った（貼り付けた）文字列を、UART へ送る。
    *
    * 改行は Enter キーの設定に従って送り、ASCII でない文字は送らない。受信バッファに入りきらない

@@ -110,6 +110,7 @@ describe('最初の状態', () => {
         txCount: 0,
         txDroppedCount: 0,
       },
+      keys: 0x00,
     });
     expect(snapshot.terminal).toEqual({ lines: [''], firstLineNumber: 0, cursorColumn: 0 });
     expect(snapshot.terminalSettings).toBe(DEFAULT_TERMINAL_SETTINGS);
@@ -174,6 +175,7 @@ describe('デバイスの状態', () => {
       dip: 0x10,
       sevenSegment: [0x00, 0x00, 0x00, 0x00],
       uart: expect.objectContaining({ rxCount: 0, breakDetected: false, rxDroppedCount: 0 }) as unknown,
+      keys: 0x00,
     });
   });
 

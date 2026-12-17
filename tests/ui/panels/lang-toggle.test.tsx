@@ -50,8 +50,8 @@ const JAPANESE = /[\u3000-\u30ff\u4e00-\u9fff\uff00-\uffef]/u;
 
 /** パネルの見出し（`<section aria-label>`）。画面の並びの順。 */
 const PANEL_TITLES: Readonly<Record<Lang, readonly string[]>> = {
-  ja: ['命令の解説', 'ソース', '逆アセンブル', 'フラグ', 'レジスタ', 'UART ターミナル', 'LED', 'DIP スイッチ', '7 セグメント LED', 'メモリ', 'スタック'],
-  en: ['Instruction explanation', 'Source', 'Disassembly', 'Flags', 'Registers', 'UART terminal', 'LED', 'DIP switches', '7-segment LED', 'Memory', 'Stack'],
+  ja: ['命令の解説', 'ソース', '逆アセンブル', 'フラグ', 'レジスタ', 'UART ターミナル', 'LED', 'DIP スイッチ', '7 セグメント LED', '画面とキー', 'メモリ', 'スタック'],
+  en: ['Instruction explanation', 'Source', 'Disassembly', 'Flags', 'Registers', 'UART terminal', 'LED', 'DIP switches', '7-segment LED', 'Screen and keys', 'Memory', 'Stack'],
 };
 
 function panelTitles(): string[] {

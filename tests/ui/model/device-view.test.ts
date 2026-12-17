@@ -29,6 +29,7 @@ describe('readDevices', () => {
       dip: 0x00,
       sevenSegment: [0x00, 0x00, 0x00, 0x00],
       uart: IDLE_UART,
+      keys: 0x00,
     });
   });
 
@@ -41,11 +42,13 @@ describe('readDevices', () => {
     board.uart.receive([0x41, 0x42]);
     board.uart.sendBreak();
     board.io.write(0x00, 0x58);
+    board.keys.setValue(0x91);
     expect(readDevices(board)).toEqual({
       leds: 0xA5,
       dip: 0x3C,
       sevenSegment: [0x3F, 0x00, 0x00, 0x86],
       uart: { ...IDLE_UART, rxCount: 3, breakDetected: true, txCount: 1 },
+      keys: 0x91,
     });
   });
 
@@ -148,6 +151,7 @@ describe('readDevices', () => {
           dip: { value: 0 },
           sevenSegment: { getState: () => ({ digits: [...digits] }) },
           uart: { getState: () => ({ ...IDLE_UART, rxCapacity }) },
+          keys: { value: 0 },
         }) as unknown as Board;
       const previous = readDevices(fakeBoard(4096, [0, 0, 0, 0]));
       expect(readDevices(fakeBoard(4096, [0, 0, 0, 0]), previous)).toBe(previous);

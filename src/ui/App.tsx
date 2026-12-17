@@ -2,6 +2,7 @@ import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } fro
 import { listenForFileDrop } from './browser-file';
 import type { HexFile } from './browser-file';
 import { rememberLang } from './browser-lang';
+import { readScreenOpen, rememberScreenOpen } from './browser-screen';
 import { useHashShare } from './hooks/use-hash-share';
 import { useHexLoad } from './hooks/use-hex-load';
 import { LangContext } from './hooks/use-lang';
@@ -23,6 +24,7 @@ import { LedPanel } from './panels/LedPanel';
 import { MemoryPanel } from './panels/MemoryPanel';
 import { RegisterPanel } from './panels/RegisterPanel';
 import { SampleSelect } from './panels/SampleSelect';
+import { ScreenPanel } from './panels/ScreenPanel';
 import { SevenSegmentPanel } from './panels/SevenSegmentPanel';
 import { SourcePanel } from './panels/SourcePanel';
 import { StackPanel } from './panels/StackPanel';
@@ -61,6 +63,12 @@ export function App({ workbench, initialLang, startupNotice, startupHref }: AppP
   // Intel HEX の読み込み（docs/architecture.md S2c1-5）。ボタンからも、ページへのドロップからも。
   const hexLoad = useHexLoad(workbench, snapshot.program);
   const [draggingFile, setDraggingFile] = useState(false);
+  // 画面とキーのパネルの開閉（docs/architecture.md S3a-4）。利用者が開閉したときだけ覚える。
+  const [screenOpen, setScreenOpen] = useState(() => readScreenOpen());
+  const changeScreenOpen = useCallback((open: boolean) => {
+    setScreenOpen(open);
+    rememberScreenOpen(open);
+  }, []);
   const loadHexFiles = hexLoad.load;
   // 落とされたファイルは、いつも今の `load` に渡す。ページへのドロップは 1 回だけ受け始める（Workbench が替わっても
   // 受け直さず、ドラッグの数をなくさない。受け直すと、案内の枠が消えなくなる。S2c1-12 の 2 回目の再レビュー）。
@@ -178,6 +186,15 @@ export function App({ workbench, initialLang, startupNotice, startupHref }: AppP
             </div>
           </div>
 
+          {/* 画面（VRAM）とキー入力。デバイスの段のすぐ下に、横いっぱいに置く。閉じているあいだは、写しの番号を渡さない（描き直さない）。 */}
+          <ScreenPanel
+            workbench={workbench}
+            version={screenOpen ? snapshot.version : 0}
+            keys={snapshot.devices.keys}
+            inPast={inPast}
+            open={screenOpen}
+            onOpenChange={changeScreenOpen}
+          />
           {/* メモリとスタック。lg 以上: メモリ | スタック。それより狭い画面: 縦に積む。 */}
           <div className="grid gap-3 lg:grid-cols-[minmax(0,1fr)_22rem]">
             <div className="min-w-0">

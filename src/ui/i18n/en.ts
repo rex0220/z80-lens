@@ -455,6 +455,31 @@ export const en = {
     switchLabel: (bit: string) => `Switch ${bit}`,
   },
 
+  /** 画面（VRAM）とキー入力のパネル（docs/architecture.md S3a-4）。 */
+  screen: {
+    /** パネルの名前。見出しの開閉のボタンの文でもある。 */
+    title: 'Screen and keys',
+    /** 見出しの右に出す、番地とポート。 */
+    location: '0xF000–0xF3FF · port 0x20',
+    /** 画面の読み上げの名前。 */
+    canvasLabel: '128 × 64 dot screen (RAM 0xF000–0xF3FF)',
+    /** 画面とキーを受ける領域の名前（読み上げ）。 */
+    regionLabel: 'Screen and key input. Focus here to use the keyboard.',
+    /** キーの値の補足。 */
+    valueTitle: 'Value returned when port 0x20 is read',
+    /** 方向のキーの名前（読み上げ）。A〜D のキーは、どの言語でも文字そのまま。 */
+    directions: {
+      up: 'Up',
+      down: 'Down',
+      left: 'Left',
+      right: 'Right',
+    },
+    /** ボタンの読み上げ。`bit` はビットの番号。 */
+    keyLabel: (name: string, bit: string) => `${name} key (bit ${bit})`,
+    /** キーボードの案内。 */
+    keyboardHint: 'Keyboard (while this panel has focus): arrow keys, Z X C V = A B C D',
+  },
+
   /** 7 セグのパネル。 */
   sevenSegment: {
     title: '7-segment LED',

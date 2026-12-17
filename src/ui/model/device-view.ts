@@ -1,4 +1,4 @@
-// デバイス（LED・DIP スイッチ・7 セグメント LED・UART）の表示内容。
+// デバイス（LED・DIP スイッチ・7 セグメント LED・UART・キー入力）の表示内容。
 //
 // デバイスの状態はスナップショットに写しを入れる（どれも数バイト）。変わっていない部分は
 // 前の写しをそのまま使い回して、変わったパネルだけを描き直せるようにする。
@@ -26,6 +26,8 @@ export interface DeviceSnapshot {
   /** 7 セグメント LED の桁ごとのセグメントビット。添字 0 が左端。 */
   readonly sevenSegment: readonly number[];
   readonly uart: UartState;
+  /** 押されているキー（bit0 が上 … bit7 が D。1 で押されている）。 */
+  readonly keys: number;
 }
 
 function sameNumbers(a: readonly number[], b: readonly number[]): boolean {
@@ -56,17 +58,19 @@ export function readDevices(board: Board, previous?: DeviceSnapshot): DeviceSnap
   // getState() は呼ぶたびに新しい配列を返すので、そのまま凍結して持つ。
   const digits = board.sevenSegment.getState().digits;
   const uart = board.uart.getState();
+  const keys = board.keys.value;
   if (previous === undefined) {
     return Object.freeze({
       leds,
       dip,
       sevenSegment: Object.freeze(digits),
       uart: Object.freeze(uart),
+      keys,
     });
   }
   const sameDigits = sameNumbers(digits, previous.sevenSegment);
   const sameUart = sameUartState(uart, previous.uart);
-  if (leds === previous.leds && dip === previous.dip && sameDigits && sameUart) {
+  if (leds === previous.leds && dip === previous.dip && keys === previous.keys && sameDigits && sameUart) {
     return previous;
   }
   return Object.freeze({
@@ -74,6 +78,7 @@ export function readDevices(board: Board, previous?: DeviceSnapshot): DeviceSnap
     dip,
     sevenSegment: sameDigits ? previous.sevenSegment : Object.freeze(digits),
     uart: sameUart ? previous.uart : Object.freeze(uart),
+    keys,
   });
 }
 
