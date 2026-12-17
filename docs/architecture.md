@@ -12,6 +12,7 @@
 | Stage 2a: 観察地点の探索強化（履歴の検索・Watchpoint） | **実装完了・Codex レビュー済み・公開済み（v1.1.0）**（2026-12-16。S2a-9 のステップ 0〜6 が完了。Codex のレビューの指摘への対応は S2a-12 (a)〜(g)、再レビュー（1 回目）の指摘への対応は S2a-12 (h)〜(j)、再レビュー（2 回目）の指摘への対応は S2a-12 (k)〜(m)、再レビュー（3 回目）の指摘への対応は S2a-12 (n)、再レビュー（4 回目）の指摘への対応は S2a-12 (o)、再レビュー（5 回目）の指摘への対応は S2a-12 (p)、再レビュー（6 回目）の指摘への対応は S2a-12 (q)、再レビュー（7 回目）の指摘への対応は S2a-12 (r)。Stage 2a の節。範囲は S2a-1 節、実装計画は S2a-9 節、確認事項と答えは S2a-10 節、実装の記録と測った値は S2a-11 節。版は 1.1.0（S2a-14 節）） |
 | Stage 2b: CPU データフロー可視化 & 命令解説 | **実装完了・Codex レビュー済み・公開済み（v1.2.1）**（2026-12-17。S2b-9 のステップ 0〜6 が完了。Codex のレビューの指摘への対応は S2b-12 (a)〜(h)、再レビュー（1 回目）の指摘への対応は S2b-12 (i)〜(n)、再レビュー（2 回目）の指摘への対応は S2b-12 (o)〜(r)、再レビュー（3 回目）の指摘への対応は S2b-12 (s)〜(v)。範囲は S2b-1 節、実装計画は S2b-9 節、確認事項と答えは S2b-10 節、実装の記録と測った値は S2b-11 節。版は 1.2.0（S2b-13 節）。公開の後の直しは S2b-14 節で、版は 1.2.1（S2b-15 節）） |
 | Stage 2c-1: Intel HEX ローダー & SDCC 最小 BSP | **実装完了・Codex レビュー済み・公開済み（v1.3.0）**（2026-12-17。S2c1-9 のステップ 0〜5 が完了。Codex のレビューの 17 件と、再レビューの 13 件、2 回目の再レビューの 12 件、3 回目の再レビューの 11 件、4 回目の再レビューの 8 件、5 回目の再レビューの 12 件、6 回目の再レビューの 9 件を直した。7 回目の再レビューの 9 件は、影響を評価して、1 件を前の形に戻し、3 件にテストを足し、5 件を既知の限界として記録した。8 回目の再レビューで、3 つの単位とも通過した（文の 2 件を直し、参考の 1 件を既知の限界とした）（S2c1-12）。範囲は S2c1-1 節、実装計画は S2c1-9 節、確認事項と答えは S2c1-10 節、実装の記録は S2c1-11 節。版は 1.3.0（S2c1-13 節）） |
+| Stage 2c-2: ローカル MCP サーバー | **設計を提示（合意待ち）**（2026-12-17。範囲は S2c2-1 節、実装計画は S2c2-10 節、確認事項は S2c2-11 節、SDK と依存の調べた結果は S2c2-7 節） |
 
 ---
 
@@ -6917,3 +6918,250 @@ Codex のレビューと 8 回の再レビューへの対応の後、利用者�
 * 注釈付きのタグ `v1.3.0` と、GitHub のリリースを作る。リリースの文は、v1.2.0 と同じく日本語と英語で書き、利用者が読んでから作る。
 * **公開**（2026-12-17）: Stage 2c-1 の実装とレビューへの対応は、先に `main` を push した（`e3f1fef..7759aa3`。push で走った `deploy.yml` は通った）。その後、版を上げたコミットを push し（`7759aa3..5340af1`）、`5340af1` に注釈付きのタグ `v1.3.0` を付けて push し、リリース「v1.3.0 — Intel HEX の読み込みと SDCC の最小 BSP」を作った（日本語と英語。利用者が読んでから）。push で走った `deploy.yml`（型検査・lint・テスト・ビルド・`dist` の確かめ）は通り、公開したサイトは応答する。公開したサイトのスクリプトに「Intel HEX を開く…」「Open Intel HEX…」「ソースの編集に戻る」があり、BSP の語（`gsinit_compiler`・`uart_data`）が無いことを確かめた。
 * 公開の前に手元で確かめたこと: 型検査・lint・ビルド・`check:dist` は問題なし。テストは 182 ファイルで、7,682 件が通り、1 件を飛ばす（合わせて 7,683 件）。CI（Linux）では 7,678 件が通り、5 件を飛ばす（大文字と小文字を区別しないファイルシステムだけで走るもの。前の版と同じ）。
+
+## Stage 2c-2: ローカル MCP サーバー
+
+**状況: 設計を提示した（合意を待っている。2026-12-17）。** 要件は、`requirements.md` の「Stage 2c-2: ローカル MCP サーバー」の節と、引き継ぎ `docs/gemini-handoff-stage2c2.md` への Gemini の答え（2026-12-17）。答えは要件書に「反映した」としているが、届いたファイルには入っていないので、ステップ 0 で答えの文のまま入れる（Stage 2c-1 と同じ）。答えにある Stage 2c-1 の節の 3 か所の直し（「エラー検出」「UI 連携」「構成」）も、ステップ 0 で入れる。S2c2-10 のステップ 0 から実装し、1 ステップを 1 コミットにする。記録は S2c2-12 に書く。Stage の最後に Codex のレビューを受け、版を 1.4.0 にする（要件の目標版）。
+
+### S2c2-1. 範囲
+
+| # | 作るもの | 完了の条件 |
+| :--- | :--- | :--- |
+| 1 | import の走査を構文木で読む形に替える | `tests/helpers/import-scan.ts` が、Vite の `parseSync`（oxc）で参照を取る。すべての層の境界のテストが、これを使う。今の `src/` の判定は変わらない。S2c1-8 に書いた正規表現の既知の限界の書き方も、正しく読める |
+| 2 | 共有の層 `src/share/` | 共有 URL（`#code=`）の符号化と復号を、UI の外の純粋な層に移す。UI の動きは変わらない（今のテストが通る）。`src/share/` は、ほかの層・パッケージ・Node.js の組み込みを import せず、ブラウザだけのもの（`window` など）にも Node.js だけのもの（`process` など）にも触らない |
+| 3 | MCP のツール `src/mcp/` | 要件の 10 のツールを、ボード 1 つを持つセッションの上の関数として作る。ツールごとの Vitest の単体テスト |
+| 4 | MCP のサーバーと組み立て | 標準入出力（stdio）だけで話すサーバー。Vite で `dist-mcp/` に組み立てる（`npm run build:mcp`）、起動する（`npm run mcp`）。型の検査、`check:dist`（サイトに MCP が入らない）、Tailwind の走査から外す |
+| 5 | 標準入出力の結合テスト | 組み立てたサーバーを Node.js で起動し、初期化 → ツールの一覧 → ツールの呼び出しを 1 往復する |
+| 6 | 案内 | ルートの README（英・日）に、組み立てと起動、クライアントへの登録の例、MCP の依存のライセンス |
+
+変える場所: `tests/helpers/`（走査）と境界のテスト、`src/share/`（新規）、`src/ui/url-share.ts` とそれを使うところ、`src/mcp/`（新規）、`vite.mcp.config.ts`（新規）、`vite.config.ts`（テストのファイルを入れない守りを、MCP の組み立てでも使えるように出す）、`package.json`・`package-lock.json`（依存・スクリプト）、`.gitignore`、`src/ui/theme.css`（`@source not`）、`scripts/check-dist.mjs`、`tests/tsconfig.json`、README。`src/core/`・`src/assembler/`・`src/explain/`・`src/loader/` は変えない（要件）。
+
+### S2c2-2. 今の作りとのつながり
+
+* `Board.loadProgram(image)` は、メモリを消し、セグメントを置き（ROM にも）、Reset する。DIP スイッチは変えない。`Board.reset()` は、CPU・UART・LED・7 セグ・履歴を初期化し、メモリと DIP スイッチを残す。
+* `Board.step()` は、最新の位置では実行して履歴に足し、過去の位置では次の記録を当てる（実行し直さない）。`runBatch` は、上限（命令数・T ステート数）・ブレークポイント・Watchpoint で止まる。過去の位置から始めると記録をなぞり、最新に着いたら同じ呼び出しの中で実行を続ける（P3-8）。止まった理由は `'limit'`・`'breakpoint'`・`'watchpoint'`・`'halted'`・`'waiting'`・`'unimplemented'`。
+* 履歴は 10,000 件（`DEFAULT_HISTORY_CAPACITY`）。戻る・進む・位置へ動く・検索（`HistoryQuery`）・位置の結果（`resultAt`）。UART の送信のバッファは履歴に入らず、記録をなぞっても出力は 2 度出ない。
+* UART: 受信の FIFO は 4,096 バイト（`UART_DEFAULT_RX_CAPACITY`）。`receive` は受け取った数を返し、あふれた分は捨てて数える。送信のバッファは 65,536 バイト（`UART_DEFAULT_TX_CAPACITY`）で、いっぱいになると古いものから上書きして数える。送信できるかのビットはいつも 1（プログラムは送信で待たない）。
+* UI（Workbench）の決まりで、MCP もそろえるもの: 読み込みと Reset は、過去の位置なら最新へ戻してから行う。過去の位置では、DIP スイッチ・文字の入力・Break を受け付けない（P3-8 (a)）。Run は、始めの番地のブレークポイントでは止まらない。Watchpoint は 16 件まで（`MAX_WATCHPOINTS`）。
+* UI のターミナルの入力は、0x7F までの文字だけを送り（ほかは読み飛ばす）、改行を設定のバイト列に替える。出力は、表示できる文字だけを出す。MCP には端末の設定が無い（S2c2-5 (e)）。
+* アセンブラのアダプタ（`createAsm80Adapter`）の `assemble(source)` は、`segments`・`entry`・`sourceMap`・`symbols` か、誤りの並び（`line`・`message`）を返す。loader の `parseIntelHex(text)` は、`Board.loadProgram` に渡せる形か、`IntelHexError` を返す。`explainStep(step, after)` は、言語によらない構造化データを返す。どれも Node.js で動く（テストで使っている）。
+* `src/ui/url-share.ts` は、符号化と復号（ブラウザと Node.js の両方にある標準の API だけを使う）と、起動・`#` の変化・サンプルの照合（UI のモデルを import する）が 1 つのファイルにある。
+* import の走査（`tests/helpers/import-scan.ts`）は正規表現で、既知の限界がある（S2c1-8）。loader の境界のテストだけは、値の参照を構文木（`parseSync`）で数えている。
+* 型の検査: ルートの `tsconfig.json` は core・assembler・explain・loader・roms と UI のモデル・辞書を、DOM と Node.js の型の無い設定で見る。`src/ui/tsconfig.json` は DOM と `vite/client`、`tests/tsconfig.json` は DOM と Node.js の型。`src/` の import は Vite の書き方（拡張子を付けない、フォルダーの `index.ts`）なので、Node.js は `src/` の TypeScript をそのまま動かせない。
+* サイトのライセンスの表（`dist/third-party-licenses.md`）は、Vite の `build.license` が、サイトに入ったものだけから作る。MCP の依存を `package.json` に足しても、サイトに入らなければ表は変わらない。
+* Tailwind は、リポジトリの文のファイル（`.gitignore` で外したものと `@source not` のものを除く）から、クラスの名前を探す。
+
+### S2c2-3. import の走査を構文木で読む（ステップ 1）
+
+**(a) 読み方**
+
+```ts
+export interface ModuleReference {
+  /** 行き先。式で書いた動的 import など、文字列でないものは undefined。 */
+  readonly specifier: string | undefined;
+  readonly kind:
+    | 'import' | 'export' | 'dynamic-import' | 'require'
+    | 'import-equals' | 'import-type' | 'url' | 'glob';
+  /** 型だけの参照（`import type`・`export type`・`import type X = require`・型の位置の `import()`）。 */
+  readonly typeOnly: boolean;
+  /** ソースの中の位置（UTF-16）。 */
+  readonly start: number;
+}
+/** `file` の拡張子で言語を決めて読む。読めないソースは例外（ファイルの名前つき）。 */
+export function moduleReferences(file: string, source: string): ModuleReference[];
+```
+
+* 拾うもの: import 文（副作用だけのもの、名前ごとの `type` を含む）、`export … from`・`export * from`、動的 `import(…)`（文字列か、`${…}` の無いテンプレート文字列なら値。ほかは undefined）、`require(…)`（括弧・`!`・`as`・`satisfies`・`,` の並びで包んだ呼び出し先も。loader の境界のテストの `calleeOf` を移す）、`import X = require('…')`、型の位置の `import('…')`、`new URL('…', import.meta.url)`、`import.meta.glob('…')`（文字列と、文字列の並び）。
+* 行き先の値は構文木の値（エスケープを戻した文字）。コメントと文字列の中は拾わない。
+* `obj.require(…)` は拾わない（ほかのオブジェクトの関数で、モジュールの読み込みではない。今の走査は多めに拾う側で拾っている）。
+* 読むファイルの種類は、今と同じ（TypeScript・TSX）。CSS・JSON の中の `bsp/` の見分け（S2c1-8）は、import の走査ではないので変えない（既知の限界も残る）。
+
+**(b) 使うところ**
+
+* `listImports`・`findOutsideImports` などの今の関数は、形を変えずに中を `moduleReferences` に替える。loader の境界のテストの読み手は、ここへまとめる。
+* 文字列でない行き先（specifier が undefined）は、境界のテストで違反とする（確かめられないため）。今の `src/` に無いことを、ステップ 1 で確かめる。
+* 正規表現（`GAP` など）は消す。`import-scan.test.ts` は書き直す。今のテストの書き方（コメント・文字列・テンプレート・包んだ `require`・改行の種類）は同じ意味で残し、S2c1-8 の既知の限界の書き方（`if (obj.require) (run)()`、コメントの中の語から届く同じ参照、エスケープで書いた行き先）は、正しく読めることを確かめるテストに替える。
+* ステップ 1 の中で一度だけ、今の `src/` のすべてのファイルで、前の走査と新しい走査の行き先の並びを突き合わせる（違いがあれば、どちらが正しいかを記録する）。
+
+**(c) 境界（ステップ 4 の後）**
+
+| 層 | import してよいもの | 確かめるテスト |
+| :--- | :--- | :--- |
+| `src/core/`・`src/assembler/`・`src/explain/`・`src/loader/`・`src/roms/` | 今の規則のまま。どれも `src/share/` と `src/mcp/` を import しない | 今のテスト（走査だけ替える） |
+| `src/share/`（新規） | 何も import しない | `tests/share/boundaries.test.ts`（新規） |
+| `src/mcp/`（新規） | `src/core/index.ts`・`src/assembler/index.ts`・`src/loader/index.ts`・`src/explain/index.ts`・`src/share/index.ts`、MCP の SDK、`zod`、`node:` の付く組み込み（要件） | `tests/mcp/boundaries.test.ts`（新規） |
+| `src/ui/` | 今の規則に、`src/share/index.ts` を足す。`src/mcp/` は import しない | `tests/ui/boundaries.test.ts` |
+
+* どの層も、`src/mcp/` を import しない。`src/share/` を import してよいのは、UI と MCP だけ（公開の入口 `index.ts` から）。
+* `src/share/` と `src/mcp/` の中身（ブラウザだけのものと Node.js だけのものに触らないこと）は、構文木で、決めた名前（`window`・`document`・`location`・`navigator`・`localStorage`・`sessionStorage`・`process`・`Buffer`・`require`・`global`）への参照が無いことを確かめる（`src/mcp/` は、`process` を `node:process` から import して使う）。
+
+### S2c2-4. 共有の層 `src/share/`（ステップ 2）
+
+* `src/ui/url-share.ts` から移すもの: `SHARE_CODE_VERSION`・`MAX_SOURCE_BYTES`・`MAX_CODE_LENGTH`・`CODE_PARAM`・`SAMPLE_PARAM`、理由の型（`ShareWarning`・`EncodeResult`・`DecodeResult`）、`encodeSharedSource`・`decodeSharedSource`・`readLimited`・Base64URL の小さな関数、`readShareParams`。
+* 足すもの: `DEFAULT_SHARE_BASE`（`https://rex0220.github.io/z80-lens/`。要件）と、`#code=` の URL を作る関数（`codeShareUrl(base, source)`。UI の `buildShareUrl` の `#code=` の側も、これを使う）。
+* UI に残すもの: 起動（`planStartup`・`openStartup`）、`#` の変化（`planHashChange`）、知らせ、`buildShareUrl`（サンプルと同じソースなら `?sample=`）。`src/share/index.ts` から import する。画面のページの場所を基にする今の作りは変えない（`DEFAULT_SHARE_BASE` は MCP の既定）。
+* 公開の入口は `src/share/index.ts`。移した関数のテストは `tests/share/` へ移す。
+* 型の検査: 符号化は `CompressionStream` などを使う（DOM の型と、Node.js の型（`@types/node` 24 の大域の宣言）の両方にある）。ルートの設定はどちらの型も持たないので、`src/share/` はルートの `include` に入れず、UI の設定（DOM）と MCP の設定（Node.js）の両方で見る（どちらも import する）。両方で通る書き方にする。
+* Node.js（`^22.12.0 || >=24.0.0`）の `CompressionStream` は `deflate-raw` を扱える（テストは Node.js で走る）。UI で作った URL と、MCP で作った URL が、同じソースで同じ文字列になることをテストで確かめる。
+
+### S2c2-5. MCP のサーバー（`src/mcp/`。ステップ 3・4）
+
+**(a) ファイル**
+
+| ファイル | 中身 |
+| :--- | :--- |
+| `main.ts` | 入口。セッションとサーバーを作り、標準入出力につなぐ。標準出力には JSON-RPC の行だけを書く（知らせは標準エラーへ） |
+| `server.ts` | SDK のサーバーに 10 のツールを登録する（名前・説明・引数の形）。ツールの関数の結果を、MCP のツールの結果の形に直す。呼び出しを 1 つずつ順に処理する |
+| `schemas.ts` | ツールの引数の形（`zod`）。ツールの関数は、ここから引数の型を取る（`z.infer`） |
+| `session.ts` | ボード 1 つと、載せたプログラムの情報（形式・開始番地・セグメント・記号）。アセンブラのアダプタ |
+| `tools/` | ツールごとの関数（セッションと引数を受け、成功か誤りを返す）。SDK に依らない（単体テストは、ここを直接呼ぶ） |
+| `json.ts` | `StepResult`・CPU の状態・デバイス・解説を JSON の値に直す（`undefined` は `null`、バイト列は数の並び。中の作りの名前を、そのまま外に出さない） |
+| `errors.ts` | 誤りの種類（(c)） |
+| `spec.ts` | `z80_get_board_spec` の中身（core の定数から作る） |
+| `tsconfig.json` | Node.js の型（`types: ["node"]`）。DOM の型は無い |
+
+**(b) 結果の形**
+
+* 成功: ツールの結果の `content` に JSON の文字列 1 つ（`text`）、同じ値を `structuredContent` に。数は整数（番地も値も数。メモリの中身だけは、1 バイト 2 文字の 16 進の文字列）。
+* 誤り: `isError: true` で、`content` に `{ "error": { "kind": …, …詳細 } }` の JSON。日英の文は返さない（UI の辞書に依らない。要件）。アセンブラの誤りの文は、ASM80 の英語の文のまま。
+* 引数の形の誤り（型・範囲・必須）は、引数の形（`zod`）で SDK が返す。
+
+**(c) 誤りの種類**
+
+| `kind` | いつ | 詳細 |
+| :--- | :--- | :--- |
+| `no-program` | プログラムを載せる前に、載せたものが要るツールを呼んだ | — |
+| `assemble-failed` | アセンブルの誤り | `errors`（`line`・`message`） |
+| `intel-hex-invalid` | HEX の誤り | `error`（loader の `IntelHexError` のまま） |
+| `too-large` | ソースか HEX が上限を越えた | `limit`・`actual`（UTF-8 のバイト数） |
+| `past-position` | 履歴の過去の位置で、UART の入力・Break・DIP スイッチ | `position`・`length` |
+| `uart-input-not-ascii` | 送る文字に、0x7F を越えるものがある | `index`（最初のものの、文字の位置） |
+| `uart-input-overflow` | 送る文字が、受信の FIFO の空きより多い | `free`・`requested` |
+| `memory-range` | 読むメモリの範囲が `0xFFFF` を越える | `start`・`length` |
+| `history-range` | 動く先の位置が、履歴の外 | `position`・`length` |
+| `missing-argument` | `z80_history`・`z80_input` で、動作に要る引数が無い | `argument` |
+| `share-failed` | 共有の URL を作れなかった | — |
+
+* 誤りを返すときは、ボードを何も変えない（検査をすべて通ってから変える）。
+
+**(d) ボードと履歴**
+
+* 1 プロセスにボード 1 つ（要件）。履歴はいつも記録する（10,000 件。切り替えるツールは無い）。
+* 呼び出しは、1 つずつ順に処理する（前の呼び出しが終わってから、次を始める。`z80_run` が区切りで手を離しても、ほかの呼び出しが割り込まない）。
+* 過去の位置: Step・Run は記録をなぞって進み、最新に着いたら同じ呼び出しの中で実行を続ける（UI と同じ。過去から分岐しない）。UART の入力・Break・DIP スイッチは `past-position`。読み込みと Reset は、最新へ戻してから行う（UI と同じ）。
+* プログラムを載せる前に使えるのは、`z80_get_board_spec`・`z80_assemble`・`z80_load_program`・`z80_get_state`・`z80_build_share_url`。ほかは `no-program`。
+* ファイルの道筋は受け取らず、ファイルを読み書きしない。ネットワークのポートを開かない（要件）。
+
+**(e) UART の文字**
+
+* 送る文字（`z80_input` の `uartText`、`z80_run` の `uartInput`）: 0x00〜0x7F の文字を、そのまま 1 バイトずつ送る（改行も替えない。CR を送るなら `\r` と書く）。0x7F を越える文字があれば `uart-input-not-ascii`、受信の FIFO の空きを越えれば `uart-input-overflow`（UI は読み飛ばす・捨てるが、MCP では、送ったつもりの文字が黙って消えないように誤りにする）。
+* 出力（`z80_step`・`z80_run`）: その呼び出しの中で CPU が送ったバイトを、1 バイトを 1 文字（U+0000〜U+00FF）にした文字列 `text` で返す。`byteCount` は出た数の全部、`truncated` は 64 KiB を越えた分を切ったか（初めの 64 KiB を返す。要件）。
+
+**(f) ツール**
+
+| ツール | 引数 | 動き | 返すもの |
+| :--- | :--- | :--- | :--- |
+| `z80_get_board_spec` | なし | 決まった中身を返す | メモリの地図（`STANDARD_MEMORY_MAP`）、I/O のポート（番号・名前・向き・ビット）、UART（FIFO の容量、ステータスと制御のビット、Break の文字、受信の割り込み）、7 セグ（ポート・桁の数・セグメントのビット）、割り込み（INT は UART の受信だけ、受け付けるときのデータバスの値、NMI の発生元は無い）、履歴の容量、ツールの上限、アセンブラ（名前と、注意点の一覧。README の「アセンブラの注意点」と同じ中身を、規則・書ける例・誤りになる例で）。値は core の定数から作る |
+| `z80_assemble` | `source` | アセンブルだけ（ボードは変えない） | `entry`・`segments`（`address`・`length`）・`byteCount`・`symbols`（名前と値）・`lines`（ソースの対応表: `line`・`address`・`length`・`kind`） |
+| `z80_load_program` | `format`（`'assembly'`・`'intel-hex'`。要件）・`text` | 最新へ戻し、アセンブルするか HEX を読み、`Board.loadProgram`（メモリを消し、置き、Reset）。DIP スイッチは変えない | `format`・`entry`・`segments`・`byteCount`、アセンブリなら `symbols`、HEX なら `entrySource` |
+| `z80_reset` | なし | 最新へ戻し、`Board.reset()`（メモリと DIP スイッチは残り、履歴は消える） | ボードの要約（`PC`・停止・履歴の位置・累計） |
+| `z80_step` | `count`（1〜1,000。既定 1） | 1 ステップずつ進める。最新の位置で、HALT で止まっていて受け付けられる割り込みが無ければ、進めずに止める（`runBatch` と同じ判定）。未実装の命令でも止まる | `steps`（ステップごとの `StepResult` と、その後の CPU の状態での `explainStep`）、`stopReason`（`'count'`・`'halted'`・`'waiting'`・`'unimplemented'`）、UART の出力、ボードの要約 |
+| `z80_run` | `maxSteps`（必須。1〜10,000,000）・`breakpoints`（番地の並び。256 まで）・`watchpoints`（`WatchTarget` の並び。16 まで）・`uartInput`・`dipSwitch`（0〜255） | DIP スイッチを置き、UART に送ってから、`runBatch` で走らせる。始めの番地のブレークポイントでは止まらない（UI の Run と同じ）。65,536 ステップごとに区切り、区切りごとに UART の出力を引き取り（送信のバッファが上書きされないように）、呼び出しの取り消しを見る（取り消されたら、区切りで止める）。ブレークポイントと Watchpoint は覚えない（要件） | `steps`・`tStates`・`stopReason`（`runBatch` の 6 つ）、`last`（最後のステップの `StepResult`）、`watch`（当たった Watchpoint）、UART の出力、ボードの要約 |
+| `z80_get_state` | `memory`（`start`・`length`（1〜4,096）。省いてよい） | 読むだけ | レジスタ（`CpuState` のすべて）、フラグ（S・Z・H・P/V・N・C を真偽で）、停止と割り込みの状態、デバイス（LED・DIP スイッチ・7 セグの 4 桁・UART の状態）、履歴（`position`・`length`・`atLatest`・`capacity`）、累計（命令数・T ステート数）、載せたプログラム（形式・開始番地・セグメント）、メモリ（`start`・`length`・`hex`） |
+| `z80_input` | `uartText`・`sendBreak`・`dipSwitch`（1 つ以上） | DIP スイッチ → UART の文字 → Break の順に入れる。最新の位置だけ | 入れたもの、受信の FIFO のバイト数 |
+| `z80_history` | `action`（`'back'`・`'forward'`・`'seek'`・`'latest'`・`'find'`・`'explain'`）と、動作ごとに `count`（1〜10,000）・`position`・`query`（`HistoryQuery`）・`direction` | 戻る・進む（記録の中だけ）・位置へ動く・最新へ・検索して動く（当たらなければ動かない）・解説（`position` の位置へ着いたステップの `StepResult` と解説。位置は動かさない: 中で、その位置へ動いて読み、元の位置へ戻る） | 履歴の位置、今の位置へ着いたステップの `StepResult`（`find` は `found`、`explain` は解説も） |
+| `z80_build_share_url` | `source`・`baseUrl`（省くと `DEFAULT_SHARE_BASE`。http・https で `#` を含まないもの） | `src/share/` で `#code=` の URL を作る（サンプルと同じソースでも `?sample=` にしない）。ボードは変えない | `url`・`length` |
+
+* 文字の引数の上限: アセンブリのソースは 256 KiB（`MAX_SOURCE_BYTES`。共有の上限と同じ）、HEX は 1 MiB（UI の読み込みと同じ）。越えれば `too-large`。
+* ツールの名前・説明・引数の説明の言語は、S2c2-11 の 3。
+
+### S2c2-6. 組み立てと起動（ステップ 4）
+
+* `vite.mcp.config.ts`: `build.ssr` で `src/mcp/main.ts` を、`dist-mcp/z80-lens-mcp.mjs` の 1 つのファイルに組み立てる（Node.js 向け）。依存も中に入れ（`ssr.noExternal: true`）、外に残るのは `node:` の組み込みだけ（起動に `node_modules` の並びが要らない。結合テストで確かめる）。React と Tailwind の部品は使わない。テストのファイルと `bsp/` を入れない守りは、サイトの組み立てと同じもの（`vite.config.ts` から出す）。`build.license` で `dist-mcp/third-party-licenses.md`（中に入れた依存のライセンス）を作る（SSR の組み立てでも作れることを、ステップ 4 で確かめる）。
+* `package.json` のスクリプト: `build:mcp`（`vite build --config vite.mcp.config.ts`）、`mcp`（`node dist-mcp/z80-lens-mcp.mjs`）。`typecheck` に `tsc --noEmit -p src/mcp` を足す。`vite.mcp.config.ts` は `tests/tsconfig.json` で見る（今の `vite.config.ts` と同じ）。
+* サーバーの名前は `z80-lens`、版は `package.json` の `version`（組み立てのときに入れる）。
+* クライアントへの登録: `npm run` は、スクリプトの前に見出しの行を標準出力に書くので、標準入出力の JSON-RPC を壊す。README では、`node <リポジトリ>/dist-mcp/z80-lens-mcp.mjs` を直接登録する形を勧める（`npm run --silent mcp` なら見出しが出ないことも書く）。例は Claude Code（`claude mcp add`）と Claude Desktop（設定の JSON）。
+* `.gitignore` に `dist-mcp/`（要件）。Tailwind は `.gitignore` で外したものを読まないので、`dist-mcp/` は走査に入らない。`src/mcp/` は、`src/ui/theme.css` の `@source not '../mcp'` で外す（英語の説明の語が、サイトの CSS に入らないように）。
+* `check:dist`: サイト（`dist/`）に MCP の目印（10 のツールの名前、SDK の包みの名前、`dist-mcp`）が無いことを確かめる（BSP の語の目印と同じ形）。MCP を入れた偽の `dist/` で見つかることを、テストで確かめる。
+* `deploy.yml` は変えない（CI のテストが、結合テストの中で MCP を組み立てる。サイトの組み立てと `dist/` の確かめは今のまま）。
+
+### S2c2-7. SDK と依存（調べた結果）
+
+調べ方: npm の登録の情報と、作業用のフォルダーでの依存の解決（`package-lock.json` だけを作り、何も入れていない）。2026-12-17。
+
+| | 案 A: `@modelcontextprotocol/server` 2.5.0 | 案 B: `@modelcontextprotocol/sdk` 1.32.2 |
+| :--- | :--- | :--- |
+| 出どころ | 公式（`modelcontextprotocol/typescript-sdk`）の 2 系。サーバーの部分だけの包み（入口は `.` と `./stdio`）。2.0.0 は 2026-07-27、2.5.0 は 2026-12-08 | 公式の 1 系（要件が名を挙げたもの）。登録の更新は 2026-10-23 |
+| ライセンス | Apache-2.0 | MIT |
+| Node.js | 20 以上 | 18 以上 |
+| 直接の依存 | `@modelcontextprotocol/core` 2.5.0、`zod` ^4.2.0、`@opentelemetry/api` ~1.9.0 | `ajv`・`ajv-formats`・`zod`（^3.25 か ^4。peer でもある）・`zod-to-json-schema`・`express` ^5・`express-rate-limit`・`hono`・`@hono/node-server`・`cors`・`jose`・`raw-body`・`content-type`・`cross-spawn`・`eventsource`・`eventsource-parser`・`pkce-challenge`・`json-schema-typed` |
+| 入る包みの数（推移的。`zod` 4 を含む） | 4 | 95 |
+| ライセンスの内訳 | Apache-2.0 が 3（server・core・`@opentelemetry/api` 1.9.1）、MIT が 1（`zod` 4.6.7） | MIT が 85、ISC が 7、BSD-3-Clause が 2、BSD-2-Clause が 1 |
+| 展開した大きさ | 約 15.8 MB（server 7.3、`zod` 6.1、core 1.4、`@opentelemetry/api` 1.0） | 17.5 MB 以上（9 つは大きさが登録に無い。大きいもの: `zod` 6.1、sdk 4.5、`hono` 1.3、`ajv` 1.0） |
+| 今の依存との重なり | 無し | 無し |
+
+* 1 系の HTTP の部品（`express`・`hono` など）は、標準入出力だけのサーバーでは使わないが、入れると `node_modules` に入る（サイトの開発と CI の `npm ci` でも）。組み立てた `dist-mcp/` に入るのは、import したものだけ。
+* どちらでも、`src/mcp/` が import するのは、サーバーと標準入出力の入口と `zod`。`zod` は直接の依存に足す（引数の形を書くため。要件の「`zod` 等」）。
+* 置き場所は `dependencies`（MCP のサーバーの実行に要るもの）。サイトの `dist/` には入らず、サイトのライセンスの表も変わらない（S2c2-2）。
+
+### S2c2-8. 性能
+
+* MCP のサーバーは、実時間に合わせず、できるだけ速く走らせる（速度の選択は無い。時間は T ステートで数える）。
+* `z80_run` の 10,000,000 ステップは、Node.js で数秒の見込み（ステップ 3 で測って記録する）。65,536 ステップごとの区切りの手間は小さい。
+* `z80_step` の 1,000 ステップは、結果の JSON が大きい（ステップ 3 で、1 ステップあたりの大きさを測って記録する）。
+* サイトの速度には関わらない（共有の符号化を移すだけ）。
+
+### S2c2-9. テスト方針
+
+| 対象 | 観点 |
+| :--- | :--- |
+| import の走査 | 拾う書き方のすべて（S2c2-3 (a)）、型だけの見分け、コメントと文字列の中は拾わない、エスケープを戻す、`obj.require(…)` は拾わない、読めないソースは失敗（ファイルの名前つき）。S2c1-8 の既知の限界の書き方が、正しく読める。今の `src/` で、前の走査との突き合わせ（ステップ 1 で一度） |
+| share | 移した関数の今のテスト。UI の共有の URL と、MCP の URL が同じ。境界（何も import しない、決めた名前に触らない） |
+| ツール | ツールごとの、正しい呼び出しと結果の形。誤りのすべての種類と、そのときボードが変わらないこと。上限の境目（1,000・10,000,000・4,096・64 KiB・FIFO の空き・16・256・256 KiB・1 MiB）。プログラムを載せる前。過去の位置（Step・Run は記録をなぞってから続ける、入力は誤り、読み込みと Reset は最新へ戻す）。UART の出力（65,536 バイトを越える出力を区切りで失わない、64 KiB で切る）。ブレークポイントと Watchpoint を覚えない。`z80_history` の解説で位置が動かない。結果が JSON で往復しても変わらない（全命令の `StepResult` と解説）。`z80_get_board_spec` の値が、core の定数と、README の「アセンブラの注意点」の表と同じ。呼び出しを 1 つずつ処理する |
+| 標準入出力 | 組み立てたもの（テストの中で、一時のフォルダーへ組み立てる）を `node` で起動し、`initialize` → `notifications/initialized` → `tools/list`（10 のツール）→ `tools/call`（`z80_load_program` → `z80_run` で UART の出力）。標準出力は JSON-RPC の行だけ。入力を閉じると終わる。組み立てたものが import するのは `node:` の組み込みだけ |
+| 境界 | 全層の import の規則（S2c2-3 (c)） |
+| `check:dist` | サイトに MCP の目印が無い。MCP を入れた偽の `dist/` で見つかる |
+| README | 日英の見出し・表の行・コードのブロックが同じ（今のテスト）。MCP の依存のライセンスの表が、組み立てたものの一覧と同じ（S2c2-11 の 2） |
+
+### S2c2-10. 実装計画
+
+| ステップ | 内容 | 主なファイル |
+| :--- | :--- | :--- |
+| 0 | 要件（Gemini の答えの、Stage 2c-1 の 3 か所と Stage 2c-2 の追記）と、この設計を入れる。CLAUDE.md の構成図（S2c2-11 の 4） | `docs/`、`CLAUDE.md` |
+| 1 | import の走査を構文木で読む形に替え、すべての境界のテストをそれに載せる | `tests/helpers/import-scan.ts`・`import-scan.test.ts`、`tests/*/boundaries.test.ts`、`tests/bsp/files.test.ts` |
+| 2 | `src/share/` を作り、UI の共有の符号化を移す（動きは変えない） | `src/share/`、`src/ui/url-share.ts` とそれを使うところ、`tests/share/`、`tests/ui/` |
+| 3 | SDK と `zod` を入れる（ダウンロード。S2c2-11 の 1 の答え）。セッション・10 のツールの関数・引数の形と、単体テスト。速度と結果の大きさを測る | `package.json`、`src/mcp/`、`tests/mcp/` |
+| 4 | サーバー（SDK への登録・標準入出力）、組み立て、スクリプト、型の検査、`.gitignore`、Tailwind の除外、`check:dist`、境界のテスト | `src/mcp/main.ts`・`server.ts`、`vite.mcp.config.ts`、`vite.config.ts`、`package.json`、`src/ui/theme.css`、`scripts/check-dist.mjs`、`tests/` |
+| 5 | 標準入出力の結合テスト | `tests/mcp/` |
+| 6 | 仕上げ: README（日英）の組み立て・起動・登録・依存のライセンス。実際のクライアントでの確かめ（勧め。完了の条件ではない。利用者の了解を得てから、手元の Claude Code に登録して数個のツールを呼ぶ）。設計書とコードの突き合わせ | `README.md`・`README.ja.md` |
+
+### S2c2-11. 確認事項
+
+1. **SDK をどちらにするか**（ステップ 3 で入れる。S2c2-7）
+   * 案 A（勧める）: `@modelcontextprotocol/server` 2.5.0 と `zod` 4.6.7（入るのは 4 つ、約 15.8 MB。Apache-2.0 が 3 つと MIT が 1 つ）。使わない HTTP の部品が入らず、依存の数が少ない。今の公式の系。要件の文（「公式の `@modelcontextprotocol/sdk`（MIT）を採用する」）を変えることになるので、Gemini の了解が要る。Apache-2.0 は MIT のリポジトリと並べて使える許可の形で、`dist-mcp/` は配らない（手元で組み立てる）。
+   * 案 B: 要件の文のとおり `@modelcontextprotocol/sdk` 1.32.2 と `zod` 4.6.7（入るのは 95、17.5 MB 以上。MIT・ISC・BSD）。
+   * 答えると、ステップ 3 で、その包みを `npm install` で入れる（ダウンロード）。
+2. **MCP の依存のライセンスを書く場所**（要件は「`third-party-licenses.md` とは分けて記載」）
+   * 案 A（勧める）: 組み立てが `dist-mcp/third-party-licenses.md`（中に入れた依存の、ライセンスの全文つき）を作る。ルートの README（英・日）に、包みの名前とライセンスの短い表を置き、組み立てたものの一覧と同じことをテストで確かめる。
+   * 案 B: リポジトリに別のファイル（例 `mcp-third-party-licenses.md`）を置き、組み立てたものの一覧と同じことをテストで確かめる。
+3. **ツールの名前・説明・引数の説明の言語**（要件は、誤りに日英の文を返さないことだけを決めている）
+   * 案 A（勧める）: 英語。読むのは AI のモデルとクライアントの画面で、1 つの言語にそろえる。誤りは種類の名前と数で返す（文は返さない）。
+   * 案 B: 日本語。
+4. **CLAUDE.md の構成図**: `src/share/` と `src/mcp/` が無い。足すか（CLAUDE.md は利用者のファイルなので、聞く。Stage 2c-1 の `src/loader/` と同じ）。
+
+設計の中で決めたこと（変えたければ言ってください）:
+
+* 過去の位置からの Step・Run は、記録をなぞり、最新に着いたら実行を続ける（UI と同じ。要件の「記録再生のみ」を、過去から分岐しない、と読んだ。引き継ぎの 6.2 の 4 に「UI と同じく」と書き、Gemini が「提案どおり」と答えた）。
+* 載せたものが要るツールは、プログラムを載せる前は `no-program`。
+* UART に送る文字は 0x7F までをそのまま送り、越える文字と FIFO の空きを越える量は誤り（UI は読み飛ばす・捨てる）。出力は、初めの 64 KiB を 1 バイト 1 文字で返す。
+* メモリの中身は 16 進の文字列で返す（4,096 バイトの数の並びより小さい）。
+* `z80_run` のブレークポイントは 256 個まで、Watchpoint は 16 個まで（UI と同じ）。
+* 呼び出しは 1 つずつ順に処理する。`z80_run` は 65,536 ステップごとに区切り、取り消しを見る。
+* 履歴はいつも記録する（10,000 件）。読み込みと Reset は最新へ戻してから。DIP スイッチは読み込みと Reset で変えない（UI と同じ）。
+* `z80_build_share_url` は、いつも `#code=` にする。`baseUrl` は省いてよい。
+* 依存も 1 つのファイルに組み立てる（外に残るのは `node:` の組み込みだけ）。クライアントには `node` で直接登録する（`npm run` の見出しの行のため）。
+* import の走査は、`obj.require(…)` を拾わなくなる（モジュールの読み込みではない）。
+
+### S2c2-12. 実装の記録
+
+（まだ無い）
