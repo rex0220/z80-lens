@@ -26,4 +26,9 @@ export interface SampleProgram {
    * 一覧から読み込むときに、この速度にする。無ければ、速度は変えない。
    */
   readonly recommendedSpeedId?: string;
+  /**
+   * 画面（VRAM）を使うか。一覧や URL から読み込んだときに、画面とキーのパネルを開く
+   * （docs/architecture.md S3a-4 (d)）。
+   */
+  readonly usesScreen?: boolean;
 }

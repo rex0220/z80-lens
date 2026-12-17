@@ -152,6 +152,33 @@ describe('openStartup', () => {
     await result.loading;
   });
 
+  it('画面を使うサンプル（sample=star-catch）を開いたときだけ、usesScreen で知らせる', async () => {
+    const results: Record<string, boolean> = {};
+    for (const href of [
+      `${BASE}?sample=star-catch`,
+      `${BASE}?sample=tiny-basic`,
+      BASE,
+      `${BASE}?sample=nope`,
+      `${BASE}?sample=star-catch#code=1.%%%`,
+      `${BASE}?sample=star-catch#code=${await codeOf(SHARED)}`,
+    ]) {
+      const workbench = new Workbench({ clock: new FakeClock(), assembler: createAsm80Adapter() });
+      const result = await openStartup(workbench, href, PRESET_PROGRAMS);
+      await result.loading;
+      results[href.slice(BASE.length).replace(/#code=(?!1\.%%%).*/, '#code=…')] = result.usesScreen;
+    }
+    expect(results).toEqual({
+      '?sample=star-catch': true,
+      '?sample=tiny-basic': false,
+      '': false,
+      '?sample=nope': false,
+      // code が読めなければ、sample のほうを開く。
+      '?sample=star-catch#code=1.%%%': true,
+      // code が先。エディタに入れるだけなので、パネルは開かない。
+      '?sample=star-catch#code=…': false,
+    });
+  });
+
   it('lang などほかの名前は、開くものに関係しない', async () => {
     const { snapshot, notice } = await open(`${BASE}?lang=en&autorun=1&x=y`);
     expect(snapshot.source).toBe(first.source);
@@ -164,6 +191,7 @@ describe('openStartup', () => {
     expect(result).toEqual({
       notice: { kind: 'warning', warnings: ['unknownSample'], fallbackTitle: undefined },
       loading: undefined,
+      usesScreen: false,
     });
     expect(workbench.getSnapshot().source).toBe('');
   });

@@ -21,15 +21,22 @@ if (container === null) {
  * URL の `code`・`sample` で開くものを決めて入れてから、画面を描く（docs/architecture.md S1-4 (b)）。
  * `code` のソースはエディタに入れるだけ（アセンブルは、利用者が Assemble を押してから）。
  * サンプルはボードに載せる。どちらも無ければ一覧の最初のサンプルを載せる（開いてすぐ Step や Run を試せるように）。
+ * 画面を使うサンプル（`?sample=star-catch`）なら、画面とキーのパネルを開いて始める（S3a-4 (d)）。
  * 開けなかったものがあれば警告の、`code` のソースを入れたらその知らせの帯を出す。URL は書き換えない。
  * 画面を描くまでに `#` の後ろが変わっていたら、App が受け取り始めたときに扱う（S1-4 (g)）。
  */
 async function start(root: HTMLElement): Promise<void> {
   const startupHref = window.location.href;
-  const { notice } = await openStartup(workbench, startupHref, PRESET_PROGRAMS);
+  const { notice, usesScreen } = await openStartup(workbench, startupHref, PRESET_PROGRAMS);
   createRoot(root).render(
     <StrictMode>
-      <App workbench={workbench} initialLang={detectInitialLang()} startupNotice={notice} startupHref={startupHref} />
+      <App
+        workbench={workbench}
+        initialLang={detectInitialLang()}
+        startupNotice={notice}
+        startupHref={startupHref}
+        startupScreenOpen={usesScreen}
+      />
     </StrictMode>,
   );
 }

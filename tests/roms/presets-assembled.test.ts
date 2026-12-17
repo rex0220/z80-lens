@@ -3,10 +3,11 @@ import { describe, expect, it } from 'vitest';
 import { createAsm80Adapter } from '../../src/assembler';
 import { PRESET_PROGRAMS } from '../../src/roms/presets';
 
-// どのプリセット（サンプル 9 本と BASIC）も、組み立てた結果（機械語のバイト列と開始の番地）が
+// どのプリセット（サンプル 10 本と BASIC）も、組み立てた結果（機械語のバイト列と開始の番地）が
 // 書き留めた値のままであることを確かめる（docs/architecture.md S1-3 (f)、requirements.md Stage 1）。
 //
-// 値は、Stage 1 のステップ 3 でソースのコメントを英語にする前に、そのときのソースを組み立てて取った。
+// 値は、Stage 1 のステップ 3 でソースのコメントを英語にする前に、そのときのソースを組み立てて取った
+// （`star-catch` は、Stage 3a のステップ 3 で足したときの値）。
 // コメントや表示名だけを変えたのなら、ここは変わらない。命令やデータを変えたときは、
 // 変えた理由を設計書に書き、ここの値を直す。
 
@@ -23,6 +24,7 @@ const EXPECTED: Readonly<Record<string, { readonly entry: number; readonly segme
   'seven-segment-counter': { entry: 0x0000, segments: [[0x0000, 46, '33b090126f163eb45065470d068d102616d2fbb11866c655f4fd8f0c583e5755']] },
   'shadow-registers': { entry: 0x0000, segments: [[0x0000, 30, '3258c8e6c49acf79fb24e935813fc451276e25e94286368b04ef67fc9e28653a']] },
   'uart-echo-interrupt': { entry: 0x0000, segments: [[0x0000, 19, '0ffd75f2edfe94287dfb9ad6f82684bfa90cab46b696b745526deaacbc4b3ef1'], [0x0038, 85, 'aa21b3fe3579f24a887efdeb2018456be93aae6ffed8e11a7a609503e0435449']] },
+  'star-catch': { entry: 0x0000, segments: [[0x0000, 358, '0f3b1499850a36107b6d495082d57d2a74e935a941303e539d801029494785cf']] },
   'tiny-basic': { entry: 0x0000, segments: [[0x0000, 1916, '12d5619a7b611a6865d6b26d0d3e0c9d5d82fa9d27cae16b9bbec9cbe135b905']] },
 };
 
@@ -31,7 +33,7 @@ const assembler = createAsm80Adapter();
 describe('プリセットを組み立てた結果', () => {
   it('書き留めたのは、プリセットの全部（足りない・余計なものが無い）', () => {
     expect(Object.keys(EXPECTED).sort()).toEqual(PRESET_PROGRAMS.map(({ id }) => id).sort());
-    expect(PRESET_PROGRAMS).toHaveLength(10);
+    expect(PRESET_PROGRAMS).toHaveLength(11);
   });
 
   it.each(PRESET_PROGRAMS.map((preset) => [preset.id, preset] as const))(

@@ -1,4 +1,4 @@
-// 画面の「サンプル」の選択に並べるプログラムの一覧（サンプル 9 本と BASIC）。
+// 画面の「サンプル」の選択に並べるプログラムの一覧（サンプル 10 本と BASIC）。
 //
 // サンプルの一覧（`SAMPLE_PROGRAMS`）は、サンプルに共通の検査（tests/roms/samples.test.ts）の対象。
 // BASIC はそこに入れず、ここで最後に足す（BASIC の検査は tests/roms/tiny-basic.test.ts）。

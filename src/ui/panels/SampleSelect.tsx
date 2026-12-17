@@ -15,16 +15,25 @@ interface SampleSelectProps {
   readonly onPendingIdChange: (id: string | undefined) => void;
   /** 確かめを出すときと、サンプルを読み込むときに呼ぶ（URL のソースの確かめを閉じる）。 */
   readonly closeOtherConfirm: () => void;
+  /** 画面（VRAM）を使うサンプルを読み込むときに呼ぶ（画面とキーのパネルを開く。docs/architecture.md S3a-4 (d)）。 */
+  readonly onScreenSample?: (() => void) | undefined;
 }
 
 /**
  * サンプルの選択（サンプルと BASIC）。選ぶと、エディタに入れてアセンブルし、ボードに載せる。
  * 表示名と説明（ツールチップ）は、画面の言語で出す。ソースは言語によらず 1 つ。
- * 勧める速度があれば、読み込む前にその速度にする。
+ * 勧める速度があれば、読み込む前にその速度にする。画面を使うサンプルなら、画面とキーのパネルを開く。
  * 利用者が書いた内容が失われるときだけ、読み込む前に確かめる。
  * Intel HEX が載っているあいだは、どのサンプルも選んでいない（docs/architecture.md S2c1-4 (e)）。
  */
-export function SampleSelect({ workbench, snapshot, pendingId, onPendingIdChange, closeOtherConfirm }: SampleSelectProps) {
+export function SampleSelect({
+  workbench,
+  snapshot,
+  pendingId,
+  onPendingIdChange,
+  closeOtherConfirm,
+  onScreenSample,
+}: SampleSelectProps) {
   const { lang, messages: t } = useLang();
   const currentId = shownSampleId(PRESET_PROGRAMS, snapshot) ?? '';
   const emptyLabel =
@@ -42,6 +51,9 @@ export function SampleSelect({ workbench, snapshot, pendingId, onPendingIdChange
     if (sample !== undefined) {
       closeOtherConfirm();
       void loadSample(workbench, sample);
+      if (sample.usesScreen === true) {
+        onScreenSample?.();
+      }
     }
   };
 

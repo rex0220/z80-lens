@@ -18,7 +18,7 @@ import type { LoadOutcome, Workbench } from './model/workbench';
 // ---------------------------------------------------------------------------
 
 /** 起動のときに選べるプログラム（サンプルと BASIC）。 */
-export type StartupPreset = Pick<SampleProgram, 'id' | 'title' | 'source' | 'recommendedSpeedId'>;
+export type StartupPreset = Pick<SampleProgram, 'id' | 'title' | 'source' | 'recommendedSpeedId' | 'usesScreen'>;
 
 /** 起動のときに開くもの。 */
 export type StartupOpen<T extends StartupPreset> =
@@ -111,6 +111,8 @@ export interface StartupResult {
   readonly notice: ShareNotice | undefined;
   /** 載せ始めたサンプルのアセンブルと読み込み。サンプルを開かなかったときは undefined。 */
   readonly loading: Promise<LoadOutcome> | undefined;
+  /** 開いたサンプルが、画面（VRAM）を使うか（画面とキーのパネルを開いて始める。docs/architecture.md S3a-4 (d)）。 */
+  readonly usesScreen: boolean;
 }
 
 /**
@@ -118,7 +120,8 @@ export interface StartupResult {
  *
  * - `code` のソースは、エディタに入れるだけ（アセンブルしない。ボードは空のまま、速度も変えない）。
  *   他人が作ったソースのアセンブルは、利用者が Assemble を押してから
- * - サンプル（`sample` と、一覧の最初）は、一覧から選んだときと同じく、勧める速度にしてから載せ始める
+ * - サンプル（`sample` と、一覧の最初）は、一覧から選んだときと同じく、勧める速度にしてから載せ始める。
+ *   画面を使うサンプルなら、`usesScreen` で知らせる（呼ぶ側が、画面とキーのパネルを開く）
  *
  * ソースはすぐにエディタに入る（アセンブルを待たない）ので、戻ったらすぐに画面を描いてよい。
  */
@@ -129,12 +132,14 @@ export async function openStartup<T extends StartupPreset>(
 ): Promise<StartupResult> {
   const plan = await planStartup(readShareParams(new URL(href)), presets);
   let loading: Promise<LoadOutcome> | undefined;
+  let usesScreen = false;
   if (plan.open?.kind === 'code') {
     workbench.setSource(plan.open.source);
   } else if (plan.open?.kind === 'preset') {
     loading = loadSample(workbench, plan.open.preset);
+    usesScreen = plan.open.preset.usesScreen === true;
   }
-  return { notice: startupNoticeOf(plan), loading };
+  return { notice: startupNoticeOf(plan), loading, usesScreen };
 }
 
 // ---------------------------------------------------------------------------

@@ -47,10 +47,15 @@ interface AppProps {
    * 変わったときと同じように扱う。無ければ、この確かめはしない。
    */
   readonly startupHref?: string | undefined;
+  /**
+   * 起動のときに、画面とキーのパネルを開いておくか（URL の `sample` で、画面を使うサンプルを開いたとき。
+   * docs/architecture.md S3a-4 (d)）。覚えた開閉より先に見る。覚えはしない。
+   */
+  readonly startupScreenOpen?: boolean | undefined;
 }
 
 /** 画面全体のレイアウト。画面の言語を持ち、切り替えるとボードの状態はそのままで文だけが変わる。 */
-export function App({ workbench, initialLang, startupNotice, startupHref }: AppProps) {
+export function App({ workbench, initialLang, startupNotice, startupHref, startupScreenOpen }: AppProps) {
   const snapshot = useWorkbench(workbench);
   const inPast = isInPast(snapshot.history);
   const [lang, setLang] = useState(initialLang);
@@ -64,11 +69,13 @@ export function App({ workbench, initialLang, startupNotice, startupHref }: AppP
   const hexLoad = useHexLoad(workbench, snapshot.program);
   const [draggingFile, setDraggingFile] = useState(false);
   // 画面とキーのパネルの開閉（docs/architecture.md S3a-4）。利用者が開閉したときだけ覚える。
-  const [screenOpen, setScreenOpen] = useState(() => readScreenOpen());
+  const [screenOpen, setScreenOpen] = useState(() => startupScreenOpen === true || readScreenOpen());
   const changeScreenOpen = useCallback((open: boolean) => {
     setScreenOpen(open);
     rememberScreenOpen(open);
   }, []);
+  // 画面を使うサンプルを読み込んだら、開く（覚えない。覚えるのは、利用者が自分で開閉したときだけ）。
+  const openScreenForSample = useCallback(() => setScreenOpen(true), []);
   const loadHexFiles = hexLoad.load;
   // 落とされたファイルは、いつも今の `load` に渡す。ページへのドロップは 1 回だけ受け始める（Workbench が替わっても
   // 受け直さず、ドラッグの数をなくさない。受け直すと、案内の枠が消えなくなる。S2c1-12 の 2 回目の再レビュー）。
@@ -124,6 +131,7 @@ export function App({ workbench, initialLang, startupNotice, startupHref }: AppP
                 pendingId={pendingSampleId}
                 onPendingIdChange={setPendingSampleId}
                 closeOtherConfirm={hashShare.closePending}
+                onScreenSample={openScreenForSample}
               />
               <HexOpenButton onFiles={loadHexFiles} />
               <LangToggle />

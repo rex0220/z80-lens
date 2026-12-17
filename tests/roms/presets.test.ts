@@ -23,8 +23,17 @@ describe('プリセットの一覧', () => {
     }
   });
 
-  it('速度を勧めるのは BASIC だけ（サンプルは、選んでも速度を変えない）', () => {
+  it('速度を勧めるのは、ゲーム（4 MHz）と BASIC だけ（ほかのサンプルは、選んでも速度を変えない）', () => {
     const recommending = PRESET_PROGRAMS.filter(({ recommendedSpeedId }) => recommendedSpeedId !== undefined);
-    expect(recommending.map(({ id }) => id)).toEqual(['tiny-basic']);
+    expect(recommending.map(({ id, recommendedSpeedId }) => [id, recommendedSpeedId])).toEqual([
+      ['star-catch', '4mhz'],
+      ['tiny-basic', '4mhz'],
+    ]);
+  });
+
+  it('画面を使う印が付いているのは、ゲームだけ（選ぶと、画面とキーのパネルが開く）', () => {
+    expect(PRESET_PROGRAMS.filter(({ usesScreen }) => usesScreen === true).map(({ id }) => id)).toEqual(['star-catch']);
+    // 印の無いものは、項目そのものを持たない（false とは書かない）。
+    expect(PRESET_PROGRAMS.filter((preset) => 'usesScreen' in preset)).toHaveLength(1);
   });
 });

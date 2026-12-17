@@ -68,12 +68,27 @@ afterEach(() => {
   localStorage.clear();
 });
 
-async function renderApp(source: string): Promise<{ workbench: Workbench; clock: FakeClock }> {
+async function renderApp(
+  source: string,
+  startupScreenOpen?: boolean,
+): Promise<{ workbench: Workbench; clock: FakeClock }> {
   const clock = new FakeClock();
   const workbench = new Workbench({ clock, assembler: createAsm80Adapter() });
   expect((await workbench.loadSource(source)).status).toBe('loaded');
-  render(<App workbench={workbench} initialLang="ja" />);
+  render(<App workbench={workbench} initialLang="ja" startupScreenOpen={startupScreenOpen} />);
   return { workbench, clock };
+}
+
+function sampleSelect(): HTMLSelectElement {
+  return screen.getByRole<HTMLSelectElement>('combobox', { name: 'サンプル' });
+}
+
+/** サンプルを選び、読み込み（アセンブル）が終わるのを待つ。 */
+async function chooseSample(id: string): Promise<void> {
+  await act(async () => {
+    fireEvent.change(sampleSelect(), { target: { value: id } });
+    await Promise.resolve();
+  });
 }
 
 function panel(): HTMLElement {
@@ -428,5 +443,95 @@ describe('キー', () => {
     fireEvent.pointerDown(keyButton(0));
     fireEvent.pointerDown(keyButton(7));
     expect(panel().textContent).toContain('0x20 → 81（1000 0001）');
+  });
+});
+
+describe('画面を使うサンプルで、自動で開く', () => {
+  it('一覧から「流れ星キャッチ」を選ぶと開く。開いたことは覚えない', async () => {
+    fakeCanvas();
+    const { workbench } = await renderApp('');
+    expect(toggle().getAttribute('aria-expanded')).toBe('false');
+    await chooseSample('star-catch');
+    expect(toggle().getAttribute('aria-expanded')).toBe('true');
+    expect(localStorage.getItem('z80-lens.screen')).toBeNull();
+    // 勧める速度（4 MHz）にもなる。
+    expect(workbench.getSnapshot().speedId).toBe('4mhz');
+  });
+
+  it('利用者が閉じたと覚えていても、選べば開く（覚えた値は変えない）', async () => {
+    fakeCanvas();
+    localStorage.setItem('z80-lens.screen', 'closed');
+    await renderApp('');
+    await chooseSample('star-catch');
+    expect(toggle().getAttribute('aria-expanded')).toBe('true');
+    expect(localStorage.getItem('z80-lens.screen')).toBe('closed');
+    // 自分で閉じられる。閉じたあと、ほかのサンプルを選んでも開かない。
+    fireEvent.click(toggle());
+    expect(toggle().getAttribute('aria-expanded')).toBe('false');
+    await chooseSample('led-counter');
+    expect(toggle().getAttribute('aria-expanded')).toBe('false');
+  });
+
+  it('画面を使わないサンプルと BASIC では開かない。開いてあれば、開いたまま', async () => {
+    fakeCanvas();
+    await renderApp('');
+    await chooseSample('seven-segment-counter');
+    await chooseSample('tiny-basic');
+    expect(toggle().getAttribute('aria-expanded')).toBe('false');
+    fireEvent.click(toggle());
+    await chooseSample('led-counter');
+    expect(toggle().getAttribute('aria-expanded')).toBe('true');
+  });
+
+  it('エディタの内容が失われるときは、確かめで「読み込む」を押してから開く。やめれば開かない', async () => {
+    fakeCanvas();
+    await renderApp(KEYS_TO_SCREEN);
+    await chooseSample('star-catch');
+    expect(toggle().getAttribute('aria-expanded')).toBe('false');
+    fireEvent.click(screen.getByRole('button', { name: 'やめる' }));
+    expect(toggle().getAttribute('aria-expanded')).toBe('false');
+
+    await chooseSample('star-catch');
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: '読み込む' }));
+      await Promise.resolve();
+    });
+    expect(toggle().getAttribute('aria-expanded')).toBe('true');
+  });
+
+  it('起動のときの印（URL の sample で、画面を使うサンプルを開いた）で、開いて始まる。覚えない', async () => {
+    fakeCanvas();
+    localStorage.setItem('z80-lens.screen', 'closed');
+    await renderApp(DRAW, true);
+    expect(toggle().getAttribute('aria-expanded')).toBe('true');
+    expect(localStorage.getItem('z80-lens.screen')).toBe('closed');
+    cleanup();
+    await renderApp(DRAW, false);
+    expect(toggle().getAttribute('aria-expanded')).toBe('false');
+  });
+
+  it('ゲームを画面の上で遊べる: A で始まり、受け皿が描かれ、左のキーで動く', async () => {
+    const painted = fakeCanvas();
+    const { workbench, clock } = await renderApp('');
+    await chooseSample('star-catch');
+    await vi.waitFor(() => expect(workbench.getSnapshot().program).toBeDefined());
+    // 始める前: 中央の星（25 点）。
+    fireEvent.click(screen.getByRole('button', { name: /Run/ }));
+    act(() => clock.frames(2, 20));
+    expect(canvas().dataset.litPixels).toBe('25');
+
+    fireEvent.keyDown(region(), { code: 'KeyZ', key: 'z' });
+    act(() => clock.frames(2, 20));
+    fireEvent.keyUp(region(), { code: 'KeyZ', key: 'z' });
+    // 受け皿（18 点）と、落ち始めた星（25 点）。
+    expect(canvas().dataset.litPixels).toBe('43');
+    expect(workbench.board.leds.value).toBe(0x07);
+    expect(lit(painted.frames.at(-1), 8 * 8, 58)).toBe(true);
+
+    fireEvent.keyDown(region(), { code: 'ArrowLeft', key: 'ArrowLeft' });
+    act(() => clock.frames(3, 20));
+    fireEvent.keyUp(region(), { code: 'ArrowLeft', key: 'ArrowLeft' });
+    expect(workbench.board.memory.peek(0x4000)).toBeLessThan(8);
+    fireEvent.click(screen.getByRole('button', { name: /Pause/ }));
   });
 });

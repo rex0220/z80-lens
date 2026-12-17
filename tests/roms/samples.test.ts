@@ -46,6 +46,7 @@ const EXPECTED_IDS = [
   'seven-segment-counter',
   'shadow-registers',
   'uart-echo-interrupt',
+  'star-catch',
 ];
 
 /** `HALT` で終わるサンプル。それ以外は止まらずにまわり続けるか、割り込みを待つ。 */
@@ -186,7 +187,7 @@ function bytesOf(text: string): number[] {
 // ---------------------------------------------------------------------------
 
 describe('サンプルの一覧', () => {
-  it('設計書の 9 本（Phase 2 の 8 本と、Phase 4 の割り込みの 1 本）が、決めた順に並んでいる', () => {
+  it('設計書の 10 本（Phase 2 の 8 本、Phase 4 の割り込みの 1 本、Stage 3a のゲームの 1 本）が、決めた順に並んでいる', () => {
     expect(SAMPLE_PROGRAMS.map(({ id }) => id)).toEqual(EXPECTED_IDS);
   });
 

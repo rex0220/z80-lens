@@ -38,7 +38,7 @@ Everything runs in the browser. There is no server.
 
 - **Speed**: 1 to 10,000 instructions per second, 4 MHz (4,000,000 T-states per second), or Max.
 - **Assembler**: [ASM80](https://github.com/asm80/asm80-core) (`@asm80/core`). Errors are listed with their line numbers.
-- **Samples**: 9 small programs (LEDs, flags, stack, shadow registers, UART, 7-segment, interrupts) and **Palo Alto Tiny BASIC 2.0**. BASIC runs as Z80 machine code on the simulated CPU; type `PRINT 1+2` in the terminal.
+- **Samples**: 10 small programs (LEDs, flags, stack, shadow registers, UART, 7-segment, interrupts, and a small game for the screen and keys) and **Palo Alto Tiny BASIC 2.0**. BASIC runs as Z80 machine code on the simulated CPU; type `PRINT 1+2` in the terminal.
 - **Share a link**: **Copy URL** copies a link that opens your current source. An unchanged sample is shared by its name.
 - **Intel HEX and C**: load an Intel HEX file (`.ihx` / `.hex`), for example a C program built with SDCC and the board support package in [`bsp/sdcc/`](./bsp/sdcc/).
 - **English and Japanese** (the `EN` / `JA` toggle in the header).
