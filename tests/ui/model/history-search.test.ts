@@ -12,6 +12,7 @@ import {
   describeSearchDraftError,
   parseSearchDraft,
   registerTargetLabel,
+  searchKindBlocked,
 } from '../../../src/ui/model/history-search';
 import type { SearchDraft, SearchDraftError, SearchSource } from '../../../src/ui/model/history-search';
 import type { HistorySnapshot } from '../../../src/ui/model/history-view';
@@ -49,7 +50,7 @@ const DRAFT: SearchDraft = {
   register: 'A',
 };
 
-const NO_SOURCE: SearchSource = { sourceMap: undefined, dirty: false };
+const NO_SOURCE: SearchSource = { sourceMap: undefined, dirty: false, hex: false };
 
 function draft(patch: Partial<SearchDraft>): SearchDraft {
   return { ...DRAFT, ...patch };
@@ -81,7 +82,7 @@ describe('parseSearchDraft: PC（番地）', () => {
 
 describe('parseSearchDraft: PC（ソースの行）', () => {
   it('その行の命令の番地（ブレークポイントと同じ決まり）', async () => {
-    const source: SearchSource = { sourceMap: await sourceMapOf(SOURCE), dirty: false };
+    const source: SearchSource = { sourceMap: await sourceMapOf(SOURCE), dirty: false, hex: false };
     const expected: readonly (readonly [string, number])[] = [
       ['2', 0x0000],
       [' 4 ', 0x0002],
@@ -97,14 +98,14 @@ describe('parseSearchDraft: PC（ソースの行）', () => {
   });
 
   it('命令の無い行（ORG・コメント・EQU・DB・ソースの外）', async () => {
-    const source: SearchSource = { sourceMap: await sourceMapOf(SOURCE), dirty: false };
+    const source: SearchSource = { sourceMap: await sourceMapOf(SOURCE), dirty: false, hex: false };
     for (const line of ['1', '3', '5', '6', '8', '9999999']) {
       expect(parseSearchDraft(draft({ kind: 'line', line }), source)).toEqual({ ok: false, error: 'lineNoCode' });
     }
   });
 
   it('1 以上の整数（7 桁まで）でなければ読めない', async () => {
-    const source: SearchSource = { sourceMap: await sourceMapOf(SOURCE), dirty: false };
+    const source: SearchSource = { sourceMap: await sourceMapOf(SOURCE), dirty: false, hex: false };
     for (const line of ['', '0', '-1', '1.5', 'abc', '2a', '0x2', '12345678']) {
       expect(parseSearchDraft(draft({ kind: 'line', line }), source)).toEqual({ ok: false, error: 'line' });
     }
@@ -112,7 +113,7 @@ describe('parseSearchDraft: PC（ソースの行）', () => {
 
   it('書き換えてアセンブルしていない・何も載っていないなら、行では探せない（番号の誤りを先に出す）', async () => {
     const sourceMap = await sourceMapOf(SOURCE);
-    expect(parseSearchDraft(draft({ kind: 'line', line: '2' }), { sourceMap, dirty: true })).toEqual({
+    expect(parseSearchDraft(draft({ kind: 'line', line: '2' }), { sourceMap, dirty: true, hex: false })).toEqual({
       ok: false,
       error: 'lineDirty',
     });
@@ -120,7 +121,7 @@ describe('parseSearchDraft: PC（ソースの行）', () => {
       ok: false,
       error: 'lineDirty',
     });
-    expect(parseSearchDraft(draft({ kind: 'line', line: 'x' }), { sourceMap, dirty: true })).toEqual({
+    expect(parseSearchDraft(draft({ kind: 'line', line: 'x' }), { sourceMap, dirty: true, hex: false })).toEqual({
       ok: false,
       error: 'line',
     });
@@ -128,8 +129,35 @@ describe('parseSearchDraft: PC（ソースの行）', () => {
 
   it('ほかの種類は、行も dirty も見ない', () => {
     expect(
-      parseSearchDraft(draft({ kind: 'pc', address: '0002', line: 'x' }), { sourceMap: undefined, dirty: true }),
+      parseSearchDraft(draft({ kind: 'pc', address: '0002', line: 'x' }), { sourceMap: undefined, dirty: true, hex: false }),
     ).toEqual({ ok: true, query: { kind: 'pc', address: 0x0002 } });
+  });
+
+  it('Intel HEX が載っていれば、行では探せない（番号の誤りを先に、dirty より先に出す）', async () => {
+    const sourceMap = await sourceMapOf(SOURCE);
+    const hexSources: readonly SearchSource[] = [
+      { sourceMap: undefined, dirty: false, hex: true },
+      { sourceMap: undefined, dirty: true, hex: true },
+      // 型の上では起きないが、対応があっても HEX を先に見る。
+      { sourceMap, dirty: false, hex: true },
+    ];
+    for (const source of hexSources) {
+      expect(parseSearchDraft(draft({ kind: 'line', line: '2' }), source)).toEqual({ ok: false, error: 'lineHex' });
+      expect(parseSearchDraft(draft({ kind: 'line', line: '0' }), source)).toEqual({ ok: false, error: 'line' });
+    }
+    expect(parseSearchDraft(draft({ kind: 'pc', address: '0100' }), hexSources[0] ?? NO_SOURCE)).toEqual({
+      ok: true,
+      query: { kind: 'pc', address: 0x0100 },
+    });
+  });
+});
+
+describe('searchKindBlocked', () => {
+  it('HEX が載っているときの、ソースの行だけを止める', () => {
+    for (const kind of SEARCH_KINDS) {
+      expect(searchKindBlocked(kind, true)).toBe(kind === 'line' ? 'lineHex' : undefined);
+      expect(searchKindBlocked(kind, false)).toBeUndefined();
+    }
   });
 });
 
@@ -213,7 +241,7 @@ describe('選択肢', () => {
 describe('describeSearchDraftError', () => {
   it('番地と行は検索の文、範囲とポートは Watchpoint と同じ文（日英）', () => {
     for (const messages of [ja, en]) {
-      for (const error of ['address', 'line', 'lineDirty', 'lineNoCode'] as const) {
+      for (const error of ['address', 'line', 'lineHex', 'lineDirty', 'lineNoCode'] as const) {
         expect(describeSearchDraftError(error, messages)).toBe(messages.historySearch.draftErrors[error]);
       }
       for (const error of ['start', 'end', 'order', 'port'] as const) {
@@ -224,6 +252,12 @@ describe('describeSearchDraftError', () => {
       'ソースを書き換えた後は、行では探せません。Assemble してから探してください。',
     );
     expect(describeSearchDraftError('address', en)).toBe('Enter the address in hexadecimal (0000–FFFF).');
+    expect(describeSearchDraftError('lineHex', ja)).toBe(
+      'Intel HEX を載せているので、ソースの行では探せません（PC の番地で探せます）。',
+    );
+    expect(describeSearchDraftError('lineHex', en)).toBe(
+      'Intel HEX is loaded, so you cannot search by source line (search by PC address instead).',
+    );
   });
 });
 
@@ -254,6 +288,20 @@ describe('buildSearchControls', () => {
 
   it('記録が 1 件で最新にいると、どちらも押せず、理由はそれぞれ', () => {
     expect(buildSearchControls(history(1, 1), false, t)).toEqual({ backward: t.noEarlier, forward: t.noLater });
+  });
+
+  it('種類そのもので探せないなら、その理由をどちらにも出す（実行中・空・位置より先）', () => {
+    const reason = describeSearchDraftError('lineHex', ja);
+    for (const [snapshot, running] of [
+      [history(3, 5), false],
+      [history(3, 5), true],
+      [history(0, 0, false), false],
+      [history(0, 0), false],
+      [history(1, 1), false],
+    ] as const) {
+      expect(buildSearchControls(snapshot, running, t, reason)).toEqual({ backward: reason, forward: reason });
+    }
+    expect(buildSearchControls(history(3, 5), false, t, undefined)).toEqual({ backward: undefined, forward: undefined });
   });
 
   it('英語の理由', () => {

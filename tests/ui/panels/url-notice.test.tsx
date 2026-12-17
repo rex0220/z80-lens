@@ -7,6 +7,7 @@ import { Workbench } from '../../../src/ui/model/workbench';
 import { SOURCE_IN_EDITOR_NOTICE } from '../../../src/ui/url-share';
 import type { ShareWarning, ShareNotice } from '../../../src/ui/url-share';
 import { FakeClock } from '../../helpers/fake-clock';
+import { assembledProgram } from '../../helpers/loaded-program';
 
 // URL から受け取ったものについての帯（docs/architecture.md S1-4 (b)）。開けなかったときの警告と、
 // URL のソースをエディタに入れた（アセンブルはしていない）ことの知らせ。
@@ -162,7 +163,7 @@ describe('「Assemble を押すと載る」帯', () => {
   it('Assemble でボードに載ると、帯は消える', async () => {
     const workbench = renderUnassembled('ja');
     fireEvent.click(screen.getByRole('button', { name: 'Assemble' }));
-    await waitFor(() => expect(workbench.getSnapshot().program?.source).toBe(PROGRAM));
+    await waitFor(() => expect(assembledProgram(workbench.getSnapshot().program)?.source).toBe(PROGRAM));
     await waitFor(() => expect(screen.queryByRole('note', { name: 'URL のソース' })).toBeNull());
   });
 

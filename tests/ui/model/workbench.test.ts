@@ -6,6 +6,7 @@ import { SAMPLE_PROGRAMS } from '../../../src/roms/samples';
 import { Workbench } from '../../../src/ui/model/workbench';
 import type { WorkbenchSnapshot } from '../../../src/ui/model/workbench';
 import { FakeClock } from '../../helpers/fake-clock';
+import { assembledProgram } from '../../helpers/loaded-program';
 
 // Workbench を、本物のボード・本物のアセンブラ・偽の時計で動かす（docs/architecture.md P2-8.2）。
 
@@ -123,6 +124,7 @@ describe('最初の状態', () => {
       watchpoints: [],
       program: undefined,
       source: '',
+      sourceView: 'editor',
       dirty: false,
       assembleErrors: [],
       // デバイスとターミナルの中身は、workbench-devices.test.ts で確かめる。
@@ -259,8 +261,8 @@ describe('loadSource', () => {
     // エディタの表示の切り替えで 1 回、載せ終えて 1 回。
     expect(notifications()).toBe(2);
     expect(snapshot().cpu.PC).toBe(0x0000);
-    expect(snapshot().program?.source).toBe(COUNTER);
-    expect(snapshot().program?.assembled.symbols.get('LOOP')).toBe(COUNTER_LOOP);
+    expect(assembledProgram(snapshot().program)?.source).toBe(COUNTER);
+    expect(assembledProgram(snapshot().program)?.assembled.symbols.get('LOOP')).toBe(COUNTER_LOOP);
     expect(snapshot()).toMatchObject({ source: COUNTER, dirty: false, assembleErrors: [] });
     // AF（XOR A）、3C（INC A）、D3 10（OUT）、18 FB（JR）
     expect([0, 1, 2, 3, 4, 5].map((address) => workbench.board.memory.peek(address))).toEqual([
@@ -375,7 +377,7 @@ describe('loadSource', () => {
     });
     expect(snapshot().breakpoints.size).toBe(0);
     expect(snapshot().cpu).toEqual(createResetState());
-    expect(snapshot().program?.source).toBe(HALTING);
+    expect(assembledProgram(snapshot().program)?.source).toBe(HALTING);
     expect(workbench.board.leds.value).toBe(0x00);
     // 前のプログラムの 6 バイト目（JR の飛び先）は、新しいプログラムに無いので消えている。
     expect(workbench.board.memory.peek(0x0005)).toBe(0x00);
@@ -422,11 +424,11 @@ describe('loadSource', () => {
     // 後から呼んだほうが先に終わる。
     await deferred.finish(1);
     expect(await second).toMatchObject({ status: 'loaded' });
-    expect(snapshot().program?.source).toBe(HALTING);
+    expect(assembledProgram(snapshot().program)?.source).toBe(HALTING);
 
     await deferred.finish(0);
     expect(await first).toEqual({ status: 'superseded' });
-    expect(snapshot().program?.source).toBe(HALTING);
+    expect(assembledProgram(snapshot().program)?.source).toBe(HALTING);
     expect(snapshot()).toMatchObject({ source: HALTING, dirty: false });
     expect(workbench.board.memory.peek(0x0000)).toBe(0x3E);
     // エディタの表示の切り替えが 2 回、載せ終えて 1 回。捨てた結果では知らせない。
@@ -443,7 +445,7 @@ describe('loadSource', () => {
     expect(snapshot().program).toBeUndefined();
     await deferred.finish(1);
     expect(await second).toMatchObject({ status: 'loaded' });
-    expect(snapshot().program?.source).toBe(HALTING);
+    expect(assembledProgram(snapshot().program)?.source).toBe(HALTING);
   });
 
   it('後から呼んだほうがエラーでも、前の結果は載せない', async () => {
@@ -543,7 +545,7 @@ describe('ソースの編集と未反映の変更', () => {
     const outcome = await workbench.assemble();
     expect(outcome.status).toBe('loaded');
     expect(snapshot()).toMatchObject({ source: HALTING, dirty: false });
-    expect(snapshot().program?.source).toBe(HALTING);
+    expect(assembledProgram(snapshot().program)?.source).toBe(HALTING);
     expect(workbench.board.memory.peek(0x0000)).toBe(0x3E);
   });
 
@@ -552,7 +554,7 @@ describe('ソースの編集と未反映の変更', () => {
     workbench.setSource(BROKEN);
     expect((await workbench.assemble()).status).toBe('failed');
     expect(snapshot()).toMatchObject({ source: BROKEN, dirty: true });
-    expect(snapshot().program?.source).toBe(COUNTER);
+    expect(assembledProgram(snapshot().program)?.source).toBe(COUNTER);
   });
 
   it('アセンブルの間に編集したら、載ったプログラムに対して未反映になる', async () => {
@@ -562,7 +564,7 @@ describe('ソースの編集と未反映の変更', () => {
     workbench.setSource(`${COUNTER}; typed while assembling\n`);
     await deferred.finish(0);
     expect((await pending).status).toBe('loaded');
-    expect(snapshot().program?.source).toBe(COUNTER);
+    expect(assembledProgram(snapshot().program)?.source).toBe(COUNTER);
     expect(snapshot()).toMatchObject({ source: `${COUNTER}; typed while assembling\n`, dirty: true });
   });
 

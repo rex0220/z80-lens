@@ -10,7 +10,7 @@ import type {
   PeekFunction,
   SourceMap,
 } from '../../assembler';
-import type { WorkbenchSnapshot } from './workbench';
+import type { LoadedProgram, WorkbenchSnapshot } from './workbench';
 
 const ADDRESS_SPACE_SIZE = 0x10000;
 
@@ -85,6 +85,24 @@ export function breakpointsOnLine(
     .sort((a, b) => a - b);
 }
 
+/**
+ * 載っているプログラムの、行と番地の対応。アセンブルしたものだけが持ち、Intel HEX と、何も載っていない
+ * ときは undefined（docs/architecture.md S2c1-4 (a)）。
+ */
+export function programSourceMap(program: LoadedProgram | undefined): SourceMap | undefined {
+  return program?.kind === 'assembly' ? program.assembled.sourceMap : undefined;
+}
+
+/** 載っているプログラムを置いた範囲（アセンブルしたものも Intel HEX も）。何も載っていなければ空。 */
+export function programSegments(
+  program: LoadedProgram | undefined,
+): readonly { readonly address: number; readonly bytes: ArrayLike<number> }[] {
+  if (program === undefined) {
+    return [];
+  }
+  return program.kind === 'assembly' ? program.assembled.segments : program.hex.segments;
+}
+
 /** ソースのエディタに出す印。行番号は 1 始まりで、昇順に並ぶ。 */
 export interface SourceMarks {
   /** 次に実行する命令の行。ソースに対応する行が無ければ undefined。 */
@@ -115,16 +133,16 @@ export function errorLinesOf(errors: readonly AssembleError[]): number[] {
  *
  * ソースを編集してからアセンブルし直すまで（`dirty`）は、メモリの内容とソースが食い違う。
  * その間は、古い対応表のまま行を指さないよう、実行中の行とブレークポイントの印を出さない。
+ * Intel HEX が載っているとき（行と番地の対応が無い）も出さない。
  * エラーの行は、最後にアセンブルしたときのものをそのまま出す。
  */
 export function buildSourceMarks(snapshot: MarksInput): SourceMarks {
   const errorLines = errorLinesOf(snapshot.assembleErrors);
-  const { program } = snapshot;
-  if (program === undefined || snapshot.dirty) {
+  const sourceMap = programSourceMap(snapshot.program);
+  if (sourceMap === undefined || snapshot.dirty) {
     return { currentLine: undefined, breakpointLines: [], breakableLines: [], errorLines };
   }
 
-  const { sourceMap } = program.assembled;
   const breakpointLines = sortedUnique(
     Array.from(snapshot.breakpoints).flatMap((address) => {
       const line = lineOfBreakpoint(sourceMap, address);
@@ -185,7 +203,8 @@ type DisassemblyInput = Pick<WorkbenchSnapshot, 'program' | 'cpu' | 'breakpoints
 /**
  * 逆アセンブルの表示内容を組み立てる。
  *
- * - プログラムを置いた範囲（アセンブル結果のセグメント）を、ソースの対応表の切れ目に従って表示する
+ * - プログラムを置いた範囲（アセンブル結果・Intel HEX のセグメント）を、ソースの対応表の切れ目に従って
+ *   表示する（Intel HEX には対応表が無いので、行番号の欄は空）
  * - `PC` がその外にあるときは、`PC` から `UNMAPPED_WINDOW_BYTES` バイトぶんも表示する
  * - 合計が `MAX_DISASSEMBLY_BYTES` を越えるときは、`PC` を含む範囲の、`PC` の周辺だけにする
  *
@@ -193,8 +212,8 @@ type DisassemblyInput = Pick<WorkbenchSnapshot, 'program' | 'cpu' | 'breakpoints
  */
 export function buildDisassemblyView(peek: PeekFunction, snapshot: DisassemblyInput): DisassemblyView {
   const pc = snapshot.cpu.PC & 0xFFFF;
-  const sourceMap = snapshot.program?.assembled.sourceMap;
-  const regions = listRegions(snapshot.program?.assembled.segments ?? [], pc);
+  const sourceMap = programSourceMap(snapshot.program);
+  const regions = listRegions(programSegments(snapshot.program), pc);
   const totalBytes = regions.reduce((sum, { start, end }) => sum + (end - start), 0);
 
   const truncated = totalBytes > MAX_DISASSEMBLY_BYTES;

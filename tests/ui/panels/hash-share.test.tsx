@@ -13,6 +13,7 @@ import * as share from '../../../src/ui/url-share';
 import { encodeSharedSource } from '../../../src/ui/url-share';
 import type { ShareNotice } from '../../../src/ui/url-share';
 import { FakeClock } from '../../helpers/fake-clock';
+import { assembledProgram } from '../../helpers/loaded-program';
 
 // 開いた後に URL の `#` の後ろが変わったとき（docs/architecture.md S1-4 (g)）。
 // 同じタブのアドレス欄に共有の URL を貼ると、ブラウザはページを読み直さず、hashchange だけが届く。
@@ -164,7 +165,7 @@ describe('# の後ろが変わったとき', () => {
     changeHash(`#code=${await codeOf(SHARED)}`);
     await waitFor(() => expect(sourceNote()).not.toBeNull());
     fireEvent.click(screen.getByRole('button', { name: 'Assemble' }));
-    await waitFor(() => expect(workbench.getSnapshot().program?.source).toBe(SHARED));
+    await waitFor(() => expect(assembledProgram(workbench.getSnapshot().program)?.source).toBe(SHARED));
     await waitFor(() => expect(sourceNote()).toBeNull());
   });
 
@@ -553,7 +554,7 @@ describe('読み込む前の確かめは、一度に 1 つだけ', () => {
     expect(confirmDialog()).toBeNull();
 
     fireEvent.click(within(sampleConfirm()!).getByRole('button', { name: '読み込む' }));
-    await waitFor(() => expect(workbench.getSnapshot().program?.source).toBe(TINY_BASIC.source));
+    await waitFor(() => expect(assembledProgram(workbench.getSnapshot().program)?.source).toBe(TINY_BASIC.source));
     expect(confirmDialog()).toBeNull();
   });
 
@@ -596,7 +597,7 @@ describe('読み込む前の確かめは、一度に 1 つだけ', () => {
     fireEvent.change(sampleSelect(), { target: { value: TINY_BASIC.id } });
     expect(sampleConfirm()).toBeNull();
     expect(confirmDialog()).toBeNull();
-    await waitFor(() => expect(workbench.getSnapshot().program?.source).toBe(TINY_BASIC.source));
+    await waitFor(() => expect(assembledProgram(workbench.getSnapshot().program)?.source).toBe(TINY_BASIC.source));
   });
 
   it('サンプルを読み込むと、「Assemble を押すと載る」帯は消える', async () => {
@@ -605,7 +606,7 @@ describe('読み込む前の確かめは、一度に 1 つだけ', () => {
     await waitFor(() => expect(sourceNote()).not.toBeNull());
     fireEvent.change(sampleSelect(), { target: { value: TINY_BASIC.id } });
     fireEvent.click(within(sampleConfirm()!).getByRole('button', { name: '読み込む' }));
-    await waitFor(() => expect(workbench.getSnapshot().program?.source).toBe(TINY_BASIC.source));
+    await waitFor(() => expect(assembledProgram(workbench.getSnapshot().program)?.source).toBe(TINY_BASIC.source));
     await waitFor(() => expect(sourceNote()).toBeNull());
   });
 });

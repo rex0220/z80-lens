@@ -136,6 +136,8 @@ export const en = {
       line: 'Enter a line number (1 or more).',
       lineDirty: 'The source has changed since the last assembly. Assemble it to search by line.',
       lineNoCode: 'That line has no instruction.',
+      /** Intel HEX が載っている（行と番地の対応が無い。docs/architecture.md S2c1-4 (d)）。 */
+      lineHex: 'Intel HEX is loaded, so you cannot search by source line (search by PC address instead).',
     },
   },
 
@@ -290,6 +292,8 @@ export const en = {
     willLose: 'The editor contents will be lost.',
     load: 'Load',
     cancel: 'Cancel',
+    /** Intel HEX が載っているとき（どのサンプルも選んでいない。docs/architecture.md S2c1-4 (e)）。 */
+    hex: '(Intel HEX loaded)',
   },
 
   /** ソースのパネル。Assemble のボタンは英語のまま。 */
@@ -303,6 +307,17 @@ export const en = {
     unknownLine: 'Line ?',
     line: (line: string) => `Line ${line}`,
     hint: 'Click a line number or press F9: breakpoint / Ctrl+Enter (⌘+Enter on macOS): Assemble',
+    /** Intel HEX の表示（docs/architecture.md S2c1-5 (e)）。表示の名前（読み上げ）。 */
+    hexLabel: 'Intel HEX (read-only)',
+    /** 出している HEX のファイルの名前と、データのバイト数。 */
+    hexFile: (name: string, bytes: string) => `${name} · ${bytes} ${plural(bytes, 'byte', 'bytes')}`,
+    /** エディタを出していて、ボードに Intel HEX が載っているとき。 */
+    hexOnBoard: (name: string) => `On the board: ${name} (Intel HEX)`,
+    showEditor: 'Back to editing the source',
+    showHex: 'Show Intel HEX',
+    /** HEX を出しているあいだの案内（Assemble と共有を押せない理由でもある）。 */
+    hexHint:
+      'Showing Intel HEX. Assemble and Copy URL work only with assembly source (use "Back to editing the source"). Disassembly, address breakpoints, watchpoints, history and the explanation work as usual.',
   },
 
   /** 逆アセンブルのパネル。 */
@@ -483,6 +498,52 @@ export const en = {
     /** 手でコピーする欄の名前（読み上げ）。 */
     urlLabel: 'URL to share',
     close: 'Close',
+  },
+
+  /** Intel HEX の読み込み（docs/architecture.md S2c1-5）。 */
+  hexLoad: {
+    /** ヘッダーのボタン。 */
+    open: 'Open Intel HEX…',
+    openTitle: 'Load an Intel HEX file (.ihx / .hex) onto the board. You can also drop the file onto the page.',
+    /** ファイルを運んでいるあいだの案内の枠。 */
+    dropHint: 'Drop here to load the Intel HEX file (.ihx / .hex)',
+    /** 読み込めなかったときの帯の名前（読み上げ）。 */
+    failedLabel: 'Could not load the Intel HEX file',
+    /** `detail` は、行と理由（`atLine`）か、ファイルの理由（`files`）。どちらも文の終わりまで。 */
+    failed: (name: string, detail: string) => `Could not load ${name}. ${detail} The board is unchanged.`,
+    /** 2 つ以上のファイルを落としたとき（名前を出さない）。 */
+    failedFiles: (detail: string) => `Could not load the files. ${detail} The board is unchanged.`,
+    atLine: (line: string, detail: string) => `Line ${line}: ${detail}`,
+    dismiss: 'Dismiss',
+    /** 読む前の確かめで読めなかった理由。 */
+    files: {
+      tooMany: 'Drop only one file.',
+      extension: 'Only Intel HEX files (.ihx / .hex) can be loaded.',
+      tooLarge: (limit: string) => `The file is too large (the limit is ${limit}).`,
+      unreadable: 'The file could not be read.',
+    },
+    /** 読み込みの誤り（src/loader/ の `IntelHexError` の種類ごと）。数は書式を整えたもの。 */
+    errors: {
+      notRecord: 'The line does not start with ":".',
+      syntax: 'The record has a character that is not hexadecimal or an odd number of digits, or is too short.',
+      length: (declared: string, actual: string) =>
+        `The length field says ${declared} ${plural(declared, 'byte', 'bytes')}, but the record has ${actual} ${plural(actual, 'byte', 'bytes')} of data.`,
+      checksum: (written: string, expected: string) =>
+        `The checksum does not match (written ${written}, correct value ${expected}).`,
+      afterEof: 'There is a record after the end-of-file record (01).',
+      recordType: (type: string) => `Unknown record type (${type}).`,
+      recordLength: (type: string, length: string, required: string) =>
+        `A record of type ${type} must have ${required} ${plural(required, 'byte', 'bytes')} of data, but this one has ${length}.`,
+      extendedAddress: (type: string, value: string) =>
+        `The extended address record (${type}) has the value ${value}. Only 0 is accepted, because addresses beyond 0xFFFF cannot be used.`,
+      beyondData: (first: string, last: string) => `The data at ${first}–${last} goes beyond 0xFFFF.`,
+      beyondStart: (address: string) => `The start address ${address} is beyond 0xFFFF.`,
+      overlap: (address: string, previousLine: string) =>
+        `Address ${address} was already written on line ${previousLine}.`,
+      startTwice: 'There is more than one start address record (03 / 05).',
+      noEof: 'The end-of-file record (01) is missing.',
+      empty: 'There is no data to load.',
+    },
   },
 
   /** 命令の解説の帯の、画面の文（docs/architecture.md S2b-6）。 */

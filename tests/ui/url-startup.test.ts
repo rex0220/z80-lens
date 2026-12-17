@@ -7,6 +7,7 @@ import { DEFAULT_SPEED_ID } from '../../src/ui/model/run-scheduler';
 import { Workbench } from '../../src/ui/model/workbench';
 import { buildShareUrl, encodeSharedSource, openStartup, SOURCE_IN_EDITOR_NOTICE } from '../../src/ui/url-share';
 import { FakeClock } from '../helpers/fake-clock';
+import { assembledProgram } from '../helpers/loaded-program';
 
 // 起動のときに、URL で開くものを決めて入れる（docs/architecture.md S1-4 (a)(b)）。
 // 本物の Workbench とアセンブラで確かめる。
@@ -59,7 +60,7 @@ describe('openStartup', () => {
     const { snapshot, notice, outcome } = await open(BASE);
     expect(outcome?.status).toBe('loaded');
     expect(snapshot.source).toBe(first.source);
-    expect(snapshot.program?.source).toBe(first.source);
+    expect(assembledProgram(snapshot.program)?.source).toBe(first.source);
     expect(snapshot.speedId).toBe(DEFAULT_SPEED_ID);
     expect(notice).toBeUndefined();
   });
@@ -91,8 +92,8 @@ describe('openStartup', () => {
     const { workbench } = await open(`${BASE}#code=${await codeOf(SHARED)}`);
     const outcome = await workbench.assemble();
     expect(outcome.status).toBe('loaded');
-    expect(workbench.getSnapshot().program?.source).toBe(SHARED);
-    expect(workbench.getSnapshot().program?.assembled.entry).toBe(0x0000);
+    expect(assembledProgram(workbench.getSnapshot().program)?.source).toBe(SHARED);
+    expect(assembledProgram(workbench.getSnapshot().program)?.assembled.entry).toBe(0x0000);
     expect(workbench.getSnapshot().dirty).toBe(false);
   });
 

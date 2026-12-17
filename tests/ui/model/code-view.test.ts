@@ -14,12 +14,16 @@ import {
   clampErrorLines,
   countLines,
   disassemblyTableLines,
+  programSegments,
+  programSourceMap,
   visibleDisassemblyWindow,
 } from '../../../src/ui/model/code-view';
 import type { DisassemblyView } from '../../../src/ui/model/code-view';
 import { Workbench } from '../../../src/ui/model/workbench';
 import type { WorkbenchSnapshot } from '../../../src/ui/model/workbench';
 import { FakeClock } from '../../helpers/fake-clock';
+import { EOF_RECORD, dataRecord } from '../../helpers/intel-hex';
+import { assembledProgram } from '../../helpers/loaded-program';
 
 // 行番号: 1 空行、2 ORG、3 XOR A、4 INC A、5 OUT、6 JR、7 DB（12 バイト）
 const PROGRAM = `
@@ -135,7 +139,7 @@ describe('clampErrorLines', () => {
 describe('breakpointAddressOfLine / breakpointsOnLine', () => {
   it('命令の行は、その命令のアドレス', async () => {
     const { snapshot } = await load(PROGRAM);
-    const sourceMap = snapshot().program?.assembled.sourceMap ?? createSourceMap([]);
+    const sourceMap = assembledProgram(snapshot().program)?.assembled.sourceMap ?? createSourceMap([]);
     expect(breakpointAddressOfLine(sourceMap, LINE_XOR)).toBe(0x0000);
     expect(breakpointAddressOfLine(sourceMap, LINE_INC)).toBe(ADDRESS_INC);
     expect(breakpointAddressOfLine(sourceMap, LINE_JR)).toBe(ADDRESS_JR);
@@ -143,13 +147,13 @@ describe('breakpointAddressOfLine / breakpointsOnLine', () => {
 
   it.each([0, 1, 2, LINE_TABLE, 8, 99, -1])('命令の無い行 %i は undefined', async (line) => {
     const { snapshot } = await load(PROGRAM);
-    const sourceMap = snapshot().program?.assembled.sourceMap ?? createSourceMap([]);
+    const sourceMap = assembledProgram(snapshot().program)?.assembled.sourceMap ?? createSourceMap([]);
     expect(breakpointAddressOfLine(sourceMap, line)).toBeUndefined();
   });
 
   it('行の命令の先頭にあるブレークポイントだけを、昇順で返す', async () => {
     const { snapshot } = await load(PROGRAM);
-    const sourceMap = snapshot().program?.assembled.sourceMap ?? createSourceMap([]);
+    const sourceMap = assembledProgram(snapshot().program)?.assembled.sourceMap ?? createSourceMap([]);
     // 0x0003 は OUT の 2 バイト目（命令の途中）。
     const breakpoints = new Set([ADDRESS_JR, 0x0003, ADDRESS_OUT, ADDRESS_TABLE, 0x8000]);
     expect(breakpointsOnLine(sourceMap, breakpoints, LINE_OUT)).toEqual([ADDRESS_OUT]);
@@ -173,7 +177,7 @@ describe('マクロの本体の行（1 行が複数のアドレスに対応す�
 
   it('その行のブレークポイントを、置いた順によらず昇順で返す', async () => {
     const { snapshot } = await load(MACRO);
-    const sourceMap = snapshot().program?.assembled.sourceMap ?? createSourceMap([]);
+    const sourceMap = assembledProgram(snapshot().program)?.assembled.sourceMap ?? createSourceMap([]);
     expect(breakpointAddressOfLine(sourceMap, 2)).toBe(0x0000);
     expect(breakpointsOnLine(sourceMap, new Set([0x0002, 0x0001, 0x0000]), 2)).toEqual([0x0000, 0x0002]);
     expect(breakpointsOnLine(sourceMap, new Set([0x0002]), 2)).toEqual([0x0002]);
@@ -280,6 +284,67 @@ describe('buildSourceMarks', () => {
       breakableLines: [],
       errorLines: [3],
     });
+  });
+});
+
+/** 0x0010 に `XOR A` / `INC A`、0x0020 に `HALT` を置く HEX。 */
+const HEX_TEXT = [dataRecord(0x0020, [0x76]), dataRecord(0x0010, [0xAF, 0x3C]), EOF_RECORD].join('\n');
+
+function loadHex(loaded: Loaded): Loaded {
+  expect(loaded.workbench.loadHex('code.ihx', HEX_TEXT).status).toBe('loaded');
+  return loaded;
+}
+
+describe('programSourceMap / programSegments', () => {
+  it('何も載っていなければ、対応も範囲も無い', () => {
+    expect(programSourceMap(undefined)).toBeUndefined();
+    expect(programSegments(undefined)).toEqual([]);
+  });
+
+  it('アセンブルしたものは、アセンブラの対応と範囲', async () => {
+    const { snapshot } = await load(PROGRAM);
+    const assembled = assembledProgram(snapshot().program)?.assembled;
+    expect(programSourceMap(snapshot().program)).toBe(assembled?.sourceMap);
+    expect(programSegments(snapshot().program)).toBe(assembled?.segments);
+  });
+
+  it('Intel HEX は、対応が無く、範囲は読み込みの結果', () => {
+    const { snapshot } = loadHex(create());
+    const program = snapshot().program;
+    expect(programSourceMap(program)).toBeUndefined();
+    expect(programSegments(program)).toBe(program?.kind === 'hex' ? program.hex.segments : undefined);
+    expect(programSegments(program).map(({ address, bytes }) => [address, Array.from(bytes)])).toEqual([
+      [0x0010, [0xAF, 0x3C]],
+      [0x0020, [0x76]],
+    ]);
+  });
+});
+
+describe('buildSourceMarks: Intel HEX', () => {
+  it('HEX を表示しているあいだは、印が無い（ブレークポイントがあっても）', async () => {
+    const loaded = loadHex(await load(PROGRAM));
+    loaded.workbench.toggleBreakpoint(0x0010);
+    expect(loaded.snapshot().dirty).toBe(false);
+    expect(buildSourceMarks(loaded.snapshot())).toEqual({
+      currentLine: undefined,
+      breakpointLines: [],
+      breakableLines: [],
+      errorLines: [],
+    });
+  });
+
+  it('エディタに戻しても、行と番地の対応は無い。アセンブルのエラーの行は出す', async () => {
+    const loaded = loadHex(await load(PROGRAM));
+    loaded.workbench.showEditor();
+    expect(buildSourceMarks(loaded.snapshot())).toEqual({
+      currentLine: undefined,
+      breakpointLines: [],
+      breakableLines: [],
+      errorLines: [],
+    });
+    expect((await loaded.workbench.loadSource('        ORG 0\n        LD A,\n')).status).toBe('failed');
+    expect(loaded.snapshot().program?.kind).toBe('hex');
+    expect(buildSourceMarks(loaded.snapshot())).toMatchObject({ currentLine: undefined, errorLines: [2] });
   });
 });
 
@@ -402,7 +467,7 @@ describe('buildDisassemblyView', () => {
   it('セグメントが番地の順に並んでいなくても、番地の順に表示する', async () => {
     const { snapshot, peek } = await load(PROGRAM);
     const base = snapshot();
-    const assembled = base.program?.assembled;
+    const assembled = assembledProgram(base.program)?.assembled;
     if (assembled === undefined) {
       throw new Error('The program is not loaded');
     }
@@ -413,7 +478,7 @@ describe('buildDisassemblyView', () => {
     ];
     const view = buildDisassemblyView(peek, {
       ...base,
-      program: { source: PROGRAM, assembled: { ...assembled, segments } },
+      program: { kind: 'assembly', source: PROGRAM, assembled: { ...assembled, segments } },
     });
     expect(textOf(view)).toEqual([
       ['0000 XOR A', '0001 INC A'],
@@ -602,6 +667,27 @@ describe('buildDisassemblyView', () => {
       expect(view.blocks).toHaveLength(1);
       expect(view.blocks[0]?.rows).toHaveLength(UNMAPPED_WINDOW_BYTES);
       expect(view.blocks[0]?.rows[0]).toMatchObject({ address: 0x8000, current: true });
+    });
+  });
+
+  describe('Intel HEX', () => {
+    it('読み込んだ範囲を番地の順に出し、ソースの行は無い。PC とブレークポイントの印は出す', () => {
+      const loaded = loadHex(create());
+      loaded.workbench.toggleBreakpoint(0x0011);
+      const view = buildDisassemblyView(loaded.peek, loaded.snapshot());
+      expect(textOf(view)).toEqual([['0010 XOR A', '0011 INC A'], ['0020 HALT']]);
+      expect(view.truncated).toBe(false);
+      const rows = view.blocks.flatMap((block) => block.rows);
+      expect(rows.map(({ sourceLine }) => sourceLine)).toEqual([undefined, undefined, undefined]);
+      expect(rows.map(({ current }) => current)).toEqual([true, false, false]);
+      expect(rows.map(({ breakpoint }) => breakpoint)).toEqual([false, true, false]);
+    });
+
+    it('PC が範囲の外なら、PC からのまとまりを足す', () => {
+      const { peek, at } = loadHex(create());
+      const view = buildDisassemblyView(peek, at(0x0100));
+      expect(view.blocks).toHaveLength(3);
+      expect(view.blocks[2]?.rows[0]).toMatchObject({ address: 0x0100, current: true, sourceLine: undefined });
     });
   });
 });

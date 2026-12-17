@@ -11,6 +11,7 @@ import { errorLinesIn, gutterMarkersIn } from '../../../src/ui/editor/marks';
 import { SPEED_OPTIONS } from '../../../src/ui/model/run-scheduler';
 import { Workbench } from '../../../src/ui/model/workbench';
 import { FakeClock } from '../../helpers/fake-clock';
+import { assembledProgram } from '../../helpers/loaded-program';
 
 // コードのパネル（ソース、逆アセンブル、サンプルの選択）の煙テスト。
 // 操作が Workbench につながり、結果が表示に出ることを確かめる。
@@ -261,7 +262,7 @@ describe('ソースのパネル', () => {
     expect(workbench.getSnapshot().dirty).toBe(true);
     expect(sourceState()).toEqual({ state: 'dirty', text: '● 未反映の変更あり' });
     // ボードのプログラムは変わっていない。
-    expect(workbench.getSnapshot().program?.source).toBe(PROGRAM);
+    expect(assembledProgram(workbench.getSnapshot().program)?.source).toBe(PROGRAM);
   });
 
   it('未反映の変更があるあいだは、ソースの実行中の行とブレークポイントの印を出さない', async () => {
@@ -295,7 +296,7 @@ describe('ソースのパネル', () => {
     replaceEditorText(edited);
     click('Assemble');
     await waitFor(() => {
-      expect(workbench.getSnapshot().program?.source).toBe(edited);
+      expect(assembledProgram(workbench.getSnapshot().program)?.source).toBe(edited);
     });
     expect(sourceState()).toEqual({ state: 'clean', text: 'ボードに反映済み' });
     expect(disassemblyRows()).toEqual(['0000|76|HALT|2']);
@@ -324,7 +325,7 @@ describe('ソースのパネル', () => {
     replaceEditorText(BROKEN);
     click('Assemble');
     await screen.findByRole('alert');
-    expect(workbench.getSnapshot().program?.source).toBe(PROGRAM);
+    expect(assembledProgram(workbench.getSnapshot().program)?.source).toBe(PROGRAM);
     expect(disassemblyRows()).toEqual(before);
     expect(sourceState().state).toBe('dirty');
     expect(editorText()).toBe(BROKEN);
@@ -382,7 +383,7 @@ describe('ソースのパネル', () => {
       runScopeHandlers(view, new KeyboardEvent('keydown', { key: 'Enter', metaKey: true }), 'editor');
     });
     await waitFor(() => {
-      expect(workbench.getSnapshot().program?.source).toBe(edited);
+      expect(assembledProgram(workbench.getSnapshot().program)?.source).toBe(edited);
     });
     expect(editorText()).toBe(edited);
   });
@@ -688,7 +689,7 @@ describe('サンプルの選択', () => {
     expect(speedSelect().value).toBe('100');
     fireEvent.change(sampleSelect(), { target: { value: TINY_BASIC.id } });
     await waitFor(() => {
-      expect(workbench.getSnapshot().program?.source).toBe(TINY_BASIC.source);
+      expect(assembledProgram(workbench.getSnapshot().program)?.source).toBe(TINY_BASIC.source);
     });
     expect(speedSelect().value).toBe('4mhz');
     expect(sampleSelect().value).toBe(TINY_BASIC.id);
@@ -700,7 +701,7 @@ describe('サンプルの選択', () => {
     fireEvent.change(speedSelect(), { target: { value: '10k' } });
     fireEvent.change(sampleSelect(), { target: { value: sample(1).id } });
     await waitFor(() => {
-      expect(workbench.getSnapshot().program?.source).toBe(sample(1).source);
+      expect(assembledProgram(workbench.getSnapshot().program)?.source).toBe(sample(1).source);
     });
     expect(speedSelect().value).toBe('10k');
   });
@@ -710,7 +711,7 @@ describe('サンプルの選択', () => {
     fireEvent.change(sampleSelect(), { target: { value: TINY_BASIC.id } });
     click('やめる');
     expect(speedSelect().value).toBe('100');
-    expect(workbench.getSnapshot().program?.source).toBe(PROGRAM);
+    expect(assembledProgram(workbench.getSnapshot().program)?.source).toBe(PROGRAM);
   });
 
   it('選ぶと、エディタに入れてアセンブルし、ボードに載せる', async () => {
@@ -718,7 +719,7 @@ describe('サンプルの選択', () => {
     const target = sample(3);
     fireEvent.change(sampleSelect(), { target: { value: target.id } });
     await waitFor(() => {
-      expect(workbench.getSnapshot().program?.source).toBe(target.source);
+      expect(assembledProgram(workbench.getSnapshot().program)?.source).toBe(target.source);
     });
     expect(editorText()).toBe(target.source);
     expect(sampleSelect().value).toBe(target.id);
@@ -733,7 +734,7 @@ describe('サンプルの選択', () => {
     fireEvent.change(sampleSelect(), { target: { value: sample(1).id } });
     expect(screen.queryByRole('alertdialog')).toBeNull();
     await waitFor(() => {
-      expect(workbench.getSnapshot().program?.source).toBe(sample(1).source);
+      expect(assembledProgram(workbench.getSnapshot().program)?.source).toBe(sample(1).source);
     });
     expect(sampleSelect().value).toBe(sample(1).id);
   });
@@ -746,7 +747,7 @@ describe('サンプルの選択', () => {
     });
     fireEvent.change(sampleSelect(), { target: { value: sample(1).id } });
     await waitFor(() => {
-      expect(workbench.getSnapshot().program?.source).toBe(sample(1).source);
+      expect(assembledProgram(workbench.getSnapshot().program)?.source).toBe(sample(1).source);
     });
     expect(workbench.getSnapshot().breakpoints.size).toBe(0);
     expect(pressedBreakpoints()).toEqual([]);
@@ -761,7 +762,7 @@ describe('サンプルの選択', () => {
     expect(dialog.textContent).toContain('エディタの内容は失われます');
     // まだ読み込んでいない。
     expect(editorText()).toBe(PROGRAM);
-    expect(workbench.getSnapshot().program?.source).toBe(PROGRAM);
+    expect(assembledProgram(workbench.getSnapshot().program)?.source).toBe(PROGRAM);
   });
 
   it('「やめる」で、何も変えずに確認を閉じる', async () => {
@@ -771,7 +772,7 @@ describe('サンプルの選択', () => {
     expect(screen.queryByRole('alertdialog')).toBeNull();
     expect(sampleSelect().value).toBe('');
     expect(editorText()).toBe(PROGRAM);
-    expect(workbench.getSnapshot().program?.source).toBe(PROGRAM);
+    expect(assembledProgram(workbench.getSnapshot().program)?.source).toBe(PROGRAM);
   });
 
   it('「読み込む」で、選んだサンプルを読み込む', async () => {
@@ -779,7 +780,7 @@ describe('サンプルの選択', () => {
     fireEvent.change(sampleSelect(), { target: { value: sample(2).id } });
     click('読み込む');
     await waitFor(() => {
-      expect(workbench.getSnapshot().program?.source).toBe(sample(2).source);
+      expect(assembledProgram(workbench.getSnapshot().program)?.source).toBe(sample(2).source);
     });
     expect(screen.queryByRole('alertdialog')).toBeNull();
     expect(editorText()).toBe(sample(2).source);
@@ -802,7 +803,7 @@ describe('サンプルの選択', () => {
     expect(sampleSelect().value).toBe(sample(4).id);
     click('読み込む');
     await waitFor(() => {
-      expect(workbench.getSnapshot().program?.source).toBe(sample(4).source);
+      expect(assembledProgram(workbench.getSnapshot().program)?.source).toBe(sample(4).source);
     });
   });
 

@@ -9,6 +9,8 @@
 import type { AssembleError, AssembledProgram, AssemblerAdapter } from '../../assembler';
 import { Board, WatchSet, runBatch } from '../../core';
 import type { CpuState, HistoryQuery, InterruptKind, StepResult, WatchHit, WatchTarget } from '../../core';
+import { parseIntelHex } from '../../loader';
+import type { IntelHexError, IntelHexProgram } from '../../loader';
 import { breakpointAddressOfLine, breakpointsOnLine, clampErrorLines } from './code-view';
 import { readDevices } from './device-view';
 import type { DeviceSnapshot } from './device-view';
@@ -74,12 +76,33 @@ export interface WatchStop {
   readonly interrupt: InterruptKind | undefined;
 }
 
-/** ボードに載っているプログラム。 */
-export interface LoadedProgram {
+/**
+ * ボードに載っているプログラム。アセンブルしたもの（`'assembly'`）か、読み込んだ Intel HEX（`'hex'`）か
+ * （docs/architecture.md S2c1-4 (a)）。
+ */
+export type LoadedProgram = AssembledLoadedProgram | HexLoadedProgram;
+
+export interface AssembledLoadedProgram {
+  readonly kind: 'assembly';
   /** アセンブルしたソース。 */
   readonly source: string;
   readonly assembled: AssembledProgram;
 }
+
+export interface HexLoadedProgram {
+  readonly kind: 'hex';
+  /** 読み込んだファイルの名前（画面に出すだけ）。 */
+  readonly fileName: string;
+  /** 読み込んだ Intel HEX の文字（ソースのパネルに、読み取り専用で出す）。 */
+  readonly text: string;
+  readonly hex: IntelHexProgram;
+}
+
+/**
+ * ソースのパネルに出すもの。`'hex'` は、載っている Intel HEX を読み取り専用で出す（HEX を載せたときだけ
+ * なる）。`'editor'` は、エディタ（docs/architecture.md S2c1-4 (c)）。
+ */
+export type SourceView = 'editor' | 'hex';
 
 /** ある時点の Workbench の写し。作った後は変わらない。 */
 export interface WorkbenchSnapshot {
@@ -123,11 +146,17 @@ export interface WorkbenchSnapshot {
   readonly watchpoints: readonly Watchpoint[];
   /** ボードに載っているプログラム。まだ何も載せていなければ undefined。 */
   readonly program: LoadedProgram | undefined;
-  /** エディタに表示しているソース。 */
+  /**
+   * エディタのソース。Intel HEX を載せても変わらない（取っておく。HEX を出しているあいだは、エディタは
+   * 見えないが、消さない）。
+   */
   readonly source: string;
+  /** ソースのパネルに出すもの（エディタか、載っている Intel HEX か）。 */
+  readonly sourceView: SourceView;
   /**
    * 未反映の変更がある: エディタのソースが、ボードに載っているプログラムのソースと違う。
-   * この間は、ソースの行とメモリの内容が対応しない。
+   * この間は、ソースの行とメモリの内容が対応しない。Intel HEX が載っているときは、エディタを出していれば
+   * true（エディタのソースはボードに無い）、HEX を出していれば false。
    */
   readonly dirty: boolean;
   /**
@@ -165,9 +194,19 @@ export interface TerminalInputResult {
  * - `'superseded'`: アセンブルの間に次の `loadSource` が呼ばれたので、この結果は捨てた
  */
 export type LoadOutcome =
-  | { readonly status: 'loaded'; readonly program: LoadedProgram }
+  | { readonly status: 'loaded'; readonly program: AssembledLoadedProgram }
   | { readonly status: 'failed'; readonly errors: readonly AssembleError[] }
   | { readonly status: 'superseded' };
+
+/**
+ * `loadHex` の結果。
+ *
+ * - `'loaded'`: 読めたので、ボードに載せた
+ * - `'failed'`: 読めなかった。ボード・表示・エディタのソースは変わっていない
+ */
+export type HexLoadOutcome =
+  | { readonly status: 'loaded'; readonly program: HexLoadedProgram }
+  | { readonly status: 'failed'; readonly error: IntelHexError };
 
 export interface WorkbenchOptions {
   readonly clock: FrameClock;
@@ -204,6 +243,7 @@ export class Workbench {
   private frameWatchpoints: CompiledWatchpoints | undefined;
   private program: LoadedProgram | undefined;
   private source = '';
+  private sourceView: SourceView = 'editor';
   private assembleErrors: readonly AssembleError[] = NO_ERRORS;
   /** `loadSource` を呼ぶたびに 1 増える。古いアセンブル結果を捨てるための番号。 */
   private loadGeneration = 0;
@@ -245,14 +285,16 @@ export class Workbench {
   // -------------------------------------------------------------------------
 
   /**
-   * エディタのソースを書き換える（キー入力のたびに呼ばれる）。
+   * エディタのソースを書き換える（キー入力のたびと、URL の `#code=` のソースを入れるときに呼ばれる）。
    * ボードは変わらない。アセンブルし直すまで、未反映の変更（`dirty`）として扱う。
+   * Intel HEX を出していたら、エディタを出す（外から入れたソースが見えるように。同じ文でも）。
    */
   setSource(source: string): void {
-    if (source === this.source) {
+    if (source === this.source && this.sourceView === 'editor') {
       return;
     }
     this.source = source;
+    this.sourceView = 'editor';
     this.publish();
   }
 
@@ -270,7 +312,8 @@ export class Workbench {
    * ターミナルの画面も消す（前のプログラムの出力を残さない）。
    * 履歴の過去の位置を表示中なら、最新へ戻してから載せる（`reset` と同じ理由）。
    * エラーがあれば、ボードも実行状態も変えず、エラーを `assembleErrors` に残す。
-   * どちらの場合も、エディタのソースは `source` になる。
+   * どちらの場合も、エディタのソースは `source` になり、ソースのパネルはエディタを出す（Intel HEX を
+   * 出していても。HEX は、載せられたときだけ外れる）。
    */
   loadSource(source: string): Promise<LoadOutcome> {
     return this.load(source, false);
@@ -287,9 +330,10 @@ export class Workbench {
 
   private async load(source: string, preset: boolean): Promise<LoadOutcome> {
     const generation = ++this.loadGeneration;
-    if (source !== this.source) {
+    if (source !== this.source || this.sourceView !== 'editor') {
       // アセンブルを待たずに、エディタの表示を先に切り替える。
       this.source = source;
+      this.sourceView = 'editor';
       this.publish();
     }
 
@@ -319,17 +363,71 @@ export class Workbench {
     }
     this.scheduler.stop();
 
-    const program: LoadedProgram = Object.freeze({ source, assembled });
-    this.program = program;
-    this.assembleErrors = NO_ERRORS;
-    this.breakpoints = new Set<number>();
+    const program: AssembledLoadedProgram = Object.freeze({ kind: 'assembly', source, assembled });
+    this.afterLoad(program);
     if (preset) {
       this.setWatchpoints(NO_WATCHPOINTS);
     }
-    this.terminal.clear();
-    this.clearExecutionRecord();
+    this.sourceView = 'editor';
     this.publish();
     return { status: 'loaded', program };
+  }
+
+  /**
+   * Intel HEX の文字を読み、ボードに載せる（docs/architecture.md S2c1-4 (b)）。
+   *
+   * 載せたときの始末は `loadSource` と同じ（連続実行を止め、履歴の過去の位置なら最新へ戻してから置き、
+   * ブレークポイントを外し、ターミナルの画面・実行の記録・アセンブルのエラーを消す）。Watchpoint は残す
+   * （再アセンブルと同じ。S2c1-10 の 3）。エディタのソースは変えず、ソースのパネルに HEX を出す。
+   * アセンブルを待っているあいだに呼ばれたら、そのアセンブルの結果は捨てる（後から来たほうを使う）。
+   *
+   * 読めなければ、何も変えずに誤りを返す（アセンブルを待っているなら、そのまま待つ）。
+   */
+  loadHex(fileName: string, text: string): HexLoadOutcome {
+    const result = parseIntelHex(text);
+    if (!result.ok) {
+      return { status: 'failed', error: result.error };
+    }
+    // 読めたものを載せる前に、待っているアセンブルの結果を捨てる。
+    this.loadGeneration++;
+    const { history } = this.board;
+    history.seek(history.length);
+    // 読み込みが検査した形なので、例外は出ない（範囲の外・重なりは、読み込みが誤りにする）。
+    this.board.loadProgram(result.program);
+    this.scheduler.stop();
+
+    const program: HexLoadedProgram = Object.freeze({ kind: 'hex', fileName, text, hex: result.program });
+    this.afterLoad(program);
+    this.sourceView = 'hex';
+    this.publish();
+    return { status: 'loaded', program };
+  }
+
+  /** プログラムを載せた後の始末（知らせるのは呼んだ側）。 */
+  private afterLoad(program: LoadedProgram): void {
+    this.program = program;
+    this.assembleErrors = NO_ERRORS;
+    this.breakpoints = new Set<number>();
+    this.terminal.clear();
+    this.clearExecutionRecord();
+  }
+
+  /** ソースのパネルにエディタを出す（Intel HEX は、ボードに載ったまま）。すでにエディタなら何もしない。 */
+  showEditor(): void {
+    if (this.sourceView === 'editor') {
+      return;
+    }
+    this.sourceView = 'editor';
+    this.publish();
+  }
+
+  /** 載っている Intel HEX を、ソースのパネルに出す。HEX が載っていない・すでに出しているなら何もしない。 */
+  showHex(): void {
+    if (this.program?.kind !== 'hex' || this.sourceView === 'hex') {
+      return;
+    }
+    this.sourceView = 'hex';
+    this.publish();
   }
 
   private failLoad(errors: readonly AssembleError[]): LoadOutcome {
@@ -544,7 +642,8 @@ export class Workbench {
    * @returns ブレークポイントを置いた、または外したなら true。何もしなかったなら false。
    */
   toggleBreakpointAtLine(line: number): boolean {
-    const sourceMap = this.program?.assembled.sourceMap;
+    // 行と番地の対応は、アセンブルしたものだけが持つ（Intel HEX には無い）。
+    const sourceMap = this.program?.kind === 'assembly' ? this.program.assembled.sourceMap : undefined;
     if (sourceMap === undefined || this.isDirty()) {
       return false;
     }
@@ -846,9 +945,16 @@ export class Workbench {
     return Object.freeze({ recording, capacity, length, position });
   }
 
-  /** エディタのソースが、ボードに載っているプログラムのソースと違うか。 */
+  /**
+   * エディタのソースが、ボードに載っているプログラムのソースと違うか。Intel HEX が載っているときは、
+   * エディタを出していれば違う（エディタのソースはボードに無い）、HEX を出していれば違わない。
+   */
   private isDirty(): boolean {
-    return this.program === undefined ? this.source !== '' : this.source !== this.program.source;
+    const { program } = this;
+    if (program === undefined) {
+      return this.source !== '';
+    }
+    return program.kind === 'hex' ? this.sourceView === 'editor' : this.source !== program.source;
   }
 
   private createSnapshot(): WorkbenchSnapshot {
@@ -869,6 +975,7 @@ export class Workbench {
       watchpoints: this.watchpoints,
       program: this.program,
       source: this.source,
+      sourceView: this.sourceView,
       dirty: this.isDirty(),
       assembleErrors: this.assembleErrors,
       devices: this.devices,

@@ -2,7 +2,7 @@
 //
 // サンプルそのもの（src/roms/）には依存せず、一覧を引数で受け取る。
 
-import type { LoadOutcome, Workbench } from './workbench';
+import type { LoadOutcome, Workbench, WorkbenchSnapshot } from './workbench';
 
 /** 選択に必要な、サンプルの最小限の情報。 */
 export interface SampleEntry {
@@ -16,6 +16,18 @@ export function matchingSampleId(
   source: string,
 ): string | undefined {
   return samples.find((sample) => sample.source === source)?.id;
+}
+
+/**
+ * サンプルの選択に出すサンプルの `id`。Intel HEX が載っているあいだは、どのサンプルも選んでいない
+ * （取っておいたエディタのソースがサンプルと同じでも、ボードに載っているのはそのサンプルでない。
+ * docs/architecture.md S2c1-4 (e)）。
+ */
+export function shownSampleId(
+  samples: readonly SampleEntry[],
+  snapshot: Pick<WorkbenchSnapshot, 'source' | 'program'>,
+): string | undefined {
+  return snapshot.program?.kind === 'hex' ? undefined : matchingSampleId(samples, snapshot.source);
 }
 
 /**

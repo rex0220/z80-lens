@@ -93,6 +93,7 @@ export const ja: Messages = {
       line: '行の番号を、1 以上の整数で入れてください。',
       lineDirty: 'ソースを書き換えた後は、行では探せません。Assemble してから探してください。',
       lineNoCode: 'その行には命令がありません。',
+      lineHex: 'Intel HEX を載せているので、ソースの行では探せません（PC の番地で探せます）。',
     },
   },
 
@@ -213,6 +214,7 @@ export const ja: Messages = {
     willLose: 'エディタの内容は失われます。',
     load: '読み込む',
     cancel: 'やめる',
+    hex: '（Intel HEX を載せています）',
   },
 
   source: {
@@ -224,6 +226,13 @@ export const ja: Messages = {
     unknownLine: '行不明',
     line: (line) => `行 ${line}`,
     hint: '行番号をクリック、または F9: ブレークポイント ／ Ctrl+Enter（macOS は ⌘+Enter）: Assemble',
+    hexLabel: 'Intel HEX（読み取り専用）',
+    hexFile: (name, bytes) => `${name} · ${bytes} バイト`,
+    hexOnBoard: (name) => `ボードには ${name}（Intel HEX）`,
+    showEditor: 'ソースの編集に戻る',
+    showHex: 'Intel HEX を表示',
+    hexHint:
+      'Intel HEX を表示しています。Assemble と共有は、アセンブリのソースのときだけ使えます（「ソースの編集に戻る」で戻れます）。逆アセンブル・番地のブレークポイント・ウォッチポイント・履歴・解説は、そのまま使えます。',
   },
 
   disassembly: {
@@ -369,6 +378,41 @@ export const ja: Messages = {
     manual: '自動でコピーできませんでした。下の URL をコピーしてください。',
     urlLabel: '共有する URL',
     close: '閉じる',
+  },
+
+  hexLoad: {
+    open: 'Intel HEX を開く…',
+    openTitle: 'Intel HEX のファイル（.ihx / .hex）をボードに載せます。ファイルをページに落としても読み込めます。',
+    dropHint: 'ここに落とすと Intel HEX（.ihx / .hex）を読み込みます',
+    failedLabel: 'Intel HEX を読み込めませんでした',
+    failed: (name, detail) => `${name} を読み込めませんでした。${detail}ボードはそのままです。`,
+    failedFiles: (detail) => `ファイルを読み込めませんでした。${detail}ボードはそのままです。`,
+    atLine: (line, detail) => `${line} 行目: ${detail}`,
+    dismiss: '閉じる',
+    files: {
+      tooMany: 'ファイルは 1 つだけ落としてください。',
+      extension: '読み込めるのは Intel HEX のファイル（.ihx / .hex）だけです。',
+      tooLarge: (limit) => `ファイルが大きすぎます（${limit} まで）。`,
+      unreadable: 'ファイルを読めませんでした。',
+    },
+    errors: {
+      notRecord: '行が「:」で始まっていません。',
+      syntax: 'レコードに 16 進の数字でない文字があるか、桁の数が奇数か、短すぎます。',
+      length: (declared, actual) => `長さの欄は ${declared} バイトですが、データは ${actual} バイトです。`,
+      checksum: (written, expected) => `チェックサムが合いません（書かれた値 ${written}、正しい値 ${expected}）。`,
+      afterEof: '終わりのレコード（01）の後ろに、レコードがあります。',
+      recordType: (type) => `知らない種類のレコードです（${type}）。`,
+      recordLength: (type, length, required) =>
+        `種類 ${type} のレコードのデータは ${required} バイトですが、${length} バイトあります。`,
+      extendedAddress: (type, value) =>
+        `拡張アドレスのレコード（${type}）の値が ${value} です。0xFFFF を越える番地は使えないので、0 だけを受け付けます。`,
+      beyondData: (first, last) => `データの番地 ${first}〜${last} が 0xFFFF を越えます。`,
+      beyondStart: (address) => `開始番地 ${address} が 0xFFFF を越えます。`,
+      overlap: (address, previousLine) => `番地 ${address} には、${previousLine} 行目で書いています。`,
+      startTwice: '開始番地のレコード（03・05）が 2 つ以上あります。',
+      noEof: '終わりのレコード（01）がありません。',
+      empty: '載せるデータがありません。',
+    },
   },
 
   explainPanel: {

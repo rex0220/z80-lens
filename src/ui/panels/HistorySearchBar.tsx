@@ -1,6 +1,7 @@
 import { useId, useState } from 'react';
 import type { FormEvent } from 'react';
 import { useMessages } from '../hooks/use-lang';
+import { programSourceMap } from '../model/code-view';
 import {
   SEARCH_FLAGS,
   SEARCH_KINDS,
@@ -55,7 +56,7 @@ interface SearchMiss {
 }
 
 /**
- * 読めなかった理由と、そのときのプログラムと書き換えの有無。行で探すときの理由（`lineDirty`・
+ * 読めなかった理由と、そのときのプログラムと書き換えの有無。行で探すときの理由（`lineDirty`・`lineHex`・
  * `lineNoCode`）は入力だけでは決まらないので、プログラムか書き換えの有無が変わったら捨てる
  * （後で同じ値に戻っても、もう出さない）。ほかの理由は、入力を変えるまで出す。
  */
@@ -68,7 +69,7 @@ interface DraftFailure {
 /** 控えたプログラムか書き換えの有無が今と違って、もう出さない理由か。 */
 function isStaleFailure(failure: DraftFailure, snapshot: WorkbenchSnapshot): boolean {
   return (
-    (failure.error === 'lineDirty' || failure.error === 'lineNoCode') &&
+    (failure.error === 'lineDirty' || failure.error === 'lineHex' || failure.error === 'lineNoCode') &&
     (failure.program !== snapshot.program || failure.dirty !== snapshot.dirty)
   );
 }
@@ -78,6 +79,7 @@ const INVALID_FIELDS: Readonly<Record<SearchDraftError, readonly (keyof SearchDr
   address: ['address'],
   line: ['line'],
   lineDirty: ['line'],
+  lineHex: ['line'],
   lineNoCode: ['line'],
   start: ['start'],
   end: ['end'],
@@ -129,8 +131,9 @@ export function HistorySearchBar({ workbench, snapshot, open, id }: HistorySearc
       return;
     }
     const parsed = parseSearchDraft(draft, {
-      sourceMap: snapshot.program?.assembled.sourceMap,
+      sourceMap: programSourceMap(snapshot.program),
       dirty: snapshot.dirty,
+      hex: snapshot.program?.kind === 'hex',
     });
     if (!parsed.ok) {
       setFailure({ error: parsed.error, program: snapshot.program, dirty: snapshot.dirty });

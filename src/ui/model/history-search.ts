@@ -76,6 +76,7 @@ export interface SearchDraft {
  * - `'address'`: PC の番地が読めない
  * - `'line'`: 行の番号が読めない（1 以上の整数でない）
  * - `'lineDirty'`: ソースを書き換えてアセンブルしていない（何も載っていない）ので、行と番地が対応しない
+ * - `'lineHex'`: Intel HEX が載っているので、行と番地の対応が無い（docs/architecture.md S2c1-4 (d)）
  * - `'lineNoCode'`: その行に命令が無い（コメント・`EQU`・`DB`・ソースの外など）
  * - `'start'` / `'end'` / `'order'` / `'port'`: Watchpoint の欄と同じ
  */
@@ -83,6 +84,7 @@ export type SearchDraftError =
   | 'address'
   | 'line'
   | 'lineDirty'
+  | 'lineHex'
   | 'lineNoCode'
   | 'start'
   | 'end'
@@ -102,6 +104,7 @@ export function describeSearchDraftError(
     case 'address':
     case 'line':
     case 'lineDirty':
+    case 'lineHex':
     case 'lineNoCode':
       return t.historySearch.draftErrors[error];
     case 'start':
@@ -118,6 +121,16 @@ export interface SearchSource {
   readonly sourceMap: SourceMap | undefined;
   /** エディタのソースが、載っているプログラムのソースと違う（スナップショットの `dirty`）。 */
   readonly dirty: boolean;
+  /** Intel HEX が載っている（行と番地の対応が無い）。 */
+  readonly hex: boolean;
+}
+
+/**
+ * 条件の種類そのもので探せない理由（探せるなら undefined）。Intel HEX が載っているあいだは、
+ * 「ソースの行」で探せない（docs/architecture.md S2c1-4 (d)）。
+ */
+export function searchKindBlocked(kind: SearchKind, hex: boolean): SearchDraftError | undefined {
+  return kind === 'line' && hex ? 'lineHex' : undefined;
 }
 
 /** 行の番号の書き方（10 進。7 桁まで）。 */
@@ -137,6 +150,10 @@ export function parseSearchDraft(draft: SearchDraft, source: SearchSource): Sear
       const line = LINE_PATTERN.test(text) ? Number(text) : 0;
       if (line < 1) {
         return { ok: false, error: 'line' };
+      }
+      // Intel HEX には、行と番地の対応が無い（エディタを出していても、こちらの理由を先に出す）。
+      if (source.hex) {
+        return { ok: false, error: 'lineHex' };
       }
       // ブレークポイントと同じく、書き換えてアセンブルしていないあいだは、行と番地が対応しない。
       if (source.dirty || source.sourceMap === undefined) {
@@ -179,12 +196,17 @@ export interface HistorySearchControls {
  *
  * 探せるのは、止まっていて、記録していて、履歴が空でないとき。そのうえで、前へは位置 2 以上
  * （位置 1 の前は位置 0 で、ステップが無い）、次へは最新でないときだけ（今の位置そのものは見ない）。
+ * 条件の種類そのもので探せないとき（`blocked`。`searchKindBlocked` の文）は、その理由を先に出す。
  */
 export function buildSearchControls(
   history: HistorySnapshot,
   running: boolean,
   t: Messages['historySearch']['unavailable'],
+  blocked?: string | undefined,
 ): HistorySearchControls {
+  if (blocked !== undefined) {
+    return { backward: blocked, forward: blocked };
+  }
   const common = running
     ? t.running
     : !history.recording

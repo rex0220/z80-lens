@@ -6392,11 +6392,16 @@ export interface IntelHexProgram extends ProgramImage {
 **(a) 載っているプログラムの形**
 
 ```ts
-export type LoadedProgram =
-  | { readonly kind: 'assembly'; readonly source: string; readonly assembled: AssembledProgram }
-  | { readonly kind: 'hex'; readonly fileName: string; readonly text: string; readonly hex: IntelHexProgram };
+export type LoadedProgram = AssembledLoadedProgram | HexLoadedProgram;
+export interface AssembledLoadedProgram {
+  readonly kind: 'assembly'; readonly source: string; readonly assembled: AssembledProgram;
+}
+export interface HexLoadedProgram {
+  readonly kind: 'hex'; readonly fileName: string; readonly text: string; readonly hex: IntelHexProgram;
+}
 ```
 
+* `loadSource`・`loadPreset` の `LoadOutcome` の `'loaded'` は `AssembledLoadedProgram` を返す（アセンブルで載るのは、いつもアセンブルしたもの）。
 * 使っているところは `kind` で分ける。ソースの対応表（`sourceMap`）は `'assembly'` だけが持つ。逆アセンブルの範囲は、どちらもセグメント（`'hex'` では、行番号の欄が空になる）。取り出しの小さな関数（`programSegments`・`programSourceMap`）を `code-view.ts` に置く。
 
 **(b) `loadHex(fileName, text)`**
@@ -6405,20 +6410,21 @@ export type LoadedProgram =
 /** Intel HEX の文字列を読み、ボードに載せる。読めなければ、何も変えない。 */
 loadHex(fileName: string, text: string): HexLoadOutcome;
 export type HexLoadOutcome =
-  | { readonly status: 'loaded'; readonly program: LoadedProgram }
+  | { readonly status: 'loaded'; readonly program: HexLoadedProgram }
   | { readonly status: 'failed'; readonly error: IntelHexError };
 ```
 
 * 待つものが無いので、すぐに返す。アセンブルを待っているあいだに呼ばれたら、そのアセンブルの結果は捨てる（`loadGeneration` を進める。後から来たほうを使う。今の `'superseded'` と同じ）。
 * 載せたら、`loadSource` と同じ始末をする: 連続実行を止める、履歴の最新へ戻してから置く、ブレークポイントを外す、ターミナルの画面を消す、実行の記録を消す、アセンブルの誤り（`assembleErrors`）を消す。Watchpoint は残す（S2c1-10 の 3）。速度と DIP スイッチは変えない。
 * エディタのソース（`source`）は変えない（取っておく。HEX を載せても、書いたソースは失われない）。
-* 読めなければ、ボード・表示・ソースを変えず、誤りを返す（画面が帯に出す。スナップショットには入れない）。
+* 読めなければ、ボード・表示・ソースを変えず（知らせもせず）、誤りを返す（画面が帯に出す。スナップショットには入れない）。アセンブルを待っているなら、そのまま待つ（読めなかった HEX で、待っているものを捨てない）。
+* 載せた後の始末のうち、`loadSource` と同じところ（プログラム・アセンブルの誤り・ブレークポイント・ターミナルの画面・実行の記録）は、1 つの内部の関数（`afterLoad`）にまとめる。
 
 **(c) ソースのパネルに出すもの（`sourceView`）**
 
 * スナップショットに `sourceView: 'editor' | 'hex'` を足す。`'hex'` になるのは、HEX を載せたときだけ。
 * `showEditor()`: `'editor'` にする（HEX はボードに載ったまま）。`showHex()`: HEX が載っていれば `'hex'` にする（載っていなければ何もしない）。
-* エディタのソースを外から変えたとき（`setSource`。URL の `#code=` など）と、アセンブル・サンプルで載せたときは `'editor'`。
+* エディタのソースを外から変えたとき（`setSource`。URL の `#code=` など。今と同じ文でも、HEX を出していればエディタを出す）と、アセンブル・サンプルで載せたときは `'editor'`。アセンブル・サンプルでは、アセンブルを待たずに先にエディタを出し（エラーなら、エディタを出したまま HEX は載ったまま）、載せたときにもう一度 `'editor'` にする（待つあいだに `showHex()` が呼ばれても、アセンブルしたものと HEX の表示が並ばないように）。
 * `dirty`: HEX が載っているときは、出しているのが HEX なら false（見えているものが、ボードに載っているもの）、エディタなら true（エディタのソースはボードに無い。行の印・行のブレークポイント・行の検索は、今までどおり止まる）。
 
 **(d) 使えない操作と理由**
@@ -6434,7 +6440,7 @@ export type HexLoadOutcome =
 **(e) そのほかの表示**
 
 * 逆アセンブル: セグメントの範囲を出す（1,024 バイトを越えれば、今までどおり `PC` のまわりだけ）。行番号の欄は空。
-* サンプルの選択: HEX が載っているあいだは、どのサンプルも選んでいない表示（「— Intel HEX —」）にする（取っておいたソースがサンプルと同じでも、ボードに載っているのはそのサンプルでないため）。サンプルを選べば、今までどおり載せる（手を加えたソースが失われるときは確かめる）。
+* サンプルの選択: HEX が載っているあいだは、どのサンプルも選んでいない表示（「（Intel HEX を載せています）」。辞書の `sampleSelect.hex`）にする（取っておいたソースがサンプルと同じでも、ボードに載っているのはそのサンプルでないため。選ぶ `id` は `sample-choice.ts` の `shownSampleId`）。サンプルを選べば、今までどおり載せる（手を加えたソースが失われるときは確かめる）。
 * 起動の帯（「Assemble を押すと載る」）は、プログラムが替わると消える（今の作りのまま、HEX でも）。
 
 ### S2c1-5. 画面（`src/ui/`）
@@ -6448,9 +6454,9 @@ export type HexLoadOutcome =
 * ページ全体で受ける。ファイルを運んでいるあいだ（`dataTransfer.types` に `Files` があるとき）だけ、画面の上に案内の枠（「ここに落とすと Intel HEX（.ihx / .hex）を読み込みます」）を出し、ブラウザの既定の動き（ファイルを開く）を止める。文字などを運んでいるときは何もしない（エディタへの文字のドロップは今までどおり）。
 * 案内の枠は見た目だけのもの（読み上げない）。キーボードと読み上げの道は、(a) のボタン。
 
-**(c) 読む前の確かめ**（ブラウザに触るところは `src/ui/browser-file.ts` に分け、テストでは偽物を渡す。言語の選択の `browser-lang.ts` と同じ）
+**(c) 読む前の確かめ**（確かめは、名前と大きさだけを受け取る `src/ui/model/hex-load-text.ts` の `checkHexFiles`。ブラウザのファイルを読むところだけを `src/ui/browser-file.ts` に分け、テストでは偽物を渡す。言語の選択の `browser-lang.ts` と同じ）
 
-* 1 つだけ（2 つ以上なら「ファイルは 1 つだけ落としてください」）。
+* 1 つだけ（2 つ以上なら「ファイルは 1 つだけ落としてください」。名前の終わりや大きさより先に見る）。
 * 名前の終わりが `.ihx`・`.hex`（大文字・小文字を問わない）。
 * 大きさは 1 MiB まで（64 KB をすべて埋めた HEX でも、約 180 KB）。
 * 文字として読む（UTF-8）。読めなければ（例外）、理由を出す。
@@ -6458,7 +6464,7 @@ export type HexLoadOutcome =
 
 **(d) 読めないとき**
 
-* URL の警告の帯と同じ場所・形の帯（`role="alert"`）: 「hello.ihx を読み込めませんでした。12 行目: チェックサムが合いません（書かれた値 0x3A、正しい値 0x3B）。ボードはそのままです」。閉じるボタン。次の読み込み（HEX・サンプル・アセンブル）が載ったら消す。
+* URL の警告の帯と同じ場所・形の帯（`role="alert"`）: 「hello.ihx を読み込めませんでした。12 行目: チェックサムが合いません（書かれた値 0x3A、正しい値 0x3B）。ボードはそのままです」。2 つ以上のファイルのときは、名前を出さない（「ファイルを読み込めませんでした。ファイルは 1 つだけ落としてください。ボードはそのままです」。辞書の `failedFiles`）。閉じるボタン。次の読み込み（HEX・サンプル・アセンブル）が載ったら消す。
 
 **(e) ソースのパネル**
 
@@ -6576,3 +6582,28 @@ export type HexLoadOutcome =
   * `tests/helpers/intel-hex.ts`（新規）: テストで使う HEX の書き出し（読み込みとは別に書いた）。
 * 確かめ: 型の検査・lint・ビルド（`check:dist`）が通る。テストは 175 ファイル、7,170 件が通る（ほかに 1 件を飛ばす。前の 7,083 件に 87 件を足した）。ビルドの CSS は変わらない。
 * 変異チェック: わざと壊した 24 通りを、すべて検出した（チェックサムの計算、終わりの後ろ、`02` の値、範囲、重なり、2 つ目の開始番地、終わりが無いときの行、データが無いとき、CR・CRLF の改行、タブ、BOM、続く番地のまとめ、開始番地が無いとき、1 行の中の順、凍らせること、種類の長さ、`03` の読み方、長さの欄、知らない種類、奇数の桁、core の型を値として import する、範囲の誤りの最後の番地、重なりの前の行）。最初は、重なりの前の行を「すぐ前の行」にしても通った（テストの重なりが、いつもすぐ前の行だった）。離れた行で重なる場合をテストに足した。
+
+**ステップ 2: model と辞書**（2026-12-17）
+
+| ファイル | 変えたこと |
+| :--- | :--- |
+| `src/ui/model/workbench.ts` | `LoadedProgram` を `kind` で分ける形にした（S2c1-4 (a)）。`loadHex`・`showEditor`・`showHex`、スナップショットの `sourceView`。`setSource`・アセンブルでの `sourceView` の移り変わりと、`dirty` の決め方（S2c1-4 (c)）。載せた後の始末を `afterLoad` にまとめた。行のブレークポイントは、アセンブルしたものの対応表だけを使う |
+| `src/ui/model/code-view.ts` | `programSourceMap`・`programSegments`。ソースの印と逆アセンブルは、これを通して読む（HEX では対応表が無く、印が無い。逆アセンブルの行番号の欄は空） |
+| `src/ui/model/history-search.ts` | 誤り `lineHex`、`SearchSource` の `hex`、`searchKindBlocked`、`buildSearchControls` の `blocked`（種類そのもので探せない理由を、ほかの理由より先に出す） |
+| `src/ui/model/hex-load-text.ts`（新規） | 読む前の確かめ（`checkHexFiles`。数・名前の終わり・大きさの順）と、帯の文（`describeHexError`・`describeHexLoadFailure`） |
+| `src/ui/model/sample-choice.ts` | `shownSampleId`（HEX が載っていれば、どのサンプルも選ばない） |
+| `src/ui/i18n/`（日英） | `hexLoad` の組（ボタン・案内・帯・ファイルの理由・誤りの種類ごとの文）、`source` の HEX の文、`sampleSelect.hex`、`historySearch.draftErrors.lineHex` |
+| `src/ui/panels/HistorySearchBar.tsx` | 型が変わったところだけ（対応表は `programSourceMap` から、`lineHex` の欄）。押せなくするのは、ステップ 3 |
+
+* 設計から変えた・決めたこと:
+  * 読む前の確かめは、`browser-file.ts` でなく、名前と大きさだけを受け取る `hex-load-text.ts` に置いた（ブラウザに触らずにテストできる。`browser-file.ts` は読むことだけ。S2c1-5 (c) を直した）。
+  * 2 つ以上のファイルの帯は、名前を出さない文（`failedFiles`）にした（S2c1-5 (d) に足した）。
+  * 読めなかった HEX では、待っているアセンブルを捨てない（読めたときだけ `loadGeneration` を進める）。
+  * アセンブルで載せたときにも、もう一度エディタを出す（待つあいだに HEX を出されても、アセンブルしたものに HEX の表示が残らない）。
+  * サンプルの選択の、HEX のときの表示の文は「（Intel HEX を載せています）」にした（S2c1-4 (e) を直した）。
+* テスト:
+  * `tests/ui/model/workbench-hex.test.ts`（新規。19 件）: 載せたときのバイト・`PC`・凍っていること・取っておくソース。消すもの（ブレークポイント・ターミナル・アセンブルの誤り・履歴・実行の記録）と残すもの（Watchpoint・速度・DIP）。連続実行中・履歴の過去の位置・アセンブルを待つあいだ。読めないときに何も変えず、知らせず、待っているアセンブルも捨てないこと。開始番地のレコードが無いときと Reset。`sourceView` と `dirty` の移り変わり（`showEditor`・`showHex`・`setSource`・アセンブルの成功と失敗・待つあいだの `showHex`）。行と番地のブレークポイント、走らせて UART と `HALT`、ソースの印・逆アセンブル・サンプルの選択。
+  * `tests/ui/model/hex-load-text.test.ts`（新規。37 件）: 確かめの順と境目（上限ちょうど、大文字の名前、`.ihx.txt`）。誤りの種類のすべてを日英の文まで（英語の単数・複数、番地の 0 埋めと `0xFFFF` を越える値）。帯の文（名前あり・なし、ファイルの理由）。英語の文に日本語が無いこと。
+  * `code-view`・`history-search`・`sample-choice` のテストに、HEX の場合を足した。前からのテストは、`LoadedProgram` の形に合わせた（取り出しは `tests/helpers/loaded-program.ts` の `assembledProgram`）。
+* 確かめ: 型の検査・lint・ビルド（`check:dist`）が通る。テストは 177 ファイル、7,238 件が通る（ほかに 1 件を飛ばす。前の 7,170 件に 68 件を足した）。ビルドの CSS は変わらない。
+* 変異チェック: わざと壊した 44 通りを、すべて検出した（Workbench: HEX で待っているアセンブルを捨てない・最新へ戻さない・連続実行を止めない・HEX を出さない・凍らせない・読めないのに知らせる、載せた後の始末の 4 つ、`setSource` の 2 つ、アセンブルの前と後でエディタを出さない、`showEditor`・`showHex` の 3 つ、`dirty` の 2 つ、スナップショットの `sourceView`。code-view: HEX の範囲。history-search: 行の検索の 3 つ、`searchKindBlocked`、`blocked` を実行中に出さない、`lineHex` の文。hex-load-text: 確かめの順・名前の終わり・大文字・上限ちょうど、番地の 0 埋めと切り捨て、種類の長さ 2 つ、開始番地の文、チェックサム・長さ・重なりの数、名前の無い帯、上限の書き方。sample-choice: HEX でサンプルを選ぶ。辞書: バイト数の単数・複数）。変異を考えるうちに、テストの抜けを 1 つ見つけて足した（アセンブルを待つあいだに HEX を出しても、載せたらエディタを出すこと）。

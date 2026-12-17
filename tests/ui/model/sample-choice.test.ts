@@ -1,7 +1,10 @@
 import { describe, expect, it } from 'vitest';
+import { createAsm80Adapter } from '../../../src/assembler';
+import { parseIntelHex } from '../../../src/loader';
 import { SAMPLE_PROGRAMS } from '../../../src/roms/samples';
-import { loadSample, matchingSampleId, wouldLoseEdits } from '../../../src/ui/model/sample-choice';
-import type { LoadOutcome } from '../../../src/ui/model/workbench';
+import { loadSample, matchingSampleId, shownSampleId, wouldLoseEdits } from '../../../src/ui/model/sample-choice';
+import type { LoadOutcome, LoadedProgram } from '../../../src/ui/model/workbench';
+import { EOF_RECORD, dataRecord } from '../../helpers/intel-hex';
 
 const SAMPLES = [
   { id: 'a', source: '; A\n        NOP\n' },
@@ -32,6 +35,39 @@ describe('matchingSampleId', () => {
     for (const sample of SAMPLE_PROGRAMS) {
       expect(matchingSampleId(SAMPLE_PROGRAMS, sample.source)).toBe(sample.id);
     }
+  });
+});
+
+describe('shownSampleId', () => {
+  const SOURCE_A = '; A\n        NOP\n';
+
+  async function assembly(source: string): Promise<LoadedProgram> {
+    const result = await createAsm80Adapter().assemble(source);
+    if (!result.ok) {
+      throw new Error('assemble failed');
+    }
+    return { kind: 'assembly', source, assembled: result.program };
+  }
+
+  function hex(): LoadedProgram {
+    const text = [dataRecord(0, [0x76]), EOF_RECORD].join('\n');
+    const result = parseIntelHex(text);
+    if (!result.ok) {
+      throw new Error('parse failed');
+    }
+    return { kind: 'hex', fileName: 'a.ihx', text, hex: result.program };
+  }
+
+  it('何も載っていない・アセンブルしたものなら、エディタのソースで選ぶ', async () => {
+    expect(shownSampleId(SAMPLES, { source: SOURCE_A, program: undefined })).toBe('a');
+    expect(shownSampleId(SAMPLES, { source: SOURCE_A, program: await assembly(SOURCE_A) })).toBe('a');
+    // 載っているものでなく、エディタのソースで選ぶ（今までどおり）。
+    expect(shownSampleId(SAMPLES, { source: SOURCE_A, program: await assembly('        HALT\n') })).toBe('a');
+    expect(shownSampleId(SAMPLES, { source: 'xyz', program: await assembly(SOURCE_A) })).toBeUndefined();
+  });
+
+  it('Intel HEX が載っていれば、エディタのソースがサンプルと同じでも、どれも選ばない', () => {
+    expect(shownSampleId(SAMPLES, { source: SOURCE_A, program: hex() })).toBeUndefined();
   });
 });
 
