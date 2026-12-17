@@ -14,6 +14,9 @@
 //      （`?raw` で文字として、`?url` で別のファイルか `data:` URL として入ったもの。目印の取り方は bspMarkerStart）
 //    src/ が bsp/ の道筋を書かないことはテスト（tests/bsp/files.test.ts）が見る。こちらは、書き方によらず
 //    （広い glob・組み立てた文字など）、できあがったものに中身が入っていないことを見る。
+//    ローカル MCP サーバー（src/mcp/。dist-mcp/ に別に組み立てる。docs/architecture.md S2c2-6）の目印も探す:
+//    - 文字: MCP_TEXT_MARKERS（10 のツールの名前、MCP の SDK の包みの名前、組み立てる先のフォルダーの名前）
+//    サイトが src/mcp/ を import しないことはテスト（tests/mcp/boundaries.test.ts）が見る。
 // 2. dist/ の中は、普通のファイルとフォルダーだけ（シンボリックリンクなどは置かない）。
 // 3. 要るファイル（REQUIRED_FILES）が、普通のファイルとしてある。ライセンスの表記は空でなく、
 //    主なライブラリ（REQUIRED_LICENSES）の見出し（版も空でない）がある。
@@ -75,6 +78,25 @@ const BSP_TEXT_MARKERS = [
   { marker: 'gsinit_compiler', word: true },
   { marker: 'hello from sdcc on z80 lens', word: false },
   { marker: 'sdcc bsp for z80 lens', word: false },
+];
+
+/**
+ * ローカル MCP サーバーの文字の目印（小文字で書く）。ツールの名前（説明や引数の形と一緒に入る）、SDK の包みの名前
+ * （SDK の中に入る）、組み立てる先のフォルダーの名前。
+ */
+const MCP_TEXT_MARKERS = [
+  'z80_get_board_spec',
+  'z80_assemble',
+  'z80_load_program',
+  'z80_reset',
+  'z80_step',
+  'z80_run',
+  'z80_get_state',
+  'z80_input',
+  'z80_history',
+  'z80_build_share_url',
+  '@modelcontextprotocol',
+  'dist-mcp',
 ];
 
 /**
@@ -233,6 +255,7 @@ function stripSpaces(text) {
 /** 見つけた目印に添える説明。 */
 const ZEXDOC_NOTE = '（ZEXDOC に関連する目印。GPL v2 の ZEXDOC が入っていないか確かめる）';
 const BSP_NOTE = '（SDCC の BSP の目印。bsp/ の中身はサイトに入れない）';
+const MCP_NOTE = '（ローカル MCP サーバーの目印。src/mcp/ と MCP の SDK はサイトに入れない）';
 
 /**
  * @typedef {{ label: string; bytes: Buffer; where: 'raw' | 'compact' | 'compact-lower' }} ByteMarker
@@ -583,6 +606,7 @@ function checkDist(dir, base) {
   const textMarkers = [
     ...TEXT_MARKERS.map((marker) => ({ marker, note: ZEXDOC_NOTE, found: textFinder(marker, false) })),
     ...BSP_TEXT_MARKERS.map(({ marker, word }) => ({ marker, note: BSP_NOTE, found: textFinder(marker, word) })),
+    ...MCP_TEXT_MARKERS.map((marker) => ({ marker, note: MCP_NOTE, found: textFinder(marker, false) })),
   ];
   /** @type {string[]} */
   const others = [];

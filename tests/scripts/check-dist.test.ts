@@ -169,6 +169,31 @@ describe('check-dist', () => {
     expect(result.stderr).toContain(`index-abc.js: 「${marker}」がある（SDCC の BSP の目印。`);
   });
 
+  it.each([
+    ['z80_get_board_spec', "server.registerTool('z80_get_board_spec', {})"],
+    ['z80_assemble', '{"name":"z80_assemble"}'],
+    ['z80_load_program', 'z80_load_program'],
+    ['z80_reset', 'Z80_RESET'],
+    ['z80_step', 'mcp__z80-lens__z80_step'],
+    ['z80_run', 'z80_run'],
+    ['z80_get_state', 'z80_get_state'],
+    ['z80_input', 'z80_input'],
+    ['z80_history', 'z80_history'],
+    ['z80_build_share_url', 'z80_build_share_url'],
+    ['@modelcontextprotocol', '//#region node_modules/@modelcontextprotocol/server/dist/index.mjs'],
+    ['dist-mcp', 'const out = "DIST-MCP";'],
+  ])('ローカル MCP サーバーの文字「%s」があれば 1（%j。語の一部でも。S2c2-6）', (marker, content) => {
+    const result = run(fakeDist({ 'assets/index-abc.js': `console.log(1);${JSON.stringify(content)}` }));
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain(`index-abc.js: 「${marker}」がある（ローカル MCP サーバーの目印。`);
+  });
+
+  it('ローカル MCP サーバーの組み立てたファイルの名前が dist に入っていれば 1', () => {
+    const result = run(fakeDist({ 'dist-mcp/z80-lens-mcp.mjs': 'export {};' }));
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain('z80-lens-mcp.mjs: 「dist-mcp」がある（ローカル MCP サーバーの目印。');
+  });
+
   it('BSP のサンプルの .ihx が、文字（?raw）・別のファイル（?url）として入っていれば 1', () => {
     const raw = run(fakeDist({ 'assets/index-abc.js': `const hex = ${JSON.stringify(BSP_HELLO.toString('latin1'))};` }));
     expect(raw.status).toBe(1);

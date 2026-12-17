@@ -16,6 +16,8 @@
   "scripts": {
     "dev": "vite",
     "build": "vite build",
+    "build:mcp": "vite build --config vite.mcp.config.ts",
+    "mcp": "node dist-mcp/z80-lens-mcp.mjs",
     "check:dist": "node scripts/check-dist.mjs dist",
     "preview": "vite preview",
     "typecheck": "tsc --noEmit && tsc --noEmit -p src/ui && tsc --noEmit -p src/mcp && tsc --noEmit -p tests",

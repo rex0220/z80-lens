@@ -3,6 +3,8 @@
 
 /* SDCC の BSP（C・アセンブリ・README・.ihx）はサイトに入れないので、クラスの名前を探さない（Stage 2c-1）。 */
 @source not '../../bsp';
+/* ローカル MCP サーバー（src/mcp/。Node.js だけで動き、サイトに入れない）の英語の説明の語も探さない（Stage 2c-2）。 */
+@source not '../mcp';
 
 /* static: エディタ（CodeMirror）のテーマが CSS 変数を直接読むので、使っていない色も出力する。 */
 @theme static {

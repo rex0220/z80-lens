@@ -27,6 +27,7 @@
   },
   "ignorePatterns": [
     "dist",
+    "dist-mcp",
     "coverage",
     "node_modules"
   ]
