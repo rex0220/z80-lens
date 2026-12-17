@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { PRESET_PROGRAMS } from '../../src/roms/presets';
 import { SAMPLE_PROGRAMS } from '../../src/roms/samples';
+import { codeBlocks, inlineCode, keys, links, sections, tableRows } from '../helpers/markdown';
 
 // ルートの README（英語・日本語）、LICENSE、package.json（docs/architecture.md S1-5 (a)〜(c)）。
 // 文の中身は比べない。日英で並びと、コード・キー・リンクが揃っていること、書いた名前が実在することを確かめる。
@@ -30,42 +31,6 @@ const READMES = [
 const PACKAGE = JSON.parse(read('package.json')) as PackageJson;
 const DEMO_URL = 'https://rex0220.github.io/z80-lens/';
 const CROSS_LINKS = '[English](./README.md) | [日本語](./README.ja.md)';
-
-/** `## ` で始まる見出しで分けた節（最初の見出しの前も 1 つの節）。 */
-function sections(markdown: string): string[] {
-  return markdown.split(/^## /m);
-}
-
-/** コードのブロックの中身。行の終わりの `# ...`（説明）は除く。 */
-function codeBlocks(markdown: string): string[] {
-  return [...markdown.matchAll(/^```\w*\n([\s\S]*?)^```/gm)].map(([, body]) =>
-    (body ?? '')
-      .split('\n')
-      .map((line) => line.replace(/\s+#.*$/, '').trimEnd())
-      .join('\n'),
-  );
-}
-
-/** コードのブロックの外の、`...` で囲んだ部分。 */
-function inlineCode(markdown: string): string[] {
-  const outside = markdown.replace(/^```[\s\S]*?^```/gm, '');
-  return [...outside.matchAll(/`([^`\n]+)`/g)].map(([, code]) => code ?? '').sort();
-}
-
-function keys(markdown: string): string[] {
-  return [...markdown.matchAll(/<kbd>([^<]+)<\/kbd>/g)].map(([, key]) => key ?? '');
-}
-
-function links(markdown: string): string[] {
-  return [...markdown.matchAll(/\]\(([^)\s]+)\)|<(https?:\/\/[^>\s]+)>/g)]
-    .map(([, link, url]) => link ?? url ?? '')
-    .sort();
-}
-
-/** 表の行（区切りの行を含む）の数。 */
-function tableRows(section: string): number {
-  return section.split('\n').filter((line) => line.trimStart().startsWith('|')).length;
-}
 
 describe('README の日英', () => {
   it.each(READMES)('%s の 1 行目は、2 つの README へのリンク', (_name, text) => {

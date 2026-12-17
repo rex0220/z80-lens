@@ -1,6 +1,9 @@
 /* Z80 Lens の配色。Dracula 系のダークテーマで、純黒（#000000）は使わない。 */
 @import 'tailwindcss';
 
+/* SDCC の BSP（C・アセンブリ・README・.ihx）はサイトに入れないので、クラスの名前を探さない（Stage 2c-1）。 */
+@source not '../../bsp';
+
 /* static: エディタ（CodeMirror）のテーマが CSS 変数を直接読むので、使っていない色も出力する。 */
 @theme static {
   /* 地の色 */
