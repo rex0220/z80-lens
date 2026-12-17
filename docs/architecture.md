@@ -6348,7 +6348,7 @@ export interface IntelHexProgram extends ProgramImage {
 
 **(b) 読み方**
 
-* 行: 改行は LF・CRLF・CR（エディタ・アセンブラと同じ数え方）。行番号は 1 始まり。空の行と、空白（空白・タブ）だけの行は、どこにあっても読み飛ばす。行の前後の空白は取る。
+* 行: 改行は LF・CRLF・CR（エディタ・アセンブラと同じ数え方）。行番号は 1 始まり。空の行と、空白（空白・タブ）だけの行は、どこにあっても読み飛ばす。行の前後の空白は取る。文字の先頭の BOM（U+FEFF。Windows の編集の道具が付けることがある）も読み飛ばす（ステップ 1 で足した）。
 * レコード: `:` の後ろに、長さ（1 バイト）・番地（2 バイト。上位が先）・種類（1 バイト）・データ（長さのバイト数）・チェックサム（1 バイト）を 16 進で（大文字・小文字のどちらでも）。全部のバイトの和の下位 8 ビットが 0 であること。
 * 種類ごとの扱い:
 
@@ -6378,8 +6378,8 @@ export interface IntelHexProgram extends ProgramImage {
 | `record-type` | 書式 | `type` | 知らない種類 |
 | `record-length` | 書式 | `type`・`length` | 種類に合わない長さ（`01` は 0、`02`・`04` は 2、`03`・`05` は 4） |
 | `extended-address` | `0xFFFF` 超過 | `type`・`value` | 値が 0 でない `02`・`04` |
-| `beyond-64k` | `0xFFFF` 超過 | `address` | `0xFFFF` を越える番地のデータ（最初のバイトの番地）、`0xFFFF` を越える開始番地 |
-| `overlap` | 重複 | `address` | 前のレコードが書いた番地に書くデータ（最初に重なった番地） |
+| `beyond-64k` | `0xFFFF` 超過 | `target`（`'data'`・`'start'`）・`first`・`last` | `0xFFFF` を越える番地のデータ（`first`・`last` は、レコードの最初と最後のバイトの番地）、`0xFFFF` を越える開始番地（`first`・`last` は、どちらも開始番地） |
+| `overlap` | 重複 | `address`・`previousLine` | 前のレコードが書いた番地に書くデータ（`address` は最初に重なった番地、`previousLine` はその番地を書いた行） |
 | `start-twice` | 書式 | — | 2 つ目の開始番地のレコード |
 | `no-eof` | EOF 欠如 | — | 最後の空でない行（空なら 1） |
 | `empty` | — | — | データが無い（`01` の行） |
@@ -6557,3 +6557,22 @@ export type HexLoadOutcome =
 * `requirements.md`: Gemini の Stage 2c の節（答えの文のまま。2c-1 と 2c-2 の両方）を、「今後のロードマップ」の前に入れた。Stage 2b の節の 2 か所（3 の「開閉と保存」と、4 の「連続実行時の挙動と性能」）を、答えの文に替えた（S2b-10 の 1 と、S2b-5 (c) の読み方が、要件の文になった）。
 * `architecture.md`: この Stage 2c-1 の節（S2c1-1〜S2c1-10）と、状態の表。確認事項の答え（S2c1-10）を入れた。
 * `CLAUDE.md`: ディレクトリの図に `bsp/sdcc/` と `src/loader/` を足した（S2c1-10 の 5）。
+
+**ステップ 1: loader**（2026-12-17）
+
+* `src/loader/`（新規。`tsconfig.json` の `include` に入れ、DOM の型の無い設定で型を検査する）:
+
+| ファイル | 中身 |
+| :--- | :--- |
+| `types.ts` | 返す形（`IntelHexProgram`・`IntelHexSegment`・`IntelHexError`・`IntelHexResult`）。core から使うのは `ProgramImage` の型だけ |
+| `intel-hex.ts` | `parseIntelHex`。行に分け（LF・CRLF・CR）、空の行を飛ばし、1 行ずつ、書式・長さ・チェックサム・終わりの後ろ・種類・種類の長さ・種類ごとの中身の順に確かめる。番地ごとに、書いた行を覚え（重なりの誤りで、前に書いた行を返すため）、終わりに、続く番地を 1 つのセグメントにまとめる |
+| `index.ts` | 公開の入口 |
+
+* 設計から変えた・決めたこと: 文字の先頭の BOM を読み飛ばす。誤りの持つ数を決めた（S2c1-3 (c) の表。`beyond-64k` はレコードの最初と最後のバイトの番地、`overlap` は前に書いた行も持つ）。結果・プログラム・セグメントの並びと各セグメント・誤りは凍らせる（バイト列は `Uint8Array` で、凍らせられないので、読むたびに新しく作る）。
+* テスト:
+  * `tests/loader/intel-hex.test.ts`（57 件）: 正しい HEX（手で確かめたチェックサム、SDCC の形、値 0 の `02`・`04`、小文字、LF・CRLF・CR、空の行・空白・タブ・BOM、長さ 0、順の入れ替えとまとめ、`03`・`05`、境目の `0xFFFF`、`Board.loadProgram` に渡して実行）。誤りのすべての種類を、行と数まで（36 通り）。1 行の中の順、最初の誤りで止まること、改行の数え方。でたらめなプログラム 300 個の往復（レコードの大きさ・順・小文字・改行・値 0 の `04`・開始番地を変えて）。凍っていることと、返したバイト列を書き換えても次の結果に響かないこと。
+  * `tests/loader/boundaries.test.ts`（新規）: loader は、loader の中と core の公開の入口だけを import し、core からは型だけの文（`import type`・`export type`）だけ。core・assembler・explain・roms は loader を import しない。型だけの文の見分け方そのものも確かめる（`import { type A }` は、実行のときにも残るので型だけでない）。
+  * `tests/ui/boundaries.test.ts`: UI は loader の公開の入口だけを import してよい（内部のファイルは違反）。loader は UI を import しない。
+  * `tests/helpers/intel-hex.ts`（新規）: テストで使う HEX の書き出し（読み込みとは別に書いた）。
+* 確かめ: 型の検査・lint・ビルド（`check:dist`）が通る。テストは 175 ファイル、7,170 件が通る（ほかに 1 件を飛ばす。前の 7,083 件に 87 件を足した）。ビルドの CSS は変わらない。
+* 変異チェック: わざと壊した 24 通りを、すべて検出した（チェックサムの計算、終わりの後ろ、`02` の値、範囲、重なり、2 つ目の開始番地、終わりが無いときの行、データが無いとき、CR・CRLF の改行、タブ、BOM、続く番地のまとめ、開始番地が無いとき、1 行の中の順、凍らせること、種類の長さ、`03` の読み方、長さの欄、知らない種類、奇数の桁、core の型を値として import する、範囲の誤りの最後の番地、重なりの前の行）。最初は、重なりの前の行を「すぐ前の行」にしても通った（テストの重なりが、いつもすぐ前の行だった）。離れた行で重なる場合をテストに足した。
