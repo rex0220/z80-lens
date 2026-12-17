@@ -14,7 +14,10 @@ SDAS ?= sdasz80
 CFLAGS := -mz80 -I.
 LDFLAGS := -mz80 --no-std-crt0 --nostdlib --code-loc 0x0100 --data-loc 0x4000
 
-EXAMPLES := examples/hello.ihx examples/counter.ihx
+EXAMPLES := examples/hello.ihx examples/counter.ihx examples/sketch.ihx
+
+# 画面（VRAM）の関数を使うサンプル。これらだけに z80lens_vram.rel をリンクする（ほかのサンプルの .ihx を変えない）。
+VRAM_EXAMPLES := examples/sketch.ihx
 
 # リンカの記号の一覧（.noi）のうち、残すもの。サンプルのものは .ihx と一緒にリポジトリに入れる（テストが関数の番地を読む）。
 KEPT_NOI := $(EXAMPLES:.ihx=.noi)
@@ -30,13 +33,19 @@ crt0.rel: crt0.s
 z80lens.rel: z80lens.c z80lens.h
 	$(SDCC) $(CFLAGS) -c $< -o $@
 
+z80lens_vram.rel: z80lens_vram.c z80lens.h
+	$(SDCC) $(CFLAGS) -c $< -o $@
+
+$(VRAM_EXAMPLES): VRAM_REL := z80lens_vram.rel
+$(VRAM_EXAMPLES): z80lens_vram.rel
+
 examples/%.rel: examples/%.c z80lens.h
 	$(SDCC) $(CFLAGS) -c $< -o $@
 
 # 起動コードを先頭に渡す（領域の並びを、起動コードが決める）。
 # リンカは ROM の終わりを確かめないので、HEX が 0x3FFF までに入っているかを確かめ、越えたら .ihx を消す。
 examples/%.ihx: crt0.rel z80lens.rel examples/%.rel
-	$(SDCC) $(LDFLAGS) -o $@ crt0.rel z80lens.rel examples/$*.rel
+	$(SDCC) $(LDFLAGS) -o $@ crt0.rel z80lens.rel $(VRAM_REL) examples/$*.rel
 	@awk -f check-rom.awk $@ || { rm -f $@; exit 1; }
 
 # アセンブリ（.asm）は、SDCC が C から作ったもの（同じ名前の .c があるもの）だけを消す（手で書いた .asm・.s は消さない）。
@@ -45,7 +54,7 @@ examples/%.ihx: crt0.rel z80lens.rel examples/%.rel
 # このフォルダーの名前には ./ を付ける（- で始まる名前を、rm のオプションとして読ませない）。
 # 消せないもの（同じ名前のフォルダーなど）があれば、そこで止まる（失敗を隠さない）。
 clean:
-	rm -f ./*.rel ./*.lst ./*.sym ./*.rst ./z80lens.asm \
+	rm -f ./*.rel ./*.lst ./*.sym ./*.rst ./z80lens.asm ./z80lens_vram.asm \
 	      examples/*.rel examples/*.lst examples/*.sym examples/*.rst \
 	      examples/*.map examples/*.lk examples/*.mem examples/*.cdb examples/*.adb
 	@for source in examples/*.c; do \

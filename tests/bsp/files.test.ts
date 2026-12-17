@@ -6,11 +6,25 @@ import { fileURLToPath } from 'node:url';
 import { parseSync } from 'vite';
 import { describe, expect, it } from 'vitest';
 import {
+  KEY_A,
+  KEY_B,
+  KEY_C,
+  KEY_D,
+  KEY_DOWN,
+  KEY_LEFT,
+  KEY_RIGHT,
+  KEY_UP,
   PORT_DIP_SWITCH,
+  PORT_KEY_INPUT,
   PORT_LED,
   PORT_SEVEN_SEGMENT_BASE,
   PORT_UART_DATA,
   PORT_UART_STATUS,
+  SCREEN_BYTES_PER_ROW,
+  SCREEN_HEIGHT,
+  SCREEN_SIZE,
+  SCREEN_START,
+  SCREEN_WIDTH,
   STANDARD_MEMORY_MAP,
   UART_CONTROL_CLEAR_BREAK,
   UART_CONTROL_CLEAR_RX,
@@ -47,6 +61,12 @@ function define(name: string): number | undefined {
   return match?.[1] === undefined ? undefined : Number(match[1]);
 }
 
+/** ヘッダの `#define NAME 数` の値（16 進か 10 進。行の終わりまでが数だけのもの）。 */
+function defineNumber(name: string): number | undefined {
+  const match = new RegExp(`^#define ${name} (0x[0-9A-Fa-f]+|[0-9]+)$`, 'm').exec(HEADER);
+  return match?.[1] === undefined ? undefined : Number(match[1]);
+}
+
 describe('z80lens.h はボードと合う', () => {
   it('ポート', () => {
     expect(sfr('UART_DATA')).toBe(PORT_UART_DATA);
@@ -56,6 +76,25 @@ describe('z80lens.h はボードと合う', () => {
     expect([0, 1, 2, 3].map((digit) => sfr(`SEG${digit}_PORT`))).toEqual(
       [0, 1, 2, 3].map((digit) => PORT_SEVEN_SEGMENT_BASE + digit),
     );
+    expect(sfr('KEY_PORT')).toBe(PORT_KEY_INPUT);
+  });
+
+  it('キーのビット（docs/architecture.md S3a-7）', () => {
+    expect(['UP', 'DOWN', 'LEFT', 'RIGHT', 'A', 'B', 'C', 'D'].map((name) => define(`KEY_${name}`))).toEqual([
+      KEY_UP, KEY_DOWN, KEY_LEFT, KEY_RIGHT, KEY_A, KEY_B, KEY_C, KEY_D,
+    ]);
+    expect(HEADER).toContain('#define key_read() (KEY_PORT)');
+  });
+
+  it('画面（VRAM）の定数と、関数の宣言', () => {
+    expect(defineNumber('VRAM_START')).toBe(SCREEN_START);
+    expect(defineNumber('VRAM_WIDTH')).toBe(SCREEN_WIDTH);
+    expect(defineNumber('VRAM_HEIGHT')).toBe(SCREEN_HEIGHT);
+    expect(defineNumber('VRAM_BYTES_PER_ROW')).toBe(SCREEN_BYTES_PER_ROW);
+    expect(defineNumber('VRAM_SIZE')).toBe(SCREEN_SIZE);
+    expect(HEADER).toContain('#define VRAM ((unsigned char *)VRAM_START)');
+    expect(HEADER).toContain('void vram_clear(void);');
+    expect(HEADER).toContain('void vram_plot(unsigned char x, unsigned char y, unsigned char on);');
   });
 
   it('UART のステータスと制御のビット', () => {
@@ -84,7 +123,25 @@ describe('ビルドの設定', () => {
     const ram = STANDARD_MEMORY_MAP.find((region) => region.kind === 'ram');
     expect(ram?.start).toBe(0x4000);
     // 起動コードを、リンクの先頭に渡す。
-    expect(makefile).toContain('-o $@ crt0.rel z80lens.rel examples/$*.rel');
+    expect(makefile).toContain('-o $@ crt0.rel z80lens.rel $(VRAM_REL) examples/$*.rel');
+  });
+
+  it('Makefile: 画面の関数（z80lens_vram.rel）は、画面を使うサンプルだけにリンクする（ほかの .ihx を変えない。S3a-7）', () => {
+    const makefile = read('Makefile');
+    expect(/^EXAMPLES := (.*)$/m.exec(makefile)?.[1]?.split(/\s+/)).toEqual([
+      'examples/hello.ihx',
+      'examples/counter.ihx',
+      'examples/sketch.ihx',
+    ]);
+    expect(/^VRAM_EXAMPLES := (.*)$/m.exec(makefile)?.[1]?.split(/\s+/)).toEqual(['examples/sketch.ihx']);
+    // VRAM_REL は、VRAM_EXAMPLES のリンクのときだけ値を持つ（ほかでは空）。
+    expect(makefile).toContain('\n$(VRAM_EXAMPLES): VRAM_REL := z80lens_vram.rel\n$(VRAM_EXAMPLES): z80lens_vram.rel\n');
+    expect(makefile.match(/VRAM_REL\b/g)).toHaveLength(2);
+    expect(makefile).toContain('\nz80lens_vram.rel: z80lens_vram.c z80lens.h\n\t$(SDCC) $(CFLAGS) -c $< -o $@\n');
+    // 画面の関数は、z80lens.c に入れない（入れると、hello.ihx・counter.ihx が変わる）。
+    expect(read('z80lens.c')).not.toMatch(/vram|VRAM/);
+    expect(read('z80lens_vram.c')).toMatch(/^void vram_clear\(void\)$/m);
+    expect(read('z80lens_vram.c')).toMatch(/^void vram_plot\(unsigned char x, unsigned char y, unsigned char on\)$/m);
   });
 
   it('起動コード: 0x0000 から、割り込みを禁じ、スタックを RAM の終わりに置き、main の後は DI と HALT', () => {
@@ -106,6 +163,7 @@ describe('ビルドの設定', () => {
     // サンプルの記号の一覧は入れる（tests/bsp/functions.test.ts が、関数の番地を名前で読む）。*.noi の後で戻す。
     expect(ignored.indexOf('!examples/hello.noi')).toBeGreaterThan(ignored.indexOf('*.noi'));
     expect(ignored.indexOf('!examples/counter.noi')).toBeGreaterThan(ignored.indexOf('*.noi'));
+    expect(ignored.indexOf('!examples/sketch.noi')).toBeGreaterThan(ignored.indexOf('*.noi'));
   });
 
   /**
@@ -141,14 +199,15 @@ describe('ビルドの設定', () => {
 
   it('make clean は、途中のファイルと C から作ったアセンブリだけを消す（名前に空白があっても。S2c1-12）', () => {
     const kept = [
-      'crt0.s', 'z80lens.c', 'z80lens.h', 'check-rom.awk',
-      'examples/hello.c', 'examples/hello.ihx', 'examples/hello.noi', 'examples/counter.noi',
+      'crt0.s', 'z80lens.c', 'z80lens.h', 'z80lens_vram.c', 'check-rom.awk',
+      'examples/hello.c', 'examples/hello.ihx', 'examples/hello.noi', 'examples/counter.noi', 'examples/sketch.noi',
       'examples/mine.c', 'examples/mine.ihx',
       // 手で書いたアセンブリ（同じ名前の .c が無い）と、名前の一部が .s で終わる C。
       'examples/hand.s', 'examples/hand.asm', 'examples/hand.s copy.c',
     ];
     const removed = [
-      'crt0.rel', 'crt0.lst', 'crt0.sym', 'crt0.rst', 'z80lens.rel', 'z80lens.asm',
+      'crt0.rel', 'crt0.lst', 'crt0.sym', 'crt0.rst', 'z80lens.rel', 'z80lens.asm', 'z80lens_vram.rel', 'z80lens_vram.asm',
+      'z80lens_vram.lst', 'z80lens_vram.sym',
       'examples/hello.rel', 'examples/hello.asm', 'examples/hello.lst', 'examples/hello.sym', 'examples/hello.rst',
       'examples/hello.map', 'examples/hello.lk', 'examples/hello.mem', 'examples/hello.cdb', 'examples/hello.adb',
       'examples/mine.asm', 'examples/mine.noi', 'examples/hand.s copy.asm', 'examples/my notes.noi', 'examples/a b.rel',
@@ -186,7 +245,7 @@ describe('ビルドの設定', () => {
   it('リンクの後に、ROM に入るかを確かめ、越えたら .ihx を消して止まる', () => {
     const link = /^examples\/%\.ihx: .*\n((?:\t.*\n)+)/m.exec(read('Makefile'))?.[1] ?? '';
     expect(link.split('\n').map((line) => line.trim())).toEqual([
-      '$(SDCC) $(LDFLAGS) -o $@ crt0.rel z80lens.rel examples/$*.rel',
+      '$(SDCC) $(LDFLAGS) -o $@ crt0.rel z80lens.rel $(VRAM_REL) examples/$*.rel',
       '@awk -f check-rom.awk $@ || { rm -f $@; exit 1; }',
       '',
     ]);
@@ -196,10 +255,12 @@ describe('ビルドの設定', () => {
     ['crt0.s', '; SPDX-License-Identifier: MIT'],
     ['z80lens.h', '/* SPDX-License-Identifier: MIT */'],
     ['z80lens.c', '/* SPDX-License-Identifier: MIT */'],
+    ['z80lens_vram.c', '/* SPDX-License-Identifier: MIT */'],
     ['Makefile', '# SPDX-License-Identifier: MIT'],
     ['check-rom.awk', '# SPDX-License-Identifier: MIT'],
     ['examples/hello.c', '/* SPDX-License-Identifier: MIT */'],
     ['examples/counter.c', '/* SPDX-License-Identifier: MIT */'],
+    ['examples/sketch.c', '/* SPDX-License-Identifier: MIT */'],
   ])('%s の 1 行目は SPDX の行', (path, line) => {
     expect(read(path).split('\n')[0]).toBe(line);
   });
@@ -229,7 +290,7 @@ describe('ROM の検査（check-rom.awk。S2c1-12）', () => {
 
   const EOF = ':00000001FF\n';
 
-  it.each(['hello.ihx', 'counter.ihx'])('サンプルの %s は通る', (name) => {
+  it.each(['hello.ihx', 'counter.ihx', 'sketch.ihx'])('サンプルの %s は通る', (name) => {
     expect(checkRom(read(`examples/${name}`))).toEqual({ status: 0, output: '' });
   });
 
@@ -267,7 +328,11 @@ describe('README の日英（bsp/sdcc/）', () => {
   });
 
   it('README に書いた関数・名前は、ヘッダにある', () => {
-    for (const name of ['putchar', 'getchar', 'uart_print', 'led_write', 'dip_read', 'seg_write', 'seg_hex16', 'SEG_HEX', 'SEG0_PORT', 'SEG3_PORT', 'UART_RX_INTERRUPT']) {
+    for (const name of [
+      'putchar', 'getchar', 'uart_print', 'led_write', 'dip_read', 'seg_write', 'seg_hex16', 'SEG_HEX', 'SEG0_PORT', 'SEG3_PORT', 'UART_RX_INTERRUPT',
+      'KEY_PORT', 'key_read', 'KEY_UP', 'KEY_DOWN', 'KEY_LEFT', 'KEY_RIGHT', 'KEY_A', 'KEY_B', 'KEY_C', 'KEY_D',
+      'VRAM', 'VRAM_START', 'VRAM_SIZE', 'VRAM_WIDTH', 'VRAM_HEIGHT', 'VRAM_BYTES_PER_ROW', 'vram_clear', 'vram_plot',
+    ]) {
       expect(inlineCode(EN).some((code) => code === name || code.startsWith(`${name} `))).toBe(true);
       expect(HEADER).toContain(name);
     }

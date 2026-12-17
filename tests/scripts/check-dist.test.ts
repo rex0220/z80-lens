@@ -160,6 +160,9 @@ describe('check-dist', () => {
   it.each([
     ['__sfr __at 0x00 uart_data', '__sfr __at 0x00 UART_DATA;'],
     ['uart_print', 'void uart_print(const char *text);'],
+    ['vram_plot', '        vram_plot(x, y, 1);'],
+    ['vram_plot', 'DEF _vram_plot 0x1D0'],
+    ['vram_clear', 'void vram_clear(void);'],
     ['gsinit_compiler', 'jr z, gsinit_compiler'],
     ['hello from sdcc on z80 lens', '"Hello from SDCC on Z80 Lens!\\n"'],
     ['sdcc bsp for z80 lens', '# SDCC BSP for Z80 Lens'],

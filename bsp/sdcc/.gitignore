@@ -9,6 +9,7 @@
 *.noi
 !examples/hello.noi
 !examples/counter.noi
+!examples/sketch.noi
 *.lk
 *.mem
 *.cdb

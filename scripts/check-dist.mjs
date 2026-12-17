@@ -70,11 +70,14 @@ const TEXT_MARKERS = ['zexdoc', 'zexall', 'instruction set exerciser', 'instruct
  * プログラムにもあるもの（`__sfr __at` の書き方だけ、リンカの記号 `s__INITIALIZER`）は使わない（S2c1-12 の 4 回目の
  * 再レビュー）。`word` は、識別子の語としてだけ当てるもの（前後が英数字と `_` でない。`UART_DATA_READY`・
  * `gsinit_compiler2`・`other_gsinit_compiler` は別の名前。5 回目の再レビューの Minor-2）。`uart_print` は、`.noi` の
- * `_uart_print` を拾うので、語の一部でも当てる。
+ * `_uart_print` を拾うので、語の一部でも当てる。画面の関数の名前（`vram_plot`・`vram_clear`。Stage 3a）も同じ
+ * （`examples/sketch.c` は、そのままの文字が長く続くところが無いので、`?raw` で入ったときは、この名前で見つける）。
  */
 const BSP_TEXT_MARKERS = [
   { marker: '__sfr __at 0x00 uart_data', word: true },
   { marker: 'uart_print', word: false },
+  { marker: 'vram_plot', word: false },
+  { marker: 'vram_clear', word: false },
   { marker: 'gsinit_compiler', word: true },
   { marker: 'hello from sdcc on z80 lens', word: false },
   { marker: 'sdcc bsp for z80 lens', word: false },
@@ -131,12 +134,16 @@ const BSP_FILES = [
   'crt0.s',
   'z80lens.c',
   'z80lens.h',
+  'z80lens_vram.c',
   'examples/hello.c',
   'examples/hello.ihx',
   'examples/hello.noi',
   'examples/counter.c',
   'examples/counter.ihx',
   'examples/counter.noi',
+  'examples/sketch.c',
+  'examples/sketch.ihx',
+  'examples/sketch.noi',
 ].map((name) => ({ name, path: join(ROOT, 'bsp', 'sdcc', ...name.split('/')) }));
 
 /**
