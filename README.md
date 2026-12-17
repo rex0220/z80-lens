@@ -166,7 +166,7 @@ With Claude Desktop, in `claude_desktop_config.json`:
 | `z80_history` | Move through the history (back, forward, seek, latest, find) and explain a step |
 | `z80_build_share_url` | Make a `#code=` URL that opens the source in the web app |
 
-Results are JSON, in the text and in `structuredContent`. A failed call has `isError` set and returns `{"error": {"kind": ...}}`; `z80_get_board_spec` lists the kinds.
+Results are JSON, in the text and in `structuredContent`. A call that the tool refuses has `isError` set and returns `{"error": {"kind": ...}}` in the same two places; `z80_get_board_spec` lists the kinds. Arguments that do not match the tool's input schema (type, range, a missing argument) come back with `isError` and an English message only, without `structuredContent`.
 
 ## License
 

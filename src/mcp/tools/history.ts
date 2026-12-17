@@ -16,7 +16,10 @@ import type { Session } from '../session';
 
 export type HistoryResultJson = HistoryPositionJson & {
   readonly action: HistoryArgs['action'];
-  /** 今の位置へ着いたステップの結果。位置 0 なら null。 */
+  /**
+   * 今の位置へ着いたステップの結果（履歴の記録から。最新の位置で未実装の命令に出会った後でも、その結果でなく
+   * 記録のステップ）。位置 0 なら null。
+   */
   readonly step: StepResultJson | null;
   /** back・forward で動いた数。 */
   readonly moved?: number;
@@ -38,7 +41,7 @@ export function historyQueryOf(input: HistoryQueryInput): HistoryQuery {
 
 function resultOf(session: Session, action: HistoryArgs['action'], extra: Partial<HistoryResultJson> = {}): HistoryResultJson {
   const { board } = session;
-  const last = board.lastStep;
+  const last = board.history.resultAt(board.history.position);
   return {
     action,
     ...historyPositionJson(board),

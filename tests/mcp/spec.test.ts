@@ -94,6 +94,53 @@ describe('z80_get_board_spec', () => {
     expect(spec.errorKinds).toEqual([...TOOL_ERROR_KINDS]);
   });
 
+  // 値は、要件の決まり（ステータスの bit0・bit1・bit2、制御の bit0・bit1・bit2、7 セグの bit0=a 〜 bit6=g・bit7=DP）を
+  // じかに書く。名前とマスクの組が入れ替わると、AI のクライアントが誤ったプログラムを書く。
+  it('gives the UART and 7-segment bits of the requirements, and the board behaves so', () => {
+    const spec = specJson();
+    type Bit = { readonly mask: number; readonly name: string };
+    const status = (spec.ports as { port: number; readBits?: Bit[]; writeBits?: Bit[] }[]).find(({ port }) => port === PORT_UART_STATUS);
+    const pairs = (bits: readonly Bit[] | undefined) => (bits ?? []).map(({ mask, name }) => [mask, name]);
+    expect(pairs(status?.readBits)).toEqual([
+      [0x01, 'RX_READY'],
+      [0x02, 'TX_READY'],
+      [0x04, 'BREAK'],
+    ]);
+    expect(pairs(status?.writeBits)).toEqual([
+      [0x01, 'CLEAR_RX'],
+      [0x02, 'CLEAR_BREAK'],
+      [0x04, 'RX_INTERRUPT_ENABLE'],
+    ]);
+    expect((spec.sevenSegment as { segments: Record<string, number> }).segments).toEqual({
+      a: 0x01,
+      b: 0x02,
+      c: 0x04,
+      d: 0x08,
+      e: 0x10,
+      f: 0x20,
+      g: 0x40,
+      dp: 0x80,
+    });
+
+    // 仕様の名前で引いたマスクで、本物のボードがそのとおりに動く。
+    const mask = (bits: readonly Bit[] | undefined, name: string): number => (bits ?? []).find((bit) => bit.name === name)?.mask ?? -1;
+    const read = (name: string) => mask(status?.readBits, name);
+    const write = (name: string) => mask(status?.writeBits, name);
+    const board = new Board();
+    expect(board.io.read(PORT_UART_STATUS)).toBe(read('TX_READY'));
+    board.uart.receive([0x41]);
+    expect(board.io.read(PORT_UART_STATUS)).toBe(read('TX_READY') | read('RX_READY'));
+    board.uart.sendBreak();
+    expect(board.io.read(PORT_UART_STATUS)).toBe(read('TX_READY') | read('RX_READY') | read('BREAK'));
+    board.io.write(PORT_UART_STATUS, write('CLEAR_BREAK'));
+    expect(board.io.read(PORT_UART_STATUS)).toBe(read('TX_READY') | read('RX_READY'));
+    board.io.write(PORT_UART_STATUS, write('CLEAR_RX'));
+    expect(board.io.read(PORT_UART_STATUS)).toBe(read('TX_READY'));
+    expect(board.uart.getState().rxInterruptEnabled).toBe(false);
+    board.io.write(PORT_UART_STATUS, write('RX_INTERRUPT_ENABLE'));
+    expect(board.uart.getState().rxInterruptEnabled).toBe(true);
+  });
+
   it('lists the error kinds of the design (S2c2-5 (c))', () => {
     expect(specJson().errorKinds).toEqual([
       'no-program',

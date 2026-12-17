@@ -192,6 +192,32 @@ describe('z80_build_share_url', () => {
       expect(accepts(buildShareUrlInput, { source: '', baseUrl })).toBe(false);
     },
   );
+
+  // 対になっていないサロゲートは、URL の符号化（UTF-8）で置き換え文字になり、開いた人に別のソースが届く。
+  it.each([
+    ['a lone high surrogate', '; \uD800'],
+    ['a lone low surrogate', '\uDC00 ;'],
+    ['a reversed pair', '\uDE00\uD83D'],
+    ['a high surrogate before another character', '\uD83Dx'],
+  ])('refuses a source with %s', (_label, source) => {
+    expect(accepts(buildShareUrlInput, { source })).toBe(false);
+  });
+
+  it.each([
+    ['a surrogate pair', '; \uD83D\uDE00'],
+    ['the replacement character itself', '; \uFFFD'],
+    ['Japanese text and control characters', '; 日本語\t\r\n\u0000'],
+  ])('accepts a source with %s', (_label, source) => {
+    expect(accepts(buildShareUrlInput, { source })).toBe(true);
+  });
+});
+
+describe('z80_history input', () => {
+  it('tells the position range of each action (explain starts at 1)', () => {
+    const description = historyInput.shape.position.description ?? '';
+    expect(description).toContain('For seek (required): a history position, 0 to length.');
+    expect(description).toContain('For explain: 1 to length');
+  });
 });
 
 describe('JSON Schema', () => {

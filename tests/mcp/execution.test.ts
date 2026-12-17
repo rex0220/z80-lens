@@ -20,6 +20,7 @@ import {
   HELLO,
   expectRejected,
   sessionWith,
+  snapshotOf,
   valueOf,
 } from './helpers';
 
@@ -260,11 +261,22 @@ TARGET: INC  A
     expect(result.watch).toMatchObject({ address: 0x8000, access: 'write' });
   });
 
-  it('does not keep breakpoints or watchpoints after the call', async () => {
+  // COUNTER は 0x0000 XOR A、0x0001 INC A、0x0002 OUT (0x10),A、0x0004 JR LOOP（1 周 3 命令）。
+  it('does not keep breakpoints after the call', async () => {
     const session = await sessionWith(COUNTER);
-    valueOf(await run(session, { maxSteps: 100, breakpoints: [0x0003], watchpoints: [{ kind: 'interrupt', interrupt: 'both' }] }));
-    const next = valueOf(await run(session, { maxSteps: 100 }));
-    expect(next).toMatchObject({ steps: 100, stopReason: 'limit' });
+    expect(valueOf(await run(session, { maxSteps: 100, breakpoints: [0x0002] }))).toMatchObject({ steps: 2, stopReason: 'breakpoint' });
+    // 覚えていたら、1 周（3 ステップ）で同じ番地に止まる。
+    expect(valueOf(await run(session, { maxSteps: 100 }))).toMatchObject({ steps: 100, stopReason: 'limit' });
+    expect(valueOf(await run(session, { maxSteps: 100, breakpoints: [0x0002] }))).toMatchObject({ stopReason: 'breakpoint' });
+  });
+
+  it('does not keep watchpoints after the call', async () => {
+    const session = await sessionWith(COUNTER);
+    const watchpoints = [{ kind: 'io', direction: 'out', port: 0x10 }] as const;
+    expect(valueOf(await run(session, { maxSteps: 100, watchpoints: [...watchpoints] }))).toMatchObject({ steps: 3, stopReason: 'watchpoint' });
+    // 覚えていたら、1 周（3 ステップ）で同じポートへの出力に止まる。
+    expect(valueOf(await run(session, { maxSteps: 100 }))).toMatchObject({ steps: 100, stopReason: 'limit' });
+    expect(valueOf(await run(session, { maxSteps: 100, watchpoints: [...watchpoints] }))).toMatchObject({ stopReason: 'watchpoint' });
   });
 
   it('sets the DIP switches and sends UART input before running', async () => {
@@ -341,6 +353,18 @@ TARGET: INC  A
     const result = valueOf(await pending);
     expect(result.steps).toBe(RUN_CHUNK_STEPS);
     expect(result.stopReason).toBe('limit');
+  });
+
+  it('does not change the board when the call is cancelled before it starts', async () => {
+    const session = await sessionWith(COUNTER);
+    valueOf(await run(session, { maxSteps: 5 }));
+    const before = snapshotOf(session);
+    const result = valueOf(
+      await run(session, { maxSteps: 1000, dipSwitch: 0x2A, uartInput: 'a' }, { signal: AbortSignal.abort() }),
+    );
+    expect(result).toMatchObject({ steps: 0, tStates: 0, stopReason: 'limit', last: null, watch: null });
+    expect(result.uart).toEqual({ text: '', byteCount: 0, truncated: false });
+    expect(snapshotOf(session)).toBe(before);
   });
 
   it('runs all chunks when the signal is not aborted', async () => {

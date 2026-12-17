@@ -64,7 +64,13 @@ export function createServer(options: ServerOptions): McpServer {
         annotations: { title: tool.title, ...tool.annotations },
       },
       (args, context) =>
-        queue.run(async () => toCallToolResult(await tool.run(session, args, { signal: context.mcpReq.signal }))),
+        queue.run(async () => {
+          const { signal } = context.mcpReq;
+          // 順番を待つ間に取り消された呼び出しは、始めない（ボードを変えない）。取り消された呼び出しの答えは、
+          // SDK が送らない。
+          signal.throwIfAborted();
+          return toCallToolResult(await tool.run(session, args, { signal }));
+        }),
     );
   }
   return server;

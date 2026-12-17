@@ -22,7 +22,10 @@ export type RunToolResultJson = {
   readonly steps: number;
   readonly tStates: number;
   readonly stopReason: StopReason;
-  /** 最後に進めたステップの結果。1 つも進めなかったら null。 */
+  /**
+   * 最後に進めたステップの結果。1 つも進めなかったら null（ただし、初めの命令が未実装なら、その未実装の結果。
+   * `runBatch` と同じ）。
+   */
   readonly last: StepResultJson | null;
   /** `stopReason` が `'watchpoint'` のときの、当たったもの。ほかでは null。 */
   readonly watch: WatchHitJson | null;
@@ -34,6 +37,11 @@ export function watchTargetOf(input: WatchTargetInput): WatchTarget {
   return input.kind === 'memory'
     ? { kind: 'memory', access: input.access, start: input.start, end: input.end ?? input.start }
     : input;
+}
+
+/** 呼び出しが取り消されたか（走っている間に変わるので、呼ぶたびに読む）。 */
+function isCancelled(context: ToolContext): boolean {
+  return context.signal?.aborted === true;
 }
 
 export async function run(session: Session, args: RunArgs, context: ToolContext = {}): Promise<ToolOutcome<RunToolResultJson>> {
@@ -62,6 +70,18 @@ export async function run(session: Session, args: RunArgs, context: ToolContext 
   }
   const breakpoints = new Set(args.breakpoints ?? []);
   const watchpoints = new WatchSet((args.watchpoints ?? []).map(watchTargetOf));
+  // 始める前に取り消されていたら、ボードを変えずに返す（サーバーは、始める前に取り消された呼び出しを呼ばない）。
+  if (isCancelled(context)) {
+    return succeed({
+      steps: 0,
+      tStates: 0,
+      stopReason: 'limit',
+      last: null,
+      watch: null,
+      uart: new UartOutputCollector().result(),
+      board: boardSummaryJson(board),
+    });
+  }
 
   // ここから先はボードを変える（検査はすべて済んだ）。
   if (args.dipSwitch !== undefined) {
@@ -96,7 +116,7 @@ export async function run(session: Session, args: RunArgs, context: ToolContext 
     }
     // 取り消しの知らせを受け取れるように、区切りごとに手を離す。
     await nextTurn();
-    if (context.signal?.aborted === true) {
+    if (isCancelled(context)) {
       break;
     }
   }

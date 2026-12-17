@@ -10,8 +10,9 @@ import { nameReferences } from '../helpers/name-scan';
 //
 // - import してよいのは、src/mcp/ の中、core・assembler・loader・explain・share の公開の入口（フォルダーそのもの
 //   か、その index）、MCP の SDK（`@modelcontextprotocol/server` と `/stdio`）、`zod`、`node:` の付く組み込み
-// - ブラウザだけのもの（window・document など）と `require` に触れない。Node.js の大域の `process`・`Buffer` は、
-//   `node:process`・`node:buffer` から import して使う（大域のものに頼らない）
+// - ブラウザだけのもの（window・document など）と `require` に触れない。大域のオブジェクトそのもの（`global`・
+//   `globalThis`）にも触れない（`globalThis.process` のように、プロパティの名前で大域のものに届かないように）。
+//   Node.js の大域の `process`・`Buffer` は、`node:process`・`node:buffer` から import して使う
 // - どの層も src/mcp/ を import しない（画面の規則は tests/ui/boundaries.test.ts にもある）
 const SRC_DIR = fileURLToPath(new URL('../../src', import.meta.url));
 const MCP_DIR = join(SRC_DIR, 'mcp');
@@ -22,7 +23,7 @@ const LAYERS = ['core', 'assembler', 'loader', 'explain', 'share'] as const;
 /** MCP のサーバーが使ってよいパッケージ。 */
 const PACKAGES: ReadonlySet<string> = new Set(['@modelcontextprotocol/server', '@modelcontextprotocol/server/stdio', 'zod']);
 
-/** 触れない名前（ブラウザだけのものと、CommonJS の `require`）。 */
+/** 触れない名前（ブラウザだけのもの、CommonJS の `require`、大域のオブジェクトそのもの）。 */
 const FORBIDDEN_NAMES: ReadonlySet<string> = new Set([
   'window',
   'document',
@@ -31,6 +32,8 @@ const FORBIDDEN_NAMES: ReadonlySet<string> = new Set([
   'localStorage',
   'sessionStorage',
   'require',
+  'global',
+  'globalThis',
 ]);
 
 /** 大域のものでなく、組み込みのモジュールから import して使う名前と、そのモジュール。 */
@@ -139,6 +142,8 @@ describe('規則そのもの（検査が空振りしないことの確認）', (
     ['大域の Buffer', "Buffer.from('a');", ['Buffer（node:buffer から import していない）']],
     ['window と require', 'window.alert(require("x"));', ['window', 'require']],
     ['document（括弧の中）', 'const a = (document);', ['document']],
+    ['globalThis から大域の process に届く', 'globalThis.process.cwd();', ['globalThis']],
+    ['global から大域の Buffer に届く', "global.Buffer.from('a');", ['global']],
   ])('名前の違反: %s', (_label, source, expected) => {
     expect(nameViolations('probe.ts', source)).toEqual(expected);
   });

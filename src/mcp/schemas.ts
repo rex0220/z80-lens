@@ -200,7 +200,7 @@ export const historyInput = z.object({
     .int()
     .min(0)
     .optional()
-    .describe('For seek (required) and explain (defaults to the current position): a history position, 0 to length.'),
+    .describe('For seek (required): a history position, 0 to length. For explain: 1 to length, defaults to the current position.'),
   query: historyQuerySchema.optional().describe('For find (required): what to look for.'),
   direction: z.enum(['backward', 'forward']).optional().describe('For find: search direction. Defaults to backward.'),
 });
@@ -218,8 +218,19 @@ function isShareBase(value: string): boolean {
   }
 }
 
+/**
+ * 対になっていないサロゲート（U+D800〜U+DFFF の 1 つだけ）が無いか。URL の符号化（UTF-8）は、それを置き換え
+ * 文字にするので、開いた人に別のソースが届く（`u` の正規表現では、対になったサロゲートは 1 文字で当たらない）。
+ */
+function isWellFormedText(value: string): boolean {
+  return !/[\uD800-\uDFFF]/u.test(value);
+}
+
 export const buildShareUrlInput = z.object({
-  source: z.string().describe('Z80 assembly source to put in the URL.'),
+  source: z
+    .string()
+    .refine(isWellFormedText, { message: 'source must not contain unpaired surrogates' })
+    .describe('Z80 assembly source to put in the URL.'),
   baseUrl: z
     .string()
     .refine(isShareBase, { message: 'baseUrl must be an http or https URL without #' })

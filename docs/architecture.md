@@ -12,7 +12,7 @@
 | Stage 2a: 観察地点の探索強化（履歴の検索・Watchpoint） | **実装完了・Codex レビュー済み・公開済み（v1.1.0）**（2026-12-16。S2a-9 のステップ 0〜6 が完了。Codex のレビューの指摘への対応は S2a-12 (a)〜(g)、再レビュー（1 回目）の指摘への対応は S2a-12 (h)〜(j)、再レビュー（2 回目）の指摘への対応は S2a-12 (k)〜(m)、再レビュー（3 回目）の指摘への対応は S2a-12 (n)、再レビュー（4 回目）の指摘への対応は S2a-12 (o)、再レビュー（5 回目）の指摘への対応は S2a-12 (p)、再レビュー（6 回目）の指摘への対応は S2a-12 (q)、再レビュー（7 回目）の指摘への対応は S2a-12 (r)。Stage 2a の節。範囲は S2a-1 節、実装計画は S2a-9 節、確認事項と答えは S2a-10 節、実装の記録と測った値は S2a-11 節。版は 1.1.0（S2a-14 節）） |
 | Stage 2b: CPU データフロー可視化 & 命令解説 | **実装完了・Codex レビュー済み・公開済み（v1.2.1）**（2026-12-17。S2b-9 のステップ 0〜6 が完了。Codex のレビューの指摘への対応は S2b-12 (a)〜(h)、再レビュー（1 回目）の指摘への対応は S2b-12 (i)〜(n)、再レビュー（2 回目）の指摘への対応は S2b-12 (o)〜(r)、再レビュー（3 回目）の指摘への対応は S2b-12 (s)〜(v)。範囲は S2b-1 節、実装計画は S2b-9 節、確認事項と答えは S2b-10 節、実装の記録と測った値は S2b-11 節。版は 1.2.0（S2b-13 節）。公開の後の直しは S2b-14 節で、版は 1.2.1（S2b-15 節）） |
 | Stage 2c-1: Intel HEX ローダー & SDCC 最小 BSP | **実装完了・Codex レビュー済み・公開済み（v1.3.0）**（2026-12-17。S2c1-9 のステップ 0〜5 が完了。Codex のレビューの 17 件と、再レビューの 13 件、2 回目の再レビューの 12 件、3 回目の再レビューの 11 件、4 回目の再レビューの 8 件、5 回目の再レビューの 12 件、6 回目の再レビューの 9 件を直した。7 回目の再レビューの 9 件は、影響を評価して、1 件を前の形に戻し、3 件にテストを足し、5 件を既知の限界として記録した。8 回目の再レビューで、3 つの単位とも通過した（文の 2 件を直し、参考の 1 件を既知の限界とした）（S2c1-12）。範囲は S2c1-1 節、実装計画は S2c1-9 節、確認事項と答えは S2c1-10 節、実装の記録は S2c1-11 節。版は 1.3.0（S2c1-13 節）） |
-| Stage 2c-2: ローカル MCP サーバー | **実装中**（2026-12-17 に設計の合意。S2c2-10 のステップ 0〜6 が完了。残りは Codex のレビューと版 1.4.0。範囲は S2c2-1 節、実装計画は S2c2-10 節、確認事項と答えは S2c2-11 節、SDK と依存の調べた結果は S2c2-7 節、実装の記録は S2c2-12 節） |
+| Stage 2c-2: ローカル MCP サーバー | **実装中**（2026-12-17 に設計の合意。S2c2-10 のステップ 0〜6 が完了。Codex の初回レビューの指摘への対応まで。残りは再レビューと版 1.4.0。範囲は S2c2-1 節、実装計画は S2c2-10 節、確認事項と答えは S2c2-11 節、SDK と依存の調べた結果は S2c2-7 節、実装の記録は S2c2-12 節） |
 
 ---
 
@@ -6921,7 +6921,7 @@ Codex のレビューと 8 回の再レビューへの対応の後、利用者�
 
 ## Stage 2c-2: ローカル MCP サーバー
 
-**状況: 実装中（S2c2-10 のステップ 0〜6 が完了。残りは Codex のレビューと版 1.4.0）。設計の合意は 2026-12-17（利用者が「Go」と答え、確認事項はすべて勧める案にした）。** 要件は、`requirements.md` の「Stage 2c-2: ローカル MCP サーバー」の節と、引き継ぎ `docs/gemini-handoff-stage2c2.md` への Gemini の答え（2026-12-17）。答えは要件書に「反映した」としているが、届いたファイルには入っていないので、ステップ 0 で答えの文のまま入れる（Stage 2c-1 と同じ）。答えにある Stage 2c-1 の節の 3 か所の直し（「エラー検出」「UI 連携」「構成」）も、ステップ 0 で入れる。S2c2-10 のステップ 0 から実装し、1 ステップを 1 コミットにする。記録は S2c2-12 に書く。Stage の最後に Codex のレビューを受け、版を 1.4.0 にする（要件の目標版）。
+**状況: 実装中（S2c2-10 のステップ 0〜6 が完了。Codex の初回レビューの指摘への対応まで（S2c2-12）。残りは再レビューと版 1.4.0）。設計の合意は 2026-12-17（利用者が「Go」と答え、確認事項はすべて勧める案にした）。** 要件は、`requirements.md` の「Stage 2c-2: ローカル MCP サーバー」の節と、引き継ぎ `docs/gemini-handoff-stage2c2.md` への Gemini の答え（2026-12-17）。答えは要件書に「反映した」としているが、届いたファイルには入っていないので、ステップ 0 で答えの文のまま入れる（Stage 2c-1 と同じ）。答えにある Stage 2c-1 の節の 3 か所の直し（「エラー検出」「UI 連携」「構成」）も、ステップ 0 で入れる。S2c2-10 のステップ 0 から実装し、1 ステップを 1 コミットにする。記録は S2c2-12 に書く。Stage の最後に Codex のレビューを受け、版を 1.4.0 にする（要件の目標版）。
 
 ### S2c2-1. 範囲
 
@@ -6973,7 +6973,7 @@ export interface ModuleReference {
 export function moduleReferences(file: string, source: string): ModuleReference[];
 ```
 
-* 拾うもの: import 文（副作用だけのもの、名前ごとの `type` を含む）、`export … from`・`export * from`、動的 `import(…)`（文字列か、`${…}` の無いテンプレート文字列なら値。ほかは undefined）、`require(…)`（括弧・`!`・`as`・`satisfies`・`,` の並びで包んだ呼び出し先も。loader の境界のテストの `calleeOf` を移す）、`import X = require('…')`、型の位置の `import('…')`、`new URL('…', import.meta.url)`、`import.meta.glob('…')`（文字列と、文字列の並び）。
+* 拾うもの: import 文（副作用だけのもの、名前ごとの `type` を含む）、`export … from`・`export * from`、動的 `import(…)`（文字列か、`${…}` の無いテンプレート文字列なら値。ほかは、式のソースの文字そのままで `literal` を偽にする。S2c2-12 のステップ 1）、`require(…)`（括弧・`!`・`as`・`satisfies`・`,` の並びで包んだ呼び出し先も。loader の境界のテストの `calleeOf` を移す）、`import X = require('…')`、型の位置の `import('…')`、`new URL('…', import.meta.url)`、`import.meta.glob('…')`（文字列と、文字列の並び）。
 * 行き先の値は構文木の値（エスケープを戻した文字）。コメントと文字列の中は拾わない。
 * `obj.require(…)` は拾わない（ほかのオブジェクトの関数で、モジュールの読み込みではない。今の走査は多めに拾う側で拾っている）。
 * 読むファイルの種類は、今と同じ（TypeScript・TSX）。CSS・JSON の中の `bsp/` の見分け（S2c1-8）は、import の走査ではないので変えない（既知の限界も残る）。
@@ -7054,7 +7054,7 @@ export function moduleReferences(file: string, source: string): ModuleReference[
 **(d) ボードと履歴**
 
 * 1 プロセスにボード 1 つ（要件）。履歴はいつも記録する（10,000 件。切り替えるツールは無い）。
-* 呼び出しは、1 つずつ順に処理する（前の呼び出しが終わってから、次を始める。`z80_run` が区切りで手を離しても、ほかの呼び出しが割り込まない）。
+* 呼び出しは、1 つずつ順に処理する（前の呼び出しが終わってから、次を始める。`z80_run` が区切りで手を離しても、ほかの呼び出しが割り込まない）。順番を待つ間に取り消された呼び出しは、始めない（ボードを変えない。取り消された呼び出しの答えは SDK が送らないので、始めると、クライアントの知らないうちにボードが変わる）。
 * 過去の位置: Step・Run は記録をなぞって進み、最新に着いたら同じ呼び出しの中で実行を続ける（UI と同じ。過去から分岐しない）。UART の入力・Break・DIP スイッチは `past-position`。読み込みと Reset は、最新へ戻してから行う（UI と同じ）。
 * プログラムを載せる前に使えるのは、`z80_get_board_spec`・`z80_assemble`・`z80_load_program`・`z80_get_state`・`z80_build_share_url`。ほかは `no-program`。
 * ファイルの道筋は受け取らず、ファイルを読み書きしない。ネットワークのポートを開かない（要件）。
@@ -7073,11 +7073,11 @@ export function moduleReferences(file: string, source: string): ModuleReference[
 | `z80_load_program` | `format`（`'assembly'`・`'intel-hex'`。要件）・`text` | 最新へ戻し、アセンブルするか HEX を読み、`Board.loadProgram`（メモリを消し、置き、Reset）。DIP スイッチは変えない | `format`・`entry`・`segments`・`byteCount`、アセンブリなら `symbols`、HEX なら `entrySource` |
 | `z80_reset` | なし | 最新へ戻し、`Board.reset()`（メモリと DIP スイッチは残り、履歴は消える） | ボードの要約（`PC`・停止・履歴の位置・累計） |
 | `z80_step` | `count`（1〜1,000。既定 1） | 1 ステップずつ進める。最新の位置で、HALT で止まっていて受け付けられる割り込みが無ければ、進めずに止める（`runBatch` と同じ判定）。未実装の命令でも止まる | `steps`（ステップごとの `StepResult` と、その後の CPU の状態での `explainStep`）、`stopReason`（`'count'`・`'halted'`・`'waiting'`・`'unimplemented'`）、UART の出力、ボードの要約 |
-| `z80_run` | `maxSteps`（必須。1〜10,000,000）・`breakpoints`（番地の並び。256 まで）・`watchpoints`（`WatchTarget` の並び。16 まで）・`uartInput`・`dipSwitch`（0〜255） | DIP スイッチを置き、UART に送ってから、`runBatch` で走らせる。始めの番地のブレークポイントでは止まらない（UI の Run と同じ）。65,536 ステップごとに区切り、区切りごとに UART の出力を引き取り（送信のバッファが上書きされないように）、呼び出しの取り消しを見る（取り消されたら、区切りで止める）。ブレークポイントと Watchpoint は覚えない（要件） | `steps`・`tStates`・`stopReason`（`runBatch` の 6 つ）、`last`（最後のステップの `StepResult`）、`watch`（当たった Watchpoint）、UART の出力、ボードの要約 |
+| `z80_run` | `maxSteps`（必須。1〜10,000,000）・`breakpoints`（番地の並び。256 まで）・`watchpoints`（`WatchTarget` の並び。16 まで）・`uartInput`・`dipSwitch`（0〜255） | DIP スイッチを置き、UART に送ってから、`runBatch` で走らせる。始めの番地のブレークポイントでは止まらない（UI の Run と同じ）。65,536 ステップごとに区切り、区切りごとに UART の出力を引き取り（送信のバッファが上書きされないように）、呼び出しの取り消しを見る（取り消されたら、区切りで止める。始める前に取り消されていたら、ボードを変えずに 0 ステップで返す）。ブレークポイントと Watchpoint は覚えない（要件） | `steps`・`tStates`・`stopReason`（`runBatch` の 6 つ）、`last`（最後のステップの `StepResult`）、`watch`（当たった Watchpoint）、UART の出力、ボードの要約 |
 | `z80_get_state` | `memory`（`start`・`length`（1〜4,096）。省いてよい） | 読むだけ | レジスタ（`CpuState` のすべて）、フラグ（S・Z・H・P/V・N・C を真偽で）、停止と割り込みの状態、デバイス（LED・DIP スイッチ・7 セグの 4 桁・UART の状態）、履歴（`position`・`length`・`atLatest`・`capacity`）、累計（命令数・T ステート数）、載せたプログラム（形式・開始番地・セグメント）、メモリ（`start`・`length`・`hex`） |
 | `z80_input` | `uartText`・`sendBreak`・`dipSwitch`（1 つ以上） | DIP スイッチ → UART の文字 → Break の順に入れる。最新の位置だけ | 入れたもの、受信の FIFO のバイト数 |
-| `z80_history` | `action`（`'back'`・`'forward'`・`'seek'`・`'latest'`・`'find'`・`'explain'`）と、動作ごとに `count`（1〜10,000）・`position`・`query`（`HistoryQuery`）・`direction` | 戻る・進む（記録の中だけ）・位置へ動く・最新へ・検索して動く（当たらなければ動かない）・解説（`position` の位置へ着いたステップの `StepResult` と解説。位置は動かさない: 中で、その位置へ動いて読み、元の位置へ戻る） | 履歴の位置、今の位置へ着いたステップの `StepResult`（`find` は `found`、`explain` は解説も） |
-| `z80_build_share_url` | `source`・`baseUrl`（省くと `DEFAULT_SHARE_BASE`。http・https で `#` を含まないもの） | `src/share/` で `#code=` の URL を作る（サンプルと同じソースでも `?sample=` にしない）。ボードは変えない | `url`・`length` |
+| `z80_history` | `action`（`'back'`・`'forward'`・`'seek'`・`'latest'`・`'find'`・`'explain'`）と、動作ごとに `count`（1〜10,000）・`position`・`query`（`HistoryQuery`）・`direction` | 戻る・進む（記録の中だけ）・位置へ動く・最新へ・検索して動く（当たらなければ動かない）・解説（`position` の位置へ着いたステップの `StepResult` と解説。位置は動かさない: 中で、その位置へ動いて読み、元の位置へ戻る） | 履歴の位置、今の位置へ着いたステップの `StepResult`（履歴の記録から読む。位置 0 は `null`。最新の位置で未実装の命令に出会った後でも、未実装の結果でなく記録のステップ。`find` は `found`、`explain` は解説も） |
+| `z80_build_share_url` | `source`（対になっていないサロゲートのあるものは、引数の形の誤り。URL の符号化が置き換え文字にして、別のソースになるため）・`baseUrl`（省くと `DEFAULT_SHARE_BASE`。http・https で `#` を含まないもの） | `src/share/` で `#code=` の URL を作る（サンプルと同じソースでも `?sample=` にしない）。ボードは変えない | `url`・`length` |
 
 * 文字の引数の上限: アセンブリのソースは 256 KiB（`MAX_SOURCE_BYTES`。共有の上限と同じ）、HEX は 1 MiB（UI の読み込みと同じ）。越えれば `too-large`。
 * ツールの名前・説明・引数の説明の言語は、S2c2-11 の 3。
@@ -7090,7 +7090,7 @@ export function moduleReferences(file: string, source: string): ModuleReference[
 * クライアントへの登録: `npm run` は、スクリプトの前に見出しの行を標準出力に書くので、標準入出力の JSON-RPC を壊す。README では、`node <リポジトリ>/dist-mcp/z80-lens-mcp.mjs` を直接登録する形を勧める（`npm run --silent mcp` なら見出しが出ないことも書く）。例は Claude Code（`claude mcp add`）と Claude Desktop（設定の JSON）。
 * `.gitignore` に `dist-mcp/`（要件）。Tailwind は `.gitignore` で外したものを読まないので、`dist-mcp/` は走査に入らない。`src/mcp/` は、`src/ui/theme.css` の `@source not '../mcp'` で外す（英語の説明の語が、サイトの CSS に入らないように）。
 * `check:dist`: サイト（`dist/`）に MCP の目印（10 のツールの名前、SDK の包みの名前、`dist-mcp`）が無いことを確かめる（BSP の語の目印と同じ形。ただし語の区切りを求めず、語の一部でも当てる: クライアントが付ける `mcp__z80-lens__z80_step` のような名前も見つける）。MCP を入れた偽の `dist/` で見つかることを、テストで確かめる。
-* SDK の配布物の中にまとめて入っている包み（`ajv` など。S2c2-12 のステップ 4）: Vite のライセンスの表記（`build.license`）は `package.json` のある包みだけを拾うので、これらは出ない。`vite.mcp.config.ts` のプラグインが、組み立てたものに入った依存のファイルの、元のファイルの印（`//#region …/node_modules/.pnpm/<名前>@<版>/node_modules/<名前>/…`）から包みと版を拾い、ライセンスの種類と出どころ（`BUNDLED_INSIDE_LICENSES`。npm の登録の情報で確かめたもの）の表を、ライセンスの表記の終わりに足す。表に無い包みと、`node_modules` の下を指すが読めない印があれば、組み立てを止める。
+* SDK の配布物の中にまとめて入っている包み（`ajv` など。S2c2-12 のステップ 4）: Vite のライセンスの表記（`build.license`）は `package.json` のある包みだけを拾うので、これらは出ない。`vite.mcp.config.ts` のプラグインが、組み立てたものに入った依存のファイルの、元のファイルの印（`//#region …/node_modules/.pnpm/<名前>@<版>/node_modules/<名前>/…`）から包みと版を拾い、ライセンスの種類と出どころ（`BUNDLED_INSIDE_LICENSES`。npm の登録の情報で確かめたもの）の表を、ライセンスの表記の終わりに足す。表に無い包み（`constructor` のような、オブジェクトが受け継ぐ名前も、表に無いものとする）と、`node_modules` の下を指すが読めない印（版の全体が SemVer の形でないものも）があれば、組み立てを止める。
 * `vite.mcp.config.ts` は `./vite.config.ts` を拡張子つきで import する（Vite の設定の読み込みが、拡張子の無い import に警告を出すため）。そのため `tests/tsconfig.json` に `allowImportingTsExtensions` を足した。oxlint は `dist-mcp/` を見ない（`.oxlintrc.json` の `ignorePatterns`）。
 * `deploy.yml` は変えない（CI のテストが、結合テストの中で MCP を組み立てる。サイトの組み立てと `dist/` の確かめは今のまま）。
 
@@ -7212,7 +7212,7 @@ export function moduleReferences(file: string, source: string): ModuleReference[
   * `z80_step`: 未実装の命令は、その結果も `steps` に入れる（`status` は `'unimplemented'`、解説の `kind` も同じ）。説明の文に、1 ステップあたり 1〜2 KB の JSON になることと、遠くへは `z80_run` とブレークポイントを使うことを書いた（下の測った値）。
   * `z80_run`: 過去の位置で `uartInput` か `dipSwitch` を渡したら `past-position`（空の文字でも）。取り消されたら、区切りで止めて `stopReason` を `'limit'` にする（取り消した呼び出しの結果は、クライアントに届かない）。
   * `z80_input`: どれも渡さない（`sendBreak` が偽だけのときも）と `missing-argument`（`argument` は `uartText, sendBreak or dipSwitch`）。Break の 0x03 も、受信の FIFO の空きに数える（Break のフラグだけ立って 0x03 が捨てられることを、誤りで防ぐ）。
-  * `z80_history`: `back`・`forward` は端で止まり、動いた数を `moved` で返す（誤りにしない。`count` の既定は 1）。`seek` は `position`、`find` は `query` が要る（`missing-argument`）。`find` の `direction` の既定は `'backward'`。`explain` の `position` の既定は今の位置で、位置 0 と履歴の外は `history-range`。`explain` のステップは、その位置の記録から読む（最新の位置で未実装の命令に出会った後でも、その位置へ着いた記録のステップ）。実行後の状態は、今の位置と違えばそこへ動いて読み、元へ戻る（このとき、最新の位置で未実装の命令に出会った後なら、今の位置へ着いたステップの結果は、未実装の結果から記録のステップに替わる。UI で位置を動かしたときと同じ）。
+  * `z80_history`: `back`・`forward` は端で止まり、動いた数を `moved` で返す（誤りにしない。`count` の既定は 1）。`seek` は `position`、`find` は `query` が要る（`missing-argument`）。`find` の `direction` の既定は `'backward'`。`explain` の `position` の既定は今の位置で、位置 0 と履歴の外は `history-range`。`explain` のステップは、その位置の記録から読む（最新の位置で未実装の命令に出会った後でも、その位置へ着いた記録のステップ）。実行後の状態は、今の位置と違えばそこへ動いて読み、元へ戻る（このとき、最新の位置で未実装の命令に出会った後なら、今の位置へ着いたステップの結果は、未実装の結果から記録のステップに替わる。UI で位置を動かしたときと同じ。Codex の初回レビューの後、`z80_history` が返す `step` は、いつも記録から読む形にした（下の記録））。
   * `z80_get_state`: 停止と割り込みの状態は、レジスタ（`halted`・`IFF1`・`IFF2`・`IM`・`eiDelay`・`nmiPending`）と `interrupts`（UART が INT を求めているか・次のステップで割り込みを受け付けるか）。
   * 誤りの種類の一覧（ボードの仕様の `errorKinds`）は、誤りの型から作り、足りなさと多さを型の検査で見る。
 * 測った値（Node.js 24、Vitest の中、開発機）:
@@ -7251,3 +7251,27 @@ export function moduleReferences(file: string, source: string): ModuleReference[
 * 設計とコードの突き合わせ: S2c2-6 の「`bsp/` を入れない守りもサイトの組み立てと同じ」を直した（上）。ほかの節（S2c2-5 のファイルと結果の形とツール、S2c2-6 の組み立て・スクリプト・`.gitignore`・Tailwind・`check:dist`・README、S2c2-9 のテスト）は、コードと合っている。
 * 確かめ: 変異チェック 11 件（ツールの表の行を落とす・順を替える、登録の名前、Claude Desktop の道筋、起動の例のファイル、依存の版、まとめて入っている包みの行を落とす、ライセンスの種類、出どころ、知らない依存の行を足す、`npm run` の名前）を、すべてテストが見つけた。型の検査・lint・ビルド（CSS は `index-rqMcn_Tp.css` の 27.63 kB のまま。README と設計書の語を Tailwind が拾っても変わらない）・`check:dist`・`build:mcp` が通る。テストは 200 ファイル、7,980 件が通る（ほかに 1 件を飛ばす）。
 * 残っている相談事: `z80_step` の結果の大きさ（1,000 ステップで 1.2〜1.6 MB。ステップ 3 の測った値）。SDK の中にまとめて入っている包みのライセンスの全文（今は名前・版・種類・出どころの一覧だけ）。
+
+**Codex の初回レビュー**（2026-12-17。HEAD `6055c01`、対象は `880ecbd..HEAD` の 8 コミット。3 つの単位: 1 = import の走査と境界・`src/share/`・`check:dist`、2 = ツールの関数、3 = サーバー・組み立て・README）
+
+指摘は Critical 1（単位 2 と 3 が同じものを挙げた）・Major 5・Minor 7・参考 1。Critical と Major は、SDK と core のコードを読み、直しを外すとテストが落ちることで、すべて確かめた。指摘として取り込む基準は S2c1-12 のもの（製品のコードの誤りと、今の `src/` での見逃しを直す。テストの道具の作為的な入力の誤りは記録する）。
+
+| 単位 | 番号 | 指摘 | 扱い |
+| :--- | :--- | :--- | :--- |
+| 2・3 | Critical | 順番を待つ間に取り消した呼び出しが、後で実行されてボードを変える（取り消した Reset が先の Run の結果を消す、など）。SDK は取り消した呼び出しの答えを送らないので、クライアントは気づけない。`z80_run` も、始める前に取り消されていると、DIP・UART を変えて初めの区切りを走らせる | 直した。`server.ts`: 順番が来たときに取り消し済みなら、ツールを呼ばない（`signal.throwIfAborted()`）。`run.ts`: 検査の後、ボードを変える前に取り消しを見て、取り消し済みなら 0 ステップ・`'limit'` で返す。テスト: 走り出してから取り消すと区切りで止まる（走り出しを待ってから取り消す形に直した。前は、取り消しの知らせが間に合うかに頼っていた）、順番を待つ間に取り消した 6 つのツール（Reset・読み込み・Run・Step・入力・履歴）が累計・履歴・DIP・受信・載せたプログラムを変えない、取り消し済みで呼んだ Run がボードを変えない |
+| 2 | Major 1 | `z80_history` の `step` が、履歴の記録でなく `Board.lastStep`（直前の未実装の命令の結果を先に返す）から来る。位置 0 でも `null` にならず、同じ答えの `explained.result` と食い違う | 直した。`history.ts` の `resultOf` は、その位置の記録（`history.resultAt`）から読む。テスト: 未実装の命令の後の `latest`・`back`・`forward`・`explain` の `step`、初めの命令が未実装のときの位置 0 |
+| 2 | Major 2 | 「ブレークポイントと Watchpoint を覚えない」のテストが、止まらない条件（命令の途中の番地、起きない割り込み）で書かれていて、覚えていても通る | テストを直した。ブレークポイント（0x0002）とポート 0x10 への出力の Watchpoint に分け、1 回目に止まる・省いた 2 回目は止まらない・もう一度渡すと止まる。製品のコードは正しかった |
+| 1 | Major | 対になっていないサロゲートのあるソースでも共有の URL ができ、開くと置き換え文字に化けた別のソースになる（符号化は前からの動き。MCP から文字列を渡せる道が新しくできた） | 直した。`z80_build_share_url` の `source` で断る（引数の形の誤り）。画面の動きは変えない（エディタに、対になっていないサロゲートを入れる道が普通は無い。変えるなら別の作業） |
+| 3 | Major 1 | 組み立てのライセンスの検査が、`constructor` のような、オブジェクトが受け継ぐ名前の包みを「調べ済み」として通す（`in`） | 直した。`Object.hasOwn` で見る（節を作るところも） |
+| 3 | Major 2 | 版の確かめが先頭だけを見るので、`8.18.0broken`・`8.18.0.1` も通る | 直した。版の全体が SemVer の形（前の版の印・組み立ての情報も）のものだけを読む。ほかは読めない印として、組み立てを止める |
+| 1 | Minor 1 | S2c2-3 (a) の動的 import の説明が、前の形（「ほかは undefined」）のまま | 直した（設計書） |
+| 1 | Minor 2 | 走査の `start`（位置）の単位を、テストが見ていない | 記録する。位置は参照を書かれた順に並べるのにだけ使い、並びはテストが見ている。今の `src/` の判定には響かない |
+| 2 | Minor 1 | `position` の引数の説明が、`explain` でも「0 から」と読める。`run.ts` の `last` のコメントが、初めの命令が未実装のときを書いていない | 直した（説明のテストも足した） |
+| 2 | Minor 2 | DIP と UART の順を入れ替えても、テストが通る | 記録する。CPU が動く前の 2 つの操作で、互いに響かない（順は、ボードの状態から見分けられない）。順は設計の文のとおりに書いてある |
+| 2 | Minor 3 | ボードの仕様の、UART のビットと 7 セグのセグメントの、名前とマスクの組を確かめていない | テストを足した。要件の値をじかに書いて比べ、仕様の名前で引いたマスクで本物のボードがそのとおりに動くことも見る |
+| 3 | Minor 1 | README の誤りの説明が、引数の形の誤り（英語の文だけ。`structuredContent` は無い）も `{"error": …}` で返ると読める | 直した（日英。段落のテストも足した） |
+| 3 | Minor 2 | README の `npm run --silent mcp` を `npm run mcp` に書き換えても、テストが通る | テストを足した |
+| 1 | 参考 | `globalThis.process`・`globalThis.Buffer` は、`src/mcp/` の名前の検査を通る（今の `src/mcp/` には無い） | 取り込んだ。`src/mcp/` の触れない名前に `global`・`globalThis` を足した（`src/share/` と同じ） |
+
+* 単位 3 の「SDK の版を上げたとき、印の無い形で新しい包みが入ると、走査では見つからない」は、Codex も指摘に数えていない。SDK の版を上げるときは、配布物の作り（まとめて入っている包み）を見直す（`BUNDLED_INSIDE_LICENSES` のコメントと、今の配布物との突き合わせのテスト）。
+* 確かめ: 直しを外すと、足したテストが落ちる（サーバーの直しで 5 件、履歴の直しで 4 件）。Codex の再現の手順（Run 65,537 ステップ → Reset → Reset を取り消す → 状態を読む）を、組み立て直したサーバーの標準入出力で流すと、取り消した Reset の答えは無く、累計は 65,537 のまま。変異チェック 20 件（順番が来たときに取り消しを見ない・ツールを呼んだ後に見る、Run が始める前の取り消しを見ない・DIP を置いた後に見る、ブレークポイントを覚える・Watchpoint を覚える、履歴の `step` を `lastStep` から読む、サロゲートを断らない・`u` の無い正規表現・高いほうだけを見る、`position` の説明、表にあるかを `in` で見る、版の終わりを見ない・前の版の印を読まない、仕様のビット 3 件、README の `--silent` と引数の形の誤りの文、`globalThis` から大域の `process` に届く）を、すべてテストが見つけた。型の検査・lint・ビルド（CSS は `index-rqMcn_Tp.css` の 27.63 kB のまま）・`check:dist`・`build:mcp`（1,497 kB）が通る。テストは 200 ファイル、8,019 件が通る（ほかに 1 件を飛ばす。前は 7,980 件）。

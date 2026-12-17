@@ -46,6 +46,14 @@ const REGION = /^\/\/#region ([^\n]*)$/gm;
  */
 const PNPM_PATH = /node_modules\/\.pnpm\/([^/]+)\/node_modules\/((?:@[^/]+\/)?[^/]+)\//;
 
+/** 版の形（SemVer。前の版の印と、組み立ての情報も）。全体が合うものだけを読む。 */
+const SEMVER = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/;
+
+/** ライセンスを調べた表にある包みか（`constructor` のような、オブジェクトが受け継ぐ名前は当てない）。 */
+function isKnownInside(name: string): boolean {
+  return Object.hasOwn(BUNDLED_INSIDE_LICENSES, name);
+}
+
 /** `node_modules` の下の包みの名前（スコープつきも）。`node_modules` の下でなければ undefined。 */
 function packageOf(id: string): string | undefined {
   const match = /[\\/]node_modules[\\/]((?:@[^\\/]+[\\/])?[^\\/]+)[\\/][^]*$/.exec(id);
@@ -71,7 +79,7 @@ export function bundledInside(source: string, within: string): BundledInsideScan
     const [, folder = '', name = ''] = PNPM_PATH.exec(path) ?? [];
     const prefix = `${name.replace('/', '+')}@`;
     const version = folder.startsWith(prefix) ? (folder.slice(prefix.length).split('_')[0] ?? '') : '';
-    if (name !== '' && /^\d+\.\d+\.\d+/.test(version)) {
+    if (name !== '' && SEMVER.test(version)) {
       found.push({ name, version, within });
     } else {
       unread.push(path);
@@ -85,7 +93,7 @@ export function bundledInsideSection(found: readonly BundledInside[]): string {
   const rows = [...new Map(found.map((each) => [`${each.within} ${each.name}@${each.version}`, each])).values()]
     .sort((a, b) => a.within.localeCompare(b.within) || a.name.localeCompare(b.name))
     .map((each) => {
-      const known = BUNDLED_INSIDE_LICENSES[each.name];
+      const known = isKnownInside(each.name) ? BUNDLED_INSIDE_LICENSES[each.name] : undefined;
       return `| ${each.name} | ${each.version} | ${known?.license ?? ''} | ${known?.repository ?? ''} | ${each.within} |`;
     });
   return [
@@ -133,7 +141,7 @@ export function bundledInsideLicenses(): Plugin {
         if (unread.length > 0) {
           this.error(`依存の中の、包みと版を読めない元のファイルの印がある: ${unread.slice(0, 5).join(' / ')}（vite.mcp.config.ts の bundledInside を直す）`);
         }
-        const unknown = [...new Set(found.map((each) => each.name))].filter((name) => !(name in BUNDLED_INSIDE_LICENSES));
+        const unknown = [...new Set(found.map((each) => each.name))].filter((name) => !isKnownInside(name));
         if (unknown.length > 0) {
           this.error(`依存の中にまとめて入っている、ライセンスを調べていない包みがある: ${unknown.join(', ')}（vite.mcp.config.ts の BUNDLED_INSIDE_LICENSES に足す）`);
         }

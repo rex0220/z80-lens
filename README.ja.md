@@ -166,7 +166,7 @@ Claude Desktop では、`claude_desktop_config.json` に:
 | `z80_history` | 履歴の中を動く（戻る・進む・位置へ・最新へ・検索）。ステップを解説する |
 | `z80_build_share_url` | ソースを Web アプリで開く `#code=` の URL を作る |
 
-結果は JSON で、文と `structuredContent` の両方に入ります。失敗した呼び出しは `isError` が付き、`{"error": {"kind": ...}}` を返します。種類の一覧は `z80_get_board_spec` にあります。
+結果は JSON で、文と `structuredContent` の両方に入ります。ツールが断った呼び出しは `isError` が付き、同じ 2 か所に `{"error": {"kind": ...}}` を返します。種類の一覧は `z80_get_board_spec` にあります。引数がツールの引数の形（型・範囲・必須の引数）に合わないときは、`isError` と英語の文だけが返り、`structuredContent` はありません。
 
 ## ライセンス
 

@@ -40,6 +40,15 @@ describe('bundledInside', () => {
     });
   });
 
+  it.each([
+    ['前の版の印', 'ajv@9.0.0-beta.1', '9.0.0-beta.1'],
+    ['組み立ての情報', 'ajv@9.0.0+build.5', '9.0.0+build.5'],
+    ['前の版の印と、後ろの _…', 'ajv@9.0.0-rc.2_zod@4.6.7', '9.0.0-rc.2'],
+  ])('SemVer の形の版は読む（%s）', (_label, folder, version) => {
+    const source = `//#region ../../node_modules/.pnpm/${folder}/node_modules/ajv/dist/core.js\n`;
+    expect(bundledInside(source, 'pkg')).toEqual({ found: [{ name: 'ajv', version, within: 'pkg' }], unread: [] });
+  });
+
   it('CRLF の改行でも読む', () => {
     const source = '//#region ../../node_modules/.pnpm/ajv@8.18.0/node_modules/ajv/dist/core.js\r\nconst a = 1;\r\n';
     expect(bundledInside(source, 'pkg').found).toEqual([{ name: 'ajv', version: '8.18.0', within: 'pkg' }]);
@@ -50,6 +59,10 @@ describe('bundledInside', () => {
     ['フォルダーと包みの名前の食い違い', '../../node_modules/.pnpm/ajv@8.18.0/node_modules/fast-uri/index.js'],
     ['版の無いフォルダー', '../../node_modules/.pnpm/ajv/node_modules/ajv/dist/core.js'],
     ['数でない版', '../../node_modules/.pnpm/ajv@latest/node_modules/ajv/dist/core.js'],
+    ['後ろに余りの付いた版', '../../node_modules/.pnpm/ajv@8.18.0broken/node_modules/ajv/dist/core.js'],
+    ['4 つの数の版', '../../node_modules/.pnpm/ajv@8.18.0.1/node_modules/ajv/dist/core.js'],
+    ['後ろに別の @ の付いた版', '../../node_modules/.pnpm/ajv@8.18.0@other/node_modules/ajv/dist/core.js'],
+    ['数の欠けた版', '../../node_modules/.pnpm/ajv@8.18/node_modules/ajv/dist/core.js'],
     ['包みの中のファイルの無い道筋', '../../node_modules/.pnpm/ajv@8.18.0/node_modules/ajv'],
   ])('node_modules の下を指すが読めない印は unread（%s）', (_label, path) => {
     expect(bundledInside(`//#region ${path}\n`, 'pkg')).toEqual({ found: [], unread: [path] });
@@ -174,6 +187,23 @@ describe('bundledInsideLicenses（組み立ての終わりに、ライセンス�
       }),
     ).toThrow(/ライセンスを調べていない包みがある: left-pad/);
   });
+
+  it.each(['constructor', 'toString', 'hasOwnProperty', '__proto__'])(
+    'オブジェクトが受け継ぐ名前（%s）の包みも、表に無ければ組み立てを止める',
+    (name) => {
+      const paths = fakeModules({
+        'pkg/index.mjs': `//#region ../../node_modules/.pnpm/${name}@1.0.0/node_modules/${name}/index.js\n`,
+      });
+      expect(() =>
+        generate({
+          'z80-lens-mcp.mjs': { type: 'chunk', modules: { [paths['pkg/index.mjs'] ?? '']: { renderedLength: 5 } } },
+          [MCP_LICENSE_FILE]: { type: 'asset', source: LICENSES },
+        }),
+      ).toThrow(`ライセンスを調べていない包みがある: ${name}`);
+      // 節だけを作っても、受け継いだ値（関数など）をライセンスの欄に書かない。
+      expect(bundledInsideSection([{ name, version: '1.0.0', within: 'pkg' }])).toContain(`| ${name} | 1.0.0 |  |  | pkg |`);
+    },
+  );
 
   it('包みと版を読めない印があれば、組み立てを止める', () => {
     const paths = fakeModules({ 'pkg/index.mjs': '//#region ../../node_modules/ajv/dist/core.js\n' });

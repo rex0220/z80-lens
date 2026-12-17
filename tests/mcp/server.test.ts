@@ -241,18 +241,65 @@ describe('MCP のサーバー', () => {
     expect(valueOfResult(state)).toMatchObject({ totals: { steps: 300_000 } });
   });
 
-  it('取り消し（notifications/cancelled）で、走らせているのを止める', async () => {
+  /** `session` のボードが走り出すまで待つ（区切りごとに手を離すので、その間に確かめられる）。 */
+  async function startedRunning(session: Session): Promise<void> {
+    for (let turn = 0; session.board.totalSteps === 0; turn++) {
+      if (turn > 10_000) {
+        throw new Error('走り出さない');
+      }
+      await new Promise((resolve) => setImmediate(resolve));
+    }
+  }
+
+  it('取り消し（notifications/cancelled）で、走らせているのを区切りで止める', async () => {
     const session = new Session();
     const { client } = await connect(session);
     valueOfResult(await client.call('z80_load_program', { format: 'assembly', text: COUNTER }).done);
     const running = client.call('z80_run', { maxSteps: 10_000_000 });
+    await startedRunning(session);
     await client.notify('notifications/cancelled', { requestId: running.id, reason: 'test' });
     // 取り消した呼び出しには答えが来ない（MCP の取り決め）。次の呼び出しは、走り終えた後に処理する。
     const state = valueOfResult(await client.call('z80_get_state', {}).done);
     const steps = (state.totals as { steps: number }).steps;
     expect(steps).toBeGreaterThan(0);
+    expect(steps % 65_536).toBe(0);
     expect(steps).toBeLessThan(10_000_000);
     expect(session.board.totalSteps).toBe(steps);
+  });
+
+  it.each([
+    ['z80_reset', {}],
+    ['z80_load_program', { format: 'assembly', text: '        HALT\n' }],
+    ['z80_run', { maxSteps: 1, dipSwitch: 0x2A, uartInput: 'a' }],
+    ['z80_step', { count: 5 }],
+    ['z80_input', { dipSwitch: 0x2A, uartText: 'a', sendBreak: true }],
+    ['z80_history', { action: 'back', count: 10 }],
+  ])('順番を待つ間に取り消した %s は、始めない（ボードを変えない）', async (name, args) => {
+    const session = new Session();
+    const { client } = await connect(session);
+    valueOfResult(await client.call('z80_load_program', { format: 'assembly', text: COUNTER }).done);
+    const running = client.call('z80_run', { maxSteps: 300_000 });
+    await startedRunning(session);
+    const cancelled = client.call(name, args);
+    await client.notify('notifications/cancelled', { requestId: cancelled.id, reason: 'test' });
+    const state = valueOfResult(await client.call('z80_get_state', {}).done);
+    expect(valueOfResult(await running.done)).toMatchObject({ steps: 300_000 });
+    expect(state).toMatchObject({
+      totals: { steps: 300_000 },
+      history: { position: 10_000, length: 10_000 },
+      devices: { dipSwitch: 0, uart: { rxCount: 0, breakDetected: false } },
+      program: { byteCount: 6 },
+    });
+  });
+
+  it('対になっていないサロゲートのあるソースは、共有の URL にしない（引数の形の誤り）', async () => {
+    const { client } = await connect();
+    const result = await client.call('z80_build_share_url', { source: '; \uD800' }).done;
+    expect(result.isError).toBe(true);
+    expect(result.structuredContent).toBeUndefined();
+    expect(result.content[0]?.text).toMatch(/^Input validation error: .*source must not contain unpaired surrogates/);
+    const paired = valueOfResult(await client.call('z80_build_share_url', { source: '; \uD83D\uDE00' }).done);
+    expect(paired.url).toMatch(/#code=1\./);
   });
 
   it('知らないツールの名前は、JSON-RPC の失敗', async () => {

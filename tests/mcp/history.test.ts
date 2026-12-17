@@ -162,6 +162,31 @@ describe('z80_history', () => {
     const result = valueOf(await history(session, { action: 'explain' }));
     expect(result.explained).toMatchObject({ position: 2, result: { status: 'executed', pc: 1 } });
     expect(result.explained?.explanation).toMatchObject({ kind: 'instruction', instruction: { mnemonic: 'LD A,n' } });
+    // 同じ答えの `step`（今の位置へ着いたステップ）も、未実装の結果でなく、記録のステップ。
+    expect(result).toMatchObject({ position: 2, length: 2, atLatest: true });
+    expect(result.step).toEqual(result.explained?.result);
+  });
+
+  it.each(['latest', 'back', 'forward'] as const)(
+    'returns the recorded step, not the unimplemented result, for %s after an unimplemented opcode',
+    async (action) => {
+      const session = await sessionWith('        ORG  0x0000\n        NOP\n        LD   A,1\n        DB   0xED,0x00\n');
+      valueOf(await run(session, { maxSteps: 10 }));
+      expect(session.board.lastStep?.status).toBe('unimplemented');
+      const result = valueOf(await history(session, { action }));
+      const position = action === 'back' ? 1 : 2;
+      expect(result).toMatchObject({ position, step: { status: 'executed', pc: position - 1 } });
+    },
+  );
+
+  it('returns no step at position 0 when the first opcode is unimplemented', async () => {
+    const session = await sessionWith('        ORG  0x0000\n        DB   0xED,0x00\n');
+    expect(valueOf(await run(session, { maxSteps: 1 }))).toMatchObject({ steps: 0, stopReason: 'unimplemented', last: { status: 'unimplemented' } });
+    expect(session.board.lastStep?.status).toBe('unimplemented');
+    for (const action of ['latest', 'back', 'forward'] as const) {
+      expect(valueOf(await history(session, { action }))).toMatchObject({ position: 0, length: 0, atLatest: true, step: null });
+    }
+    expect(valueOf(await history(session, { action: 'seek', position: 0 }))).toMatchObject({ position: 0, step: null });
   });
 
   it('refuses to explain position 0 or a position outside the record', async () => {

@@ -45,4 +45,15 @@ describe.each(READMES)('%s の MCP のサーバーの節', (file, heading) => {
     expect(desktop).toEqual({ mcpServers: { [SERVER_NAME]: { command: 'node', args: [`/path/to/z80-lens/${built}`] } } });
     expect(blocks).toHaveLength(3);
   });
+
+  it('npm から起動するときの書き方（見出しの行を出さない `--silent`）を書いている', () => {
+    expect(section).toContain('`npm run --silent mcp`');
+  });
+
+  it('誤りの 2 つの形（ツールが断ったものと、引数の形の誤り）を書いている', () => {
+    const paragraph = section.split('\n').find((line) => line.includes('`{"error": {"kind": ...}}`')) ?? '';
+    expect(paragraph.match(/`isError`/g)).toHaveLength(2);
+    expect(paragraph.match(/`structuredContent`/g)).toHaveLength(2);
+    expect(paragraph).toContain('`z80_get_board_spec`');
+  });
 });
