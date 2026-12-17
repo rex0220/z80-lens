@@ -360,7 +360,8 @@ export const ja: Messages = {
       right: '右',
     },
     keyLabel: (name, bit) => `${name}キー（ビット ${bit}）`,
-    keyboardHint: 'キーボード（このパネルにフォーカスがあるとき）: 矢印キー、Z X C V = A B C D',
+    keyboardHint:
+      'キーボード（このパネルにフォーカスがあるとき）: 矢印キー、Z X C V = A B C D。ボタンの上では Space か Enter（押している間）',
   },
 
   sevenSegment: {

@@ -576,7 +576,29 @@ describe('キーの入力元（重ねて押す・離し忘れ）', () => {
     expect(workbench.board.keys.value).toBe(0x00);
   });
 
-  it('ボタンを押すと、そのポインターを捕まえる（外へ出ても、離すまで受け続ける）', async () => {
+  it('同じ番号のポインターが別のボタンを押し直した後、前のボタンへ遅れて届いた知らせは、新しいキーを離さない', async () => {
+    const { workbench } = await opened();
+    fireEvent.pointerDown(keyButton(0), { pointerId: 4 });
+    expect(workbench.board.keys.value).toBe(0x01);
+    // 離した知らせの無いまま、同じ番号で別のボタンを押した（前のキーは離れる）。
+    fireEvent.pointerDown(keyButton(1), { pointerId: 4 });
+    expect(workbench.board.keys.value).toBe(0x02);
+    // 前のボタンへの知らせは、どれも新しいキーを離さない。
+    fireEvent.lostPointerCapture(keyButton(0), { pointerId: 4 });
+    expect(workbench.board.keys.value).toBe(0x02);
+    fireEvent.pointerLeave(keyButton(0), { pointerId: 4 });
+    expect(workbench.board.keys.value).toBe(0x02);
+    fireEvent.pointerCancel(keyButton(0), { pointerId: 4 });
+    expect(workbench.board.keys.value).toBe(0x02);
+    fireEvent.pointerUp(keyButton(0), { pointerId: 4 });
+    expect(workbench.board.keys.value).toBe(0x02);
+    expect(keyButton(1).getAttribute('aria-pressed')).toBe('true');
+    // 新しいボタンで離せば、離れる。
+    fireEvent.pointerUp(keyButton(1), { pointerId: 4 });
+    expect(workbench.board.keys.value).toBe(0x00);
+  });
+
+  it('ボタンを押すと、そのポインターの番号で捕まえるよう頼む', async () => {
     const { workbench } = await opened();
     const capture = vi.fn();
     Object.defineProperty(keyButton(6), 'setPointerCapture', { configurable: true, value: capture });
@@ -609,6 +631,37 @@ describe('キーの入力元（重ねて押す・離し忘れ）', () => {
     act(() => keyButton(5).focus());
     expect(fireEvent.keyDown(keyButton(5), { code: 'Enter', key: 'Enter', isComposing: true })).toBe(true);
     expect(workbench.board.keys.value).toBe(0x00);
+  });
+
+  it('変換中でも、⌘ を押したら、キーボードで押していたキーを離す（ポインターのキーは残る）', async () => {
+    const { workbench } = await opened();
+    fireEvent.keyDown(region(), { code: 'KeyZ', key: 'z' });
+    fireEvent.pointerDown(keyButton(7), { pointerId: 31 });
+    expect(workbench.board.keys.value).toBe(0x90);
+    expect(fireEvent.keyDown(region(), { code: 'MetaLeft', key: 'Meta', metaKey: true, isComposing: true })).toBe(true);
+    expect(workbench.board.keys.value).toBe(0x80);
+  });
+
+  it('押した後に変換が始まったキーは、離すと離れるが、既定の動きは止めない', async () => {
+    const { workbench } = await opened();
+    fireEvent.keyDown(region(), { code: 'KeyZ', key: 'z' });
+    expect(workbench.board.keys.value).toBe(0x10);
+    expect(fireEvent.keyUp(region(), { code: 'KeyZ', key: 'Process', isComposing: true })).toBe(true);
+    expect(workbench.board.keys.value).toBe(0x00);
+
+    // ボタンの上の Space も同じ。
+    act(() => keyButton(5).focus());
+    fireEvent.keyDown(keyButton(5), { code: 'Space', key: ' ' });
+    expect(workbench.board.keys.value).toBe(0x20);
+    expect(fireEvent.keyUp(keyButton(5), { code: 'Space', key: 'Process', isComposing: true })).toBe(true);
+    expect(workbench.board.keys.value).toBe(0x00);
+  });
+
+  it('案内は、ボタンの上の Space・Enter も伝える', async () => {
+    await opened();
+    const hint = screen.getByText(/Z X C V = A B C D/);
+    expect(hint.textContent).toMatch(/Space/);
+    expect(hint.textContent).toMatch(/Enter/);
   });
 
   it.each([

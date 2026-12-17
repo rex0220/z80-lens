@@ -477,7 +477,8 @@ export const en = {
     /** ボタンの読み上げ。`bit` はビットの番号。 */
     keyLabel: (name: string, bit: string) => `${name} key (bit ${bit})`,
     /** キーボードの案内。 */
-    keyboardHint: 'Keyboard (while this panel has focus): arrow keys, Z X C V = A B C D',
+    keyboardHint:
+      'Keyboard (while this panel has focus): arrow keys, Z X C V = A B C D. On a focused key button, hold Space or Enter.',
   },
 
   /** 7 セグのパネル。 */

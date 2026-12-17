@@ -215,9 +215,17 @@ describe('Workbench のキー入力', () => {
 
     workbench.setSpeed('4mhz');
     workbench.run();
-    clock.frames(3);
-    workbench.pause();
+    // 初めのフレームは 1 命令だけ進む。まだ過去にいて、離れない。
+    clock.frame();
+    expect(workbench.board.history.isAtLatest).toBe(false);
+    expect(workbench.board.keys.value).toBe(0x04);
+    expect(workbench.getSnapshot().devices.keys).toBe(0x04);
+    // 最新に着いたフレームの終わりに離れる（次のフレームや Pause を待たない）。
+    clock.frame();
     expect(workbench.board.history.isAtLatest).toBe(true);
+    expect(workbench.board.keys.value).toBe(0x00);
+    expect(workbench.getSnapshot().devices.keys).toBe(0x00);
+    workbench.pause();
     expect(workbench.getSnapshot().devices.keys).toBe(0x00);
     // 離した後に実行した命令は、離れた値を読む（LED に写る）。
     for (let count = 0; count < 4; count++) {

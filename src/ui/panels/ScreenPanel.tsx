@@ -166,13 +166,14 @@ export const ScreenPanel = memo(function ScreenPanel({
   };
 
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>): void => {
-    // 日本語入力などの変換中のキーは、変換のためのものなので受けない。
-    if (event.nativeEvent.isComposing) {
+    if (META_CODES.has(event.code)) {
+      // ⌘ を押している間は、ほかのキーを離した知らせが届かないことがある（macOS）。先に離しておく
+      // （変換中でも離す。離すだけなので、変換のじゃまはしない）。
+      releaseSources(isKeyboardSource);
       return;
     }
-    if (META_CODES.has(event.code)) {
-      // ⌘ を押している間は、ほかのキーを離した知らせが届かないことがある（macOS）。先に離しておく。
-      releaseSources(isKeyboardSource);
+    // 日本語入力などの変換中のキーは、変換のためのものなので受けない。
+    if (event.nativeEvent.isComposing) {
       return;
     }
     const bit = keyBitOf(event);
@@ -192,7 +193,10 @@ export const ScreenPanel = memo(function ScreenPanel({
     if (!held.has(source)) {
       return;
     }
-    event.preventDefault();
+    // 押した後に変換が始まっていたら、離すだけにして、既定の動きは止めない（変換中のキーは変換のもの）。
+    if (!event.nativeEvent.isComposing) {
+      event.preventDefault();
+    }
     releaseFrom(source);
   };
 
@@ -216,7 +220,14 @@ export const ScreenPanel = memo(function ScreenPanel({
     }
     pressFrom(pointerSource(event.pointerId), bit);
   };
-  const release = (event: PointerEvent<HTMLButtonElement>): void => releaseFrom(pointerSource(event.pointerId));
+  // 離すのは、そのポインターが今このボタンのキーを押しているときだけ。同じ番号のポインターが、離した
+  // 知らせの無いまま別のボタンを押した後に、前のボタンへ遅れて届いた知らせは、新しいキーを離さない。
+  const release = (bit: number) => (event: PointerEvent<HTMLButtonElement>) => {
+    const released = held.releaseIfHolding(pointerSource(event.pointerId), bit);
+    if (released !== undefined) {
+      releaseUnlessHeld(released);
+    }
+  };
 
   // フォーカスのあるボタンは、Space・Enter でも押せる（押している間だけ）。
   const pressByKey = (bit: number) => (event: KeyboardEvent<HTMLButtonElement>) => {
@@ -237,7 +248,9 @@ export const ScreenPanel = memo(function ScreenPanel({
     if (!held.has(source)) {
       return;
     }
-    event.preventDefault();
+    if (!event.nativeEvent.isComposing) {
+      event.preventDefault();
+    }
     releaseFrom(source);
   };
   /** ボタンからフォーカスが外れたら、その上で押していたキーを離す（離した知らせは、移った先に届く）。 */
@@ -261,10 +274,10 @@ export const ScreenPanel = memo(function ScreenPanel({
         aria-describedby={inPast ? noticeId : undefined}
         disabled={inPast}
         onPointerDown={press(view.bit)}
-        onPointerUp={release}
-        onPointerCancel={release}
-        onLostPointerCapture={release}
-        onPointerLeave={release}
+        onPointerUp={release(view.bit)}
+        onPointerCancel={release(view.bit)}
+        onLostPointerCapture={release(view.bit)}
+        onPointerLeave={release(view.bit)}
         onKeyDown={pressByKey(view.bit)}
         onKeyUp={releaseByKey(view.bit)}
         onBlur={releaseButtonKeys(view.bit)}

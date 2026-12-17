@@ -60,6 +60,20 @@ export class HeldKeys {
   }
 
   /**
+   * 入力元 `source` が、キー `bit` を離した。その入力元が今押しているのが別のキーなら、何もしない
+   * （同じ入力元が別のキーを押し直した後に、前のキーの「離した」が遅れて届いたとき）。
+   *
+   * @returns 離したら、そのキーのビットの番号。何もしなかったら undefined。
+   */
+  releaseIfHolding(source: string, bit: number): number | undefined {
+    if (this.sources.get(source) !== bit) {
+      return undefined;
+    }
+    this.sources.delete(source);
+    return bit;
+  }
+
+  /**
    * `matches` に当たる入力元を、すべて離す。
    *
    * @returns 離した入力元が押していたキーのビットの番号（重なりは 1 つにまとめる）。

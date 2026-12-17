@@ -84,6 +84,23 @@ describe('HeldKeys', () => {
     expect(held.release('a')).toBe(1);
   });
 
+  it('押しているキーを名指しして離す。その入力元が別のキーを押していれば、何もしない', () => {
+    const held = new HeldKeys();
+    held.press('a', 0);
+    held.press('a', 1);
+    // 前のキー（0）の「離した」が遅れて届いても、今のキー（1）は離れない。
+    expect(held.releaseIfHolding('a', 0)).toBeUndefined();
+    expect(held.has('a')).toBe(true);
+    expect(held.isHeld(1)).toBe(true);
+    // 覚えの無い入力元も、何もしない。
+    expect(held.releaseIfHolding('b', 1)).toBeUndefined();
+    expect(held.isHeld(1)).toBe(true);
+    expect(held.releaseIfHolding('a', 1)).toBe(1);
+    expect(held.has('a')).toBe(false);
+    expect(held.isHeld(1)).toBe(false);
+    expect(held.releaseIfHolding('a', 1)).toBeUndefined();
+  });
+
   it('当たる入力元だけをまとめて離し、押していたキーを重なりなく返す', () => {
     const held = new HeldKeys();
     held.press('key:1', 0);
