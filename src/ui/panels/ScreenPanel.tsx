@@ -207,7 +207,7 @@ export const ScreenPanel = memo(function ScreenPanel({
             aria-label={t.screen.canvasLabel}
             width={SCREEN_WIDTH}
             height={SCREEN_HEIGHT}
-            className="aspect-[2/1] w-64 max-w-full rounded border border-line bg-canvas [image-rendering:pixelated] sm:w-96 xl:w-[32rem]"
+            className="box-content aspect-[2/1] w-64 max-w-full rounded border border-line bg-canvas [image-rendering:pixelated] sm:w-96 xl:w-[32rem]"
           />
           <div className="flex min-w-0 flex-col gap-3">
             <div className="flex items-start gap-6">

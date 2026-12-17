@@ -251,6 +251,18 @@ describe('画面', () => {
     step(2);
     expect(canvas().dataset.litPixels).toBe('2');
   });
+
+  it('点をちょうど整数倍に広げる（128 × 64 の画素を、枠線を幅に入れずに、にじませずに広げる）', async () => {
+    await renderApp(DRAW);
+    fireEvent.click(toggle());
+    expect(canvas().width).toBe(128);
+    expect(canvas().height).toBe(64);
+    // 枠線を幅に入れると、中身が 510 px になり、点の大きさがそろわない（ブラウザで見つけた）。
+    const classes = canvas().className.split(' ');
+    expect(classes).toContain('box-content');
+    expect(classes).toContain('aspect-[2/1]');
+    expect(classes).toContain('[image-rendering:pixelated]');
+  });
 });
 
 describe('キー', () => {

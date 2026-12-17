@@ -35,7 +35,10 @@ Everything runs in the browser. There is no server.
   | 8 LEDs | port `0x10` |
   | DIP switches | port `0x11` |
   | 7-segment LED (4 digits) | ports `0x12`–`0x15` (`0x12` is the leftmost digit) |
+  | 8 keys | port `0x20` (a bit is 1 while that key is held: Up, Down, Left, Right, A, B, C, D) |
+  | Screen (128 × 64 dots) | RAM `0xF000`–`0xF3FF` (1 bit per dot; bit 7 of a byte is its leftmost dot) |
 
+- **Screen and keys**: the **Screen and keys** panel shows RAM `0xF000`–`0xF3FF` as a 128 × 64 dot screen, with 8 buttons for the keys. A program draws by writing to that RAM, so going back through the history rewinds the screen too. The panel starts closed; choosing the sample game opens it.
 - **Speed**: 1 to 10,000 instructions per second, 4 MHz (4,000,000 T-states per second), or Max.
 - **Assembler**: [ASM80](https://github.com/asm80/asm80-core) (`@asm80/core`). Errors are listed with their line numbers.
 - **Samples**: 10 small programs (LEDs, flags, stack, shadow registers, UART, 7-segment, interrupts, and a small game for the screen and keys) and **Palo Alto Tiny BASIC 2.0**. BASIC runs as Z80 machine code on the simulated CPU; type `PRINT 1+2` in the terminal.
@@ -53,6 +56,8 @@ Everything runs in the browser. There is no server.
 | UART terminal | <kbd>Ctrl</kbd>+<kbd>C</kbd> | Send a Break |
 | UART terminal | <kbd>Enter</kbd> | Send CR, LF or CR+LF (the **Enter key** setting) |
 | UART terminal | <kbd>Backspace</kbd> | Send BS (`0x08`) |
+| Screen and keys panel | <kbd>↑</kbd> <kbd>↓</kbd> <kbd>←</kbd> <kbd>→</kbd> | Hold the Up, Down, Left and Right keys of the board (only while the panel has the focus) |
+| Screen and keys panel | <kbd>Z</kbd> <kbd>X</kbd> <kbd>C</kbd> <kbd>V</kbd> | Hold the A, B, C and D keys of the board |
 | History search | <kbd>Enter</kbd> | Find previous |
 | Copy URL result | <kbd>Escape</kbd> | Close ("Copied" goes away by itself) |
 
@@ -93,7 +98,7 @@ Besides assembly source, Z80 Lens loads Intel HEX files (`.ihx`, `.hex`). Press 
 - Records `00` (data) and `01` (end of file) are read, `02` and `04` only with the value 0, and `03` and `05` as the start address. Addresses above `0xFFFF`, an address written twice, a wrong checksum and a missing end-of-file record are errors: a notice gives the line number, and the board is left unchanged.
 - Files up to 1 MiB. Symbol files (`.map`, `.noi`) are not read.
 
-[`bsp/sdcc/`](./bsp/sdcc/) is a minimal board support package for writing programs in C with SDCC 4.2 or later: startup code, a header with the ports, functions for the UART, LEDs, DIP switches and 7-segment display, and two examples with their built `.ihx` files.
+[`bsp/sdcc/`](./bsp/sdcc/) is a minimal board support package for writing programs in C with SDCC 4.2 or later: startup code, a header with the ports, functions for the UART, LEDs, DIP switches, 7-segment display, keys and screen, and three examples with their built `.ihx` files.
 
 ```sh
 cd bsp/sdcc
