@@ -4,17 +4,25 @@ import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 /**
  * 語と語の間（空白・改行と、`/* … *\/`・`// …` のコメント）。正規表現の一部。
  * ブロックのコメントは、最初の `*\/` で必ず終わる形（後ろの `*\/` まで伸ばして、間の `(` などを飲み込まない）。
- * 行のコメントは、JavaScript の改行（LF・CR・CRLF・U+2028・U+2029）で終わる。
- * 3 つの形は、頭の 1・2 文字で分かれる（同じところを 2 通りに読まない）ので、読み直しは長さに比例して済む。
+ * 行のコメントは、JavaScript の改行（LF・CR・CRLF・U+2028・U+2029）で終わる。CRLF は、いつも 2 文字で 1 つの
+ * 終わりとして読む（CR だけで終えて、LF を空白として読む形を作らない。2 通りに読めると、続くと指数の手間になる）。
+ * 3 つの形は、頭の 1・2 文字で分かれ、それぞれの中も 1 通りにしか読めないので、1 か所から読む手間は長さに比例する。
+ * ただし、読み始める場所ごとに読むので、`import`・`from` などの語がコメントの中に何千も並ぶと、全体では 2 乗になる
+ * （読むのはこのリポジトリのソースだけなので、許容する。S2c1-12）。
  * コメントの中の引用符・`;` などは見ない（正規表現で拾う検査の限界。S2c1-12）。
  */
-export const GAP = String.raw`(?:\s|/\*[^*]*\*+(?:[^/*][^*]*\*+)*/|//[^\r\n\u2028\u2029]*(?:\r\n|[\r\n\u2028\u2029]))*`;
+export const GAP = String.raw`(?:\s|/\*[^*]*\*+(?:[^/*][^*]*\*+)*/|//[^\r\n\u2028\u2029]*(?:\r\n|\r(?!\n)|[\n\u2028\u2029]))*`;
 
-/** `import(…)`・`require(…)`。括弧の中の頭の空白とコメントは、読み直さない形（先読みと後方参照）で飛ばす。 */
-const DYNAMIC_IMPORT = new RegExp(String.raw`\b(?:import|require)${GAP}\((?=(${GAP}))\1([^)]*)\)`, 'g');
-
-/** 文字列リテラル 1 つと、その後ろの空白とコメントだけ（動的 import の引数）。 */
-const LITERAL_ARGUMENT = new RegExp(String.raw`^(['"])([^'"\n]*)\1${GAP}$`);
+/**
+ * `import(…)`・`require(…)`。括弧の中の頭の空白とコメントは、読み直さない形（先読みと後方参照）で飛ばす。
+ * 引数が文字列リテラル 1 つと、後ろの空白とコメントだけなら、その中身（3 つ目の組）を取る（後ろのコメントの中の
+ * `)` で切らない）。そうでなければ、閉じ括弧までの式（5 つ目の組）を取る。後ろの空白とコメントも、読み直さない形で
+ * 飛ばす（文字列の後ろに式が続くと、閉じ括弧までの式に移る）。組の 1 つ目と 4 つ目は、読み直さないための先読み。
+ */
+const DYNAMIC_IMPORT = new RegExp(
+  String.raw`\b(?:import|require)${GAP}\((?=(${GAP}))\1(?:(['"])([^'"\n]*)\2(?=(${GAP}))\4\)|([^)]*)\))`,
+  'g',
+);
 
 /**
  * ソースコードから、ほかのモジュールへの参照先（モジュール指定子）をすべて取り出す。
@@ -26,8 +34,8 @@ const LITERAL_ARGUMENT = new RegExp(String.raw`^(['"])([^'"\n]*)\1${GAP}$`);
  * 見逃すより多めに拾うほうが検査として安全なので、そのままにしている。
  * 語と語の間には、空白のほかにコメント（`/* … *\/`・`// …`）があってもよい（`from /* API *\/ '../core'`）。
  *
- * 動的 import / require の引数が文字列リテラルでない場合は、引数の式をそのまま返す。
- * 式は相対パスの形をしていないので、呼び出し側の検査で必ず違反になる。
+ * 動的 import / require の引数が文字列リテラルでない場合は、引数の式を、最初の閉じ括弧までそのまま返す
+ * （`import(fn(x))` は `fn(x`）。式は相対パスの形をしていないので、呼び出し側の検査で必ず違反になる。
  */
 export function extractModuleSpecifiers(source: string): string[] {
   const specifiers: string[] = [];
@@ -42,12 +50,10 @@ export function extractModuleSpecifiers(source: string): string[] {
     specifiers.push(match[2] ?? '');
   }
 
-  // import(…) / require(…)。引数は、頭の空白とコメントを除いて、閉じ括弧までを取り、文字列リテラルなら中身を返す
+  // import(…) / require(…)。引数が文字列リテラルなら中身、そうでなければ閉じ括弧までの式
   // （括弧の中を、引数と後ろのコメントの 2 つの部分で取り合わない。取り合うと、長いコメントの並びで 2 乗の手間になる）。
   for (const match of source.matchAll(DYNAMIC_IMPORT)) {
-    const argument = match[2] ?? '';
-    const literal = LITERAL_ARGUMENT.exec(argument);
-    specifiers.push(literal ? (literal[2] ?? '') : argument);
+    specifiers.push(match[2] !== undefined ? (match[3] ?? '') : (match[5] ?? ''));
   }
 
   return specifiers;

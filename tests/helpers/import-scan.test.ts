@@ -78,6 +78,75 @@ describe('extractModuleSpecifiers', () => {
     expect(extractModuleSpecifiers('import(name /* a */);')).toEqual(['name /* a */']);
   });
 
+  it.each([
+    "import('./x' /* ) */)",
+    "import('./x' /* )) */)",
+    "import('./x' // )\n)",
+    "import('./x' // )\r)",
+    "import('./x' // )\r\n)",
+    "import('./x' // )\u2028)",
+    "import('./x' // )\u2029)",
+    "require('./x' /* ) */)",
+    'require("./x" // )\n)',
+    "import(/* ( */ './x' /* ) */)",
+    "import('./x' /* ) */ /* ( */)",
+  ])('文字列の後ろのコメントの閉じ括弧で切らない: %j（2 回目の再レビューの Minor-01）', (source) => {
+    expect(extractModuleSpecifiers(source)).toEqual(['./x']);
+  });
+
+  it('文字列の後ろのコメントの閉じ括弧の後も、続きの import を拾う。文字列の中の閉じ括弧も切らない', () => {
+    const source = ["import('./first' /* ) */);", "import('./second' // )\r\n);", "import('react');"].join('\n');
+    expect(extractModuleSpecifiers(source)).toEqual(['./first', './second', 'react']);
+    // 逆向きの検査（loader を import しない）は、指定子の終わりの loader を見る。前の作りは `'../loader' // ` を返した。
+    expect(extractModuleSpecifiers("import('../loader' // )\n);")).toEqual(['../loader']);
+    expect(extractModuleSpecifiers("import('./dir)/file');")).toEqual(['./dir)/file']);
+  });
+
+  it.each([
+    'import(fn(x))',
+    'import(`./${a(b)}`)',
+    'import(`./${name}`)',
+    "import('./x' /* ) */ + suffix)",
+    "import('./x' // )\n + suffix)",
+    "import('./x' + fn(name))",
+    "require('./x' /* ) */ + suffix)",
+    "import(\n'./x'\n+ suffix\n)",
+    'import()',
+  ])('文字列でない引数 %j は、中の相対パスとして通さない（何かは返す）', (source) => {
+    const root = '/project/src/loader';
+    const specifiers = extractModuleSpecifiers(source);
+    expect(specifiers).toHaveLength(1);
+    expect(specifiers.filter((specifier) => isRelativeImportInside(root, `${root}/intel-hex.ts`, specifier))).toEqual([]);
+  });
+
+  it.each([
+    ['LF', '\n'],
+    ['CR', '\r'],
+    ['CRLF', '\r\n'],
+    ['U+2028', '\u2028'],
+    ['U+2029', '\u2029'],
+  ])('%s で終わる行のコメントが続いても、それぞれの形の指定子を拾う', (_label, newline) => {
+    const comments = `// comment${newline}`.repeat(5);
+    const source = [
+      `export * from ${comments}'../core';`,
+      `import ${comments}'./setup';`,
+      `import(${comments}'./lazy'${comments});`,
+      `require(${comments}'node:fs'${comments});`,
+    ].join('\n');
+    expect(extractModuleSpecifiers(source)).toEqual(['../core', './setup', './lazy', 'node:fs']);
+  });
+
+  it('CRLF の行のコメントが続いても、長さに比例した手間で済む（2 回目の再レビューの Major-01）', () => {
+    // 前の作りは、CRLF を「CRLF」とも「CR と、空白としての LF」とも読めたので、行が 2 つ増えるごとに約 4 倍かかった
+    // （26 行で 1 つ 1 秒ほど。行を増やしすぎると、前の作りに戻ったときに、失敗せずに終わらなくなる）。
+    const comments = '//x\r\n'.repeat(26);
+    const started = performance.now();
+    expect(extractModuleSpecifiers(`import ${comments}'./ok';`)).toEqual(['./ok']);
+    expect(extractModuleSpecifiers(`export * from ${comments}name`)).toEqual([]);
+    expect(extractModuleSpecifiers(`import('./ok' ${comments}+ suffix)`)).toEqual([`'./ok' ${comments}+ suffix`]);
+    expect(performance.now() - started).toBeLessThan(500);
+  });
+
   it('コメントの長い並びでも、長さに比例した手間で済む（再レビューの m-03）', () => {
     const count = 40_000;
     const started = performance.now();

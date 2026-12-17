@@ -107,40 +107,79 @@ describe('ビルドの設定', () => {
     expect(ignored.indexOf('!examples/counter.noi')).toBeGreaterThan(ignored.indexOf('*.noi'));
   });
 
-  it('make clean は、途中のファイルと C から作ったアセンブリだけを消す（名前に空白があっても。S2c1-12）', () => {
-    // 一時のフォルダーに Makefile を写し、ファイルを置いて、make clean を走らせる（SDCC は呼ばない）。
+  /**
+   * 一時のフォルダーに Makefile と examples/ を作り、`files` の空のファイル（`/` で終わる名前はフォルダー）を置いて、
+   * make clean を走らせる（SDCC は呼ばない）。終わりの値と、残ったファイル（フォルダーは `/` で終わる名前）を返す。
+   */
+  function makeClean(files: readonly string[]): { readonly status: number | null; readonly left: string[] } {
     const directory = mkdtempSync(join(tmpdir(), 'z80lens-clean-'));
     try {
       mkdirSync(join(directory, 'examples'));
       copyFileSync(join(SDCC_DIR, 'Makefile'), join(directory, 'Makefile'));
-      const kept = [
-        'crt0.s', 'z80lens.c', 'z80lens.h', 'check-rom.awk',
-        'examples/hello.c', 'examples/hello.ihx', 'examples/hello.noi', 'examples/counter.noi',
-        'examples/mine.c', 'examples/mine.ihx',
-        // 手で書いたアセンブリ（同じ名前の .c が無い）と、名前の一部が .s で終わる C。
-        'examples/hand.s', 'examples/hand.asm', 'examples/hand.s copy.c',
-      ];
-      const removed = [
-        'crt0.rel', 'crt0.lst', 'crt0.sym', 'crt0.rst', 'z80lens.rel', 'z80lens.asm',
-        'examples/hello.rel', 'examples/hello.asm', 'examples/hello.lst', 'examples/hello.sym', 'examples/hello.rst',
-        'examples/hello.map', 'examples/hello.lk', 'examples/hello.mem', 'examples/hello.cdb', 'examples/hello.adb',
-        'examples/mine.asm', 'examples/mine.noi', 'examples/hand.s copy.asm', 'examples/my notes.noi', 'examples/a b.rel',
-      ];
-      for (const name of [...kept, ...removed]) {
-        writeFileSync(join(directory, name), '');
+      for (const name of files) {
+        if (name.endsWith('/')) {
+          mkdirSync(join(directory, name));
+        } else {
+          writeFileSync(join(directory, name), '');
+        }
       }
       const result = spawnSync('make', ['clean'], { cwd: directory, encoding: 'utf8' });
+      // make を起動できなかったときは、その誤りを出す。
       if (result.error !== undefined) {
         throw result.error;
       }
-      expect(result.status).toBe(0);
       const left = readdirSync(directory, { recursive: true, encoding: 'utf8' })
-        .filter((path) => statSync(join(directory, path)).isFile())
-        .map((path) => path.split('\\').join('/'));
-      expect(left.sort()).toEqual(['Makefile', ...kept].sort());
+        .map((path) => (statSync(join(directory, path)).isDirectory() ? `${path}/` : path).split('\\').join('/'))
+        .filter((path) => path !== 'examples/')
+        .sort();
+      return { status: result.status, left };
     } finally {
       rmSync(directory, { recursive: true, force: true });
     }
+  }
+
+  it('make clean は、途中のファイルと C から作ったアセンブリだけを消す（名前に空白があっても。S2c1-12）', () => {
+    const kept = [
+      'crt0.s', 'z80lens.c', 'z80lens.h', 'check-rom.awk',
+      'examples/hello.c', 'examples/hello.ihx', 'examples/hello.noi', 'examples/counter.noi',
+      'examples/mine.c', 'examples/mine.ihx',
+      // 手で書いたアセンブリ（同じ名前の .c が無い）と、名前の一部が .s で終わる C。
+      'examples/hand.s', 'examples/hand.asm', 'examples/hand.s copy.c',
+    ];
+    const removed = [
+      'crt0.rel', 'crt0.lst', 'crt0.sym', 'crt0.rst', 'z80lens.rel', 'z80lens.asm',
+      'examples/hello.rel', 'examples/hello.asm', 'examples/hello.lst', 'examples/hello.sym', 'examples/hello.rst',
+      'examples/hello.map', 'examples/hello.lk', 'examples/hello.mem', 'examples/hello.cdb', 'examples/hello.adb',
+      'examples/mine.asm', 'examples/mine.noi', 'examples/hand.s copy.asm', 'examples/my notes.noi', 'examples/a b.rel',
+    ];
+    expect(makeClean([...kept, ...removed])).toEqual({ status: 0, left: ['Makefile', ...kept].sort() });
+  });
+
+  it('make clean は、- で始まる名前も消す（rm のオプションとして読まない。2 回目の再レビューの Minor-3）', () => {
+    const kept = ['-hand.s', 'examples/-mine.c'];
+    const removed = ['-broken.rel', '-x.lst', 'examples/-mine.asm', 'examples/-mine.rel', 'examples/-mine.noi'];
+    expect(makeClean([...kept, ...removed])).toEqual({ status: 0, left: ['Makefile', ...kept].sort() });
+  });
+
+  it('make clean は、名前の中の glob の文字・引用符・改行を、名前の一部として扱う', () => {
+    const stems = ['literal*', 'literal?', "single'quote", 'double"quote', 'line\nbreak', '[abc]'];
+    // 手で書いたアセンブリ（glob として読むと、literal* などに当たる名前）。
+    const kept = ['examples/literalX.asm', 'examples/a.asm', ...stems.map((stem) => `examples/${stem}.c`)];
+    const removed = stems.flatMap((stem) => [`examples/${stem}.asm`, `examples/${stem}.noi`]);
+    expect(makeClean([...kept, ...removed])).toEqual({ status: 0, left: ['Makefile', ...kept].sort() });
+  });
+
+  it.each([
+    ['C から作ったアセンブリ', ['examples/broken.c', 'examples/broken.asm/', 'examples/other.c', 'examples/other.asm']],
+    ['.noi', ['examples/a.noi/', 'examples/z.noi']],
+  ])('make clean は、%s の名前のフォルダーを消せなければ、失敗で終わる（2 回目の再レビューの Minor-1）', (_label, files) => {
+    const { status } = makeClean(files);
+    expect(status).not.toBeNull();
+    expect(status).not.toBe(0);
+  });
+
+  it('make clean は、消すものが無くても、examples/ が空でも、成功で終わる', () => {
+    expect(makeClean([])).toEqual({ status: 0, left: ['Makefile'] });
   });
 
   it('リンクの後に、ROM に入るかを確かめ、越えたら .ihx を消して止まる', () => {
@@ -242,14 +281,36 @@ describe('サイトの側は bsp/ を読まない（docs/architecture.md S2c1-6�
     expect(references.map(({ relativeFile, specifier }) => `${relativeFile} -> ${specifier}`)).toEqual([]);
   });
 
-  /** 道筋の形で bsp を書いたところ（`bsp/`・`/bsp`）。「bsp」の語だけ（コメントの文など）は当たらない。 */
-  const BSP_PATH = /\bbsp\/|\/bsp\b/;
+  /**
+   * 道筋の 1 区切りとして bsp を書いたところ: 前が行頭・空白・引用符・`(`・`/` の `bsp/`、後ろが `/`・引用符・空白・
+   * `)`・`?`・`#`・`;`・行の終わりの `/bsp`。「bsp」の語だけ（コメントの文など）や、名前の一部（`bsp-docs`・`my-bsp`）は
+   * 当たらない（2 回目の再レビューの Minor-2）。
+   */
+  const BSP_PATH = /(?:^|[\s'"`(/])bsp\/|\/bsp(?=[\s'"`)?#/;]|$)/;
 
   it('見分け方そのもの: 道筋の形だけに当たる', () => {
-    for (const line of ["new URL('../../bsp/sdcc/examples/hello.ihx', import.meta.url)", "import.meta.glob('../../bsp/**/*.ihx')", "@source '../../bsp';", "import hex from '/bsp/x.ihx?raw';"]) {
+    for (const line of [
+      "new URL('../../bsp/sdcc/examples/hello.ihx', import.meta.url)",
+      "import.meta.glob('../../bsp/**/*.ihx')",
+      "@source '../../bsp';",
+      "import hex from '/bsp/x.ihx?raw';",
+      'import dir from "../../bsp/";',
+      "@import '../../bsp/x.css';",
+      'background: url(../../bsp/x.png);',
+      "import raw from '../../bsp?raw';",
+      'bsp/sdcc/README.md',
+    ]) {
       expect(BSP_PATH.test(line), line).toBe(true);
     }
-    for (const line of ['// The bsp is distributed separately.', '* BOM・NBSP・全角の空白', "const name = 'bspline';"]) {
+    for (const line of [
+      '// The bsp is distributed separately.',
+      '* BOM・NBSP・全角の空白',
+      "const name = 'bspline';",
+      "const docs = 'https://example.com/bsp-docs';",
+      "import x from '../bsp-utils/index';",
+      "import y from '../my-bsp/example';",
+      "const z = 'mybsp/x';",
+    ]) {
       expect(BSP_PATH.test(line), line).toBe(false);
     }
   });

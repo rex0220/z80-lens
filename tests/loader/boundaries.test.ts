@@ -36,14 +36,28 @@ function isAllowed(relativeFile: string, specifier: string): boolean {
   return isRelativeImportInside(LOADER_DIR, file, specifier) || isCoreApi(file, specifier);
 }
 
+/** 名前（`import type X from` の X、`export type * as X from` の X）。 */
+const IDENTIFIER = String.raw`[A-Za-z_$][\w$]*`;
+
+/**
+ * 型だけの文で、`type` と `from` の間に来るもの: `{ … }`、`*`（`* as X` も）、既定の import の名前。
+ * `import type from './x'`（`type` という名前の値の import）は、名前（`from`）の後ろに `from` が無いので当たらない。
+ */
+const TYPE_ONLY_CLAUSE = String.raw`(?:\{[^}'"]*\}|\*(?:${GAP}as\b${GAP}${IDENTIFIER})?|${IDENTIFIER})`;
+
 /**
  * `source` の中の、`from '…'` のある import と export の文（`type` だけのものか、と行き先）。
- * 型だけの文は `import type …`・`export type …`（間にコメントがあってもよい）。`import { type A }` は、実行のときにも
- * 残るので型だけでない。`{ … }` の中のコメントに引用符か `;` があると、その文は拾えない（正規表現の限界）。そのときは
- * 型だけの文として引かれず、値の import に数えられる（違反を見逃す側でなく、多めに数える側に倒れる。S2c1-12）。
+ * 型だけの文は、`import type { … }`・`import type * as X`・`import type X`・`export type { … }`・`export type *`
+ * （`* as X` も）に `from` が続くものだけ（間にコメントがあってもよい）。ほかの形は値の文として数える:
+ * `import { type A }`（実行のときにも残る）、`import type, { A }`（`type` という名前の値）、`export type T = …` の後ろの
+ * 別の文（S2c1-12 の 2 回目の再レビュー）など。`{ … }` の中のコメントに引用符か `}` があると、型だけの文として
+ * 引かれず、値の import に数えられる（違反を見逃す側でなく、多めに数える側に倒れる）。
  */
 function listFromStatements(source: string): { readonly typeOnly: boolean; readonly specifier: string }[] {
-  const statement = new RegExp(String.raw`\b(?:import|export)\b(${GAP}type\b)?[^'";]*?\bfrom${GAP}(['"])([^'"\n]*)\2`, 'g');
+  const statement = new RegExp(
+    String.raw`\b(?:import|export)\b(?:(${GAP}type\b${GAP}${TYPE_ONLY_CLAUSE}${GAP})|[^'";]*?)\bfrom${GAP}(['"])([^'"\n]*)\2`,
+    'g',
+  );
   return Array.from(source.matchAll(statement), (match) => ({
     typeOnly: match[1] !== undefined,
     specifier: match[3] ?? '',
@@ -120,6 +134,34 @@ describe('規則そのもの（検査が空振りしないことの確認）', (
     expect(listFromStatements("import /* type */ { Board } from '../core';")).toEqual([
       { typeOnly: false, specifier: '../core' },
     ]);
+  });
+
+  it.each([
+    // 型の別名の後ろの、値の文を型だけと数えない（2 回目の再レビューの Major-02。前の作りは、間の文ごと型だけにした）。
+    ["export /* API */ type T = number\nexport { Board } from '../core';", false],
+    ["export type T = number\nimport { Board } from '../core';", false],
+    ["export type { A }\nimport { Board } from '../core';", false],
+    // type という名前の値の import。
+    ["import type from '../core';", false],
+    ["import /* API */ type, { Board } from '../core';", false],
+    // 型だけの、ほかの形。
+    ["export /* API */ type * from '../core';", true],
+    ["export /* API */ type * as Types from '../core';", true],
+    ["import type * as Core from '../core';", true],
+    ["import type Core from '../core';", true],
+    ["import type { A /* ; */ } from '../core';", true],
+  ] as const)('%j の型だけの印は %s', (source, typeOnly) => {
+    expect(listFromStatements(source)).toEqual([{ typeOnly, specifier: '../core' }]);
+  });
+
+  it('CRLF の行のコメントが続いても、長さに比例した手間で済む（2 回目の再レビューの Major-01）', () => {
+    // 前の作りは、CRLF を 2 通りに読めたので、26 行で 1 つ 1 秒ほどかかった（2 行ごとに約 4 倍）。行を増やしすぎると、
+    // 前の作りに戻ったときに、失敗せずに終わらなくなる（2 か所に挟むと、2 か所の行の数を合わせた手間になる）。
+    const comments = '//x\r\n'.repeat(26);
+    const started = performance.now();
+    expect(listFromStatements(`import ${comments}name`)).toEqual([]);
+    expect(listFromStatements(`export type ${comments}T = 1`)).toEqual([]);
+    expect(performance.now() - started).toBeLessThan(500);
   });
 });
 

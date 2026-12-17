@@ -10,8 +10,8 @@
 //    ビルドに入る道（読み込む・`new URL` で置く・埋め込む）は、vite.config.ts が tests/ の下を断って塞ぐ。
 //    SDCC の BSP（bsp/sdcc/。サイトに入れない。docs/architecture.md S2c1-6）の目印も、同じに探す:
 //    - 文字: BSP_TEXT_MARKERS（C・アセンブリ・README にだけある語）
-//    - サンプルの .ihx（BSP_HEX_FILES）の 1 行の一部（45 文字）の、そのままの文字と Base64・Base64URL
-//      （`?raw` で文字として、`?url` で別のファイルか `data:` URL として入ったもの）
+//    - BSP のファイルすべて（BSP_FILES）の一部（45 バイト）の、そのままのバイト列・16 進の文字・Base64・Base64URL
+//      （`?raw` で文字として、`?url` で別のファイルか `data:` URL として入ったもの。目印の取り方は bspMarkerStart）
 //    src/ が bsp/ の道筋を書かないことはテスト（tests/bsp/files.test.ts）が見る。こちらは、書き方によらず
 //    （広い glob・組み立てた文字など）、できあがったものに中身が入っていないことを見る。
 // 2. dist/ の中は、普通のファイルとフォルダーだけ（シンボリックリンクなどは置かない）。
@@ -67,11 +67,36 @@ const TEXT_MARKERS = ['zexdoc', 'zexall', 'instruction set exerciser', 'instruct
  */
 const BSP_TEXT_MARKERS = ['__sfr __at', 'uart_print', 's__initializer', 'hello from sdcc on z80 lens', 'sdcc bsp for z80 lens'];
 
-/** バイト列の目印を取る、BSP のサンプルの .ihx。 */
-const BSP_HEX_FILES = ['hello.ihx', 'counter.ihx'].map((name) => ({
-  name,
-  path: join(ROOT, 'bsp', 'sdcc', 'examples', name),
-}));
+/**
+ * バイト列の目印を取る、BSP のファイル（bsp/sdcc/ の下の、git が持つものすべて。`.gitignore` は除く）。ファイルを
+ * 足したら、ここにも足す（tests/scripts/check-dist.test.ts が、git が持つ BSP のファイルのそれぞれを偽の dist に
+ * 入れて、見つかることを見る）。
+ */
+const BSP_FILES = [
+  'Makefile',
+  'README.md',
+  'README.ja.md',
+  'check-rom.awk',
+  'crt0.s',
+  'z80lens.c',
+  'z80lens.h',
+  'examples/hello.c',
+  'examples/hello.ihx',
+  'examples/hello.noi',
+  'examples/counter.c',
+  'examples/counter.ihx',
+  'examples/counter.noi',
+].map((name) => ({ name, path: join(ROOT, 'bsp', 'sdcc', ...name.split('/')) }));
+
+/**
+ * BSP の目印の窓にする、そのままの文字が続くところ: 印字できる ASCII のうち、JavaScript の文字列にすると書き換わり
+ * うるもの（引用符 3 つ・`\`・`$`・`<`）を除いたもの。改行・タブも含まない（`?raw` で文字列になると `\n`・`\t` になる）。
+ * 目印の長さと Base64 のずれ（2 バイト）だけ続くところを探す。
+ */
+const BSP_PLAIN_RUN = new RegExp(`[\\x20\\x21\\x23\\x25\\x26\\x28-\\x3B\\x3D-\\x5B\\x5D-\\x5F\\x61-\\x7E]{${WINDOW_LENGTH + 2},}`, 'g');
+
+/** BSP の目印の窓に要る、違う文字の数（`-----` のような、どこにでもある並びを選ばない）。 */
+const BSP_DISTINCT_CHARACTERS = 12;
 
 /** dist/ に無ければならないファイル。 */
 const REQUIRED_FILES = ['index.html', 'third-party-licenses.md'];
@@ -230,22 +255,31 @@ function zexdocMarkers() {
 }
 
 /**
- * BSP のサンプルの .ihx の、バイト列の目印。目印は、改行を含まない 1 行の中から取る（`?raw` で JavaScript の
- * 文字列になると、改行は `\n` に書き換わる）。目印の長さと Base64 のずれ（2 バイト）が入る、最初の行の頭から。
+ * BSP のファイル 1 つの、目印の窓の位置。`?raw` で JavaScript の文字列になっても、そのままの文字で残るところ
+ * （BSP_PLAIN_RUN）のうち、違う文字が BSP_DISTINCT_CHARACTERS 種類以上ある最初の窓。そういうところが無ければ、
+ * 2 行目の頭（1 行目は、どのファイルにもある SPDX の行）。そのときも、別のファイルや Base64 で入ったものは見つかる。
+ * 文字として入ったものは、BSP_TEXT_MARKERS の語で見つける（テストが、ファイルごとに確かめる）。
  *
- * @returns {ByteMarker[]}
+ * @param {Buffer} content
+ * @returns {number}
  */
-function bspMarkers() {
-  return BSP_HEX_FILES.flatMap(({ name, path }) => {
-    const content = readFileSync(path);
-    let start = 0;
-    for (const line of content.toString('latin1').split('\n')) {
-      if (line.replace(/\r$/, '').length >= WINDOW_LENGTH + 2) {
-        return byteMarkers(name, content, start);
+function bspMarkerStart(content) {
+  const text = content.toString('latin1');
+  for (const run of text.matchAll(BSP_PLAIN_RUN)) {
+    for (let start = run.index; start + WINDOW_LENGTH + 2 <= run.index + run[0].length; start += 1) {
+      if (new Set(text.slice(start, start + WINDOW_LENGTH)).size >= BSP_DISTINCT_CHARACTERS) {
+        return start;
       }
-      start += line.length + 1;
     }
-    throw new Error(`${name} に、目印を取れる長さの行が無い`);
+  }
+  return text.indexOf('\n') + 1;
+}
+
+/** @returns {ByteMarker[]} BSP のファイルすべての、バイト列の目印。 */
+function bspMarkers() {
+  return BSP_FILES.flatMap(({ name, path }) => {
+    const content = readFileSync(path);
+    return byteMarkers(name, content, bspMarkerStart(content));
   });
 }
 

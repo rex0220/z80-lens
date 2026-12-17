@@ -1,5 +1,6 @@
 import { EditorView } from '@codemirror/view';
 import { act, cleanup, fireEvent, render, renderHook, screen, waitFor, within } from '@testing-library/react';
+import { StrictMode } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createAsm80Adapter } from '../../../src/assembler';
 import { PRESET_PROGRAMS } from '../../../src/roms/presets';
@@ -240,6 +241,34 @@ describe('ページへのドロップ', () => {
     expect(editorView().state.doc.toString()).toBe(SOURCE);
   });
 
+  it.each(['dragleave', 'drop'])('ドラッグの途中で Workbench が替わっても、%s で案内の枠を消す（2 回目の再レビューの Minor-2）', async (end) => {
+    const first = new Workbench({ clock: new FakeClock(), assembler: createAsm80Adapter() });
+    const second = new Workbench({ clock: new FakeClock(), assembler: createAsm80Adapter() });
+    const view = render(<App workbench={first} initialLang="ja" />);
+    dispatch(document.body, dragEvent('dragenter', ['Files']));
+    expect(dropGuide()).not.toBeNull();
+    view.rerender(<App workbench={second} initialLang="ja" />);
+    // まだ運んでいる途中（ページへのドロップを受け直さないので、数は残る）。
+    expect(dropGuide()).not.toBeNull();
+    if (end === 'drop') {
+      // 運び込み（dragenter）を足さずに落とす（足すと、受け直した場合の数も 0 に戻ってしまう）。
+      await act(async () => {
+        document.body.dispatchEvent(dragEvent('drop', ['Files'], [hexFile('hello.ihx', HEX_TEXT)]));
+        await Promise.resolve();
+      });
+      await waitFor(() => expect(second.getSnapshot().program?.kind).toBe('hex'));
+      expect(first.getSnapshot().program).toBeUndefined();
+    } else {
+      dispatch(document.body, dragEvent('dragleave', ['Files']));
+    }
+    expect(dropGuide()).toBeNull();
+    // 次のドラッグも、いつもどおり。
+    dispatch(document.body, dragEvent('dragenter', ['Files']));
+    expect(dropGuide()).not.toBeNull();
+    dispatch(document.body, dragEvent('dragleave', ['Files']));
+    expect(dropGuide()).toBeNull();
+  });
+
   it('文字のドラッグでは、案内の枠を出さない', async () => {
     await renderApp();
     const enter = dragEvent('dragenter', ['text/plain']);
@@ -363,13 +392,17 @@ describe('読み込みの寿命（S2c1-12 の M-1）', () => {
     expect(workbench.board.memory.peek(0x0100)).not.toBe(0x3E);
   });
 
-  /** 2 つの Workbench（どちらも `loadHex` を数える）と、Workbench を替えられる `useHexLoad`。 */
-  function swappable() {
+  /**
+   * 2 つの Workbench（どちらも `loadHex` を数える）と、Workbench を替えられる `useHexLoad`。`strict` なら StrictMode
+   * （開発のときの、効果の付け外しと付け直し）の中で描く。
+   */
+  function swappable(strict = false) {
     const first = new Workbench({ clock: new FakeClock(), assembler: createAsm80Adapter() });
     const second = new Workbench({ clock: new FakeClock(), assembler: createAsm80Adapter() });
     const loads = { first: vi.spyOn(first, 'loadHex'), second: vi.spyOn(second, 'loadHex') };
     const hook = renderHook(({ workbench }: { workbench: Workbench }) => useHexLoad(workbench, workbench.getSnapshot().program), {
       initialProps: { workbench: first },
+      ...(strict ? { wrapper: StrictMode } : {}),
     });
     return { first, second, loads, hook };
   }
@@ -436,6 +469,66 @@ describe('読み込みの寿命（S2c1-12 の M-1）', () => {
     });
     expect(first.getSnapshot().program).toBeUndefined();
     expect(second.getSnapshot().program).toMatchObject({ kind: 'hex', fileName: 'next.ihx' });
+  });
+
+  it.each([
+    ['そのまま', false],
+    ['StrictMode', true],
+  ])('別の Workbench を経て同じ Workbench に戻った後に、前の load を呼んでも何もしない（%s。2 回目の再レビューの Minor-1）', async (_label, strict) => {
+    const { first, loads, hook, second } = swappable(strict);
+    const oldLoad = hook.result.current.load;
+    hook.rerender({ workbench: second });
+    hook.rerender({ workbench: first });
+    const read = vi.fn(() => Promise.resolve(HEX_TEXT));
+    await act(async () => {
+      oldLoad([hexFile('old.ihx', read)]);
+      oldLoad([hexFile('notes.txt', HEX_TEXT)]);
+      await Promise.resolve();
+    });
+    // 読みもしない（名前の確かめの帯も出さない）。
+    expect(read).not.toHaveBeenCalled();
+    expect(loads.first).not.toHaveBeenCalled();
+    expect(loads.second).not.toHaveBeenCalled();
+    expect(hook.result.current.failure).toBeUndefined();
+    // 今の load は使える。
+    await act(async () => {
+      hook.result.current.load([hexFile('next.ihx', HEX_TEXT)]);
+      await Promise.resolve();
+    });
+    expect(loads.first).toHaveBeenCalledTimes(1);
+    expect(first.getSnapshot().program).toMatchObject({ kind: 'hex', fileName: 'next.ihx' });
+  });
+
+  it('同じ Workbench に戻った後に前の load を呼んでも、今の読み込みを捨てさせない', async () => {
+    const { first, loads, hook, second } = swappable();
+    const oldLoad = hook.result.current.load;
+    hook.rerender({ workbench: second });
+    hook.rerender({ workbench: first });
+    const pending = deferred();
+    act(() => hook.result.current.load([hexFile('next.ihx', () => pending.promise)]));
+    await act(async () => {
+      oldLoad([hexFile('old.ihx', HEX_TEXT)]);
+      await Promise.resolve();
+    });
+    await act(async () => {
+      pending.resolve(HEX_TEXT);
+      await pending.promise;
+    });
+    expect(loads.first).toHaveBeenCalledTimes(1);
+    expect(loads.second).not.toHaveBeenCalled();
+    expect(first.getSnapshot().program).toMatchObject({ kind: 'hex', fileName: 'next.ihx' });
+  });
+
+  it('StrictMode（開発のときの、効果の付け外しと付け直し）でも、付けた後の読み込みを捨てない', async () => {
+    const { first, loads, hook } = swappable(true);
+    const pending = deferred();
+    act(() => hook.result.current.load([hexFile('first.ihx', () => pending.promise)]));
+    await act(async () => {
+      pending.resolve(HEX_TEXT);
+      await pending.promise;
+    });
+    expect(loads.first).toHaveBeenCalledTimes(1);
+    expect(first.getSnapshot().program).toMatchObject({ kind: 'hex', fileName: 'first.ihx' });
   });
 });
 

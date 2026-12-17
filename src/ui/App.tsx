@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from 'react';
 import { listenForFileDrop } from './browser-file';
+import type { HexFile } from './browser-file';
 import { rememberLang } from './browser-lang';
 import { useHashShare } from './hooks/use-hash-share';
 import { useHexLoad } from './hooks/use-hex-load';
@@ -61,9 +62,16 @@ export function App({ workbench, initialLang, startupNotice, startupHref }: AppP
   const hexLoad = useHexLoad(workbench, snapshot.program);
   const [draggingFile, setDraggingFile] = useState(false);
   const loadHexFiles = hexLoad.load;
+  // 落とされたファイルは、いつも今の `load` に渡す。ページへのドロップは 1 回だけ受け始める（Workbench が替わっても
+  // 受け直さず、ドラッグの数をなくさない。受け直すと、案内の枠が消えなくなる。S2c1-12 の 2 回目の再レビュー）。
+  const dropHexFiles = useEffectEvent((files: readonly HexFile[]) => loadHexFiles(files));
   useEffect(
-    () => listenForFileDrop(window, { onDraggingChange: setDraggingFile, onDrop: loadHexFiles }),
-    [loadHexFiles],
+    () =>
+      listenForFileDrop(window, {
+        onDraggingChange: setDraggingFile,
+        onDrop: (files) => dropHexFiles(files),
+      }),
+    [],
   );
 
   // プログラムが載ったら（Assemble・サンプルの読み込み）、「Assemble を押すと載る」帯は役目を終える。

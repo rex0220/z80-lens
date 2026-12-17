@@ -1,8 +1,13 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { HexFile } from '../browser-file';
 import { checkHexFiles } from '../model/hex-load-text';
 import type { HexLoadFailure } from '../model/hex-load-text';
 import type { LoadedProgram, Workbench } from '../model/workbench';
+
+/** 画面の寿命の印（Workbench ごとに作る。比べるのは、同じオブジェクトか）。 */
+interface HexLoadLife {
+  readonly workbench: Workbench;
+}
 
 export interface HexLoad {
   /** 読み込めなかったこと（帯に出す）。無ければ undefined。 */
@@ -25,18 +30,22 @@ export function useHexLoad(workbench: Workbench, program: LoadedProgram | undefi
   const [failure, setFailure] = useState<HexLoadFailure>();
   const request = useRef(0);
   /**
-   * いまの画面の寿命（Workbench ごと・付けるたびに新しく作る。外したら undefined）。読み終えたときに、読み始めた
-   * ときと同じ寿命かを見る（画面を外した・Workbench が替わったら、読めても載せない。帯も出さない。S2c1-12 の M-1）。
+   * この描画の寿命の印。Workbench が替わるたびに新しく作る（A → B → A と戻っても、前の A の印とは別のもの）。
+   * `load` は作ったときの印を持ち、呼ばれたときと読み終えたときに、いまの寿命（`life`）と同じ印かを見る
+   * （S2c1-12 の M-1 と、再レビュー・2 回目の再レビューの Minor）。React が覚えた値を捨てて作り直しても、
+   * 印と `load` が一緒に替わるので、読み途中のものを捨てるだけで、別の Workbench には載せない。
    */
-  const life = useRef<{ readonly workbench: Workbench } | undefined>(undefined);
+  const token = useMemo<HexLoadLife>(() => ({ workbench }), [workbench]);
+  /** いまの寿命の印（付けている間だけ。外したら undefined）。 */
+  const life = useRef<HexLoadLife | undefined>(undefined);
 
-  // 描いた直後（ブラウザが出来事を渡す前）に入れ替える。
+  // 描いた直後（ブラウザが出来事を渡す前）に入れ替える。StrictMode の付け外しでは、同じ印を付け直す。
   useLayoutEffect(() => {
-    life.current = { workbench };
+    life.current = token;
     return () => {
       life.current = undefined;
     };
-  }, [workbench]);
+  }, [token]);
 
   const shownProgram = useRef(program);
   useEffect(() => {
@@ -49,9 +58,8 @@ export function useHexLoad(workbench: Workbench, program: LoadedProgram | undefi
 
   const load = useCallback(
     (files: readonly HexFile[]): void => {
-      // 前の Workbench の `load` を後から呼んでも、前の Workbench に載せず、今の読み込みも捨てない（S2c1-12 の再レビュー）。
-      const started = life.current;
-      if (started?.workbench !== workbench) {
+      // 前の寿命の `load` を後から呼んでも（同じ Workbench に戻った後も）、何もしない。今の読み込みも捨てない。
+      if (life.current !== token) {
         return;
       }
       const check = checkHexFiles(files);
@@ -66,7 +74,7 @@ export function useHexLoad(workbench: Workbench, program: LoadedProgram | undefi
       const { file } = check;
       file.text().then(
         (text) => {
-          if (id !== request.current || life.current !== started) {
+          if (id !== request.current || life.current !== token) {
             return;
           }
           const outcome = workbench.loadHex(file.name, text);
@@ -76,13 +84,13 @@ export function useHexLoad(workbench: Workbench, program: LoadedProgram | undefi
           }
         },
         () => {
-          if (id === request.current && life.current === started) {
+          if (id === request.current && life.current === token) {
             setFailure({ kind: 'file', problem: 'unreadable', name: file.name });
           }
         },
       );
     },
-    [workbench],
+    [token, workbench],
   );
 
   const dismiss = useCallback(() => setFailure(undefined), []);

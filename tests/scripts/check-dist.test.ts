@@ -172,17 +172,58 @@ describe('check-dist', () => {
   it('BSP のサンプルの .ihx が、文字（?raw）・別のファイル（?url）として入っていれば 1', () => {
     const raw = run(fakeDist({ 'assets/index-abc.js': `const hex = ${JSON.stringify(BSP_HELLO.toString('latin1'))};` }));
     expect(raw.status).toBe(1);
-    expect(raw.stderr).toContain('index-abc.js: hello.ihx のバイト列がある（SDCC の BSP の目印。');
+    expect(raw.stderr).toContain('index-abc.js: examples/hello.ihx のバイト列がある（SDCC の BSP の目印。');
     const asset = run(fakeDist({ 'assets/counter-abc.ihx': BSP_COUNTER }));
     expect(asset.status).toBe(1);
-    expect(asset.stderr).toContain('counter-abc.ihx: counter.ihx のバイト列がある');
+    expect(asset.stderr).toContain('counter-abc.ihx: examples/counter.ihx のバイト列がある');
   });
 
   it.each([0, 1, 2])('BSP のサンプルの .ihx を Base64 にしたもの（data: URL）が入っていれば 1（先頭に %i バイト足して、区切りをずらす）', (pad) => {
     const shifted = Buffer.concat([Buffer.alloc(pad, 0x0A), BSP_HELLO]);
     const result = run(fakeDist({ 'assets/index-abc.css': `a{background:url(data:text/plain;base64,${shifted.toString('base64')})}` }));
     expect(result.status).toBe(1);
-    expect(result.stderr).toMatch(/index-abc\.css: hello\.ihx の Base64（ずれ [012]）がある/);
+    expect(result.stderr).toMatch(/index-abc\.css: examples\/hello\.ihx の Base64（ずれ [012]）がある/);
+  });
+
+  /** git が持つ BSP のファイル（bsp/sdcc/ からの道筋。`.gitignore` は除く）。 */
+  function trackedBspFiles(): string[] {
+    const result = spawnSync('git', ['ls-files', '-z', '--', 'bsp/sdcc'], { cwd: ROOT, encoding: 'utf8' });
+    if (result.error !== undefined) {
+      throw result.error;
+    }
+    expect(result.status).toBe(0);
+    return result.stdout
+      .split('\0')
+      .filter((path) => path !== '' && path !== 'bsp/sdcc/.gitignore')
+      .map((path) => path.slice('bsp/sdcc/'.length));
+  }
+
+  it('git が持つ BSP のファイルのどれでも、文字（?raw）・別のファイル（?url）・Base64（data: URL。3 通りのずれ）で入っていれば見つける（2 回目の再レビューの M-1）', () => {
+    const names = trackedBspFiles();
+    expect(names).toEqual(expect.arrayContaining(['Makefile', 'check-rom.awk', 'z80lens.h', 'examples/counter.c']));
+    const files: Record<string, string | Buffer> = {};
+    names.forEach((name, index) => {
+      const content = readFileSync(join(ROOT, 'bsp', 'sdcc', name));
+      files[`assets/raw-${index}.js`] = `export default ${JSON.stringify(content.toString('utf8'))};`;
+      files[`assets/copy-${index}.bin`] = content;
+      for (const pad of [0, 1, 2]) {
+        const shifted = Buffer.concat([Buffer.alloc(pad, 0x0A), content]);
+        files[`assets/base64-${index}-${pad}.css`] = `a{background:url(data:application/octet-stream;base64,${shifted.toString('base64')})}`;
+      }
+    });
+    const result = run(fakeDist(files));
+    expect(result.status).toBe(1);
+    // 見つけたファイル（BSP の問題の行の頭の名前）。見落としたものは、偽の dist の名前と、元の BSP のファイルの名前で示す。
+    const found = new Set(
+      result.stderr
+        .split('\n')
+        .filter((line) => line.includes('（SDCC の BSP の目印。'))
+        .map((line) => /^- (\S+): /.exec(line)?.[1]),
+    );
+    const missing = Object.keys(files)
+      .filter((path) => !found.has(path))
+      .map((path) => `${path}（${names[Number(/-(\d+)/.exec(path)?.[1])]}）`);
+    expect(missing).toEqual([]);
   });
 
   it.each(['index.html', 'third-party-licenses.md'])('%s が無ければ 1', (name) => {

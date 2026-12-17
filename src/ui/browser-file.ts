@@ -24,14 +24,24 @@ function transferOf(event: Event): DataTransfer | undefined {
   return (event as Partial<DragEvent>).dataTransfer ?? undefined;
 }
 
+/**
+ * 運んでいるものの種類。読めなければ空（型の上ではいつもあるが、`types` の無い合成の出来事もある。S2c1-12 の
+ * 2 回目の再レビュー）。
+ */
+function typesOf(transfer: DataTransfer | undefined): readonly string[] {
+  const types = (transfer as { readonly types?: ArrayLike<string> | null } | undefined)?.types;
+  return types === undefined || types === null ? [] : Array.from(types);
+}
+
 /** 運んでいるものに、ファイルがあるか（`types` に `Files`）。 */
 function carriesFiles(transfer: DataTransfer | undefined): transfer is DataTransfer {
-  return transfer !== undefined && Array.from(transfer.types).includes('Files');
+  return typesOf(transfer).includes('Files');
 }
 
 /** 運んでいるものの種類が読めて、その中にファイルが無いか（文字などだけ）。 */
 function carriesOnlyOthers(transfer: DataTransfer | undefined): boolean {
-  return transfer !== undefined && transfer.types.length > 0 && !carriesFiles(transfer);
+  const types = typesOf(transfer);
+  return types.length > 0 && !types.includes('Files');
 }
 
 /**
@@ -74,7 +84,7 @@ export function listenForFileDrop(target: EventTarget, handlers: FileDropHandler
     transfer.dropEffect = 'copy';
   };
   const leave = (event: Event): void => {
-    // 運んでいる途中なら、種類が読めないとき（`types` が空・運んでいるものが無い）も数える（終わりの出来事で種類が
+    // 運んでいる途中なら、種類が読めないとき（`types` が空・無い、運んでいるものが無い）も数える（終わりの出来事で種類が
     // 読めなくても、枠を残さない）。種類が読めて、ファイルが無い（文字などの）ものは数えない。
     if (depth === 0 || carriesOnlyOthers(transferOf(event))) {
       return;

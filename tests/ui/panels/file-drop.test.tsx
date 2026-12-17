@@ -100,6 +100,28 @@ describe('listenForFileDrop', () => {
     expect(h.reached).toEqual(['dragleave']);
   });
 
+  it.each([
+    ['types の無いもの', { files: [] }],
+    ['types が null のもの', { types: null, files: [] }],
+  ])('運んでいるものが %s でも、例外にせず、種類の読めないものとして数える（2 回目の再レビューの Minor-3）', (_label, transfer) => {
+    const h = harness();
+    h.inner.dispatchEvent(dragEvent('dragenter', FILES));
+    const leave = new Event('dragleave', { bubbles: true, cancelable: true });
+    Object.defineProperty(leave, 'dataTransfer', { value: transfer });
+    h.inner.dispatchEvent(leave);
+    expect(h.dragging).toEqual([true, false]);
+    expect(h.reached).toEqual([]);
+    // dragenter・dragover・drop でも、ファイルを運んでいないものとして、何もしない。
+    for (const type of ['dragenter', 'dragover', 'drop']) {
+      const event = new Event(type, { bubbles: true, cancelable: true });
+      Object.defineProperty(event, 'dataTransfer', { value: transfer });
+      h.inner.dispatchEvent(event);
+      expect(event.defaultPrevented).toBe(false);
+    }
+    expect(h.dragging).toEqual([true, false]);
+    expect(h.drops).toEqual([]);
+  });
+
   it('dragover で既定の動きを止め（落とせる場所にする）、写す印にし、中の要素へは伝えない', () => {
     const h = harness();
     const over = dragEvent('dragover', ['text/plain', 'Files']);

@@ -42,16 +42,19 @@ examples/%.ihx: crt0.rel z80lens.rel examples/%.rel
 # アセンブリ（.asm）は、SDCC が C から作ったもの（同じ名前の .c があるもの）だけを消す（手で書いた .asm・.s は消さない）。
 # .noi は、KEPT_NOI のほかを消す。ファイルの名前は make の単語の並びに直さず、シェルで 1 つずつ扱う
 # （名前に空白があっても、分かれて別のファイルを消さない）。
+# このフォルダーの名前には ./ を付ける（- で始まる名前を、rm のオプションとして読ませない）。
+# 消せないもの（同じ名前のフォルダーなど）があれば、そこで止まる（失敗を隠さない）。
 clean:
-	rm -f *.rel *.lst *.sym *.rst z80lens.asm \
+	rm -f ./*.rel ./*.lst ./*.sym ./*.rst ./z80lens.asm \
 	      examples/*.rel examples/*.lst examples/*.sym examples/*.rst \
 	      examples/*.map examples/*.lk examples/*.mem examples/*.cdb examples/*.adb
 	@for source in examples/*.c; do \
-	    [ -f "$$source" ] && rm -f "$${source%.c}.asm"; \
-	done; true
+	    [ -f "$$source" ] || continue; \
+	    rm -f "$${source%.c}.asm" || exit 1; \
+	done
 	@for symbols in examples/*.noi; do \
 	    case " $(KEPT_NOI) " in \
 	        *" $$symbols "*) ;; \
-	        *) rm -f "$$symbols" ;; \
+	        *) rm -f "$$symbols" || exit 1 ;; \
 	    esac; \
 	done
