@@ -25,6 +25,10 @@ interface ShareButtonProps {
   /** 今のエディタのソース（ボードに反映していない変更も含む）。 */
   readonly source: string;
   readonly browser?: ShareBrowser;
+  /** 押せなくする（Intel HEX を出しているあいだ。docs/architecture.md S2c1-5 (e)）。出していた結果も隠す。 */
+  readonly disabled?: boolean;
+  /** 押せない理由の文の `id`（`aria-describedby`）。 */
+  readonly describedBy?: string | undefined;
 }
 
 /**
@@ -36,7 +40,7 @@ interface ShareButtonProps {
  *
  * 続けて押したときは、最後に押した分の結果だけを出す。
  */
-export function ShareButton({ source, browser = window }: ShareButtonProps) {
+export function ShareButton({ source, browser = window, disabled = false, describedBy }: ShareButtonProps) {
   const t = useMessages();
   const [state, setState] = useState<ShareState>(IDLE);
   const request = useRef(0);
@@ -50,6 +54,21 @@ export function ShareButton({ source, browser = window }: ShareButtonProps) {
     const timer = setTimeout(() => setState(IDLE), COPIED_NOTICE_MS);
     return () => clearTimeout(timer);
   }, [state]);
+
+  // 押せなくなったら、出していた結果と、待っている結果を捨てる（戻ったときに、古い結果を出さない）。
+  // 出していた結果は、気づいた描画で捨てる（前の描画の情報から state を直す React の書き方）。
+  const [wasDisabled, setWasDisabled] = useState(disabled);
+  if (disabled !== wasDisabled) {
+    setWasDisabled(disabled);
+    if (disabled) {
+      setState(IDLE);
+    }
+  }
+  useEffect(() => {
+    if (disabled) {
+      request.current++;
+    }
+  }, [disabled]);
 
   useEffect(() => {
     if (state.kind === 'manual') {
@@ -92,8 +111,8 @@ export function ShareButton({ source, browser = window }: ShareButtonProps) {
     buttonRef.current?.focus();
   };
 
-  // 結果は、押したときと同じソースのあいだだけ出す。
-  const shown = state.kind !== 'idle' && state.source === source ? state : undefined;
+  // 結果は、押したときと同じソースのあいだだけ出す（押せないあいだは出さない）。
+  const shown = !disabled && state.kind !== 'idle' && state.source === source ? state : undefined;
 
   return (
     // Escape は、ボタンと結果の枠の、どちらにフォーカスがあっても受け取る（「大きすぎる」「作れない」のときは、
@@ -111,7 +130,9 @@ export function ShareButton({ source, browser = window }: ShareButtonProps) {
         type="button"
         title={t.share.title}
         onClick={() => void share()}
-        className="rounded border border-line px-3 py-1 text-sm text-ink hover:bg-raised"
+        disabled={disabled}
+        aria-describedby={describedBy}
+        className="rounded border border-line px-3 py-1 text-sm text-ink enabled:hover:bg-raised disabled:cursor-not-allowed disabled:text-faint"
       >
         {t.share.button}
       </button>

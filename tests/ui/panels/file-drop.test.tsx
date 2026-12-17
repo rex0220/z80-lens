@@ -1,0 +1,134 @@
+import { afterEach, describe, expect, it } from 'vitest';
+import { listenForFileDrop } from '../../../src/ui/browser-file';
+import type { HexFile } from '../../../src/ui/browser-file';
+
+// ページに落とされたファイルを受ける層（src/ui/browser-file.ts。docs/architecture.md S2c1-5 (b)）。
+// 外の要素（ページでは window）で受け、中の要素（エディタなど）に向けて出来事を出す。
+// ドラッグの出来事は、運んでいるものを後から付ける（happy-dom の出来事には、運んでいるものが無い）。
+
+function file(name: string): HexFile {
+  return { name, size: 1, text: () => Promise.resolve('') };
+}
+
+interface FakeTransfer {
+  readonly types: readonly string[];
+  readonly files: readonly HexFile[];
+  dropEffect: string;
+}
+
+type DragLike = Event & { readonly dataTransfer: FakeTransfer };
+
+function dragEvent(type: string, types: readonly string[], files: readonly HexFile[] = []): DragLike {
+  const event = new Event(type, { bubbles: true, cancelable: true });
+  Object.defineProperty(event, 'dataTransfer', { value: { types, files, dropEffect: 'none' } });
+  return event as DragLike;
+}
+
+interface Harness {
+  readonly inner: HTMLElement;
+  readonly dragging: boolean[];
+  readonly drops: (readonly string[])[];
+  /** 中の要素に届いた出来事の種類。 */
+  readonly reached: string[];
+  stop(): void;
+}
+
+const hosts: HTMLElement[] = [];
+afterEach(() => {
+  for (const host of hosts.splice(0)) {
+    host.remove();
+  }
+});
+
+function harness(): Harness {
+  const outer = document.createElement('div');
+  const inner = document.createElement('div');
+  outer.append(inner);
+  document.body.append(outer);
+  hosts.push(outer);
+  const dragging: boolean[] = [];
+  const drops: (readonly string[])[] = [];
+  const reached: string[] = [];
+  const stop = listenForFileDrop(outer, {
+    onDraggingChange: (value) => dragging.push(value),
+    onDrop: (files) => drops.push(files.map(({ name }) => name)),
+  });
+  for (const type of ['dragenter', 'dragover', 'dragleave', 'drop']) {
+    inner.addEventListener(type, () => reached.push(type));
+  }
+  return { inner, dragging, drops, reached, stop };
+}
+
+const FILES = ['Files'];
+
+describe('listenForFileDrop', () => {
+  it('ファイルを運び込むと案内を出し、出ていくと消す。中の要素の出入りでは消さない', () => {
+    const h = harness();
+    h.inner.dispatchEvent(dragEvent('dragenter', FILES));
+    h.inner.dispatchEvent(dragEvent('dragenter', FILES));
+    h.inner.dispatchEvent(dragEvent('dragleave', FILES));
+    expect(h.dragging).toEqual([true]);
+    h.inner.dispatchEvent(dragEvent('dragleave', FILES));
+    expect(h.dragging).toEqual([true, false]);
+    // 余った dragleave では、何もしない。
+    h.inner.dispatchEvent(dragEvent('dragleave', FILES));
+    expect(h.dragging).toEqual([true, false]);
+  });
+
+  it('dragover で既定の動きを止め（落とせる場所にする）、写す印にし、中の要素へは伝えない', () => {
+    const h = harness();
+    const over = dragEvent('dragover', ['text/plain', 'Files']);
+    h.inner.dispatchEvent(over);
+    expect(over.defaultPrevented).toBe(true);
+    expect(over.dataTransfer.dropEffect).toBe('copy');
+    expect(h.reached).toEqual([]);
+  });
+
+  it('落とすと、ファイルを渡し、案内を消し、既定の動きと中の要素への伝わりを止める', () => {
+    const h = harness();
+    h.inner.dispatchEvent(dragEvent('dragenter', FILES));
+    h.inner.dispatchEvent(dragEvent('dragenter', FILES));
+    const drop = dragEvent('drop', FILES, [file('a.ihx'), file('b.hex')]);
+    h.inner.dispatchEvent(drop);
+    expect(h.drops).toEqual([['a.ihx', 'b.hex']]);
+    expect(h.dragging).toEqual([true, false]);
+    expect(drop.defaultPrevented).toBe(true);
+    expect(h.reached).toEqual(['dragenter', 'dragenter']);
+    // 落とした後は、数え直す。
+    h.inner.dispatchEvent(dragEvent('dragenter', FILES));
+    expect(h.dragging).toEqual([true, false, true]);
+  });
+
+  it('ファイルの無いもの（文字など）を運んでいるときは、何もしない（エディタへの文字のドロップは今までどおり）', () => {
+    const h = harness();
+    const events = ['dragenter', 'dragover', 'dragleave', 'drop'].map((type) => dragEvent(type, ['text/plain']));
+    for (const event of events) {
+      h.inner.dispatchEvent(event);
+    }
+    expect(events.map((event) => event.defaultPrevented)).toEqual([false, false, false, false]);
+    expect(h.dragging).toEqual([]);
+    expect(h.drops).toEqual([]);
+    expect(h.reached).toEqual(['dragenter', 'dragover', 'dragleave', 'drop']);
+  });
+
+  it('運んでいるものの無い出来事も、何もしない', () => {
+    const h = harness();
+    const event = new Event('drop', { bubbles: true, cancelable: true });
+    h.inner.dispatchEvent(event);
+    expect(event.defaultPrevented).toBe(false);
+    expect(h.drops).toEqual([]);
+    expect(h.reached).toEqual(['drop']);
+  });
+
+  it('やめると、受けない', () => {
+    const h = harness();
+    h.stop();
+    const drop = dragEvent('drop', FILES, [file('a.ihx')]);
+    h.inner.dispatchEvent(dragEvent('dragenter', FILES));
+    h.inner.dispatchEvent(drop);
+    expect(h.dragging).toEqual([]);
+    expect(h.drops).toEqual([]);
+    expect(drop.defaultPrevented).toBe(false);
+    expect(h.reached).toEqual(['dragenter', 'drop']);
+  });
+});

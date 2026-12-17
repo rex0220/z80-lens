@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { listenForFileDrop } from './browser-file';
 import { rememberLang } from './browser-lang';
 import { useHashShare } from './hooks/use-hash-share';
+import { useHexLoad } from './hooks/use-hex-load';
 import { LangContext } from './hooks/use-lang';
 import type { LangState } from './hooks/use-lang';
 import { useWorkbench } from './hooks/use-workbench';
@@ -13,6 +15,8 @@ import { DipSwitchPanel } from './panels/DipSwitchPanel';
 import { DisassemblyPanel } from './panels/DisassemblyPanel';
 import { ExplainPanel } from './panels/ExplainPanel';
 import { FlagPanel } from './panels/FlagPanel';
+import { HexLoadNotice } from './panels/HexLoadNotice';
+import { HexOpenButton } from './panels/HexOpenButton';
 import { LangToggle } from './panels/LangToggle';
 import { LedPanel } from './panels/LedPanel';
 import { MemoryPanel } from './panels/MemoryPanel';
@@ -53,6 +57,14 @@ export function App({ workbench, initialLang, startupNotice, startupHref }: AppP
   const closeSampleConfirm = useCallback(() => setPendingSampleId(undefined), []);
   // 開いた後に URL の `#` の後ろが変わったら、`#code=` のソースをエディタに入れる（docs/architecture.md S1-4 (g)）。
   const hashShare = useHashShare(workbench, setNotice, { startupHref, closeOtherConfirm: closeSampleConfirm });
+  // Intel HEX の読み込み（docs/architecture.md S2c1-5）。ボタンからも、ページへのドロップからも。
+  const hexLoad = useHexLoad(workbench, snapshot.program);
+  const [draggingFile, setDraggingFile] = useState(false);
+  const loadHexFiles = hexLoad.load;
+  useEffect(
+    () => listenForFileDrop(window, { onDraggingChange: setDraggingFile, onDrop: loadHexFiles }),
+    [loadHexFiles],
+  );
 
   // プログラムが載ったら（Assemble・サンプルの読み込み）、「Assemble を押すと載る」帯は役目を終える。
   const shownProgram = useRef(snapshot.program);
@@ -97,6 +109,7 @@ export function App({ workbench, initialLang, startupNotice, startupHref }: AppP
                 onPendingIdChange={setPendingSampleId}
                 closeOtherConfirm={hashShare.closePending}
               />
+              <HexOpenButton onFiles={loadHexFiles} />
               <LangToggle />
             </div>
           </div>
@@ -104,6 +117,9 @@ export function App({ workbench, initialLang, startupNotice, startupHref }: AppP
         </header>
 
         {notice === undefined ? null : <UrlNotice notice={notice} onDismiss={() => setNotice(undefined)} />}
+        {hexLoad.failure === undefined ? null : (
+          <HexLoadNotice failure={hexLoad.failure} onDismiss={hexLoad.dismiss} />
+        )}
         {hashShare.pendingSource === undefined ? null : (
           <UrlConfirm onOpen={hashShare.openPending} onCancel={hashShare.cancelPending} />
         )}
@@ -165,6 +181,23 @@ export function App({ workbench, initialLang, startupNotice, startupHref }: AppP
           </div>
         </main>
       </div>
+
+      {/*
+        ファイルを運んでいるあいだの案内の枠（docs/architecture.md S2c1-5 (b)）。見た目だけのもので、読み上げない
+        （キーボードと読み上げの道は「Intel HEX を開く…」のボタン）。下の画面の出来事を妨げないように、
+        ポインターを通す。
+      */}
+      {draggingFile ? (
+        <div
+          aria-hidden="true"
+          data-hex-drop=""
+          className="pointer-events-none fixed inset-0 z-[400] flex items-center justify-center bg-canvas/80 p-6"
+        >
+          <p className="m-0 rounded-lg border-2 border-dashed border-accent bg-panel px-6 py-4 text-lg font-semibold text-ink">
+            {langState.messages.hexLoad.dropHint}
+          </p>
+        </div>
+      ) : null}
     </LangContext>
   );
 }

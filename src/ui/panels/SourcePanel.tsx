@@ -1,4 +1,5 @@
-import { useMemo, useRef } from 'react';
+import { useId, useMemo, useRef } from 'react';
+import { HexViewer } from '../editor/HexViewer';
 import { SourceEditor } from '../editor/SourceEditor';
 import type { SourceEditorHandle } from '../editor/SourceEditor';
 import { useMessages } from '../hooks/use-lang';
@@ -13,14 +14,26 @@ interface SourcePanelProps {
   readonly snapshot: WorkbenchSnapshot;
 }
 
+/** ソースのパネルの状態の表示の種類（`data-source-state`）。 */
+type SourceState = 'clean' | 'dirty' | 'hex' | 'hexOnBoard';
+
 /**
  * ソース: アセンブリの編集、Assemble、エラーの表示、共有の URL のコピー。
  * 実行中の行を強調し、行番号の横をクリックするとブレークポイントを置ける。
+ *
+ * Intel HEX が載っているあいだ（docs/architecture.md S2c1-5 (e)）:
+ * - HEX を出しているなら、エディタの代わりに HEX を読み取り専用で出し、Assemble と共有を押せなくする
+ *   （理由はパネルの下の案内の文）。エディタは隠すだけで消さない（元に戻す操作の履歴・カーソルを残す）
+ * - エディタを出しているなら、ボードに HEX が載っていることを出す（Assemble でエディタのソースを載せる）
+ * - 2 つの表示は、1 つのボタンで行き来する（押した後も、フォーカスがボタンに残るように、同じボタンの文を替える）
  */
 export function SourcePanel({ workbench, snapshot }: SourcePanelProps) {
   const editorRef = useRef<SourceEditorHandle>(null);
-  const { program, dirty, cpu, breakpoints, assembleErrors } = snapshot;
+  const { program, dirty, cpu, breakpoints, assembleErrors, sourceView } = snapshot;
   const t = useMessages();
+  const hintId = useId();
+  const hex = program?.kind === 'hex' ? program : undefined;
+  const showingHex = hex !== undefined && sourceView === 'hex';
 
   const marks = useMemo(
     () => buildSourceMarks({ program, dirty, cpu, breakpoints, assembleErrors }),
@@ -29,7 +42,17 @@ export function SourcePanel({ workbench, snapshot }: SourcePanelProps) {
   // エラーの印は、アセンブルし直したときだけ付け直す（Step のたびに付け直さない）。
   const errorLines = useMemo(() => errorLinesOf(assembleErrors), [assembleErrors]);
 
-  const state = dirty ? t.source.dirty : program === undefined ? '' : t.source.applied;
+  const stateKind: SourceState = showingHex ? 'hex' : hex !== undefined ? 'hexOnBoard' : dirty ? 'dirty' : 'clean';
+  const state =
+    hex === undefined
+      ? dirty
+        ? t.source.dirty
+        : program === undefined
+          ? ''
+          : t.source.applied
+      : showingHex
+        ? t.source.hexFile(hex.fileName, formatCount(hex.hex.byteCount))
+        : t.source.hexOnBoard(hex.fileName);
 
   return (
     <Panel
@@ -38,17 +61,29 @@ export function SourcePanel({ workbench, snapshot }: SourcePanelProps) {
       aside={
         <div className="flex flex-wrap items-center justify-end gap-x-3 gap-y-1">
           <span
-            data-source-state={dirty ? 'dirty' : 'clean'}
-            className={`text-xs ${dirty ? 'font-semibold text-changed' : 'text-muted'}`}
+            data-source-state={stateKind}
+            className={`min-w-0 break-all text-xs ${stateKind === 'dirty' ? 'font-semibold text-changed' : 'text-muted'}`}
           >
-            {dirty ? <span aria-hidden="true">● </span> : null}
+            {stateKind === 'dirty' ? <span aria-hidden="true">● </span> : null}
             {state}
           </span>
-          <ShareButton source={snapshot.source} />
+          {hex === undefined ? null : (
+            <button
+              type="button"
+              data-source-toggle={showingHex ? 'editor' : 'hex'}
+              onClick={() => (showingHex ? workbench.showEditor() : workbench.showHex())}
+              className="rounded border border-line px-3 py-1 text-sm text-ink hover:bg-raised"
+            >
+              {showingHex ? t.source.showEditor : t.source.showHex}
+            </button>
+          )}
+          <ShareButton source={snapshot.source} disabled={showingHex} describedBy={showingHex ? hintId : undefined} />
           <button
             type="button"
             onClick={() => void workbench.assemble()}
-            className={`rounded border px-3 py-1 text-sm font-semibold hover:bg-raised ${
+            disabled={showingHex}
+            aria-describedby={showingHex ? hintId : undefined}
+            className={`rounded border px-3 py-1 text-sm font-semibold enabled:hover:bg-raised disabled:cursor-not-allowed disabled:text-faint ${
               dirty ? 'border-changed text-changed' : 'border-line text-ink'
             }`}
           >
@@ -59,7 +94,7 @@ export function SourcePanel({ workbench, snapshot }: SourcePanelProps) {
     >
       {/* 中身の行数でパネルが伸びないよう、枠を決めてから、その中にエディタを置く。 */}
       <div className="relative min-h-[26rem] flex-1">
-        <div className="absolute inset-0">
+        <div className="absolute inset-0" hidden={showingHex}>
           <SourceEditor
             ref={editorRef}
             label={t.source.editorLabel}
@@ -71,6 +106,12 @@ export function SourcePanel({ workbench, snapshot }: SourcePanelProps) {
             onAssemble={() => void workbench.assemble()}
           />
         </div>
+        {/* HEX が載っているあいだは置いたままにする（エディタと行き来しても、スクロールの位置を残す）。 */}
+        {hex === undefined ? null : (
+          <div className="absolute inset-0" hidden={!showingHex}>
+            <HexViewer text={hex.text} label={t.source.hexLabel} />
+          </div>
+        )}
       </div>
 
       {assembleErrors.length === 0 ? null : (
@@ -103,8 +144,8 @@ export function SourcePanel({ workbench, snapshot }: SourcePanelProps) {
         </div>
       )}
 
-      <p className="m-0 text-xs text-muted">
-        {t.source.hint}
+      <p id={hintId} className="m-0 text-xs text-muted">
+        {showingHex ? t.source.hexHint : t.source.hint}
       </p>
     </Panel>
   );

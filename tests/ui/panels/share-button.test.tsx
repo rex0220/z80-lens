@@ -349,3 +349,45 @@ describe('ソースのパネルの中', () => {
     }
   });
 });
+
+describe('押せないとき（Intel HEX を出しているあいだ。docs/architecture.md S2c1-5 (e)）', () => {
+  const NO_CLIPBOARD: ShareBrowser = { location: { origin: 'https://example.test', pathname: '/z80-lens/' }, navigator: {} };
+
+  function renderWith(disabled: boolean, browser: ShareBrowser = NO_CLIPBOARD) {
+    return render(<ShareButton source={EDITED} browser={browser} disabled={disabled} describedBy={disabled ? 'why' : undefined} />, {
+      wrapper: langWrapper('ja'),
+    });
+  }
+
+  it('押せず、理由の文を指す', () => {
+    renderWith(true);
+    expect(shareButton().disabled).toBe(true);
+    expect(shareButton().getAttribute('aria-describedby')).toBe('why');
+  });
+
+  it('出していた結果を隠し、押せるようになっても、古い結果は出さない', async () => {
+    const view = renderWith(false);
+    await press();
+    await waitFor(() => expect(result()?.dataset.shareState).toBe('manual'));
+    view.rerender(<ShareButton source={EDITED} browser={NO_CLIPBOARD} disabled describedBy="why" />);
+    expect(result()).toBeNull();
+    view.rerender(<ShareButton source={EDITED} browser={NO_CLIPBOARD} />);
+    expect(result()).toBeNull();
+    expect(shareButton().getAttribute('aria-describedby')).toBeNull();
+  });
+
+  it('待っている結果も、押せなくなったら捨てる', async () => {
+    let finish: () => void = () => undefined;
+    const { browser, written } = fakeBrowser(() => new Promise<void>((resolve) => (finish = resolve)));
+    const view = renderWith(false, browser);
+    await press();
+    await waitFor(() => expect(written).toHaveLength(1));
+    view.rerender(<ShareButton source={EDITED} browser={browser} disabled />);
+    view.rerender(<ShareButton source={EDITED} browser={browser} />);
+    await act(async () => {
+      finish();
+      await Promise.resolve();
+    });
+    expect(result()).toBeNull();
+  });
+});

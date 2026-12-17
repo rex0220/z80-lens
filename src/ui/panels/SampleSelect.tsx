@@ -1,6 +1,6 @@
 import { PRESET_PROGRAMS } from '../../roms/presets';
 import { useLang } from '../hooks/use-lang';
-import { loadSample, matchingSampleId, wouldLoseEdits } from '../model/sample-choice';
+import { loadSample, shownSampleId, wouldLoseEdits } from '../model/sample-choice';
 import type { Workbench, WorkbenchSnapshot } from '../model/workbench';
 
 interface SampleSelectProps {
@@ -22,10 +22,17 @@ interface SampleSelectProps {
  * 表示名と説明（ツールチップ）は、画面の言語で出す。ソースは言語によらず 1 つ。
  * 勧める速度があれば、読み込む前にその速度にする。
  * 利用者が書いた内容が失われるときだけ、読み込む前に確かめる。
+ * Intel HEX が載っているあいだは、どのサンプルも選んでいない（docs/architecture.md S2c1-4 (e)）。
  */
 export function SampleSelect({ workbench, snapshot, pendingId, onPendingIdChange, closeOtherConfirm }: SampleSelectProps) {
   const { lang, messages: t } = useLang();
-  const currentId = matchingSampleId(PRESET_PROGRAMS, snapshot.source) ?? '';
+  const currentId = shownSampleId(PRESET_PROGRAMS, snapshot) ?? '';
+  const emptyLabel =
+    snapshot.program?.kind === 'hex'
+      ? t.sampleSelect.hex
+      : currentId === ''
+        ? t.sampleSelect.edited
+        : t.sampleSelect.choose;
   const pending = PRESET_PROGRAMS.find((sample) => sample.id === pendingId);
   const current = PRESET_PROGRAMS.find((sample) => sample.id === currentId);
 
@@ -59,7 +66,7 @@ export function SampleSelect({ workbench, snapshot, pendingId, onPendingIdChange
           title={current?.description[lang]}
           className="max-w-64 rounded border border-line bg-raised px-2 py-1.5 text-sm text-ink"
         >
-          <option value="">{currentId === '' ? t.sampleSelect.edited : t.sampleSelect.choose}</option>
+          <option value="">{emptyLabel}</option>
           {PRESET_PROGRAMS.map((sample) => (
             <option key={sample.id} value={sample.id}>
               {sample.title[lang]}

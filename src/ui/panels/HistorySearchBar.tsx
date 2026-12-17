@@ -10,6 +10,7 @@ import {
   describeSearchDraftError,
   parseSearchDraft,
   registerTargetLabel,
+  searchKindBlocked,
 } from '../model/history-search';
 import type { SearchDirection, SearchDraft, SearchDraftError } from '../model/history-search';
 import type { HistorySnapshot } from '../model/history-view';
@@ -111,7 +112,14 @@ export function HistorySearchBar({ workbench, snapshot, open, id }: HistorySearc
   const errorId = `${baseId}-error`;
   const backwardReasonId = `${baseId}-backward`;
   const forwardReasonId = `${baseId}-forward`;
-  const controls = buildSearchControls(snapshot.history, snapshot.running, text.unavailable);
+  // 条件の種類そのもので探せない（Intel HEX のときの「ソースの行」）なら、その理由をボタンの理由にする。
+  const blocked = searchKindBlocked(draft.kind, snapshot.program?.kind === 'hex');
+  const controls = buildSearchControls(
+    snapshot.history,
+    snapshot.running,
+    text.unavailable,
+    blocked === undefined ? undefined : describeSearchDraftError(blocked, t),
+  );
   const notFound =
     notFoundAt !== undefined &&
     notFoundAt.history === snapshot.history &&
@@ -222,7 +230,10 @@ export function HistorySearchBar({ workbench, snapshot, open, id }: HistorySearc
               spellCheck={false}
               autoComplete="off"
               {...invalidProps('line')}
-              className={HEX_FIELD}
+              // 押せないボタンと同じ理由の文を指す（理由は 1 つだけ出る）。
+              disabled={blocked !== undefined}
+              {...(blocked === undefined ? {} : { 'aria-describedby': backwardReasonId })}
+              className={`${HEX_FIELD} disabled:cursor-not-allowed disabled:text-faint`}
             />
           </label>
         ) : null}
