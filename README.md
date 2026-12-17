@@ -40,6 +40,7 @@ Everything runs in the browser. There is no server.
 - **Assembler**: [ASM80](https://github.com/asm80/asm80-core) (`@asm80/core`). Errors are listed with their line numbers.
 - **Samples**: 9 small programs (LEDs, flags, stack, shadow registers, UART, 7-segment, interrupts) and **Palo Alto Tiny BASIC 2.0**. BASIC runs as Z80 machine code on the simulated CPU; type `PRINT 1+2` in the terminal.
 - **Share a link**: **Copy URL** copies a link that opens your current source. An unchanged sample is shared by its name.
+- **Intel HEX and C**: load an Intel HEX file (`.ihx` / `.hex`), for example a C program built with SDCC and the board support package in [`bsp/sdcc/`](./bsp/sdcc/).
 - **English and Japanese** (the `EN` / `JA` toggle in the header).
 
 ## Keyboard shortcuts
@@ -82,6 +83,22 @@ Z80 Lens reads the bytes that ASM80 produces back through the CPU's instruction 
 | `IN A,(3)`, `OUT (3),A` | `IN A,3`, `OUT 3,A` |
 
 Unbalanced parentheses (`LD A,(`), an empty index offset (`LD A,(IX+)`), and a constant named like a register inside parentheses with spaces (`HL EQU 42`, then `LD A,( HL )`) are errors too. The messages are in English and say what ASM80 produced, for example `Operands not understood (the assembler produced SRL A)`.
+
+## Intel HEX and C (SDCC)
+
+Besides assembly source, Z80 Lens loads Intel HEX files (`.ihx`, `.hex`). Press **Open Intel HEX…** in the header and choose a file, or drop the file onto the page.
+
+- The bytes are written to the board as they are (ROM too, like burning a ROM). The program starts at the start address in the file, or at the lowest address if the file has none.
+- The source panel shows the file read-only, with line numbers. While it is shown, **Assemble** and **Copy URL** are off. **Back to editing the source** brings back your assembly source, which is kept. The disassembly, address breakpoints, watchpoints, the history and the explanation work as usual; breakpoints on source lines and history search by source line do not.
+- Records `00` (data) and `01` (end of file) are read, `02` and `04` only with the value 0, and `03` and `05` as the start address. Addresses above `0xFFFF`, an address written twice, a wrong checksum and a missing end-of-file record are errors: a notice gives the line number, and the board is left unchanged.
+- Files up to 1 MiB. Symbol files (`.map`, `.noi`) are not read.
+
+[`bsp/sdcc/`](./bsp/sdcc/) is a minimal board support package for writing programs in C with SDCC 4.2 or later: startup code, a header with the ports, functions for the UART, LEDs, DIP switches and 7-segment display, and two examples with their built `.ihx` files.
+
+```sh
+cd bsp/sdcc
+make
+```
 
 ## Local development
 

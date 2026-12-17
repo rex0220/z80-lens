@@ -50,7 +50,7 @@ The HEX file holds only ROM. Before calling `main`, the startup code clears the 
 
 - `main` takes no arguments. When it returns, the startup code disables interrupts and stops with `HALT`.
 - Interrupts stay disabled. The BSP has no interrupt entry, and `getchar` waits by reading the UART status. To use interrupts, add the entry to `crt0.s` (`0x0038` for `IM 1`, `0x0066` for NMI) and enable them with `EI`.
-- `putchar` sends each byte as it is (`'\n'` is LF). The Z80 Lens terminal starts a new line on LF by default.
+- `putchar` sends `'\n'` as CR LF and every other byte as it is. Lines then start at the left edge with either newline setting of the Z80 Lens terminal (by default, LF only moves down one line). To send a byte as it is (LF alone, for example), wait until `UART_STATUS` has `UART_TX_READY` set, then write it to `UART_DATA`.
 - The examples do not use the SDCC library (`--nostdlib`), so their `.ihx` files contain only MIT code. Your own programs may use the SDCC library (`printf` and so on, which print through `putchar`): remove `--nostdlib` from `LDFLAGS` in the `Makefile`. The SDCC library has its own license (GPL with a linking exception); check it before you distribute the result.
 
 ## Examples

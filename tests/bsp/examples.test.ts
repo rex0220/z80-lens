@@ -99,7 +99,8 @@ describe.each(['hello', 'counter'])('%s.ihx の形', (name) => {
 });
 
 describe('hello.ihx', () => {
-  const GREETING = 'Hello from SDCC on Z80 Lens!\n';
+  // putchar は '\n' を CR LF にして送る（ターミナルの改行の設定の既定は、LF で桁を戻さない）。
+  const GREETING = 'Hello from SDCC on Z80 Lens!\r\n';
   const PROMPT = 'Press any key: ';
 
   it('挨拶を出して 1 文字を待ち、受けた文字を返して、HALT で止まる（割り込みは禁じたまま）', () => {
@@ -114,10 +115,22 @@ describe('hello.ihx', () => {
 
     board.uart.receive('z'.charCodeAt(0));
     const rest = run(board);
-    expect(rest.output).toBe('\nYou pressed: z\nBye.\n');
+    expect(rest.output).toBe('\r\nYou pressed: z\r\nBye.\r\n');
     expect(board.cpu.halted).toBe(true);
     expect(board.cpu.getState().IFF1).toBe(false);
     expect(outs(rest.steps, PORT_UART_DATA)).toHaveLength(rest.output.length);
+  });
+
+  it.each([
+    ['CR（そのまま）', '\r', '\r'],
+    ['LF（前に CR を足す）', '\n', '\r\n'],
+    ['0x0B（そのまま）', '\x0B', '\x0B'],
+  ])('受けた %s を返す', (_label, key, echoed) => {
+    const board = boardWith(loadExample('hello'));
+    run(board, (output) => output.endsWith(PROMPT));
+    board.uart.receive(key.charCodeAt(0));
+    expect(run(board).output).toBe(`\r\nYou pressed: ${echoed}\r\nBye.\r\n`);
+    expect(board.cpu.halted).toBe(true);
   });
 
   it('出力の文は C のソースにある（C と .ihx の組の手がかり）', () => {
@@ -139,7 +152,7 @@ describe('counter.ihx', () => {
     const counts = Array.from({ length: 16 }, (_, index) => first + index);
     expect(outs(steps, PORT_LED)).toEqual(counts.map((count) => count & 0xFF));
     expect(segmentValues(steps)).toEqual(counts);
-    expect(output).toBe('counter: done\n');
+    expect(output).toBe('counter: done\r\n');
     expect(board.cpu.halted).toBe(true);
     expect(board.cpu.getState().IFF1).toBe(false);
   });

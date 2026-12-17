@@ -8,7 +8,7 @@ unsigned char steps = 16;
 /* 数えている値（初期値の無い大域変数。起動コードが 0 にする）。 */
 unsigned int count;
 
-/* 少し待つ（4 MHz で、およそ 0.1 秒）。 */
+/* 少し待つ（4 MHz で、およそ 0.2 秒。1 回 148 T ステートを 5,000 回）。 */
 static void wait(void)
 {
     volatile unsigned int i;

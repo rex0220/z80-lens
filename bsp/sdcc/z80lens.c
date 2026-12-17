@@ -21,11 +21,20 @@ const unsigned char SEG_HEX[16] = {
     0x71, /* F: a e f g */
 };
 
-int putchar(int c)
+static void uart_send(unsigned char value)
 {
     while ((UART_STATUS & UART_TX_READY) == 0) {
     }
-    UART_DATA = (unsigned char)c;
+    UART_DATA = value;
+}
+
+/* '\n' の前に CR を送る（ターミナルは LF で次の行へ進むだけで、桁は戻さない）。 */
+int putchar(int c)
+{
+    if (c == '\n') {
+        uart_send('\r');
+    }
+    uart_send((unsigned char)c);
     return c;
 }
 
