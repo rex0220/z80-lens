@@ -112,11 +112,27 @@ describe('extractModuleSpecifiers', () => {
     "require('./x' /* ) */ + suffix)",
     "import(\n'./x'\n+ suffix\n)",
     'import()',
+    // 2 つ目の引数があるもの（3 回目の再レビュー）。式として返し、違反の側に倒す。
+    "import('./x', { with: { type: 'json' } })",
+    "import('./x', './y')",
+    "import('./x',, )",
   ])('文字列でない引数 %j は、中の相対パスとして通さない（何かは返す）', (source) => {
     const root = '/project/src/loader';
     const specifiers = extractModuleSpecifiers(source);
     expect(specifiers).toHaveLength(1);
     expect(specifiers.filter((specifier) => isRelativeImportInside(root, `${root}/intel-hex.ts`, specifier))).toEqual([]);
+  });
+
+  it.each([
+    ["import('../loader',)", '../loader'],
+    ["import('../loader' , /* ) */ )", '../loader'],
+    ["import('../loader', // )\r\n)", '../loader'],
+    ['require("./x",\n)', './x'],
+    ["import(/* ( */ './x' /* , */ ,)", './x'],
+  ])('文字列の後ろの `,` 1 つは区切りとして読み、中身を返す: %j（3 回目の再レビューの Minor-02）', (source, specifier) => {
+    expect(extractModuleSpecifiers(source)).toEqual([specifier]);
+    // 逆向きの検査（loader を import しない）は、指定子の終わりの loader を見る。前の作りは `'../loader',` を返した。
+    expect(extractModuleSpecifiers(`${source}; import('react');`)).toEqual([specifier, 'react']);
   });
 
   it.each([

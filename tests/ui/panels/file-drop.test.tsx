@@ -103,6 +103,9 @@ describe('listenForFileDrop', () => {
   it.each([
     ['types の無いもの', { files: [] }],
     ['types が null のもの', { types: null, files: [] }],
+    // 文字列を 1 文字ずつに分けて、文字だけを運ぶものと取り違えない（3 回目の再レビューの Minor-2）。
+    ['types が文字列 Files のもの', { types: 'Files', files: [] }],
+    ['types が文字列 text/plain のもの', { types: 'text/plain', files: [] }],
   ])('運んでいるものが %s でも、例外にせず、種類の読めないものとして数える（2 回目の再レビューの Minor-3）', (_label, transfer) => {
     const h = harness();
     h.inner.dispatchEvent(dragEvent('dragenter', FILES));
@@ -120,6 +123,22 @@ describe('listenForFileDrop', () => {
     }
     expect(h.dragging).toEqual([true, false]);
     expect(h.drops).toEqual([]);
+  });
+
+  it.each([
+    ['files の無いもの', { types: ['Files'] }],
+    ['files が null のもの', { types: ['Files'], files: null }],
+    ['files が文字列のもの', { types: ['Files'], files: 'a.ihx' }],
+  ])('ファイルを運ぶ印があって、%s を落としても、例外にせず、0 個のファイルとして渡す（3 回目の再レビューの Minor-1）', (_label, transfer) => {
+    const h = harness();
+    h.inner.dispatchEvent(dragEvent('dragenter', FILES));
+    const drop = new Event('drop', { bubbles: true, cancelable: true });
+    Object.defineProperty(drop, 'dataTransfer', { value: transfer });
+    h.inner.dispatchEvent(drop);
+    expect(drop.defaultPrevented).toBe(true);
+    expect(h.drops).toEqual([[]]);
+    expect(h.dragging).toEqual([true, false]);
+    expect(h.reached).toEqual([]);
   });
 
   it('dragover で既定の動きを止め（落とせる場所にする）、写す印にし、中の要素へは伝えない', () => {

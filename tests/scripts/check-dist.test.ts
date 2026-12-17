@@ -191,7 +191,7 @@ describe('check-dist', () => {
     if (result.error !== undefined) {
       throw result.error;
     }
-    expect(result.status).toBe(0);
+    expect(result.status, `git ls-files が失敗した（git の無いソースでは、この確かめは通らない）: ${result.stderr}`).toBe(0);
     return result.stdout
       .split('\0')
       .filter((path) => path !== '' && path !== 'bsp/sdcc/.gitignore')
@@ -213,17 +213,61 @@ describe('check-dist', () => {
     });
     const result = run(fakeDist(files));
     expect(result.status).toBe(1);
-    // 見つけたファイル（BSP の問題の行の頭の名前）。見落としたものは、偽の dist の名前と、元の BSP のファイルの名前で示す。
-    const found = new Set(
-      result.stderr
-        .split('\n')
-        .filter((line) => line.includes('（SDCC の BSP の目印。'))
-        .map((line) => /^- (\S+): /.exec(line)?.[1]),
-    );
+    // 偽の dist のファイルごとの、BSP の目印（問題の行の頭の名前と、目印の名前）。
+    const found = new Map<string, string[]>();
+    for (const line of result.stderr.split('\n')) {
+      const match = /^- (\S+): (.+)がある（SDCC の BSP の目印。/.exec(line);
+      if (match?.[1] !== undefined && match[2] !== undefined) {
+        found.set(match[1], [...(found.get(match[1]) ?? []), match[2]]);
+      }
+    }
+    // 文字（?raw）は、どの目印でもよい（窓がそのままの文字で残らないファイルは、BSP の語で見つける）。
+    // 別のファイルと Base64 は、そのファイル自身の目印で見つかること。ほかのファイルの目印（同じ行のある .noi など）
+    // だけで見つかったのでは、目印の一覧（BSP_FILES）が git の持つものと食い違っても分からない（3 回目の再レビューの
+    // Major-1）。見落としたものは、偽の dist の名前と、元の BSP のファイルの名前で示す。
     const missing = Object.keys(files)
-      .filter((path) => !found.has(path))
-      .map((path) => `${path}（${names[Number(/-(\d+)/.exec(path)?.[1])]}）`);
+      .map((path) => ({ path, name: names[Number(/-(\d+)/.exec(path)?.[1])] ?? '' }))
+      .filter(({ path, name }) => {
+        const labels = found.get(path) ?? [];
+        if (path.endsWith('.js')) {
+          return labels.length === 0;
+        }
+        const own = path.endsWith('.bin') ? `${name} のバイト列` : `${name} の Base64（ずれ `;
+        return !labels.some((label) => label.startsWith(own));
+      })
+      .map(({ path, name }) => `${path}（${name}）`);
     expect(missing).toEqual([]);
+  });
+
+  /** 偽の dist に `content` だけを入れて、BSP の目印の名前を返す。 */
+  function bspLabels(content: string | Buffer): { readonly status: number | null; readonly labels: string[] } {
+    const result = run(fakeDist({ 'assets/unrelated.bin': content }));
+    const labels = result.stderr
+      .split('\n')
+      .map((line) => /^- assets\/unrelated\.bin: (.+)がある（SDCC の BSP の目印。/.exec(line)?.[1])
+      .filter((label) => label !== undefined);
+    return { status: result.status, labels };
+  }
+
+  // SDCC が書く記号の一覧の、どのプログラムにもある行（3 回目の再レビューの Minor-1）。
+  const GENERIC_NOI = ['DEF .__.ABS. 0x0', 'DEF l__BSEG 0x0', 'DEF l__BSS 0x0', 'DEF l__CABS 0x0', 'DEF l__DABS 0x0', 'DEF _main 0x1C1', 'LOAD examples/other.ihx', ''].join('\n');
+
+  it.each([
+    ['そのまま', Buffer.from(GENERIC_NOI)],
+    ['Base64', Buffer.from(GENERIC_NOI).toString('base64')],
+    ['16 進の文字', Buffer.from(GENERIC_NOI).toString('hex')],
+  ])('SDCC の記号の一覧の、どのプログラムにもある行だけ（%s）なら、BSP の目印にしない（3 回目の再レビューの Minor-1）', (_label, content) => {
+    expect(bspLabels(content)).toEqual({ status: 0, labels: [] });
+  });
+
+  it.each([
+    ['hello', 'counter'],
+    ['counter', 'hello'],
+  ])('examples/%s.noi を、examples/%s.noi の目印と取り違えない（記号の一覧の終わりは、ファイルごとに違う）', (own, other) => {
+    const { status, labels } = bspLabels(readFileSync(join(ROOT, 'bsp', 'sdcc', 'examples', `${own}.noi`)));
+    expect(status).toBe(1);
+    expect(labels).toContain(`examples/${own}.noi のバイト列`);
+    expect(labels.filter((label) => label.startsWith(`examples/${other}.noi`))).toEqual([]);
   });
 
   it.each(['index.html', 'third-party-licenses.md'])('%s が無ければ 1', (name) => {

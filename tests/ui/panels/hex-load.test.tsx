@@ -269,6 +269,41 @@ describe('ページへのドロップ', () => {
     expect(dropGuide()).toBeNull();
   });
 
+  it('StrictMode でも、ページへのドロップは 1 つだけ受け（ファイルを 1 回だけ読む）、外すと受けず、付け直すとまた受ける（3 回目の再レビューの Minor-3）', async () => {
+    const workbench = new Workbench({ clock: new FakeClock(), assembler: createAsm80Adapter() });
+    const loads = vi.spyOn(workbench, 'loadHex');
+    const read = vi.fn(() => Promise.resolve(HEX_TEXT));
+    const view = render(
+      <StrictMode>
+        <App workbench={workbench} initialLang="ja" />
+      </StrictMode>,
+    );
+    await drop([hexFile('hello.ihx', read)]);
+    await waitFor(() => expect(workbench.getSnapshot().program).toMatchObject({ kind: 'hex', fileName: 'hello.ihx' }));
+    expect(read).toHaveBeenCalledTimes(1);
+    expect(loads).toHaveBeenCalledTimes(1);
+
+    // 外した後は、ページへのドロップを受けない（既定の動きを止めず、ファイルも読まない）。
+    view.unmount();
+    const unread = vi.fn(() => Promise.resolve(OTHER_TEXT));
+    const late = dragEvent('drop', ['Files'], [hexFile('late.ihx', unread)]);
+    dispatch(document.body, late);
+    expect(late.defaultPrevented).toBe(false);
+    expect(unread).not.toHaveBeenCalled();
+
+    // 付け直すと、また 1 つだけ受ける。
+    render(
+      <StrictMode>
+        <App workbench={workbench} initialLang="ja" />
+      </StrictMode>,
+    );
+    const again = vi.fn(() => Promise.resolve(OTHER_TEXT));
+    expect((await drop([hexFile('again.ihx', again)])).defaultPrevented).toBe(true);
+    await waitFor(() => expect(workbench.getSnapshot().program).toMatchObject({ kind: 'hex', fileName: 'again.ihx' }));
+    expect(again).toHaveBeenCalledTimes(1);
+    expect(loads).toHaveBeenCalledTimes(2);
+  });
+
   it('文字のドラッグでは、案内の枠を出さない', async () => {
     await renderApp();
     const enter = dragEvent('dragenter', ['text/plain']);
@@ -517,6 +552,22 @@ describe('読み込みの寿命（S2c1-12 の M-1）', () => {
     expect(loads.first).toHaveBeenCalledTimes(1);
     expect(loads.second).not.toHaveBeenCalled();
     expect(first.getSnapshot().program).toMatchObject({ kind: 'hex', fileName: 'next.ihx' });
+  });
+
+  it('同じ Workbench で、読んでいるあいだに載っているもの（program）が替わっても、読み込みを捨てない（3 回目の再レビューの Minor-3）', async () => {
+    const { workbench } = await renderApp();
+    const pending = deferred();
+    await drop([hexFile('slow.ihx', () => pending.promise)]);
+    const before = workbench.getSnapshot().program;
+    await act(async () => {
+      expect((await workbench.loadSource('        ORG  0x0000\n        HALT\n')).status).toBe('loaded');
+    });
+    expect(workbench.getSnapshot().program).not.toBe(before);
+    await act(async () => {
+      pending.resolve(HEX_TEXT);
+      await pending.promise;
+    });
+    await waitFor(() => expect(workbench.getSnapshot().program).toMatchObject({ kind: 'hex', fileName: 'slow.ihx' }));
   });
 
   it('StrictMode（開発のときの、効果の付け外しと付け直し）でも、付けた後の読み込みを捨てない', async () => {

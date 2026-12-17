@@ -256,9 +256,12 @@ function zexdocMarkers() {
 
 /**
  * BSP のファイル 1 つの、目印の窓の位置。`?raw` で JavaScript の文字列になっても、そのままの文字で残るところ
- * （BSP_PLAIN_RUN）のうち、違う文字が BSP_DISTINCT_CHARACTERS 種類以上ある最初の窓。そういうところが無ければ、
- * 2 行目の頭（1 行目は、どのファイルにもある SPDX の行）。そのときも、別のファイルや Base64 で入ったものは見つかる。
- * 文字として入ったものは、BSP_TEXT_MARKERS の語で見つける（テストが、ファイルごとに確かめる）。
+ * （BSP_PLAIN_RUN）のうち、違う文字が BSP_DISTINCT_CHARACTERS 種類以上ある最初の窓。そういうところが無ければ
+ * （短い行だけのファイル。SDCC の記号の一覧 `.noi`）、ファイルの終わりの窓（Base64 のずれの 2 バイトを残す）。
+ * `.noi` の頭は、どの SDCC のプログラムにもある行（`DEF l__BSEG 0x0` など）で、BSP と関係のないファイルにも当たる。
+ * 終わりは、そのプログラムの大域変数と `LOAD examples/hello.ihx` の行で、ファイルごとに違う（S2c1-12 の 3 回目の
+ * 再レビュー）。そのときも、別のファイルや Base64 で入ったものは見つかる。文字として入ったものは、BSP_TEXT_MARKERS
+ * の語で見つける（テストが、ファイルごとに確かめる）。
  *
  * @param {Buffer} content
  * @returns {number}
@@ -272,7 +275,7 @@ function bspMarkerStart(content) {
       }
     }
   }
-  return text.indexOf('\n') + 1;
+  return Math.max(0, content.length - WINDOW_LENGTH - 2);
 }
 
 /** @returns {ByteMarker[]} BSP のファイルすべての、バイト列の目印。 */

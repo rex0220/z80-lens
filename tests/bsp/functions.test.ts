@@ -82,11 +82,14 @@ interface Call {
 
 /**
  * `name` の関数を、レジスタで引数を渡して呼ぶ。`harness` の戻り先を積んで走らせ、そこの `HALT` で止まること
- * （`PC` は `HALT` の次）と、`SP` が積む前に戻ったことを確かめる。
+ * （`PC` は `HALT` の次）と、`SP` が積む前に戻ったことを確かめる。戻り先の 1 バイト前にも `HALT` を置く: RAM の
+ * 空きは `0x00`（`NOP`）なので、戻り先より手前へ跳ぶと、`NOP` を進んで戻り先の `HALT` に着いてしまう。前の
+ * `HALT` があれば、そこで止まって `PC` が戻り先になる（S2c1-12 の 3 回目の再レビューの Minor-4）。後ろへ跳べば、
+ * 戻り先の `HALT` を通らないので、止まらないか、別の `PC` で止まる。
  */
 function call(board: Board, harness: Harness, name: string, registers: Partial<CpuState>): Call {
   const { returnTo, stack } = harness;
-  board.memory.load(returnTo, Uint8Array.of(0x76));
+  board.memory.load(returnTo - 1, Uint8Array.of(0x76, 0x76));
   board.memory.load(stack, Uint8Array.of(returnTo & 0xFF, returnTo >> 8));
   board.cpu.setState({ ...NOISE, ...registers, PC: symbol(name), SP: stack, halted: false });
   const steps: StepResult[] = [];

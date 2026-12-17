@@ -18,7 +18,7 @@ import {
   UART_STATUS_RX_READY,
   UART_STATUS_TX_READY,
 } from '../../src/core';
-import { isRelativeImportInside, listImports } from '../helpers/import-scan';
+import { extractModuleSpecifiers, isRelativeImportInside, listImports } from '../helpers/import-scan';
 import { codeBlocks, inlineCode, links, sections, tableRows } from '../helpers/markdown';
 
 // SDCC の BSP のファイル（bsp/sdcc/。docs/architecture.md S2c1-6）: ボードの定義がボードの実装と合うこと、
@@ -274,19 +274,54 @@ describe('README の日英（bsp/sdcc/）', () => {
 });
 
 describe('サイトの側は bsp/ を読まない（docs/architecture.md S2c1-6）', () => {
-  it('src/ のどのファイルも、bsp/ の中を import しない', () => {
-    const references = listImports(SRC_DIR).filter(
-      ({ file, specifier }) => isRelativeImportInside(BSP_DIR, file, specifier) || specifier.includes('bsp/'),
-    );
-    expect(references.map(({ relativeFile, specifier }) => `${relativeFile} -> ${specifier}`)).toEqual([]);
-  });
-
   /**
    * 道筋の 1 区切りとして bsp を書いたところ: 前が行頭・空白・引用符・`(`・`/` の `bsp/`、後ろが `/`・引用符・空白・
    * `)`・`?`・`#`・`;`・行の終わりの `/bsp`。「bsp」の語だけ（コメントの文など）や、名前の一部（`bsp-docs`・`my-bsp`）は
    * 当たらない（2 回目の再レビューの Minor-2）。
    */
   const BSP_PATH = /(?:^|[\s'"`(/])bsp\/|\/bsp(?=[\s'"`)?#/;]|$)/;
+
+  /** 外の http(s) の URL。その中の `/bsp` は、このリポジトリの bsp/ でない。 */
+  const WEB_URL = /\bhttps?:\/\/[^\s'"`)]*/gi;
+
+  /**
+   * `text`（ソースの 1 行か、import の行き先）に、bsp/ への道筋があるか。http(s) の URL を除き、`\` の区切り
+   * （Windows の形。ソースの文字列では `\\`）を `/` にしてから、BSP_PATH で見る（3 回目の再レビューの Minor-3）。
+   * 1 行に URL と道筋の両方があっても、URL だけを除く。
+   */
+  function mentionsBsp(text: string): boolean {
+    return BSP_PATH.test(text.replace(WEB_URL, ' ').replace(/\\+/g, '/'));
+  }
+
+  /**
+   * `file` に書かれた import の行き先 `specifier` が、bsp/ を指すか: 中に入る相対パスか、bsp/ への道筋（行の検査と
+   * 同じ見分け方。名前の一部の `my-bsp/` は当たらない。3 回目の再レビューの Minor-2）。
+   */
+  function importsBsp(file: string, specifier: string): boolean {
+    return isRelativeImportInside(BSP_DIR, file, specifier) || mentionsBsp(specifier);
+  }
+
+  it('src/ のどのファイルも、bsp/ の中を import しない', () => {
+    const references = listImports(SRC_DIR).filter(({ file, specifier }) => importsBsp(file, specifier));
+    expect(references.map(({ relativeFile, specifier }) => `${relativeFile} -> ${specifier}`)).toEqual([]);
+  });
+
+  it('import の取り出しから判定まで: 名前の一部の bsp と外の URL は許し、bsp/ への行き先は見つける（3 回目の再レビューの Minor-2）', () => {
+    const file = join(SRC_DIR, 'ui', 'App.tsx');
+    const source = [
+      "import x from '../my-bsp/example';",
+      "import y from '../other-bsp/index';",
+      "import hello from '../../bsp/sdcc/examples/hello.ihx?raw';",
+      "import header from 'bsp/sdcc/z80lens.h?raw';",
+      "const docs = import('https://example.com/bsp?x');",
+      String.raw`const crt0 = import('..\\..\\bsp\\sdcc\\crt0.s?raw');`,
+    ].join('\n');
+    expect(extractModuleSpecifiers(source).filter((specifier) => importsBsp(file, specifier))).toEqual([
+      '../../bsp/sdcc/examples/hello.ihx?raw',
+      'bsp/sdcc/z80lens.h?raw',
+      String.raw`..\\..\\bsp\\sdcc\\crt0.s?raw`,
+    ]);
+  });
 
   it('見分け方そのもの: 道筋の形だけに当たる', () => {
     for (const line of [
@@ -299,8 +334,13 @@ describe('サイトの側は bsp/ を読まない（docs/architecture.md S2c1-6�
       'background: url(../../bsp/x.png);',
       "import raw from '../../bsp?raw';",
       'bsp/sdcc/README.md',
+      // `\` の区切りと、URL と道筋の両方がある行（3 回目の再レビューの Minor-3）。
+      String.raw`const p = '..\\bsp\\sdcc\\hello.c';`,
+      String.raw`const p = '..\\..\\bsp\\';`,
+      String.raw`const p = 'C:\\work\\z80-lens\\bsp';`,
+      "fetch('https://example.com/bsp?x'); import y from '../bsp/y';",
     ]) {
-      expect(BSP_PATH.test(line), line).toBe(true);
+      expect(mentionsBsp(line), line).toBe(true);
     }
     for (const line of [
       '// The bsp is distributed separately.',
@@ -310,8 +350,14 @@ describe('サイトの側は bsp/ を読まない（docs/architecture.md S2c1-6�
       "import x from '../bsp-utils/index';",
       "import y from '../my-bsp/example';",
       "const z = 'mybsp/x';",
+      // 外の URL（3 回目の再レビューの Minor-3）。
+      "const docs = 'https://example.com/bsp?x';",
+      "const docs = 'https://example.com/bsp#intro';",
+      "const docs = 'https://example.com/bsp/guide';",
+      'const docs = `http://example.com/bsp`;',
+      String.raw`const p = '..\\my-bsp\\x';`,
     ]) {
-      expect(BSP_PATH.test(line), line).toBe(false);
+      expect(mentionsBsp(line), line).toBe(false);
     }
   });
 
@@ -323,7 +369,7 @@ describe('サイトの側は bsp/ を読まない（docs/architecture.md S2c1-6�
     const lines = files.flatMap((path) =>
       readFileSync(path, 'utf8')
         .split('\n')
-        .filter((line) => BSP_PATH.test(line))
+        .filter((line) => mentionsBsp(line))
         .map((line) => `${path.slice(SRC_DIR.length + 1)}: ${line.trim()}`),
     );
     // Tailwind は、リポジトリのファイルからクラス名を拾う。bsp/ の C とアセンブリの語を拾わないよう外す。

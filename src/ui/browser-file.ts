@@ -25,12 +25,17 @@ function transferOf(event: Event): DataTransfer | undefined {
 }
 
 /**
- * 運んでいるものの種類。読めなければ空（型の上ではいつもあるが、`types` の無い合成の出来事もある。S2c1-12 の
- * 2 回目の再レビュー）。
+ * 運んでいるものの、並び（`types`・`files`）の中身。並び（オブジェクト）でなければ空（型の上ではいつも並びだが、
+ * それが無い・`null` の・文字列の合成の出来事もある。文字列を 1 文字ずつに分けない。S2c1-12 の 2 回目と 3 回目の
+ * 再レビュー）。
  */
+function listOf<T>(list: unknown): T[] {
+  return list !== null && typeof list === 'object' ? Array.from(list as ArrayLike<T>) : [];
+}
+
+/** 運んでいるものの種類。読めなければ空。 */
 function typesOf(transfer: DataTransfer | undefined): readonly string[] {
-  const types = (transfer as { readonly types?: ArrayLike<string> | null } | undefined)?.types;
-  return types === undefined || types === null ? [] : Array.from(types);
+  return listOf<string>((transfer as { readonly types?: unknown } | undefined)?.types);
 }
 
 /** 運んでいるものに、ファイルがあるか（`types` に `Files`）。 */
@@ -100,7 +105,7 @@ export function listenForFileDrop(target: EventTarget, handlers: FileDropHandler
     event.preventDefault();
     event.stopPropagation();
     setDepth(0);
-    handlers.onDrop(Array.from(transfer.files));
+    handlers.onDrop(listOf<HexFile>((transfer as { readonly files?: unknown }).files));
   };
 
   const listeners: readonly (readonly [string, (event: Event) => void])[] = [
