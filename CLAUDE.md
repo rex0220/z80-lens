@@ -40,7 +40,7 @@
     │   ├── core/                    # 純粋 TS（React/DOM 依存禁止）
     │   │   ├── cpu/                 # Z80 本体・レジスタ・フラグ・デコーダ
     │   │   ├── bus/                 # MemoryBus (ROM/RAM保護), IOBus
-    │   │   ├── devices/             # UART (FIFO/Break), LED, DIP, 7-Seg
+    │   │   ├── devices/             # UART (FIFO/Break), LED, DIP, 7-Seg, キー入力 (Stage 3a)
     │   │   ├── board/               # 仮想ワンボードマイコンの結線・連続実行 (Phase 2)
     │   │   └── history/             # タイムトラベル差分リングバッファ (Phase 3)
     │   ├── assembler/               # AssemblerAdapter + 逆アセンブラ (Phase 2)
