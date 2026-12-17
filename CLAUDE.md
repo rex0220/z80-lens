@@ -30,6 +30,8 @@
 ## 3. ディレクトリ構成規約
 
     z80-lens/
+    ├── bsp/
+    │   └── sdcc/                    # SDCC の最小 BSP（起動コード・ボードのヘッダ・C のサンプル。サイトには入れない。Stage 2c-1）
     ├── docs/
     │   ├── requirements.md          # 要件定義書（正本・Gemini 策定）
     │   ├── architecture.md          # 詳細設計書（Claude Code 作成・更新）
@@ -43,6 +45,7 @@
     │   │   └── history/             # タイムトラベル差分リングバッファ (Phase 3)
     │   ├── assembler/               # AssemblerAdapter + 逆アセンブラ (Phase 2)
     │   ├── explain/                 # 命令の解説とデータの流れの解析（純粋 TS。core・assembler の公開 API だけを使う。Stage 2b）
+    │   ├── loader/                  # Intel HEX の読み込み（純粋 TS。core の公開 API の型だけを使う。Stage 2c-1）
     │   ├── roms/                    # プリセットサンプル・Z80 BASIC ROM (Phase 4)
     │   └── ui/                      # React + Vite + Tailwind CSS (ダークテーマ)
     └── tests/                       # Vitest 単体・統合・境界値テスト
