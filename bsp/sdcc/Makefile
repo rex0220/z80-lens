@@ -16,10 +16,8 @@ LDFLAGS := -mz80 --no-std-crt0 --nostdlib --code-loc 0x0100 --data-loc 0x4000
 
 EXAMPLES := examples/hello.ihx examples/counter.ihx
 
-# SDCC が C から作るアセンブリ（.asm）。make clean は、これだけを消す（手で書いた .asm・.s は消さない）。
-GENERATED_ASM := $(patsubst %.c,%.asm,z80lens.c $(wildcard examples/*.c))
-# リンカの記号の一覧（.noi）。サンプルのものは .ihx と一緒にリポジトリに入れる（テストが関数の番地を読む）。
-CLEAN_NOI := $(filter-out $(EXAMPLES:.ihx=.noi),$(wildcard examples/*.noi))
+# リンカの記号の一覧（.noi）のうち、残すもの。サンプルのものは .ihx と一緒にリポジトリに入れる（テストが関数の番地を読む）。
+KEPT_NOI := $(EXAMPLES:.ihx=.noi)
 
 .PHONY: all clean
 .SECONDARY:
@@ -41,7 +39,19 @@ examples/%.ihx: crt0.rel z80lens.rel examples/%.rel
 	$(SDCC) $(LDFLAGS) -o $@ crt0.rel z80lens.rel examples/$*.rel
 	@awk -f check-rom.awk $@ || { rm -f $@; exit 1; }
 
+# アセンブリ（.asm）は、SDCC が C から作ったもの（同じ名前の .c があるもの）だけを消す（手で書いた .asm・.s は消さない）。
+# .noi は、KEPT_NOI のほかを消す。ファイルの名前は make の単語の並びに直さず、シェルで 1 つずつ扱う
+# （名前に空白があっても、分かれて別のファイルを消さない）。
 clean:
-	rm -f *.rel *.lst *.sym *.rst $(GENERATED_ASM) \
+	rm -f *.rel *.lst *.sym *.rst z80lens.asm \
 	      examples/*.rel examples/*.lst examples/*.sym examples/*.rst \
-	      examples/*.map $(CLEAN_NOI) examples/*.lk examples/*.mem examples/*.cdb examples/*.adb
+	      examples/*.map examples/*.lk examples/*.mem examples/*.cdb examples/*.adb
+	@for source in examples/*.c; do \
+	    [ -f "$$source" ] && rm -f "$${source%.c}.asm"; \
+	done; true
+	@for symbols in examples/*.noi; do \
+	    case " $(KEPT_NOI) " in \
+	        *" $$symbols "*) ;; \
+	        *) rm -f "$$symbols" ;; \
+	    esac; \
+	done

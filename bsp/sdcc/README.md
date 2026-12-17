@@ -9,6 +9,7 @@ Build a program into an Intel HEX file (`.ihx`) and load it into Z80 Lens.
 
 - SDCC 4.2 or later (it uses the default calling convention, `__sdcccall(1)`). The `.ihx` files in `examples/` were built with SDCC 4.6.0.
 - `make`
+- A POSIX `awk` (the build uses `check-rom.awk` to check that the program fits in ROM)
 
 ## Build
 

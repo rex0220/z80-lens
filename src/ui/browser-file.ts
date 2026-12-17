@@ -29,6 +29,11 @@ function carriesFiles(transfer: DataTransfer | undefined): transfer is DataTrans
   return transfer !== undefined && Array.from(transfer.types).includes('Files');
 }
 
+/** 運んでいるものの種類が読めて、その中にファイルが無いか（文字などだけ）。 */
+function carriesOnlyOthers(transfer: DataTransfer | undefined): boolean {
+  return transfer !== undefined && transfer.types.length > 0 && !carriesFiles(transfer);
+}
+
 /**
  * `target`（ページでは `window`）に落とされたファイルを受ける。戻り値を呼ぶと、受けるのをやめる。
  *
@@ -69,8 +74,9 @@ export function listenForFileDrop(target: EventTarget, handlers: FileDropHandler
     transfer.dropEffect = 'copy';
   };
   const leave = (event: Event): void => {
-    // 運んでいる途中なら、運んでいるものの種類は見ずに数える（終わりの出来事で種類が読めなくても、枠を残さない）。
-    if (depth === 0) {
+    // 運んでいる途中なら、種類が読めないとき（`types` が空・運んでいるものが無い）も数える（終わりの出来事で種類が
+    // 読めなくても、枠を残さない）。種類が読めて、ファイルが無い（文字などの）ものは数えない。
+    if (depth === 0 || carriesOnlyOthers(transferOf(event))) {
       return;
     }
     event.stopPropagation();

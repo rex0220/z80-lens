@@ -1,5 +1,6 @@
 import { spawnSync } from 'node:child_process';
-import { readdirSync, readFileSync, statSync } from 'node:fs';
+import { copyFileSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
@@ -106,17 +107,40 @@ describe('ビルドの設定', () => {
     expect(ignored.indexOf('!examples/counter.noi')).toBeGreaterThan(ignored.indexOf('*.noi'));
   });
 
-  it('make clean は、サンプルの .ihx と .noi・手で書いたアセンブリを消さない（S2c1-12）', () => {
-    const makefile = read('Makefile');
-    const clean = /^clean:\n((?:\t.*\n)+)/m.exec(makefile)?.[1] ?? '';
-    const removed = clean.replace(/\\\n/g, ' ').split(/\s+/).filter((word) => word !== '' && word !== 'rm' && word !== '-f');
-    expect(removed).toEqual(expect.arrayContaining(['*.rel', '$(GENERATED_ASM)', '$(CLEAN_NOI)', 'examples/*.map']));
-    for (const kept of ['*.asm', '*.s', '*.noi', '*.ihx', 'examples/*.asm', 'examples/*.noi', 'examples/*.ihx']) {
-      expect(removed).not.toContain(kept);
+  it('make clean は、途中のファイルと C から作ったアセンブリだけを消す（名前に空白があっても。S2c1-12）', () => {
+    // 一時のフォルダーに Makefile を写し、ファイルを置いて、make clean を走らせる（SDCC は呼ばない）。
+    const directory = mkdtempSync(join(tmpdir(), 'z80lens-clean-'));
+    try {
+      mkdirSync(join(directory, 'examples'));
+      copyFileSync(join(SDCC_DIR, 'Makefile'), join(directory, 'Makefile'));
+      const kept = [
+        'crt0.s', 'z80lens.c', 'z80lens.h', 'check-rom.awk',
+        'examples/hello.c', 'examples/hello.ihx', 'examples/hello.noi', 'examples/counter.noi',
+        'examples/mine.c', 'examples/mine.ihx',
+        // 手で書いたアセンブリ（同じ名前の .c が無い）と、名前の一部が .s で終わる C。
+        'examples/hand.s', 'examples/hand.asm', 'examples/hand.s copy.c',
+      ];
+      const removed = [
+        'crt0.rel', 'crt0.lst', 'crt0.sym', 'crt0.rst', 'z80lens.rel', 'z80lens.asm',
+        'examples/hello.rel', 'examples/hello.asm', 'examples/hello.lst', 'examples/hello.sym', 'examples/hello.rst',
+        'examples/hello.map', 'examples/hello.lk', 'examples/hello.mem', 'examples/hello.cdb', 'examples/hello.adb',
+        'examples/mine.asm', 'examples/mine.noi', 'examples/hand.s copy.asm', 'examples/my notes.noi', 'examples/a b.rel',
+      ];
+      for (const name of [...kept, ...removed]) {
+        writeFileSync(join(directory, name), '');
+      }
+      const result = spawnSync('make', ['clean'], { cwd: directory, encoding: 'utf8' });
+      if (result.error !== undefined) {
+        throw result.error;
+      }
+      expect(result.status).toBe(0);
+      const left = readdirSync(directory, { recursive: true, encoding: 'utf8' })
+        .filter((path) => statSync(join(directory, path)).isFile())
+        .map((path) => path.split('\\').join('/'));
+      expect(left.sort()).toEqual(['Makefile', ...kept].sort());
+    } finally {
+      rmSync(directory, { recursive: true, force: true });
     }
-    // 消すのは、C から作ったアセンブリと、サンプルでない .noi だけ。
-    expect(makefile).toContain('GENERATED_ASM := $(patsubst %.c,%.asm,z80lens.c $(wildcard examples/*.c))');
-    expect(makefile).toContain('CLEAN_NOI := $(filter-out $(EXAMPLES:.ihx=.noi),$(wildcard examples/*.noi))');
   });
 
   it('リンクの後に、ROM に入るかを確かめ、越えたら .ihx を消して止まる', () => {
@@ -145,6 +169,10 @@ describe('ROM の検査（check-rom.awk。S2c1-12）', () => {
   /** `check-rom.awk` に Intel HEX を渡した結果（終わりの値と、出した文）。 */
   function checkRom(hex: string): { status: number | null; output: string } {
     const result = spawnSync('awk', ['-f', 'check-rom.awk'], { cwd: SDCC_DIR, input: hex, encoding: 'utf8' });
+    // awk を起動できなかったときは、その誤りを出す（終わりの値が null になるだけでは、理由が分からない）。
+    if (result.error !== undefined) {
+      throw result.error;
+    }
     return { status: result.status, output: result.stdout };
   }
 
@@ -214,6 +242,18 @@ describe('サイトの側は bsp/ を読まない（docs/architecture.md S2c1-6�
     expect(references.map(({ relativeFile, specifier }) => `${relativeFile} -> ${specifier}`)).toEqual([]);
   });
 
+  /** 道筋の形で bsp を書いたところ（`bsp/`・`/bsp`）。「bsp」の語だけ（コメントの文など）は当たらない。 */
+  const BSP_PATH = /\bbsp\/|\/bsp\b/;
+
+  it('見分け方そのもの: 道筋の形だけに当たる', () => {
+    for (const line of ["new URL('../../bsp/sdcc/examples/hello.ihx', import.meta.url)", "import.meta.glob('../../bsp/**/*.ihx')", "@source '../../bsp';", "import hex from '/bsp/x.ihx?raw';"]) {
+      expect(BSP_PATH.test(line), line).toBe(true);
+    }
+    for (const line of ['// The bsp is distributed separately.', '* BOM・NBSP・全角の空白', "const name = 'bspline';"]) {
+      expect(BSP_PATH.test(line), line).toBe(false);
+    }
+  });
+
   it('src/ のどのファイルにも、bsp/ の道筋は無い（new URL・import.meta.glob も）。CSS の読み取りから外す行だけ', () => {
     const files = readdirSync(SRC_DIR, { recursive: true, encoding: 'utf8' })
       .map((path) => join(SRC_DIR, path))
@@ -222,10 +262,11 @@ describe('サイトの側は bsp/ を読まない（docs/architecture.md S2c1-6�
     const lines = files.flatMap((path) =>
       readFileSync(path, 'utf8')
         .split('\n')
-        .filter((line) => /\bbsp\b/.test(line))
+        .filter((line) => BSP_PATH.test(line))
         .map((line) => `${path.slice(SRC_DIR.length + 1)}: ${line.trim()}`),
     );
     // Tailwind は、リポジトリのファイルからクラス名を拾う。bsp/ の C とアセンブリの語を拾わないよう外す。
+    // 道筋の書き方によらず（広い glob・組み立てた文字など）、ビルドに中身が入らないことは、check:dist が見る。
     expect(lines).toEqual([`ui/theme.css: @source not '../../bsp';`]);
   });
 

@@ -8,6 +8,12 @@
 //      除いた中身でも探す（折り返したもの）。ソースを Base64 にすると、文字の目印には当たらないので
 //    見つかったら、ZEXDOC が入っていないかを人が確かめる（コメントで名前に触れただけ、のこともある）。
 //    ビルドに入る道（読み込む・`new URL` で置く・埋め込む）は、vite.config.ts が tests/ の下を断って塞ぐ。
+//    SDCC の BSP（bsp/sdcc/。サイトに入れない。docs/architecture.md S2c1-6）の目印も、同じに探す:
+//    - 文字: BSP_TEXT_MARKERS（C・アセンブリ・README にだけある語）
+//    - サンプルの .ihx（BSP_HEX_FILES）の 1 行の一部（45 文字）の、そのままの文字と Base64・Base64URL
+//      （`?raw` で文字として、`?url` で別のファイルか `data:` URL として入ったもの）
+//    src/ が bsp/ の道筋を書かないことはテスト（tests/bsp/files.test.ts）が見る。こちらは、書き方によらず
+//    （広い glob・組み立てた文字など）、できあがったものに中身が入っていないことを見る。
 // 2. dist/ の中は、普通のファイルとフォルダーだけ（シンボリックリンクなどは置かない）。
 // 3. 要るファイル（REQUIRED_FILES）が、普通のファイルとしてある。ライセンスの表記は空でなく、
 //    主なライブラリ（REQUIRED_LICENSES）の見出し（版も空でない）がある。
@@ -54,6 +60,18 @@ const ZEXDOC_FILES = [
 
 /** 探す文字（小文字で書く）。ファイルの名前、元のソースの題名と著作権者、実行ファイルの中の題名。 */
 const TEXT_MARKERS = ['zexdoc', 'zexall', 'instruction set exerciser', 'instruction exerciser', 'cringle'];
+
+/**
+ * BSP の文字の目印（小文字で書く）。SDCC のポートの書き方（ヘッダ）、関数の名前（ヘッダ・C・README）、
+ * 起動コードが使うリンカの記号、サンプルの挨拶（C）、README の見出し。
+ */
+const BSP_TEXT_MARKERS = ['__sfr __at', 'uart_print', 's__initializer', 'hello from sdcc on z80 lens', 'sdcc bsp for z80 lens'];
+
+/** バイト列の目印を取る、BSP のサンプルの .ihx。 */
+const BSP_HEX_FILES = ['hello.ihx', 'counter.ihx'].map((name) => ({
+  name,
+  path: join(ROOT, 'bsp', 'sdcc', 'examples', name),
+}));
 
 /** dist/ に無ければならないファイル。 */
 const REQUIRED_FILES = ['index.html', 'third-party-licenses.md'];
@@ -160,6 +178,7 @@ function stripSpaces(text) {
 
 /** 見つけた目印に添える説明。 */
 const ZEXDOC_NOTE = '（ZEXDOC に関連する目印。GPL v2 の ZEXDOC が入っていないか確かめる）';
+const BSP_NOTE = '（SDCC の BSP の目印。bsp/ の中身はサイトに入れない）';
 
 /**
  * @typedef {{ label: string; bytes: Buffer; where: 'raw' | 'compact' | 'compact-lower' }} ByteMarker
@@ -207,6 +226,26 @@ function zexdocMarkers() {
   return ZEXDOC_FILES.flatMap(({ name, path, startOf }) => {
     const content = readFileSync(path);
     return byteMarkers(name, content, startOf(content.length));
+  });
+}
+
+/**
+ * BSP のサンプルの .ihx の、バイト列の目印。目印は、改行を含まない 1 行の中から取る（`?raw` で JavaScript の
+ * 文字列になると、改行は `\n` に書き換わる）。目印の長さと Base64 のずれ（2 バイト）が入る、最初の行の頭から。
+ *
+ * @returns {ByteMarker[]}
+ */
+function bspMarkers() {
+  return BSP_HEX_FILES.flatMap(({ name, path }) => {
+    const content = readFileSync(path);
+    let start = 0;
+    for (const line of content.toString('latin1').split('\n')) {
+      if (line.replace(/\r$/, '').length >= WINDOW_LENGTH + 2) {
+        return byteMarkers(name, content, start);
+      }
+      start += line.length + 1;
+    }
+    throw new Error(`${name} に、目印を取れる長さの行が無い`);
   });
 }
 
@@ -470,7 +509,14 @@ function checkDist(dir, base) {
   if (!existsSync(dir) || !lstatSync(dir).isDirectory()) {
     return { problems: [`${dir} というフォルダーが無い（先にビルドする）`], fileCount: 0 };
   }
-  const markers = zexdocMarkers();
+  const markers = [
+    ...zexdocMarkers().map((marker) => ({ ...marker, note: ZEXDOC_NOTE })),
+    ...bspMarkers().map((marker) => ({ ...marker, note: BSP_NOTE })),
+  ];
+  const textMarkers = [
+    ...TEXT_MARKERS.map((marker) => ({ marker, note: ZEXDOC_NOTE })),
+    ...BSP_TEXT_MARKERS.map((marker) => ({ marker, note: BSP_NOTE })),
+  ];
   /** @type {string[]} */
   const others = [];
   const files = listFiles(dir, others);
@@ -494,15 +540,15 @@ function checkDist(dir, base) {
     // 空白と改行を除いたもの（折り返した Base64 や 16 進の文字を見つける）。
     const compact = Buffer.from(latin1.replace(/\s+/g, ''), 'latin1');
     const compactLower = Buffer.from(text.replace(/\s+/g, ''), 'latin1');
-    for (const marker of TEXT_MARKERS) {
+    for (const { marker, note } of textMarkers) {
       if (name.toLowerCase().includes(marker) || text.includes(marker)) {
-        problems.push(`${name}: 「${marker}」がある${ZEXDOC_NOTE}`);
+        problems.push(`${name}: 「${marker}」がある${note}`);
       }
     }
-    for (const { label, bytes: marker, where } of markers) {
+    for (const { label, bytes: marker, where, note } of markers) {
       const haystack = where === 'raw' ? bytes : where === 'compact' ? compact : compactLower;
       if (haystack.includes(marker)) {
-        problems.push(`${name}: ${label}がある${ZEXDOC_NOTE}`);
+        problems.push(`${name}: ${label}がある${note}`);
       }
     }
   }

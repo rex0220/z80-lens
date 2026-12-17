@@ -363,19 +363,36 @@ describe('読み込みの寿命（S2c1-12 の M-1）', () => {
     expect(workbench.board.memory.peek(0x0100)).not.toBe(0x3E);
   });
 
-  it('読んでいるあいだに Workbench が替わったら、どちらにも載せず、帯も出さない', async () => {
+  /** 2 つの Workbench（どちらも `loadHex` を数える）と、Workbench を替えられる `useHexLoad`。 */
+  function swappable() {
     const first = new Workbench({ clock: new FakeClock(), assembler: createAsm80Adapter() });
     const second = new Workbench({ clock: new FakeClock(), assembler: createAsm80Adapter() });
+    const loads = { first: vi.spyOn(first, 'loadHex'), second: vi.spyOn(second, 'loadHex') };
     const hook = renderHook(({ workbench }: { workbench: Workbench }) => useHexLoad(workbench, workbench.getSnapshot().program), {
       initialProps: { workbench: first },
     });
+    return { first, second, loads, hook };
+  }
+
+  it.each([
+    ['読める HEX', HEX_TEXT],
+    ['読めない HEX', BROKEN_TEXT],
+    ['文字として読めないファイル', undefined],
+  ])('読んでいるあいだに Workbench が替わったら、どちらにも渡さず、帯も出さない（%s）', async (_label, text) => {
+    const { first, second, loads, hook } = swappable();
     const pending = deferred();
     act(() => hook.result.current.load([hexFile('slow.ihx', () => pending.promise)]));
     hook.rerender({ workbench: second });
     await act(async () => {
-      pending.resolve(BROKEN_TEXT);
-      await pending.promise;
+      if (text === undefined) {
+        pending.reject(new Error('gone'));
+      } else {
+        pending.resolve(text);
+      }
+      await pending.promise.catch(() => undefined);
     });
+    expect(loads.first).not.toHaveBeenCalled();
+    expect(loads.second).not.toHaveBeenCalled();
     expect(hook.result.current.failure).toBeUndefined();
     // 替わった後に来たファイルは、新しいほうに載せる。
     await act(async () => {
@@ -383,7 +400,42 @@ describe('読み込みの寿命（S2c1-12 の M-1）', () => {
       await Promise.resolve();
     });
     expect(first.getSnapshot().program).toBeUndefined();
-    expect(second.getSnapshot().program?.kind).toBe('hex');
+    expect(second.getSnapshot().program).toMatchObject({ kind: 'hex', fileName: 'next.ihx' });
+  });
+
+  it('別の Workbench を経て同じ Workbench に戻っても、戻る前に読み始めたものは載せない', async () => {
+    const { first, second, loads, hook } = swappable();
+    const pending = deferred();
+    act(() => hook.result.current.load([hexFile('slow.ihx', () => pending.promise)]));
+    hook.rerender({ workbench: second });
+    hook.rerender({ workbench: first });
+    await act(async () => {
+      pending.resolve(HEX_TEXT);
+      await pending.promise;
+    });
+    expect(loads.first).not.toHaveBeenCalled();
+    expect(first.getSnapshot().program).toBeUndefined();
+  });
+
+  it('替わる前の load を後から呼んでも、前の Workbench に載せず、新しいほうの読み込みも捨てない', async () => {
+    const { first, second, loads, hook } = swappable();
+    const oldLoad = hook.result.current.load;
+    hook.rerender({ workbench: second });
+    const pending = deferred();
+    act(() => hook.result.current.load([hexFile('next.ihx', () => pending.promise)]));
+    await act(async () => {
+      oldLoad([hexFile('old.ihx', HEX_TEXT)]);
+      oldLoad([hexFile('notes.txt', HEX_TEXT)]);
+      await Promise.resolve();
+    });
+    expect(loads.first).not.toHaveBeenCalled();
+    expect(hook.result.current.failure).toBeUndefined();
+    await act(async () => {
+      pending.resolve(HEX_TEXT);
+      await pending.promise;
+    });
+    expect(first.getSnapshot().program).toBeUndefined();
+    expect(second.getSnapshot().program).toMatchObject({ kind: 'hex', fileName: 'next.ihx' });
   });
 });
 

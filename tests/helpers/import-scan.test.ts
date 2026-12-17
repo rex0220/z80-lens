@@ -60,6 +60,35 @@ describe('extractModuleSpecifiers', () => {
     expect(extractModuleSpecifiers(source)).toEqual(['../core', '../../loader/intel-hex', './setup', './lazy', 'fs']);
   });
 
+  it.each([
+    ['CR', '\r'],
+    ['CRLF', '\r\n'],
+    ['U+2028', '\u2028'],
+    ['U+2029', '\u2029'],
+  ])('行のコメントは %s でも終わる（再レビューの m-01）', (_label, newline) => {
+    expect(extractModuleSpecifiers(`export * from // x${newline}'react';`)).toEqual(['react']);
+    expect(extractModuleSpecifiers(`import // x${newline}'./setup';`)).toEqual(['./setup']);
+    // 行のコメントが、後ろの文と閉じ括弧を飲み込まない（前の作りでは、後ろの import を見逃した）。
+    expect(extractModuleSpecifiers(`import('./ok' // c${newline}); import('react'\n);`)).toEqual(['./ok', 'react']);
+  });
+
+  it('動的 import の括弧の中: 頭のコメントの閉じ括弧は飛ばし、文字列でない引数は後ろのコメントごと返す', () => {
+    expect(extractModuleSpecifiers("import(/* ) */ './x');")).toEqual(['./x']);
+    expect(extractModuleSpecifiers("import('./x' /* a */ // b\n);")).toEqual(['./x']);
+    expect(extractModuleSpecifiers('import(name /* a */);')).toEqual(['name /* a */']);
+  });
+
+  it('コメントの長い並びでも、長さに比例した手間で済む（再レビューの m-03）', () => {
+    const count = 40_000;
+    const started = performance.now();
+    expect(extractModuleSpecifiers(`import(name${'/**/'.repeat(count)}+ suffix)`)).toEqual([`name${'/**/'.repeat(count)}+ suffix`]);
+    // 閉じ括弧の無い動的 import と、行き先の無い from も。
+    expect(extractModuleSpecifiers(`import(${'/**/'.repeat(count)} name`)).toEqual([]);
+    expect(extractModuleSpecifiers(`import x from ${'/**/'.repeat(count)} name`)).toEqual([]);
+    // 前の作りは、1 つ目だけで約 8 秒かかった（2 乗の手間）。
+    expect(performance.now() - started).toBeLessThan(500);
+  });
+
   it('import の無いコードでは空になる', () => {
     const source = [
       `export const x = 1;`,

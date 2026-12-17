@@ -88,6 +88,18 @@ describe('listenForFileDrop', () => {
     expect(h.reached).toEqual([]);
   });
 
+  it('運んでいる途中でも、種類が読めてファイルの無い dragleave は数えず、中の要素へ伝える（S2c1-12 の再レビュー）', () => {
+    const h = harness();
+    h.inner.dispatchEvent(dragEvent('dragenter', FILES));
+    h.inner.dispatchEvent(dragEvent('dragleave', ['text/plain']));
+    expect(h.dragging).toEqual([true]);
+    expect(h.reached).toEqual(['dragleave']);
+    // ファイルと文字の両方を運んでいるものは、ファイルとして数える。
+    h.inner.dispatchEvent(dragEvent('dragleave', ['text/plain', 'Files']));
+    expect(h.dragging).toEqual([true, false]);
+    expect(h.reached).toEqual(['dragleave']);
+  });
+
   it('dragover で既定の動きを止め（落とせる場所にする）、写す印にし、中の要素へは伝えない', () => {
     const h = harness();
     const over = dragEvent('dragover', ['text/plain', 'Files']);

@@ -12,6 +12,8 @@ const ROOT = fileURLToPath(new URL('../..', import.meta.url));
 const SCRIPT = join(ROOT, 'scripts', 'check-dist.mjs');
 const ZEXDOC_COM = readFileSync(join(ROOT, 'tests', 'fixtures', 'zexdoc', 'zexdoc.com'));
 const ZEXDOC_Z80 = readFileSync(join(ROOT, 'tests', 'fixtures', 'zexdoc', 'zexdoc.z80'));
+const BSP_HELLO = readFileSync(join(ROOT, 'bsp', 'sdcc', 'examples', 'hello.ihx'));
+const BSP_COUNTER = readFileSync(join(ROOT, 'bsp', 'sdcc', 'examples', 'counter.ihx'));
 
 const INDEX_HTML = (base: string) => `<!doctype html>
 <html lang="en">
@@ -153,6 +155,34 @@ describe('check-dist', () => {
       expect(result.status).toBe(1);
       expect(result.stderr).toMatch(/index-abc\.js: zexdoc\.com の Base64(?:URL)?（ずれ [012]）がある/);
     }
+  });
+
+  it.each([
+    ['__sfr __at', '__sfr __at 0x00 UART_DATA;'],
+    ['uart_print', 'void uart_print(const char *text);'],
+    ['s__initializer', 'ld hl, #s__INITIALIZER'],
+    ['hello from sdcc on z80 lens', '"Hello from SDCC on Z80 Lens!\\n"'],
+    ['sdcc bsp for z80 lens', '# SDCC BSP for Z80 Lens'],
+  ])('BSP の文字「%s」があれば 1（%j。S2c1-12）', (marker, content) => {
+    const result = run(fakeDist({ 'assets/index-abc.js': `console.log(1);${JSON.stringify(content)}` }));
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain(`index-abc.js: 「${marker}」がある（SDCC の BSP の目印。`);
+  });
+
+  it('BSP のサンプルの .ihx が、文字（?raw）・別のファイル（?url）として入っていれば 1', () => {
+    const raw = run(fakeDist({ 'assets/index-abc.js': `const hex = ${JSON.stringify(BSP_HELLO.toString('latin1'))};` }));
+    expect(raw.status).toBe(1);
+    expect(raw.stderr).toContain('index-abc.js: hello.ihx のバイト列がある（SDCC の BSP の目印。');
+    const asset = run(fakeDist({ 'assets/counter-abc.ihx': BSP_COUNTER }));
+    expect(asset.status).toBe(1);
+    expect(asset.stderr).toContain('counter-abc.ihx: counter.ihx のバイト列がある');
+  });
+
+  it.each([0, 1, 2])('BSP のサンプルの .ihx を Base64 にしたもの（data: URL）が入っていれば 1（先頭に %i バイト足して、区切りをずらす）', (pad) => {
+    const shifted = Buffer.concat([Buffer.alloc(pad, 0x0A), BSP_HELLO]);
+    const result = run(fakeDist({ 'assets/index-abc.css': `a{background:url(data:text/plain;base64,${shifted.toString('base64')})}` }));
+    expect(result.status).toBe(1);
+    expect(result.stderr).toMatch(/index-abc\.css: hello\.ihx の Base64（ずれ [012]）がある/);
   });
 
   it.each(['index.html', 'third-party-licenses.md'])('%s が無ければ 1', (name) => {

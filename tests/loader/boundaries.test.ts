@@ -38,10 +38,12 @@ function isAllowed(relativeFile: string, specifier: string): boolean {
 
 /**
  * `source` の中の、`from '…'` のある import と export の文（`type` だけのものか、と行き先）。
- * 型だけの文は `import type …`・`export type …`。`import { type A }` は、実行のときにも残るので型だけでない。
+ * 型だけの文は `import type …`・`export type …`（間にコメントがあってもよい）。`import { type A }` は、実行のときにも
+ * 残るので型だけでない。`{ … }` の中のコメントに引用符か `;` があると、その文は拾えない（正規表現の限界）。そのときは
+ * 型だけの文として引かれず、値の import に数えられる（違反を見逃す側でなく、多めに数える側に倒れる。S2c1-12）。
  */
 function listFromStatements(source: string): { readonly typeOnly: boolean; readonly specifier: string }[] {
-  const statement = new RegExp(String.raw`\b(?:import|export)\b(\s+type\b)?[^'";]*?\bfrom${GAP}(['"])([^'"\n]*)\2`, 'g');
+  const statement = new RegExp(String.raw`\b(?:import|export)\b(${GAP}type\b)?[^'";]*?\bfrom${GAP}(['"])([^'"\n]*)\2`, 'g');
   return Array.from(source.matchAll(statement), (match) => ({
     typeOnly: match[1] !== undefined,
     specifier: match[3] ?? '',
@@ -107,6 +109,16 @@ describe('規則そのもの（検査が空振りしないことの確認）', (
     ]);
     expect(listFromStatements("import type { ProgramImage } from // core\n '../core';")).toEqual([
       { typeOnly: true, specifier: '../core' },
+    ]);
+    // import・export と type の間のコメント（再レビューの m-02）。コメントの中の type は、型だけの印でない。
+    expect(listFromStatements("import /* API */ type { ProgramImage } from '../core';")).toEqual([
+      { typeOnly: true, specifier: '../core' },
+    ]);
+    expect(listFromStatements("export // types\r\ntype { ProgramImage } from '../core';")).toEqual([
+      { typeOnly: true, specifier: '../core' },
+    ]);
+    expect(listFromStatements("import /* type */ { Board } from '../core';")).toEqual([
+      { typeOnly: false, specifier: '../core' },
     ]);
   });
 });

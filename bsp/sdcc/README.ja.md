@@ -9,6 +9,7 @@
 
 - SDCC 4.2 以降（既定の呼び出しの規約 `__sdcccall(1)` を使います）。`examples/` の `.ihx` は、SDCC 4.6.0 で作りました。
 - `make`
+- POSIX の `awk`（ビルドが `check-rom.awk` で、プログラムが ROM に入るかを確かめます）
 
 ## ビルド
 
