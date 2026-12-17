@@ -153,6 +153,16 @@ describe('z80_get_board_spec', () => {
         expect([...fresh.sevenSegment.getState().digits]).toEqual(expected);
       }
     }
+    // 桁の順を言葉で伝えるところ（クライアントが読む文と、ポートの名前の桁の番号）も、ボードと同じ向き。
+    expect((spec.sevenSegment as { order: string }).order).toBe('Digit 0 (the first port) is the leftmost.');
+    const portNames = new Map((spec.ports as { port: number; name: string }[]).map((entry) => [entry.port, entry.name]));
+    expect([0x12, 0x13, 0x14, 0x15].map((port) => portNames.get(port))).toEqual([
+      '7-segment digit 0',
+      '7-segment digit 1',
+      '7-segment digit 2',
+      '7-segment digit 3',
+    ]);
+    expect(sevenSegment.firstPort).toBe(0x12);
     const all = new Board();
     all.io.write(sevenSegment.firstPort, 0xFF);
     expect(all.sevenSegment.getState().digits[0]).toBe(Object.values(sevenSegment.segments).reduce((sum, each) => sum | each, 0));

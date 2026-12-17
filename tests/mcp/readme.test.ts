@@ -60,7 +60,12 @@ describe.each(READMES)('%s の MCP のサーバーの節', (file, heading, schem
   });
 
   it('誤りの 2 つの形（ツールが断ったものと、引数の形の誤り）を書いている', () => {
-    const paragraph = section.split('\n').find((line) => line.includes('`{"error": {"kind": ...}}`')) ?? '';
+    // 段落は、空行で区切ったもの（空行の無い改行の先も、同じ段落）。1 行だけを見ると、次の行に足した文を見逃す。
+    const paragraph =
+      section
+        .split(/\r?\n[ \t]*\r?\n/)
+        .find((part) => part.includes('`{"error": {"kind": ...}}`'))
+        ?.trimEnd() ?? '';
     expect(paragraph.match(/`isError`/g)).toHaveLength(2);
     expect(paragraph.match(/`structuredContent`/g)).toHaveLength(2);
     expect(paragraph).toContain('`z80_get_board_spec`');
