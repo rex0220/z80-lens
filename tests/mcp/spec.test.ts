@@ -139,6 +139,23 @@ describe('z80_get_board_spec', () => {
     expect(board.uart.getState().rxInterruptEnabled).toBe(false);
     board.io.write(PORT_UART_STATUS, write('RX_INTERRUPT_ENABLE'));
     expect(board.uart.getState().rxInterruptEnabled).toBe(true);
+
+    // 7 セグ: 仕様のポートと桁の順（初めのポートが左端）、仕様のセグメントのマスク（DP の 0x80 も）を、4 桁の
+    // それぞれに書き、その桁だけがその値になる。
+    const sevenSegment = spec.sevenSegment as { firstPort: number; digitCount: number; segments: Record<string, number> };
+    expect(sevenSegment.digitCount).toBe(4);
+    for (let digit = 0; digit < sevenSegment.digitCount; digit++) {
+      for (const segmentMask of Object.values(sevenSegment.segments)) {
+        const fresh = new Board();
+        fresh.io.write(sevenSegment.firstPort + digit, segmentMask);
+        const expected = [0, 0, 0, 0];
+        expected[digit] = segmentMask;
+        expect([...fresh.sevenSegment.getState().digits]).toEqual(expected);
+      }
+    }
+    const all = new Board();
+    all.io.write(sevenSegment.firstPort, 0xFF);
+    expect(all.sevenSegment.getState().digits[0]).toBe(Object.values(sevenSegment.segments).reduce((sum, each) => sum | each, 0));
   });
 
   it('lists the error kinds of the design (S2c2-5 (c))', () => {

@@ -1,6 +1,6 @@
 import { InMemoryTransport, LATEST_PROTOCOL_VERSION } from '@modelcontextprotocol/server';
 import type { JSONRPCMessage } from '@modelcontextprotocol/server';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { fail, succeed } from '../../src/mcp/errors';
 import { CallQueue, SERVER_INSTRUCTIONS, SERVER_NAME, createServer, toCallToolResult } from '../../src/mcp/server';
 import { Session } from '../../src/mcp/session';
@@ -280,7 +280,20 @@ describe('MCP のサーバー', () => {
     valueOfResult(await client.call('z80_load_program', { format: 'assembly', text: COUNTER }).done);
     const running = client.call('z80_run', { maxSteps: 300_000 });
     await startedRunning(session);
+    // ツールの関数が始まったかを、初めに呼ぶセッションの関数で数える（読み込みは `seekLatest`、ほかは
+    // `requireProgram`。`z80_get_state` はどちらも呼ばない）。`z80_run` は、始まっても、取り消し済みなら自分で
+    // ボードを変えずに返すので、ボードの状態だけでは、サーバーが始めなかったことを見分けられない。
+    const started = [vi.spyOn(session, 'requireProgram'), vi.spyOn(session, 'seekLatest')];
     const cancelled = client.call(name, args);
+    let answered = false;
+    void cancelled.done.then(
+      () => {
+        answered = true;
+      },
+      () => {
+        answered = true;
+      },
+    );
     await client.notify('notifications/cancelled', { requestId: cancelled.id, reason: 'test' });
     const state = valueOfResult(await client.call('z80_get_state', {}).done);
     expect(valueOfResult(await running.done)).toMatchObject({ steps: 300_000 });
@@ -290,6 +303,10 @@ describe('MCP のサーバー', () => {
       devices: { dipSwitch: 0, uart: { rxCount: 0, breakDetected: false } },
       program: { byteCount: 6 },
     });
+    expect(started.map((spy) => spy.mock.calls.length)).toEqual([0, 0]);
+    // 取り消した呼び出しには、答えが来ない（後の呼び出しの答えが来た後も）。
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(answered).toBe(false);
   });
 
   it('対になっていないサロゲートのあるソースは、共有の URL にしない（引数の形の誤り）', async () => {

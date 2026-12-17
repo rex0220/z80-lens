@@ -5,6 +5,7 @@ import { Board, UART_DEFAULT_RX_CAPACITY, UART_DEFAULT_TX_CAPACITY, runBatch } f
 import { explainStep } from '../../src/explain';
 import { explanationJson, stepResultJson } from '../../src/mcp/json';
 import { MAX_STEP_COUNT, MAX_UART_OUTPUT_BYTES, RUN_CHUNK_STEPS } from '../../src/mcp/limits';
+import { Session } from '../../src/mcp/session';
 import { history } from '../../src/mcp/tools/history';
 import { input } from '../../src/mcp/tools/input';
 import { run } from '../../src/mcp/tools/run';
@@ -365,6 +366,51 @@ TARGET: INC  A
     expect(result).toMatchObject({ steps: 0, tStates: 0, stopReason: 'limit', last: null, watch: null });
     expect(result.uart).toEqual({ text: '', byteCount: 0, truncated: false });
     expect(snapshotOf(session)).toBe(before);
+  });
+
+  it('leaves the UART output that was not collected yet when the call is cancelled before it starts', async () => {
+    const session = await sessionWith(FLOOD);
+    // MCP を通さずに進めて、まだ引き取っていない送信のバイトを残す（LD、OUT、JR、OUT、JR で 2 バイト）。
+    for (let i = 0; i < 5; i++) {
+      session.board.step();
+    }
+    session.board.uart.receive([0x42]);
+    const before = snapshotOf(session);
+    expect(session.board.uart.getState()).toMatchObject({ txCount: 2, rxCount: 1 });
+    const result = valueOf(await run(session, { maxSteps: 100, dipSwitch: 0x2A, uartInput: 'a' }, { signal: AbortSignal.abort() }));
+    expect(result).toMatchObject({ steps: 0, stopReason: 'limit', uart: { text: '', byteCount: 0, truncated: false } });
+    expect(result.board).toEqual({
+      pc: session.board.cpu.pc,
+      halted: false,
+      history: { position: 5, length: 5, atLatest: true },
+      totalSteps: 5,
+      totalTStates: session.board.totalTStates,
+    });
+    expect(snapshotOf(session)).toBe(before);
+    expect(session.board.uart.takeOutput()).toEqual([0x78, 0x78]);
+  });
+
+  it('returns the errors of the checks even when the call is already cancelled', async () => {
+    const signal = AbortSignal.abort();
+    const empty = new Session();
+    await expectRejected(empty, () => run(empty, { maxSteps: 1 }, { signal }), { kind: 'no-program' });
+    const session = await sessionWith(COUNTER);
+    await expectRejected(session, () => run(session, { maxSteps: 1, uartInput: 'あ' }, { signal }), {
+      kind: 'uart-input-not-ascii',
+      index: 0,
+    });
+    await expectRejected(
+      session,
+      () => run(session, { maxSteps: 1, uartInput: 'x'.repeat(UART_DEFAULT_RX_CAPACITY + 1) }, { signal }),
+      { kind: 'uart-input-overflow', free: UART_DEFAULT_RX_CAPACITY, requested: UART_DEFAULT_RX_CAPACITY + 1 },
+    );
+    valueOf(await run(session, { maxSteps: 5 }));
+    valueOf(await history(session, { action: 'back' }));
+    await expectRejected(session, () => run(session, { maxSteps: 1, dipSwitch: 1 }, { signal }), {
+      kind: 'past-position',
+      position: 4,
+      length: 5,
+    });
   });
 
   it('runs all chunks when the signal is not aborted', async () => {

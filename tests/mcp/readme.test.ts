@@ -11,9 +11,18 @@ import { codeBlocks, sections } from '../helpers/markdown';
 // 組み立てたものの一覧との突き合わせは tests/mcp/stdio.test.ts（組み立てたものを使う）。
 
 const ROOT = fileURLToPath(new URL('../..', import.meta.url));
+/** README のファイル、MCP の節の見出し、引数の形の誤りを説明する文（英語の文だけが返り、`structuredContent` は無い）。 */
 const READMES = [
-  ['README.md', 'Local MCP server\n'],
-  ['README.ja.md', 'ローカル MCP サーバー\n'],
+  [
+    'README.md',
+    'Local MCP server\n',
+    "Arguments that do not match the tool's input schema (type, range, a missing argument) come back with `isError` and an English message only, without `structuredContent`.",
+  ],
+  [
+    'README.ja.md',
+    'ローカル MCP サーバー\n',
+    '引数がツールの引数の形（型・範囲・必須の引数）に合わないときは、`isError` と英語の文だけが返り、`structuredContent` はありません。',
+  ],
 ] as const;
 
 /** README の、MCP のサーバーの節。 */
@@ -25,7 +34,7 @@ function mcpSection(file: string, heading: string): string {
   return section;
 }
 
-describe.each(READMES)('%s の MCP のサーバーの節', (file, heading) => {
+describe.each(READMES)('%s の MCP のサーバーの節', (file, heading, schemaErrorSentence) => {
   const section = mcpSection(file, heading);
 
   it('ツールの表は、10 のツールを一覧の順に並べる', () => {
@@ -55,5 +64,7 @@ describe.each(READMES)('%s の MCP のサーバーの節', (file, heading) => {
     expect(paragraph.match(/`isError`/g)).toHaveLength(2);
     expect(paragraph.match(/`structuredContent`/g)).toHaveLength(2);
     expect(paragraph).toContain('`z80_get_board_spec`');
+    // 語の数だけでは、「無い」を「ある」に書き換えても通るので、引数の形の誤りの文そのものを見る。
+    expect(paragraph.endsWith(schemaErrorSentence)).toBe(true);
   });
 });

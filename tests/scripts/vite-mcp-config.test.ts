@@ -44,6 +44,11 @@ describe('bundledInside', () => {
     ['前の版の印', 'ajv@9.0.0-beta.1', '9.0.0-beta.1'],
     ['組み立ての情報', 'ajv@9.0.0+build.5', '9.0.0+build.5'],
     ['前の版の印と、後ろの _…', 'ajv@9.0.0-rc.2_zod@4.6.7', '9.0.0-rc.2'],
+    ['0 だけの数', 'ajv@0.0.0', '0.0.0'],
+    ['前の版の印の、0 だけの数', 'ajv@1.0.0-0', '1.0.0-0'],
+    ['前の版の印の、0 で始まる英数字', 'ajv@1.0.0-01a.x-y', '1.0.0-01a.x-y'],
+    ['組み立ての情報の、0 で始まる数', 'ajv@1.0.0+001', '1.0.0+001'],
+    ['前の版の印と組み立ての情報', 'ajv@1.0.0-alpha.1+build.007', '1.0.0-alpha.1+build.007'],
   ])('SemVer の形の版は読む（%s）', (_label, folder, version) => {
     const source = `//#region ../../node_modules/.pnpm/${folder}/node_modules/ajv/dist/core.js\n`;
     expect(bundledInside(source, 'pkg')).toEqual({ found: [{ name: 'ajv', version, within: 'pkg' }], unread: [] });
@@ -63,6 +68,11 @@ describe('bundledInside', () => {
     ['4 つの数の版', '../../node_modules/.pnpm/ajv@8.18.0.1/node_modules/ajv/dist/core.js'],
     ['後ろに別の @ の付いた版', '../../node_modules/.pnpm/ajv@8.18.0@other/node_modules/ajv/dist/core.js'],
     ['数の欠けた版', '../../node_modules/.pnpm/ajv@8.18/node_modules/ajv/dist/core.js'],
+    ['頭に余りの 0 の付いた数', '../../node_modules/.pnpm/ajv@08.18.0/node_modules/ajv/dist/core.js'],
+    ['頭に余りの 0 の付いた、3 つ目の数', '../../node_modules/.pnpm/ajv@8.18.00/node_modules/ajv/dist/core.js'],
+    ['前の版の印の、頭に余りの 0 の付いた数', '../../node_modules/.pnpm/ajv@8.18.0-01/node_modules/ajv/dist/core.js'],
+    ['前の版の印の、空の部分', '../../node_modules/.pnpm/ajv@8.18.0-beta..1/node_modules/ajv/dist/core.js'],
+    ['空の組み立ての情報', '../../node_modules/.pnpm/ajv@8.18.0+/node_modules/ajv/dist/core.js'],
     ['包みの中のファイルの無い道筋', '../../node_modules/.pnpm/ajv@8.18.0/node_modules/ajv'],
   ])('node_modules の下を指すが読めない印は unread（%s）', (_label, path) => {
     expect(bundledInside(`//#region ${path}\n`, 'pkg')).toEqual({ found: [], unread: [path] });
