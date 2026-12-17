@@ -39,7 +39,7 @@ make clean                # remove intermediate files (keeps the .ihx files, the
 
 The HEX file holds only ROM. Before calling `main`, the startup code clears the global variables that have no initial value, and copies the initial values from ROM to RAM.
 
-Everything in the HEX file (the code, the constants, the initial values and the startup code's `gsinit`) must fit in ROM, from `0x0100` to `0x3FFF` (16,128 bytes). The `.map` file written next to the `.ihx` shows the address of each area. Global variables grow up from `0x4000` and the stack grows down from the end of RAM; the BSP does not check that they stay apart.
+Apart from the startup header at `0x0000` (`_HEADER`), everything in the HEX file (the code, the constants, the initial values and the startup code's `gsinit`) must fit in ROM, from `0x0100` to `0x3FFF` (16,128 bytes). The `.map` file written next to the `.ihx` shows the address of each area. Global variables grow up from `0x4000` and the stack grows down from the end of RAM; the BSP does not check that they stay apart.
 
 ## Ports and functions
 
