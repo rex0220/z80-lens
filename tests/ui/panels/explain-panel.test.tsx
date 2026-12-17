@@ -123,7 +123,7 @@ describe('場所と開閉', () => {
     fireEvent.click(toggle());
     click('Step');
     fireEvent.click(toggle());
-    expect(part('title')).toBe('0x0000 の LD SP,0x8000');
+    expect(part('title')).toBe('0x0000  LD SP,0x8000');
   });
 
   it('読み上げの知らせ（aria-live）にしない', async () => {
@@ -143,18 +143,32 @@ describe('解説', () => {
 
     click('Step');
     expect(state()).toBe('explained');
-    expect(part('title')).toBe('0x0000 の LD SP,0x8000');
-    expect(part('meaning')).toBe('0x0000 の LD SP,0x8000 SP に 0x8000 を入れる');
+    expect(part('title')).toBe('0x0000  LD SP,0x8000');
+    expect(part('meaning')).toBe('0x0000  LD SP,0x8000 : SP に 0x8000 を入れる');
     expect(listItems('values')).toEqual(['SP = 0x8000']);
     expect(part('flags')).toBeUndefined();
     expect(part('t-states')).toBe('10 T');
+  });
+
+  it('1 行目: 番地と命令を空白 2 つで分け、見出しの後ろに区切りの「:」。区切りは見出しと同じまとまりで、読み上げない（S2b-14）', async () => {
+    await renderApp();
+    click('Step');
+    const title = band().querySelector('[data-explain="title"]');
+    const separator = band().querySelector('[data-explain="separator"]');
+    expect(title?.textContent).toBe('0x0000  LD SP,0x8000');
+    expect(separator?.textContent).toBe(' :');
+    expect(separator?.getAttribute('aria-hidden')).toBe('true');
+    // 見出しのすぐ後ろで、同じまとまり（意味の文は、まとまりの外の次の要素）。
+    expect(separator?.previousElementSibling).toBe(title);
+    expect(separator?.parentElement?.nextElementSibling?.textContent).toBe('SP に 0x8000 を入れる');
+    expect(separator?.parentElement?.parentElement?.getAttribute('data-explain')).toBe('meaning');
   });
 
   it('フラグの行: 変わったものを先に、色と読み上げの「変化」で示す。値とフラグの並びに名前を付ける', async () => {
     await renderApp();
     // ADD A,0x01（0x7F + 1 = 0x80）。リセットの直後の F は 0xFF なので、Z・N・C が変わる。
     click('Step', 3);
-    expect(part('title')).toBe('0x0005 の ADD A,0x01');
+    expect(part('title')).toBe('0x0005  ADD A,0x01');
     expect(listItems('values')).toEqual(['A(0x7F) + 0x01 → A = 0x80']);
     const flags = within(band()).getByRole('list', { name: 'フラグ' });
     const items = within(flags).getAllByRole('listitem');
@@ -173,7 +187,7 @@ describe('解説', () => {
         DB   0xED,0x00
 `);
     click('Step');
-    expect(part('title')).toBe('0x0000 の未実装の命令 0xED 0x00');
+    expect(part('title')).toBe('0x0000  未実装の命令 0xED 0x00');
     expect(part('t-states')).toBeUndefined();
   });
 });
@@ -190,7 +204,7 @@ describe('連続実行中（S2b-7）', () => {
     expect(part('notice')).toBe('連続実行中。止めると、最後に実行した命令を説明します');
     click(/Pause/);
     expect(state()).toBe('explained');
-    expect(part('title')).toBe('0x0000 の LD SP,0x8000');
+    expect(part('title')).toBe('0x0000  LD SP,0x8000');
   });
 
   it('毎秒 10 命令以下の速度では、連続実行中も、フレームの最後の命令を説明する', async () => {
@@ -203,12 +217,12 @@ describe('連続実行中（S2b-7）', () => {
       clock.frame();
     });
     expect(screen.getByRole('button', { name: /Pause/ }).hasAttribute('disabled')).toBe(false);
-    expect(part('title')).toBe('0x0000 の LD SP,0x8000');
+    expect(part('title')).toBe('0x0000  LD SP,0x8000');
     act(() => {
       // 10 inst/s で 100 ミリ秒: 1 命令。
       clock.frame(100);
     });
-    expect(part('title')).toBe('0x0003 の LD A,0x7F');
+    expect(part('title')).toBe('0x0003  LD A,0x7F');
     expect(part('t-states')).toBe('7 T');
   });
 
@@ -216,18 +230,18 @@ describe('連続実行中（S2b-7）', () => {
     localStorage.setItem('z80-lens.flow', 'open');
     const { clock } = await renderApp();
     click('Step');
-    expect(part('title')).toBe('0x0000 の LD SP,0x8000');
+    expect(part('title')).toBe('0x0000  LD SP,0x8000');
     fireEvent.change(screen.getByRole('combobox', { name: '速度' }), { target: { value: '1' } });
     click(/Run/);
     // CPU はまだ動いていないので、今の状態へ着いた命令の説明のまま（案内に替えて、帯を 1 フレームだけ縮めない）。
     expect(state()).toBe('explained');
-    expect(part('title')).toBe('0x0000 の LD SP,0x8000');
+    expect(part('title')).toBe('0x0000  LD SP,0x8000');
     expect(band().querySelector('svg[role="img"]')).not.toBeNull();
     // 最初のフレームで 1 命令進む。
     act(() => {
       clock.frame();
     });
-    expect(part('title')).toBe('0x0003 の LD A,0x7F');
+    expect(part('title')).toBe('0x0003  LD A,0x7F');
     click(/Pause/);
   });
 
@@ -248,19 +262,19 @@ describe('過去の位置（Step Back・スライダー・検索）', () => {
     const { workbench } = await renderApp();
     click('Step', 3);
     click('Step Back');
-    expect(part('title')).toBe('0x0003 の LD A,0x7F');
+    expect(part('title')).toBe('0x0003  LD A,0x7F');
     expect(listItems('values')).toEqual(['A = 0x7F']);
 
     const slider = screen.getByRole('slider', { name: '履歴の位置' });
     fireEvent.change(slider, { target: { value: '0' } });
     expect(state()).toBe('guide');
     fireEvent.change(slider, { target: { value: '1' } });
-    expect(part('title')).toBe('0x0000 の LD SP,0x8000');
+    expect(part('title')).toBe('0x0000  LD SP,0x8000');
 
     act(() => {
       expect(workbench.searchHistory({ kind: 'pc', address: 0x0005 }, 'forward')).toBe('moved');
     });
-    expect(part('title')).toBe('0x0005 の ADD A,0x01');
+    expect(part('title')).toBe('0x0005  ADD A,0x01');
   });
 });
 
@@ -270,7 +284,7 @@ describe('英語の画面', () => {
     const name = 'Instruction explanation';
     expect(part('notice', name)).toBe('Press Step to see the executed instruction explained here');
     click('Step', 3);
-    expect(part('title', name)).toBe('ADD A,0x01 at 0x0005');
+    expect(part('title', name)).toBe('0x0005  ADD A,0x01');
     expect(within(band(name)).getByRole('list', { name: 'Flags' })).toBeDefined();
     expect(within(band(name)).getByRole('list', { name: 'Values' })).toBeDefined();
     expect(band(name).querySelector('[data-changed] .sr-only')?.textContent).toBe(' (changed)');
@@ -281,10 +295,10 @@ describe('英語の画面', () => {
     await renderApp();
     click('Step');
     fireEvent.click(screen.getByRole('button', { name: 'EN' }));
-    expect(part('title', 'Instruction explanation')).toBe('LD SP,0x8000 at 0x0000');
-    expect(part('meaning', 'Instruction explanation')).toBe('LD SP,0x8000 at 0x0000 Load SP with 0x8000');
+    expect(part('title', 'Instruction explanation')).toBe('0x0000  LD SP,0x8000');
+    expect(part('meaning', 'Instruction explanation')).toBe('0x0000  LD SP,0x8000 : Load SP with 0x8000');
     fireEvent.click(screen.getByRole('button', { name: 'JA' }));
-    expect(part('title')).toBe('0x0000 の LD SP,0x8000');
+    expect(part('title')).toBe('0x0000  LD SP,0x8000');
   });
 });
 

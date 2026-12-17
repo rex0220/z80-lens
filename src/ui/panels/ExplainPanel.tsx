@@ -95,9 +95,16 @@ export function ExplainPanel({ snapshot }: ExplainPanelProps) {
         <div id={bodyId} data-explain-state={band.kind} className="flex flex-col gap-1 px-3 py-2 text-sm">
           {band.kind === 'explained' ? (
             <>
-              <p data-explain="meaning" className="m-0 flex flex-wrap items-baseline gap-x-3">
-                <span data-explain="title" className="font-mono font-semibold text-ink">
-                  {band.lines.title}
+              <p data-explain="meaning" className="m-0 flex flex-wrap items-baseline gap-x-2">
+                {/* 見出しと区切りの「:」は、離して折り返さない。番地と命令のあいだの空白 2 つを残す。 */}
+                <span className="whitespace-nowrap">
+                  <span data-explain="title" className="font-mono font-semibold whitespace-pre text-ink">
+                    {band.lines.title}
+                  </span>
+                  {/* 区切りは見た目だけ（読み上げは、見出しと意味のあいだの空白で分ける）。コピーには入る。 */}
+                  <span data-explain="separator" aria-hidden="true" className="text-muted">
+                    {' :'}
+                  </span>
                 </span>
                 {/* 読み上げとコピーで、見出しと意味がつながらないように（見た目の間は gap で空ける）。 */}{' '}
                 <span>{band.lines.meaning}</span>

@@ -80,7 +80,7 @@ describe('算術（日本語）', () => {
   it('ADD A,B: 意味・式・フラグ（変わったものを先に）・T ステート', () => {
     const result = lines({ program: [0x80], state: { A: 0xFF, B: 0x01, F: 0x00 } });
     expect(result).toEqual({
-      title: '0x8000 の ADD A,B',
+      title: '0x8000  ADD A,B',
       meaning: 'A に B を足し、結果を A に入れる',
       values: ['A(0xFF) + B(0x01) → A = 0x00'],
       flags: [
@@ -230,7 +230,7 @@ describe('転送・交換・入出力・制御（日本語）', () => {
   it('LD (nn),A・LD A,n: 転送は「書き先 = 値 ← 元」、即値の転送は元を書かない', () => {
     const store = lines({ program: [0x32, 0x00, 0x90], state: { A: 0x2A } });
     expect(store).toEqual({
-      title: '0x8000 の LD (0x9000),A',
+      title: '0x8000  LD (0x9000),A',
       meaning: '(0x9000) に A を入れる',
       values: ['(0x9000) = 0x2A ← A'],
       flags: [],
@@ -336,7 +336,7 @@ describe('転送・交換・入出力・制御（日本語）', () => {
     expect(im.values).toEqual(['IM: 1 → 2']);
     expect(lines({ program: [0x76] }).values).toEqual(['HALT: 0 → 1']);
     const nop = lines({ program: [0x00] });
-    expect(nop).toEqual({ title: '0x8000 の NOP', meaning: '何もしない', values: [], flags: [], tStates: '4 T' });
+    expect(nop).toEqual({ title: '0x8000  NOP', meaning: '何もしない', values: [], flags: [], tStates: '4 T' });
   });
 });
 
@@ -344,7 +344,7 @@ describe('分岐（日本語）', () => {
   it('JP Z,nn（成立）: 判定に使ったフラグと飛び先。T ステートに成立を添える', () => {
     const result = lines({ program: [0xCA, 0x23, 0x01], state: { F: 0x40 } });
     expect(result).toEqual({
-      title: '0x8000 の JP Z,0x0123',
+      title: '0x8000  JP Z,0x0123',
       meaning: 'Z（Z = 1）なら 0x0123 へ飛ぶ',
       values: ['Z = 1 なので Z が成立 → 0x0123 へ'],
       flags: [],
@@ -412,7 +412,7 @@ describe('ブロック（日本語）', () => {
       memory: [[0x9000, [0x11]]],
     });
     expect(result).toEqual({
-      title: '0x8000 の LDIR',
+      title: '0x8000  LDIR',
       meaning: '(HL) を (DE) へ写し、HL と DE を 1 増やし、BC を 1 減らす。BC が 0 になるまでくり返す',
       values: [
         '(0xA000) = 0x11 ← (0x9000)',
@@ -564,7 +564,7 @@ describe('命令以外のステップ（日本語）', () => {
   it('HALT で止まっている 1 サイクル: R だけが進む', () => {
     const result = lines({ program: [0x00], state: { halted: true, R: 0x05 } });
     expect(result).toEqual({
-      title: '0x8000 の HALT で割り込み待ち',
+      title: '0x8000  HALT で割り込み待ち',
       meaning: 'HALT で止まっている。割り込みか Reset を待つあいだ、R だけが進む',
       values: ['R: 0x05 → 0x06'],
       flags: [],
@@ -575,7 +575,7 @@ describe('命令以外のステップ（日本語）', () => {
   it('未実装の並び: CPU が見たバイトと、何も変えずに止まったこと（T ステートは書かない）', () => {
     const result = lines({ program: [0xED, 0x00] });
     expect(result).toEqual({
-      title: '0x8000 の未実装の命令 0xED 0x00',
+      title: '0x8000  未実装の命令 0xED 0x00',
       meaning: 'この CPU が実行できない並びなので、何も変えずに止まった',
       values: [],
       flags: [],
@@ -677,7 +677,7 @@ describe('命令の名前ごとの意味（日本語）', () => {
 describe('英語', () => {
   it('ADD A,B・JP Z,nn・LDIR・IM 2 の割り込み', () => {
     const add = lines({ program: [0x80], state: { A: 0xFF, B: 0x01, F: 0x00 } }, en);
-    expect(add.title).toBe('ADD A,B at 0x8000');
+    expect(add.title).toBe('0x8000  ADD A,B');
     expect(add.meaning).toBe('Add B to A and put the result in A');
     expect(add.values).toEqual(['A(0xFF) + B(0x01) → A = 0x00']);
     expect(flagTexts(add)).toEqual([

@@ -392,11 +392,11 @@ export const ja: Messages = {
     failed: 'このステップは説明できませんでした',
 
     titles: {
-      instruction: (text, address) => `${address} の ${text}`,
+      instruction: (text, address) => `${address}  ${text}`,
       int: (mode) => `割り込みの受け付け（INT、IM ${mode}）`,
       nmi: '割り込みの受け付け（NMI）',
-      halted: (address) => `${address} の HALT で割り込み待ち`,
-      unimplemented: (bytes, address) => `${address} の未実装の命令 ${bytes}`,
+      halted: (address) => `${address}  HALT で割り込み待ち`,
+      unimplemented: (bytes, address) => `${address}  未実装の命令 ${bytes}`,
     },
 
     meanings: {

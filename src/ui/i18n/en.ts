@@ -520,15 +520,15 @@ export const en = {
     /** 説明を作れなかった（ステップと状態が組でないなど。ふつうは起きない）。 */
     failed: 'This step could not be explained',
 
-    /** 見出し。 */
+    /** 見出し。番地は先頭に置き、後ろと空白 2 つで分ける（逆アセンブルの行と同じ形。日本語と同じ）。 */
     titles: {
       /** `text` は逆アセンブルした文（`ADD A,B`）。 */
-      instruction: (text: string, address: string) => `${text} at ${address}`,
+      instruction: (text: string, address: string) => `${address}  ${text}`,
       int: (mode: string) => `Interrupt accepted (INT, IM ${mode})`,
       nmi: 'Interrupt accepted (NMI)',
-      halted: (address: string) => `Waiting in HALT at ${address}`,
+      halted: (address: string) => `${address}  Waiting in HALT`,
       /** `bytes` は CPU が見たバイト（`0xED 0x00`）。 */
-      unimplemented: (bytes: string, address: string) => `Unimplemented instruction ${bytes} at ${address}`,
+      unimplemented: (bytes: string, address: string) => `${address}  Unimplemented instruction ${bytes}`,
     },
 
     /** 1 行目: 命令の意味。被演算子は逆アセンブルした文のまま（`B`、`(HL)`、`(IX+0x05)`、`0x2A`）。 */
