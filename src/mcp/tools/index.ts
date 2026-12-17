@@ -87,7 +87,7 @@ export const TOOL_DEFINITIONS: readonly ToolDefinition[] = Object.freeze([
     title: 'Load program',
     description:
       'Assemble the source or read the Intel HEX text, then clear memory, place the bytes (ROM too) and reset the board. ' +
-      'The DIP switches are kept. History is cleared. On an error the board is not changed.',
+      'The DIP switches and the keys are kept. History is cleared. On an error the board is not changed.',
     inputSchema: loadProgramInput,
     annotations: REPLACES,
     run: (session, args) => loadProgram(session, args),
@@ -97,7 +97,7 @@ export const TOOL_DEFINITIONS: readonly ToolDefinition[] = Object.freeze([
     title: 'Reset',
     description:
       'Press the reset button: registers (PC = program entry), UART, LEDs, 7-segment display and history are reset. ' +
-      'Memory and the DIP switches are kept.',
+      'Memory (the screen too), the DIP switches and the keys are kept.',
     inputSchema: resetInput,
     annotations: REPLACES,
     run: (session) => reset(session),
@@ -129,8 +129,8 @@ export const TOOL_DEFINITIONS: readonly ToolDefinition[] = Object.freeze([
     name: 'z80_get_state',
     title: 'Get state',
     description:
-      'Read the registers, flags, interrupt state, devices (LEDs, DIP switches, 7-segment digits, UART), history position, ' +
-      'totals, the loaded program, and optionally a memory range as hex. Changes nothing.',
+      'Read the registers, flags, interrupt state, devices (LEDs, DIP switches, keys, 7-segment digits, UART), history position, ' +
+      'totals, the loaded program, and optionally a memory range as hex (the screen is RAM 0xF000-0xF3FF). Changes nothing.',
     inputSchema: getStateInput,
     annotations: READ_ONLY,
     run: (session, args) => getState(session, args),
@@ -139,8 +139,8 @@ export const TOOL_DEFINITIONS: readonly ToolDefinition[] = Object.freeze([
     name: 'z80_input',
     title: 'Input',
     description:
-      'Set the DIP switches, put characters in the UART receive FIFO, and send Break, in that order. ' +
-      'Only at the latest history position. Characters must be ASCII and fit in the FIFO.',
+      'Set the DIP switches, set the held keys, put characters in the UART receive FIFO, and send Break, in that order. ' +
+      'Keys stay held until set again. Only at the latest history position. Characters must be ASCII and fit in the FIFO.',
     inputSchema: inputInput,
     annotations: ADVANCES,
     run: (session, args) => input(session, args),

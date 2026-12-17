@@ -13,7 +13,7 @@ export const SERVER_NAME = 'z80-lens';
 /** クライアントへの案内（英語。S2c2-11 の 3）。 */
 export const SERVER_INSTRUCTIONS =
   'Z80 Lens: a virtual Z80 single-board computer (ROM 0x0000-0x3FFF, RAM 0x4000-0xFFFF, UART, LEDs, DIP switches, ' +
-  '7-segment display). Call z80_get_board_spec first for the ports, limits and assembler notes. ' +
+  '7-segment display, 8 keys, and a 128 x 64 dot screen in RAM). Call z80_get_board_spec first for the ports, limits and assembler notes. ' +
   'Load a program with z80_load_program, then use z80_run, z80_step, z80_get_state, z80_input and z80_history. ' +
   'Tool errors come back as {"error": {"kind": ...}} with isError set; arguments that do not match the input schema ' +
   'come back as an isError text message.';

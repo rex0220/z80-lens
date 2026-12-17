@@ -24,6 +24,7 @@ describe('z80_get_state', () => {
         EX   AF,AF'
         HALT
 `);
+    valueOf(await input(session, { keys: 0x14 }));
     valueOf(await run(session, { maxSteps: 100, dipSwitch: 0x81 }));
     const before = snapshotOf(session);
     const state = valueOf(await getState(session, {}));
@@ -36,6 +37,7 @@ describe('z80_get_state', () => {
     expect(state.devices).toEqual({
       leds: 0x3F,
       dipSwitch: 0x81,
+      keys: 0x14,
       sevenSegment: [0, 0x3F, 0, 0],
       uart: {
         rxCount: 0,
@@ -101,10 +103,26 @@ describe('z80_get_state', () => {
 });
 
 describe('z80_input', () => {
-  it('sets the DIP switches, then queues the text, then sends Break', async () => {
+  it('sets the DIP switches, then the keys, then queues the text, then sends Break', async () => {
     const session = await sessionWith(DIP_TO_LED);
-    const result = valueOf(await input(session, { uartText: 'ab\r\n', sendBreak: true, dipSwitch: 0x42 }));
-    expect(result).toEqual({ dipSwitch: 0x42, uartBytes: 4, sendBreak: true, rxCount: 5 });
+    const order: string[] = [];
+    const { board } = session;
+    const watch = <T extends object>(target: T, method: keyof T & string, label: string): void => {
+      const original = (target[method] as (...args: unknown[]) => unknown).bind(target);
+      (target as Record<string, unknown>)[method] = (...args: unknown[]) => {
+        order.push(label);
+        return original(...args);
+      };
+    };
+    watch(board.dip, 'setValue', 'dip');
+    watch(board.keys, 'setValue', 'keys');
+    watch(board.uart, 'receive', 'uart');
+    watch(board.uart, 'sendBreak', 'break');
+    const result = valueOf(await input(session, { uartText: 'ab\r\n', sendBreak: true, dipSwitch: 0x42, keys: 0x81 }));
+    expect(result).toEqual({ dipSwitch: 0x42, keys: 0x81, uartBytes: 4, sendBreak: true, rxCount: 5 });
+    // Break は、中で 0x03 を受信の FIFO に入れる（最後の 'uart'）。
+    expect(order).toEqual(['dip', 'keys', 'uart', 'break', 'uart']);
+    expect(session.board.keys.value).toBe(0x81);
     expect(session.board.dip.value).toBe(0x42);
     expect(session.board.uart.peekReceived()).toEqual([...ascii('ab\r\n'), UART_BREAK_CHARACTER]);
     expect(session.board.uart.getState().breakDetected).toBe(true);
@@ -118,15 +136,55 @@ describe('z80_input', () => {
 
   it('applies only what is given', async () => {
     const session = await sessionWith(DIP_TO_LED);
-    expect(valueOf(await input(session, { dipSwitch: 7 }))).toEqual({ dipSwitch: 7, uartBytes: 0, sendBreak: false, rxCount: 0 });
-    expect(valueOf(await input(session, { sendBreak: true }))).toEqual({ dipSwitch: null, uartBytes: 0, sendBreak: true, rxCount: 1 });
-    expect(valueOf(await input(session, { uartText: '' }))).toEqual({ dipSwitch: null, uartBytes: 0, sendBreak: false, rxCount: 1 });
+    expect(valueOf(await input(session, { dipSwitch: 7 }))).toEqual({ dipSwitch: 7, keys: null, uartBytes: 0, sendBreak: false, rxCount: 0 });
+    expect(valueOf(await input(session, { keys: 0x10 }))).toEqual({ dipSwitch: null, keys: 0x10, uartBytes: 0, sendBreak: false, rxCount: 0 });
+    expect(valueOf(await input(session, { sendBreak: true }))).toEqual({ dipSwitch: null, keys: null, uartBytes: 0, sendBreak: true, rxCount: 1 });
+    expect(valueOf(await input(session, { uartText: '' }))).toEqual({ dipSwitch: null, keys: null, uartBytes: 0, sendBreak: false, rxCount: 1 });
     expect(session.board.dip.value).toBe(7);
+    // 置かなかった呼び出しでは、キーはそのまま。
+    expect(session.board.keys.value).toBe(0x10);
+  });
+
+  it('holds the keys until they are set again (0 releases all), and the program reads them on port 0x20', async () => {
+    const session = await sessionWith(`
+        ORG  0x0000
+LOOP:   IN   A,(0x20)
+        OUT  (0x10),A
+        JR   LOOP
+`);
+    valueOf(await input(session, { keys: 0x0C }));
+    valueOf(await run(session, { maxSteps: 30 }));
+    expect(session.board.leds.value).toBe(0x0C);
+    expect(valueOf(await getState(session, {})).devices.keys).toBe(0x0C);
+    // 走らせても、ほかの入力を入れても、押したまま。
+    valueOf(await input(session, { dipSwitch: 1 }));
+    valueOf(await run(session, { maxSteps: 30 }));
+    expect(session.board.leds.value).toBe(0x0C);
+    expect(valueOf(await input(session, { keys: 0 })).keys).toBe(0);
+    valueOf(await run(session, { maxSteps: 30 }));
+    expect(session.board.leds.value).toBe(0x00);
+    expect(valueOf(await getState(session, {})).devices.keys).toBe(0);
+  });
+
+  it('reads the screen as memory (0xF000, 1024 bytes)', async () => {
+    const session = await sessionWith(`
+        ORG  0x0000
+        LD   A,0x81
+        LD   (0xF000),A
+        LD   A,0xFF
+        LD   (0xF3FF),A
+        HALT
+`);
+    valueOf(await run(session, { maxSteps: 10 }));
+    const { memory } = valueOf(await getState(session, { memory: { start: 0xF000, length: 1024 } }));
+    expect(memory?.hex).toHaveLength(2048);
+    expect(memory?.hex.slice(0, 4).toLowerCase()).toBe('8100');
+    expect(memory?.hex.slice(-4).toLowerCase()).toBe('00ff');
   });
 
   it('needs at least one input', async () => {
     const session = await sessionWith(DIP_TO_LED);
-    const missing = { kind: 'missing-argument', argument: 'uartText, sendBreak or dipSwitch' } as const;
+    const missing = { kind: 'missing-argument', argument: 'uartText, sendBreak, dipSwitch or keys' } as const;
     await expectRejected(session, () => input(session, {}), missing);
     await expectRejected(session, () => input(session, { sendBreak: false }), missing);
   });
@@ -137,13 +195,15 @@ describe('z80_input', () => {
     valueOf(await history(session, { action: 'back' }));
     const past = { kind: 'past-position', position: 19, length: 20 } as const;
     await expectRejected(session, () => input(session, { dipSwitch: 1 }), past);
+    await expectRejected(session, () => input(session, { keys: 1 }), past);
+    await expectRejected(session, () => input(session, { keys: 0 }), past);
     await expectRejected(session, () => input(session, { uartText: 'a' }), past);
     await expectRejected(session, () => input(session, { sendBreak: true }), past);
   });
 
   it('refuses a character over 0x7F, and changes nothing', async () => {
     const session = await sessionWith(COUNTER);
-    await expectRejected(session, () => input(session, { uartText: 'abc日本', dipSwitch: 3 }), {
+    await expectRejected(session, () => input(session, { uartText: 'abc日本', dipSwitch: 3, keys: 0xFF }), {
       kind: 'uart-input-not-ascii',
       index: 3,
     });
@@ -154,7 +214,7 @@ describe('z80_input', () => {
   it('refuses more bytes than the FIFO has room for (Break counts as one), and changes nothing', async () => {
     const session = await sessionWith(COUNTER);
     valueOf(await input(session, { uartText: 'x'.repeat(UART_DEFAULT_RX_CAPACITY - 10) }));
-    await expectRejected(session, () => input(session, { uartText: 'y'.repeat(11), dipSwitch: 9 }), {
+    await expectRejected(session, () => input(session, { uartText: 'y'.repeat(11), dipSwitch: 9, keys: 0xFF }), {
       kind: 'uart-input-overflow',
       free: 10,
       requested: 11,

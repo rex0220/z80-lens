@@ -44,6 +44,7 @@ export function snapshotOf(session: Session): string {
     received: board.uart.peekReceived(),
     leds: board.leds.value,
     dip: board.dip.value,
+    keys: board.keys.value,
     sevenSegment: board.sevenSegment.getState(),
     position: board.history.position,
     length: board.history.length,

@@ -178,6 +178,12 @@ export const inputInput = z.object({
     .describe('Characters for the UART receive FIFO. ASCII (0x00-0x7F) only, sent as is (write \\r for CR).'),
   sendBreak: z.boolean().optional().describe('Send Break (sets the Break flag and queues 0x03), after uartText.'),
   dipSwitch: byte.optional().describe('New DIP switch value (0-255), set before uartText.'),
+  keys: byte
+    .optional()
+    .describe(
+      'Keys held from now on (0-255; bit n = key n, see keys in z80_get_board_spec). ' +
+        'They stay held until set again (0 releases all). Set after dipSwitch, before uartText.',
+    ),
 });
 
 export const historyInput = z.object({

@@ -122,11 +122,12 @@ describe('z80_load_program', () => {
     expect(state.memory?.hex).toBe('3E4276');
   });
 
-  it('keeps the DIP switches', async () => {
+  it('keeps the DIP switches and the keys', async () => {
     const session = await sessionWith(DIP_TO_LED);
-    valueOf(await input(session, { dipSwitch: 0xA5 }));
+    valueOf(await input(session, { dipSwitch: 0xA5, keys: 0x18 }));
     valueOf(await loadProgram(session, { format: 'assembly', text: COUNTER }));
     expect(session.board.dip.value).toBe(0xA5);
+    expect(session.board.keys.value).toBe(0x18);
   });
 
   it('moves to the latest position first', async () => {
@@ -196,9 +197,9 @@ describe('z80_load_program', () => {
 });
 
 describe('z80_reset', () => {
-  it('resets the CPU, devices and history, and keeps memory and the DIP switches', async () => {
+  it('resets the CPU, devices and history, and keeps memory, the DIP switches and the keys', async () => {
     const session = await sessionWith(COUNTER);
-    valueOf(await input(session, { dipSwitch: 0x0F }));
+    valueOf(await input(session, { dipSwitch: 0x0F, keys: 0x81 }));
     valueOf(await run(session, { maxSteps: 30 }));
     session.board.memory.write(0x8000, 0x77);
     expect(session.board.leds.value).toBe(10);
@@ -212,6 +213,7 @@ describe('z80_reset', () => {
     });
     expect(session.board.leds.value).toBe(0);
     expect(session.board.dip.value).toBe(0x0F);
+    expect(session.board.keys.value).toBe(0x81);
     expect(session.board.memory.peek(0x8000)).toBe(0x77);
   });
 

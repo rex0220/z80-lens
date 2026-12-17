@@ -21,6 +21,8 @@ export type GetStateResultJson = {
   readonly devices: {
     readonly leds: number;
     readonly dipSwitch: number;
+    /** 押されているキー（ポート 0x20 の値）。 */
+    readonly keys: number;
     /** 添字 0 が左端の桁。 */
     readonly sevenSegment: readonly number[];
     readonly uart: UartState;
@@ -54,6 +56,7 @@ export function getState(session: Session, args: GetStateArgs): Promise<ToolOutc
       devices: {
         leds: board.leds.value,
         dipSwitch: board.dip.value,
+        keys: board.keys.value,
         sevenSegment: [...board.sevenSegment.getState().digits],
         uart: { ...board.uart.getState() },
       },

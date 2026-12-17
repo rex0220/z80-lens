@@ -7,6 +7,14 @@ import {
   CPU_STATE_KEYS,
   DEFAULT_HISTORY_CAPACITY,
   INTERRUPT_BUS_VALUE,
+  KEY_A,
+  KEY_B,
+  KEY_C,
+  KEY_D,
+  KEY_DOWN,
+  KEY_LEFT,
+  KEY_RIGHT,
+  KEY_UP,
   PORT_DIP_SWITCH,
   PORT_KEY_INPUT,
   PORT_LED,
@@ -14,6 +22,11 @@ import {
   PORT_UART_DATA,
   PORT_UART_STATUS,
   REGISTER_LABELS,
+  SCREEN_BYTES_PER_ROW,
+  SCREEN_HEIGHT,
+  SCREEN_SIZE,
+  SCREEN_START,
+  SCREEN_WIDTH,
   SEGMENT_A,
   SEGMENT_B,
   SEGMENT_C,
@@ -115,7 +128,7 @@ export const BOARD_SPEC: JsonObject = Object.freeze({
   cpu: {
     name: 'Z80',
     registers: CPU_STATE_KEYS.map((key) => ({ key, label: REGISTER_LABELS[key] })),
-    reset: 'Reset sets every register to its reset value and PC to the program entry. Memory and the DIP switches are kept.',
+    reset: 'Reset sets every register to its reset value and PC to the program entry. Memory, the DIP switches and the keys are kept.',
     timing: 'No real-time pacing. Time is counted in T-states.',
   },
   memoryMap: STANDARD_MEMORY_MAP.map((region) => ({
@@ -128,6 +141,7 @@ export const BOARD_SPEC: JsonObject = Object.freeze({
   memoryNotes: [
     'The CPU cannot write ROM. Loading a program writes ROM too, like burning it.',
     'Loading a program clears all memory first.',
+    'The screen is part of the RAM (see screen).',
   ],
   ports: ([
     { port: PORT_UART_DATA, name: 'UART data', read: 'Take one byte from the receive FIFO (0x00 when empty).', write: 'Send one byte.' },
@@ -155,7 +169,7 @@ export const BOARD_SPEC: JsonObject = Object.freeze({
       read: null,
       write: 'Segment bits of this digit (see sevenSegment).',
     })),
-    { port: PORT_KEY_INPUT, name: 'Key input', read: 'Bit n is 1 while key n is held.', write: null },
+    { port: PORT_KEY_INPUT, name: 'Key input', read: 'Bit n is 1 while key n is held (see keys).', write: null },
   ] satisfies JsonObject[]) as JsonObject[],
   portNotes: [
     `Reading a port with no device, or a write-only device, returns 0x${OPEN_BUS_VALUE.toString(16).toUpperCase()}.`,
@@ -177,6 +191,39 @@ export const BOARD_SPEC: JsonObject = Object.freeze({
     order: 'Digit 0 (the first port) is the leftmost.',
     segments: { a: SEGMENT_A, b: SEGMENT_B, c: SEGMENT_C, d: SEGMENT_D, e: SEGMENT_E, f: SEGMENT_F, g: SEGMENT_G, dp: SEGMENT_DP },
   },
+  keys: {
+    port: PORT_KEY_INPUT,
+    keys: bitsOf([
+      [KEY_UP, 'UP', 'Up.'],
+      [KEY_DOWN, 'DOWN', 'Down.'],
+      [KEY_LEFT, 'LEFT', 'Left.'],
+      [KEY_RIGHT, 'RIGHT', 'Right.'],
+      [KEY_A, 'A', 'Button A.'],
+      [KEY_B, 'B', 'Button B.'],
+      [KEY_C, 'C', 'Button C.'],
+      [KEY_D, 'D', 'Button D.'],
+    ]),
+    notes: [
+      'A bit is 1 while that key is held. Reading the port changes nothing, and no key causes an interrupt.',
+      'z80_input sets the held keys (keys: 0-255). They stay as set until the next z80_input with keys: 0 releases them.',
+      'Reset and loading a program keep the keys.',
+    ],
+  },
+  screen: {
+    start: SCREEN_START,
+    end: SCREEN_START + SCREEN_SIZE - 1,
+    size: SCREEN_SIZE,
+    width: SCREEN_WIDTH,
+    height: SCREEN_HEIGHT,
+    bytesPerRow: SCREEN_BYTES_PER_ROW,
+    bitOrder: 'Bit 7 of a byte is its leftmost dot. A 1 bit is a lit dot.',
+    addressOf: 'The dot (x, y) is at address start + y * bytesPerRow + (x >> 3), mask 0x80 >> (x & 7).',
+    notes: [
+      'Monochrome, 1 bit per dot. It is plain RAM: the CPU reads and writes it like any other RAM, and history rewinds it.',
+      `Read it with z80_get_state (memory: start ${SCREEN_START}, length ${SCREEN_SIZE}).`,
+      'The stack grows down from the top of RAM; keep it above the screen.',
+    ],
+  },
   interrupts: {
     int: 'Only the UART receive interrupt drives INT (level: control bit 2 set and the receive FIFO not empty).',
     busValue: INTERRUPT_BUS_VALUE,
@@ -188,7 +235,7 @@ export const BOARD_SPEC: JsonObject = Object.freeze({
     notes: [
       'Every step is recorded. Positions run from 0 to length; length is the latest.',
       'At a past position, z80_step and z80_run replay the record and continue running once they reach the latest position.',
-      'At a past position, UART input, Break and DIP switch changes are errors. Load and reset move to the latest position first.',
+      'At a past position, UART input, Break, DIP switch and key changes are errors. Load and reset move to the latest position first.',
     ],
   },
   limits: {

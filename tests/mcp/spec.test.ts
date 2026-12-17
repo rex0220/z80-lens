@@ -16,11 +16,15 @@ import {
   PORT_SEVEN_SEGMENT_BASE,
   PORT_UART_DATA,
   PORT_UART_STATUS,
+  SCREEN_HEIGHT,
+  SCREEN_WIDTH,
   SEVEN_SEGMENT_DIGIT_COUNT,
   STANDARD_MEMORY_MAP,
   UART_BREAK_CHARACTER,
   UART_DEFAULT_RX_CAPACITY,
   UART_DEFAULT_TX_CAPACITY,
+  screenAddressOf,
+  screenMaskOf,
 } from '../../src/core';
 import { TOOL_ERROR_KINDS } from '../../src/mcp/errors';
 import * as limits from '../../src/mcp/limits';
@@ -166,6 +170,86 @@ describe('z80_get_board_spec', () => {
     const all = new Board();
     all.io.write(sevenSegment.firstPort, 0xFF);
     expect(all.sevenSegment.getState().digits[0]).toBe(Object.values(sevenSegment.segments).reduce((sum, each) => sum | each, 0));
+  });
+
+  // キーと画面（docs/architecture.md S3a-6）。値は、要件の決まり（bit0〜3 = 上・下・左・右、bit4〜7 = A〜D。
+  // 画面は 0xF000 から 128 × 64、1 行 16 バイト、MSB が左）をじかに書く。
+  it('gives the keys of the requirements, and the board behaves so', () => {
+    const spec = specJson();
+    const keys = spec.keys as { port: number; keys: { mask: number; name: string }[]; notes: string[] };
+    expect(keys.port).toBe(0x20);
+    expect(keys.port).toBe(PORT_KEY_INPUT);
+    expect(keys.keys.map(({ mask, name }) => [mask, name])).toEqual([
+      [0x01, 'UP'],
+      [0x02, 'DOWN'],
+      [0x04, 'LEFT'],
+      [0x08, 'RIGHT'],
+      [0x10, 'A'],
+      [0x20, 'B'],
+      [0x40, 'C'],
+      [0x80, 'D'],
+    ]);
+    // 仕様のポートとマスクで、本物のボードがそのとおりに動く（読むだけ。書いても変わらない。割り込みは出ない）。
+    const board = new Board();
+    expect(board.io.read(keys.port)).toBe(0x00);
+    for (const { mask } of keys.keys) {
+      board.keys.setValue(mask);
+      expect(board.io.read(keys.port)).toBe(mask);
+      board.io.write(keys.port, 0x00);
+      expect(board.io.read(keys.port)).toBe(mask);
+      expect(board.uart.interruptRequested).toBe(false);
+    }
+    // Reset と読み込みで残る（仕様の文のとおり）。
+    board.reset();
+    expect(board.io.read(keys.port)).toBe(0x80);
+    board.loadProgram({ segments: [{ address: 0, bytes: Uint8Array.of(0x76) }], entry: 0 });
+    expect(board.io.read(keys.port)).toBe(0x80);
+    expect(keys.notes.join(' ')).toContain('Reset and loading a program keep the keys.');
+    expect((spec.cpu as { reset: string }).reset).toContain('Memory, the DIP switches and the keys are kept.');
+    expect((spec.history as { notes: string[] }).notes.join(' ')).toContain('UART input, Break, DIP switch and key changes are errors');
+    const port = (spec.ports as { port: number; name: string; read: string | null; write: string | null }[]).find(
+      (entry) => entry.port === keys.port,
+    );
+    expect(port).toEqual({ port: 0x20, name: 'Key input', read: 'Bit n is 1 while key n is held (see keys).', write: null });
+  });
+
+  it('gives the screen of the requirements, and the board behaves so', () => {
+    const spec = specJson();
+    const screen = spec.screen as {
+      start: number;
+      end: number;
+      size: number;
+      width: number;
+      height: number;
+      bytesPerRow: number;
+      bitOrder: string;
+      addressOf: string;
+      notes: string[];
+    };
+    expect(screen).toMatchObject({ start: 0xF000, end: 0xF3FF, size: 1024, width: 128, height: 64, bytesPerRow: 16 });
+    expect(screen.width).toBe(SCREEN_WIDTH);
+    expect(screen.height).toBe(SCREEN_HEIGHT);
+    expect(screen.bitOrder).toBe('Bit 7 of a byte is its leftmost dot. A 1 bit is a lit dot.');
+    expect(screen.addressOf).toBe('The dot (x, y) is at address start + y * bytesPerRow + (x >> 3), mask 0x80 >> (x & 7).');
+    // 仕様の式と値で計算した番地とマスクが、core の決まりと同じ（四隅と、バイトの境目）。
+    for (const [x, y] of [[0, 0], [127, 0], [0, 63], [127, 63], [7, 1], [8, 1], [64, 32]] as const) {
+      expect(screen.start + y * screen.bytesPerRow + (x >> 3)).toBe(screenAddressOf(x, y));
+      expect(0x80 >> (x & 7)).toBe(screenMaskOf(x));
+    }
+    expect(screen.start + screen.height * screen.bytesPerRow - 1).toBe(screen.end);
+    expect(screen.width).toBe(screen.bytesPerRow * 8);
+    // ふつうの RAM の中にあり、1 回の z80_get_state で読める。
+    const ram = (spec.memoryMap as { start: number; end: number; kind: string }[]).find(
+      (region) => region.start <= screen.start && screen.end <= region.end,
+    );
+    expect(ram?.kind).toBe('ram');
+    expect(screen.size).toBeLessThanOrEqual(limits.MAX_MEMORY_READ_LENGTH);
+    expect(screen.notes).toContain('Read it with z80_get_state (memory: start 61440, length 1024).');
+    expect((spec.memoryNotes as string[]).at(-1)).toBe('The screen is part of the RAM (see screen).');
+    const board = new Board();
+    expect(board.memory.write(screen.start, 0x80)).toBe('written');
+    expect(board.memory.write(screen.end, 0x01)).toBe('written');
+    expect([board.memory.peek(screen.start), board.memory.peek(screen.end)]).toEqual([0x80, 0x01]);
   });
 
   it('lists the error kinds of the design (S2c2-5 (c))', () => {

@@ -155,14 +155,14 @@ With Claude Desktop, in `claude_desktop_config.json`:
 
 | Tool | What it does |
 | :--- | :--- |
-| `z80_get_board_spec` | Memory map, I/O ports, UART, limits, error kinds and the assembler notes. Call it first |
+| `z80_get_board_spec` | Memory map, I/O ports, UART, keys, screen, limits, error kinds and the assembler notes. Call it first |
 | `z80_assemble` | Assemble source without touching the board |
 | `z80_load_program` | Put assembly source or Intel HEX text on the board, then reset |
-| `z80_reset` | Reset the CPU and devices (memory and DIP switches stay) |
+| `z80_reset` | Reset the CPU and devices (memory, DIP switches and keys stay) |
 | `z80_step` | Run 1 to 1,000 steps, with the explanation of each step (about 1–2 KB of JSON per step) |
 | `z80_run` | Run up to 10,000,000 steps; stops at HALT, breakpoints and watchpoints |
-| `z80_get_state` | Registers, flags, devices, history position, totals and memory |
-| `z80_input` | Send text or Break to the UART, set the DIP switches |
+| `z80_get_state` | Registers, flags, devices, history position, totals and memory (the screen is RAM `0xF000`–`0xF3FF`) |
+| `z80_input` | Send text or Break to the UART, set the DIP switches, set the held keys |
 | `z80_history` | Move through the history (back, forward, seek, latest, find) and explain a step |
 | `z80_build_share_url` | Make a `#code=` URL that opens the source in the web app |
 

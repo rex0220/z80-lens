@@ -123,11 +123,23 @@ describe('z80_load_program', () => {
   });
 });
 
+describe('z80_run', () => {
+  it('has no keys argument (keys are set with z80_input)', () => {
+    expect(Object.keys(runInput.shape)).not.toContain('keys');
+  });
+});
+
 describe('z80_input', () => {
-  it('takes all three arguments as optional (the tool checks that one is given)', () => {
+  it('takes all four arguments as optional (the tool checks that one is given)', () => {
     expect(accepts(inputInput, {})).toBe(true);
-    expect(accepts(inputInput, { uartText: 'A', sendBreak: true, dipSwitch: 0xFF })).toBe(true);
+    expect(accepts(inputInput, { uartText: 'A', sendBreak: true, dipSwitch: 0xFF, keys: 0xFF })).toBe(true);
     expect(accepts(inputInput, { dipSwitch: 0x100 })).toBe(false);
+    expect(accepts(inputInput, { keys: 0 })).toBe(true);
+    expect(accepts(inputInput, { keys: 0x100 })).toBe(false);
+    expect(accepts(inputInput, { keys: -1 })).toBe(false);
+    expect(accepts(inputInput, { keys: 1.5 })).toBe(false);
+    expect(accepts(inputInput, { keys: 'A' })).toBe(false);
+    expect(accepts(inputInput, { keys: [4] })).toBe(false);
     expect(accepts(inputInput, { sendBreak: 'yes' })).toBe(false);
   });
 });

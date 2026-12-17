@@ -28,7 +28,7 @@ export class Session {
     return this.program === undefined ? { kind: 'no-program' } : undefined;
   }
 
-  /** 履歴の過去の位置なら `past-position`（UART の入力・Break・DIP スイッチの前に呼ぶ）。 */
+  /** 履歴の過去の位置なら `past-position`（UART の入力・Break・DIP スイッチ・キーの前に呼ぶ）。 */
   requireLatest(): ToolError | undefined {
     const { history } = this.board;
     return history.isAtLatest

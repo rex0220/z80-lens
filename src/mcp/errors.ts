@@ -19,7 +19,7 @@ export type ToolError =
   | { readonly kind: 'intel-hex-invalid'; readonly error: IntelHexError }
   /** ソースか HEX が上限を越えた（UTF-8 のバイト数）。 */
   | { readonly kind: 'too-large'; readonly limit: number; readonly actual: number }
-  /** 履歴の過去の位置で、UART の入力・Break・DIP スイッチを求めた。 */
+  /** 履歴の過去の位置で、UART の入力・Break・DIP スイッチ・キーを求めた。 */
   | { readonly kind: 'past-position'; readonly position: number; readonly length: number }
   /** 送る文字に、0x7F を越えるものがある（`index` は最初のものの、UTF-16 の位置）。 */
   | { readonly kind: 'uart-input-not-ascii'; readonly index: number }

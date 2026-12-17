@@ -272,7 +272,7 @@ describe('MCP のサーバー', () => {
     ['z80_load_program', { format: 'assembly', text: '        HALT\n' }],
     ['z80_run', { maxSteps: 1, dipSwitch: 0x2A, uartInput: 'a' }],
     ['z80_step', { count: 5 }],
-    ['z80_input', { dipSwitch: 0x2A, uartText: 'a', sendBreak: true }],
+    ['z80_input', { dipSwitch: 0x2A, keys: 0x11, uartText: 'a', sendBreak: true }],
     ['z80_history', { action: 'back', count: 10 }],
   ])('順番を待つ間に取り消した %s は、始めない（ボードを変えない）', async (name, args) => {
     const session = new Session();
@@ -300,7 +300,7 @@ describe('MCP のサーバー', () => {
     expect(state).toMatchObject({
       totals: { steps: 300_000 },
       history: { position: 10_000, length: 10_000 },
-      devices: { dipSwitch: 0, uart: { rxCount: 0, breakDetected: false } },
+      devices: { dipSwitch: 0, keys: 0, uart: { rxCount: 0, breakDetected: false } },
       program: { byteCount: 6 },
     });
     expect(started.map((spy) => spy.mock.calls.length)).toEqual([0, 0]);

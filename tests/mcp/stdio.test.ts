@@ -163,11 +163,28 @@ describe('組み立てたサーバー（標準入出力）', () => {
       isError: false,
     });
 
+    // キーと画面の 1 往復（S3a-6）: キーを置いて走らせ、プログラムが画面に書いた値を、メモリとして読む。
+    const mirror = '        ORG  0x0000\nLOOP:   IN   A,(0x20)\n        LD   (0xF000),A\n        LD   (0xF3FF),A\n        JR   LOOP\n';
+    expect(await callTool(server, 6, 'z80_load_program', { format: 'assembly', text: mirror })).toMatchObject({ isError: false });
+    expect(await callTool(server, 7, 'z80_input', { keys: 0x91 })).toEqual({
+      value: { dipSwitch: null, keys: 0x91, uartBytes: 0, sendBreak: false, rxCount: 0 },
+      isError: false,
+    });
+    expect(await callTool(server, 8, 'z80_run', { maxSteps: 8 })).toMatchObject({ value: { stopReason: 'limit' }, isError: false });
+    const state = await callTool(server, 9, 'z80_get_state', { memory: { start: 0xF000, length: 1024 } });
+    const { devices, memory } = state.value as { devices: { keys: number }; memory: { start: number; length: number; hex: string } };
+    expect(devices.keys).toBe(0x91);
+    expect(memory).toMatchObject({ start: 0xF000, length: 1024 });
+    expect(memory.hex).toHaveLength(2048);
+    expect(memory.hex.toLowerCase()).toBe(`91${'00'.repeat(1022)}91`);
+    const spec = await callTool(server, 10, 'z80_get_board_spec', {});
+    expect(spec.value).toMatchObject({ keys: { port: 0x20 }, screen: { start: 0xF000, size: 1024, width: 128, height: 64 } });
+
     expect(await server.close()).toBe(0);
     expect(server.stderr).toBe('');
     expect(server.stdout.endsWith('\n')).toBe(true);
     const lines = server.stdout.slice(0, -1).split('\n');
-    expect(lines.map((line) => (JSON.parse(line) as Response).id)).toEqual([1, 2, 3, 4, 5]);
+    expect(lines.map((line) => (JSON.parse(line) as Response).id)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
     for (const line of lines) {
       expect((JSON.parse(line) as Response).jsonrpc).toBe('2.0');
     }
