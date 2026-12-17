@@ -10,7 +10,7 @@ import type { HashBrowser } from '../../../src/ui/hooks/use-hash-share';
 import type { Lang } from '../../../src/ui/i18n';
 import { Workbench } from '../../../src/ui/model/workbench';
 import * as share from '../../../src/ui/url-share';
-import { encodeSharedSource } from '../../../src/ui/url-share';
+import { encodeSharedSource } from '../../../src/share';
 import type { ShareNotice } from '../../../src/ui/url-share';
 import { FakeClock } from '../../helpers/fake-clock';
 import { assembledProgram } from '../../helpers/loaded-program';

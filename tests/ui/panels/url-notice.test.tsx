@@ -5,7 +5,8 @@ import { App } from '../../../src/ui/App';
 import type { Lang } from '../../../src/ui/i18n';
 import { Workbench } from '../../../src/ui/model/workbench';
 import { SOURCE_IN_EDITOR_NOTICE } from '../../../src/ui/url-share';
-import type { ShareWarning, ShareNotice } from '../../../src/ui/url-share';
+import type { ShareWarning } from '../../../src/share';
+import type { ShareNotice } from '../../../src/ui/url-share';
 import { FakeClock } from '../../helpers/fake-clock';
 import { assembledProgram } from '../../helpers/loaded-program';
 

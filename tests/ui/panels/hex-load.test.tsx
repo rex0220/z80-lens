@@ -10,7 +10,7 @@ import { MESSAGES } from '../../../src/ui/i18n';
 import type { Lang } from '../../../src/ui/i18n';
 import { useHexLoad } from '../../../src/ui/hooks/use-hex-load';
 import { MAX_HEX_FILE_BYTES } from '../../../src/ui/model/hex-load-text';
-import { encodeSharedSource } from '../../../src/ui/url-share';
+import { encodeSharedSource } from '../../../src/share';
 import { Workbench } from '../../../src/ui/model/workbench';
 import { FakeClock } from '../../helpers/fake-clock';
 import { EOF_RECORD, dataRecord, hexRecord, startRecord } from '../../helpers/intel-hex';

@@ -11,14 +11,15 @@ import {
 // src/ui/ が import してよいもの（docs/architecture.md P2-9）:
 //
 // - src/ui/ の中（スタイルシートを含む）
-// - core と assembler と explain と loader の公開 API（それぞれの index.ts）。内部のファイルは直接 import しない
-//   （explain は Stage 2b。docs/architecture.md S2b-3 (a)。loader は Stage 2c-1。S2c1-3 (a)）
+// - core と assembler と explain と loader と share の公開 API（それぞれの index.ts）。内部のファイルは直接 import しない
+//   （explain は Stage 2b。docs/architecture.md S2b-3 (a)。loader は Stage 2c-1。S2c1-3 (a)。share は Stage 2c-2。S2c2-4）
+// - src/mcp/（MCP のサーバー。Stage 2c-2）は import しない
 // - src/roms/ の中
 // - UI 用のパッケージ（react、react-dom）
 // - CodeMirror（@codemirror/*）は、src/ui/editor/ の中だけ
 //
 // そのうち src/ui/model/ は React に依存しないロジックで、import してよいのは
-// src/ui/model/ の中、画面の言語の辞書（src/ui/i18n/）、core・assembler・explain・loader の公開 API だけ。
+// src/ui/model/ の中、画面の言語の辞書（src/ui/i18n/）、core・assembler・explain・loader・share の公開 API だけ。
 // パッケージは import しない。
 //
 // src/ui/i18n/ は辞書と言語の決め方だけの純粋なデータ（docs/architecture.md S1-3 (a)）で、
@@ -32,6 +33,7 @@ const ASSEMBLER_DIR = join(SRC_DIR, 'assembler');
 const EXPLAIN_DIR = join(SRC_DIR, 'explain');
 const LOADER_DIR = join(SRC_DIR, 'loader');
 const ROMS_DIR = join(SRC_DIR, 'roms');
+const SHARE_DIR = join(SRC_DIR, 'share');
 
 const EDITOR_DIR = join(UI_DIR, 'editor');
 
@@ -39,13 +41,13 @@ const UI_PACKAGES = new Set(['react', 'react/jsx-runtime', 'react-dom', 'react-d
 /** エディタのフォルダーだけが import してよいパッケージ。 */
 const EDITOR_PACKAGES = new Set(['@codemirror/state', '@codemirror/view', '@codemirror/commands']);
 
-/** `specifier` が、core・assembler・explain・loader の公開 API（フォルダーそのものか、その index）を指すか。 */
+/** `specifier` が、core・assembler・explain・loader・share の公開 API（フォルダーそのものか、その index）を指すか。 */
 function isPublicApi(file: string, specifier: string): boolean {
   if (!specifier.startsWith('../')) {
     return false;
   }
   const target = resolveRelativeImport(file, specifier);
-  return [CORE_DIR, ASSEMBLER_DIR, EXPLAIN_DIR, LOADER_DIR].some(
+  return [CORE_DIR, ASSEMBLER_DIR, EXPLAIN_DIR, LOADER_DIR, SHARE_DIR].some(
     (dir) => target === dir || target === join(dir, 'index'),
   );
 }
@@ -126,6 +128,10 @@ describe('規則そのもの（検査が空振りしないことの確認）', (
     ['model/workbench.ts', '../../loader'],
     ['model/workbench.ts', '../../loader/index'],
     ['App.tsx', '../loader'],
+    ['url-share.ts', '../share'],
+    ['url-share.ts', '../share/index'],
+    ['panels/ShareButton.tsx', '../../share'],
+    ['model/sub/file.ts', '../../../share'],
   ])('%s から %s は許可', (file, specifier) => {
     expect(isAllowed(file, specifier)).toBe(true);
   });
@@ -186,6 +192,12 @@ describe('規則そのもの（検査が空振りしないことの確認）', (
     ['model/workbench.ts', '../../loader/intel-hex'],
     ['model/workbench.ts', '../../loader/types'],
     ['i18n/en.ts', '../../loader'],
+    ['url-share.ts', '../share/share-code'],
+    ['url-share.ts', '../share/share-url'],
+    ['i18n/en.ts', '../../share'],
+    ['App.tsx', '../mcp'],
+    ['App.tsx', '../mcp/index'],
+    ['model/workbench.ts', '../../mcp/session'],
   ])('%s から %s は違反', (file, specifier) => {
     expect(isAllowed(file, specifier)).toBe(false);
   });
@@ -235,6 +247,7 @@ describe('src/ui の import の境界', () => {
     ['src/explain', EXPLAIN_DIR],
     ['src/loader', LOADER_DIR],
     ['src/roms', ROMS_DIR],
+    ['src/share', SHARE_DIR],
   ])('%s は src/ui を import していない（依存は ui → ほかの層の一方向）', (_name, dir) => {
     const backward = listImports(dir).filter(({ specifier }) => /(^|\/)ui(\/|$)/.test(specifier));
     expect(backward).toEqual([]);

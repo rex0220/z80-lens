@@ -12,7 +12,7 @@
 | Stage 2a: 観察地点の探索強化（履歴の検索・Watchpoint） | **実装完了・Codex レビュー済み・公開済み（v1.1.0）**（2026-12-16。S2a-9 のステップ 0〜6 が完了。Codex のレビューの指摘への対応は S2a-12 (a)〜(g)、再レビュー（1 回目）の指摘への対応は S2a-12 (h)〜(j)、再レビュー（2 回目）の指摘への対応は S2a-12 (k)〜(m)、再レビュー（3 回目）の指摘への対応は S2a-12 (n)、再レビュー（4 回目）の指摘への対応は S2a-12 (o)、再レビュー（5 回目）の指摘への対応は S2a-12 (p)、再レビュー（6 回目）の指摘への対応は S2a-12 (q)、再レビュー（7 回目）の指摘への対応は S2a-12 (r)。Stage 2a の節。範囲は S2a-1 節、実装計画は S2a-9 節、確認事項と答えは S2a-10 節、実装の記録と測った値は S2a-11 節。版は 1.1.0（S2a-14 節）） |
 | Stage 2b: CPU データフロー可視化 & 命令解説 | **実装完了・Codex レビュー済み・公開済み（v1.2.1）**（2026-12-17。S2b-9 のステップ 0〜6 が完了。Codex のレビューの指摘への対応は S2b-12 (a)〜(h)、再レビュー（1 回目）の指摘への対応は S2b-12 (i)〜(n)、再レビュー（2 回目）の指摘への対応は S2b-12 (o)〜(r)、再レビュー（3 回目）の指摘への対応は S2b-12 (s)〜(v)。範囲は S2b-1 節、実装計画は S2b-9 節、確認事項と答えは S2b-10 節、実装の記録と測った値は S2b-11 節。版は 1.2.0（S2b-13 節）。公開の後の直しは S2b-14 節で、版は 1.2.1（S2b-15 節）） |
 | Stage 2c-1: Intel HEX ローダー & SDCC 最小 BSP | **実装完了・Codex レビュー済み・公開済み（v1.3.0）**（2026-12-17。S2c1-9 のステップ 0〜5 が完了。Codex のレビューの 17 件と、再レビューの 13 件、2 回目の再レビューの 12 件、3 回目の再レビューの 11 件、4 回目の再レビューの 8 件、5 回目の再レビューの 12 件、6 回目の再レビューの 9 件を直した。7 回目の再レビューの 9 件は、影響を評価して、1 件を前の形に戻し、3 件にテストを足し、5 件を既知の限界として記録した。8 回目の再レビューで、3 つの単位とも通過した（文の 2 件を直し、参考の 1 件を既知の限界とした）（S2c1-12）。範囲は S2c1-1 節、実装計画は S2c1-9 節、確認事項と答えは S2c1-10 節、実装の記録は S2c1-11 節。版は 1.3.0（S2c1-13 節）） |
-| Stage 2c-2: ローカル MCP サーバー | **実装中**（2026-12-17 に設計の合意。S2c2-10 のステップ 0〜1 が完了。範囲は S2c2-1 節、実装計画は S2c2-10 節、確認事項と答えは S2c2-11 節、SDK と依存の調べた結果は S2c2-7 節、実装の記録は S2c2-12 節） |
+| Stage 2c-2: ローカル MCP サーバー | **実装中**（2026-12-17 に設計の合意。S2c2-10 のステップ 0〜2 が完了。範囲は S2c2-1 節、実装計画は S2c2-10 節、確認事項と答えは S2c2-11 節、SDK と依存の調べた結果は S2c2-7 節、実装の記録は S2c2-12 節） |
 
 ---
 
@@ -6921,7 +6921,7 @@ Codex のレビューと 8 回の再レビューへの対応の後、利用者�
 
 ## Stage 2c-2: ローカル MCP サーバー
 
-**状況: 実装中（S2c2-10 のステップ 0〜1 が完了）。設計の合意は 2026-12-17（利用者が「Go」と答え、確認事項はすべて勧める案にした）。** 要件は、`requirements.md` の「Stage 2c-2: ローカル MCP サーバー」の節と、引き継ぎ `docs/gemini-handoff-stage2c2.md` への Gemini の答え（2026-12-17）。答えは要件書に「反映した」としているが、届いたファイルには入っていないので、ステップ 0 で答えの文のまま入れる（Stage 2c-1 と同じ）。答えにある Stage 2c-1 の節の 3 か所の直し（「エラー検出」「UI 連携」「構成」）も、ステップ 0 で入れる。S2c2-10 のステップ 0 から実装し、1 ステップを 1 コミットにする。記録は S2c2-12 に書く。Stage の最後に Codex のレビューを受け、版を 1.4.0 にする（要件の目標版）。
+**状況: 実装中（S2c2-10 のステップ 0〜2 が完了）。設計の合意は 2026-12-17（利用者が「Go」と答え、確認事項はすべて勧める案にした）。** 要件は、`requirements.md` の「Stage 2c-2: ローカル MCP サーバー」の節と、引き継ぎ `docs/gemini-handoff-stage2c2.md` への Gemini の答え（2026-12-17）。答えは要件書に「反映した」としているが、届いたファイルには入っていないので、ステップ 0 で答えの文のまま入れる（Stage 2c-1 と同じ）。答えにある Stage 2c-1 の節の 3 か所の直し（「エラー検出」「UI 連携」「構成」）も、ステップ 0 で入れる。S2c2-10 のステップ 0 から実装し、1 ステップを 1 コミットにする。記録は S2c2-12 に書く。Stage の最後に Codex のレビューを受け、版を 1.4.0 にする（要件の目標版）。
 
 ### S2c2-1. 範囲
 
@@ -6995,12 +6995,13 @@ export function moduleReferences(file: string, source: string): ModuleReference[
 | `src/ui/` | 今の規則に、`src/share/index.ts` を足す。`src/mcp/` は import しない | `tests/ui/boundaries.test.ts` |
 
 * どの層も、`src/mcp/` を import しない。`src/share/` を import してよいのは、UI と MCP だけ（公開の入口 `index.ts` から）。
-* `src/share/` と `src/mcp/` の中身（ブラウザだけのものと Node.js だけのものに触らないこと）は、構文木で、決めた名前（`window`・`document`・`location`・`navigator`・`localStorage`・`sessionStorage`・`process`・`Buffer`・`require`・`global`）への参照が無いことを確かめる（`src/mcp/` は、`process` を `node:process` から import して使う）。
+* `src/share/` と `src/mcp/` の中身（ブラウザだけのものと Node.js だけのものに触らないこと）は、構文木で、決めた名前への参照が無いことを確かめる（`tests/helpers/name-scan.ts` の `nameReferences`。プロパティの名前・オブジェクトのキーは参照でない。同じ名前の局所の変数も数える厳しい側）。`src/share/` は `window`・`document`・`location`・`navigator`・`localStorage`・`sessionStorage`・`process`・`Buffer`・`require`・`global`・`globalThis`。`src/mcp/` はブラウザだけのものと `require`（`process` は `node:process` から import して使う）。
 
 ### S2c2-4. 共有の層 `src/share/`（ステップ 2）
 
 * `src/ui/url-share.ts` から移すもの: `SHARE_CODE_VERSION`・`MAX_SOURCE_BYTES`・`MAX_CODE_LENGTH`・`CODE_PARAM`・`SAMPLE_PARAM`、理由の型（`ShareWarning`・`EncodeResult`・`DecodeResult`）、`encodeSharedSource`・`decodeSharedSource`・`readLimited`・Base64URL の小さな関数、`readShareParams`。
-* 足すもの: `DEFAULT_SHARE_BASE`（`https://rex0220.github.io/z80-lens/`。要件）と、`#code=` の URL を作る関数（`codeShareUrl(base, source)`。UI の `buildShareUrl` の `#code=` の側も、これを使う）。
+* 足すもの: `DEFAULT_SHARE_BASE`（`https://rex0220.github.io/z80-lens/`。要件）と、`#code=` の URL を作る関数（`buildCodeShareUrl(base, source, encode?)`。結果は `url` か、理由 `codeTooLarge`・`shareFailed`。UI の `buildShareUrl` の `#code=` の側も、これを使う）。
+* ファイル: `share-code.ts`（`code` の形・符号化と復号・`readLimited`）、`share-url.ts`（URL の名前・`readShareParams`・`DEFAULT_SHARE_BASE`・`buildCodeShareUrl`）、`index.ts`（公開の入口）。
 * UI に残すもの: 起動（`planStartup`・`openStartup`）、`#` の変化（`planHashChange`）、知らせ、`buildShareUrl`（サンプルと同じソースなら `?sample=`）。`src/share/index.ts` から import する。画面のページの場所を基にする今の作りは変えない（`DEFAULT_SHARE_BASE` は MCP の既定）。
 * 公開の入口は `src/share/index.ts`。移した関数のテストは `tests/share/` へ移す。
 * 型の検査: 符号化は `CompressionStream` などを使う（DOM の型と、Node.js の型（`@types/node` 24 の大域の宣言）の両方にある）。ルートの設定はどちらの型も持たないので、`src/share/` はルートの `include` に入れず、UI の設定（DOM）と MCP の設定（Node.js）の両方で見る（どちらも import する）。両方で通る書き方にする。
@@ -7183,3 +7184,12 @@ export function moduleReferences(file: string, source: string): ModuleReference[
 * 突き合わせ: 今の `src/` の 149 ファイルで、前の走査と新しい走査の行き先の並び（621 件。`import` が 573、`export` が 48）が一致した。文字列でない行き先は 0 件。
 * テスト: `import-scan.test.ts` を書き直した（拾う書き方のすべて、型だけの見分け、コメント・文字列・正規表現の中、エスケープ、`obj.require(…)` を拾わないこと、Stage 2c-1 の既知の限界と、直すたびに見つかった誤りの書き方、行のコメントの改行の種類、書かれた順、言語、読めないソース）。loader の境界のテストは、共通の走査を使う。BSP のテストの 1 か所の期待を、エスケープを戻した値に替えた（`'..\\..\\bsp\\…'` の行き先は `..\..\bsp\…`）。
 * 確かめ: 変異チェック 11 件（`src/` に違反の参照を足す 6 件: loader が core の値を import、core が `export * from 'react'`、explain が包んだ `require` で UI を読む、UI の式の動的 import、UI がエスケープで書いた道筋で `bsp/` を読む、roms が型の位置の `import()` で loader を読む。走査を壊す 5 件: 型の位置の `import()`・包んだ `require`・テンプレート文字列・型だけの印・`import.meta.glob`）を、すべてテストが見つけた。型の検査・lint・ビルド（CSS は変わらない）・`check:dist` が通る。テストは 182 ファイル、7,646 件が通る（ほかに 1 件を飛ばす。正規表現に固有の書き方のテストをまとめたので、7,682 件から減った）。
+
+**ステップ 2: 共有の層 `src/share/`**（2026-12-17）
+
+* `src/share/`（新規）: `share-code.ts`・`share-url.ts`・`index.ts`（S2c2-4）。`src/ui/url-share.ts` から、`code` の形・符号化と復号・`readLimited`・Base64URL・`readShareParams`・URL の名前を移し、`DEFAULT_SHARE_BASE` と `buildCodeShareUrl` を足した。中身の処理は変えていない（移しただけ）。
+* `src/ui/url-share.ts`: 起動・`#` の変化・知らせ・`buildShareUrl` を残し、`src/share/index.ts` から import する。`buildShareUrl` の `#code=` の側は `buildCodeShareUrl` を呼ぶ（結果は前と同じ）。
+* テスト: 移した関数のテストを `tests/ui/url-share.test.ts` から `tests/share/share.test.ts` へ移した（辞書の上限の文のテストは UI に残した）。`buildCodeShareUrl` のテストと、UI の `#code=` の URL が共有の層のものと同じ文字列になるテストを足した。テストの import を `src/share` に替えた（6 ファイル）。
+* 境界: `tests/ui/boundaries.test.ts` に、`src/share/index.ts` を公開の入口として足した（中のファイルの直接の import、辞書からの import、`src/mcp/` の import は違反）。`tests/share/boundaries.test.ts`（新規）: `src/share/` の中だけを import する、決めた名前に触れない、core・assembler・explain・loader・roms は `src/share/` を import しない、画面は公開の入口から使っている。名前の参照を構文木で探す `tests/helpers/name-scan.ts`（新規。テストつき）。
+* 型の検査: `src/share/` は、UI の設定（DOM の型）で見る（UI が import する。ルートの設定には入れない）。MCP の設定（Node.js の型）では、ステップ 4 から見る。
+* 確かめ: 変異チェック 9 件（share が core を import、`location` に触る、`globalThis.process` に触る、core が share を import、UI が share の中のファイルを直接 import、UI の `#code=` の URL を違う形で作る、既定の頭を変える、符号化の例外を `shareFailed` にしない、名前の走査がメンバーの名前を参照とする）を、すべてテストが見つけた。型の検査・lint・ビルド（CSS は変わらない）・`check:dist` が通る。テストは 185 ファイル、7,681 件が通る（ほかに 1 件を飛ばす）。画面での共有のボタンの確かめは、ステップ 6 のブラウザでの確かめで行う。

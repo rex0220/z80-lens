@@ -5,7 +5,8 @@ import { PRESET_PROGRAMS } from '../../src/roms/presets';
 import type { AssemblerAdapter } from '../../src/assembler';
 import { DEFAULT_SPEED_ID } from '../../src/ui/model/run-scheduler';
 import { Workbench } from '../../src/ui/model/workbench';
-import { buildShareUrl, encodeSharedSource, openStartup, SOURCE_IN_EDITOR_NOTICE } from '../../src/ui/url-share';
+import { encodeSharedSource } from '../../src/share';
+import { buildShareUrl, openStartup, SOURCE_IN_EDITOR_NOTICE } from '../../src/ui/url-share';
 import { FakeClock } from '../helpers/fake-clock';
 import { assembledProgram } from '../helpers/loaded-program';
 

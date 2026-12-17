@@ -8,7 +8,7 @@ import type { Lang } from '../../../src/ui/i18n';
 import { Workbench } from '../../../src/ui/model/workbench';
 import { COPIED_NOTICE_MS, ShareButton } from '../../../src/ui/panels/ShareButton';
 import type { ShareBrowser } from '../../../src/ui/panels/ShareButton';
-import { MAX_SOURCE_BYTES, decodeSharedSource, readShareParams } from '../../../src/ui/url-share';
+import { MAX_SOURCE_BYTES, decodeSharedSource, readShareParams } from '../../../src/share';
 import { FakeClock } from '../../helpers/fake-clock';
 import { langWrapper } from '../../helpers/lang-wrapper';
 
