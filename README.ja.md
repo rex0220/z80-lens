@@ -122,6 +122,52 @@ VITE_BASE_PATH=/z80-lens/ npm run build
 node scripts/check-dist.mjs dist --base /z80-lens/
 ```
 
+## ローカル MCP サーバー
+
+Z80 Lens は、ローカルの MCP サーバーとしても動きます。Claude Code などの AI のクライアントが、同じ仮想ボードでプログラムをアセンブル・読み込み・実行し、状態を読めます。やりとりは標準入出力だけで（ネットワークのポートは開きません）、1 つのプロセスにボードは 1 つ、ファイルは読み書きしません。npm には公開しないので、このリポジトリから組み立てて（Node.js は上と同じ）、`node` で起動します。
+
+```sh
+npm ci
+npm run build:mcp    # dist-mcp/ へ組み立てる（リポジトリを更新したら、もう一度）
+node dist-mcp/z80-lens-mcp.mjs
+```
+
+クライアントには、組み立てたファイルを、省かない道筋で登録します。Claude Code では:
+
+```sh
+claude mcp add z80-lens -- node /path/to/z80-lens/dist-mcp/z80-lens-mcp.mjs
+```
+
+Claude Desktop では、`claude_desktop_config.json` に:
+
+```json
+{
+  "mcpServers": {
+    "z80-lens": {
+      "command": "node",
+      "args": ["/path/to/z80-lens/dist-mcp/z80-lens-mcp.mjs"]
+    }
+  }
+}
+```
+
+`npm run mcp` も同じファイルを起動しますが、`npm run` は初めに見出しの行を標準出力に書くので、JSON-RPC のやりとりが壊れます。npm から起動するときは、リポジトリのフォルダーで `npm run --silent mcp` にしてください。
+
+| ツール | すること |
+| :--- | :--- |
+| `z80_get_board_spec` | メモリの地図・I/O のポート・UART・上限・誤りの種類・アセンブラの注意点。初めに呼びます |
+| `z80_assemble` | ボードに触らずにアセンブルする |
+| `z80_load_program` | アセンブリのソースか Intel HEX の文をボードに置き、リセットする |
+| `z80_reset` | CPU とデバイスをリセットする（メモリと DIP スイッチは残る） |
+| `z80_step` | 1〜1,000 ステップ進める。ステップごとの解説つき（1 ステップで 1〜2 KB ほどの JSON） |
+| `z80_run` | 10,000,000 ステップまで走らせる。HALT・ブレークポイント・Watchpoint で止まる |
+| `z80_get_state` | レジスタ・フラグ・デバイス・履歴の位置・累計・メモリ |
+| `z80_input` | UART に文字か Break を送る。DIP スイッチを置く |
+| `z80_history` | 履歴の中を動く（戻る・進む・位置へ・最新へ・検索）。ステップを解説する |
+| `z80_build_share_url` | ソースを Web アプリで開く `#code=` の URL を作る |
+
+結果は JSON で、文と `structuredContent` の両方に入ります。失敗した呼び出しは `isError` が付き、`{"error": {"kind": ...}}` を返します。種類の一覧は `z80_get_board_spec` にあります。
+
 ## ライセンス
 
 | 対象 | ライセンス |
@@ -130,3 +176,25 @@ node scripts/check-dist.mjs dist --base /z80-lens/
 | Palo Alto Tiny BASIC 2.0（`src/roms/basic/`） | 元の表記は「@COPYLEFT ALL WRONGS RESERVED」。もとにしたのは [maly/arduino8080basic](https://github.com/maly/arduino8080basic) の `tiny2.a80` で、このリポジトリは MIT License（Copyright (c) 2017 Martin Malý）。出どころ・変えたところ・ライセンスの全文は、ソースの冒頭のコメントに残してあり、ビルドしたものにも入ります |
 | ZEXDOC（`tests/fixtures/zexdoc/`） | GPL v2 以降（Frank D. Cringle）。テストだけで使います。`dist/` には**入りません**（`npm run check:dist` で確かめます） |
 | 同梱したライブラリ（React、CodeMirror、`@asm80/core` など） | ライセンスの表記は、`npm run build` が `dist/third-party-licenses.md` に書き出します |
+| MCP サーバーに組み込んだライブラリ | 下の一覧のとおり。ライセンスの表記は、`npm run build:mcp` が `dist-mcp/third-party-licenses.md` に書き出します |
+
+MCP サーバー（`dist-mcp/z80-lens-mcp.mjs`）に組み込んだライブラリ:
+
+| 包み | 版 | ライセンス |
+| :--- | :--- | :--- |
+| `@asm80/core` | 1.3.0 | MIT |
+| `@modelcontextprotocol/core` | 2.5.0 | Apache-2.0 |
+| `@modelcontextprotocol/server` | 2.5.0 | Apache-2.0 |
+| `@opentelemetry/api` | 1.9.1 | Apache-2.0 |
+| `zod` | 4.6.7 | MIT |
+
+`@modelcontextprotocol/server` のファイルの中にまとめて入っている包み。その包みにはライセンスの全文が入っていないので、それぞれの出どころを見てください:
+
+| 包み | 版 | ライセンス | 出どころ |
+| :--- | :--- | :--- | :--- |
+| `ajv` | 8.18.0 | MIT | <https://github.com/ajv-validator/ajv> |
+| `ajv-formats` | 3.0.1 | MIT | <https://github.com/ajv-validator/ajv-formats> |
+| `content-type` | 1.0.5 | MIT | <https://github.com/jshttp/content-type> |
+| `fast-deep-equal` | 3.1.3 | MIT | <https://github.com/epoberezkin/fast-deep-equal> |
+| `fast-uri` | 3.1.9 | BSD-3-Clause | <https://github.com/fastify/fast-uri> |
+| `json-schema-traverse` | 1.0.0 | MIT | <https://github.com/epoberezkin/json-schema-traverse> |

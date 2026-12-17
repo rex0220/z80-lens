@@ -122,6 +122,52 @@ VITE_BASE_PATH=/z80-lens/ npm run build
 node scripts/check-dist.mjs dist --base /z80-lens/
 ```
 
+## Local MCP server
+
+Z80 Lens also runs as a local MCP server, so that an AI client such as Claude Code can assemble, load and run programs on the same virtual board and read its state. It talks over standard input and output only (it opens no network port), keeps one board per process, and reads or writes no files. It is not published to npm: build it from this repository (Node.js as above) and run it with `node`.
+
+```sh
+npm ci
+npm run build:mcp    # build into dist-mcp/ (run it again after updating the repository)
+node dist-mcp/z80-lens-mcp.mjs
+```
+
+Register the built file with your client by its full path. With Claude Code:
+
+```sh
+claude mcp add z80-lens -- node /path/to/z80-lens/dist-mcp/z80-lens-mcp.mjs
+```
+
+With Claude Desktop, in `claude_desktop_config.json`:
+
+```json
+{
+  "mcpServers": {
+    "z80-lens": {
+      "command": "node",
+      "args": ["/path/to/z80-lens/dist-mcp/z80-lens-mcp.mjs"]
+    }
+  }
+}
+```
+
+`npm run mcp` starts the same file, but `npm run` first prints a header line to standard output, which breaks the JSON-RPC messages. If you start it through npm, use `npm run --silent mcp` in the repository folder.
+
+| Tool | What it does |
+| :--- | :--- |
+| `z80_get_board_spec` | Memory map, I/O ports, UART, limits, error kinds and the assembler notes. Call it first |
+| `z80_assemble` | Assemble source without touching the board |
+| `z80_load_program` | Put assembly source or Intel HEX text on the board, then reset |
+| `z80_reset` | Reset the CPU and devices (memory and DIP switches stay) |
+| `z80_step` | Run 1 to 1,000 steps, with the explanation of each step (about 1–2 KB of JSON per step) |
+| `z80_run` | Run up to 10,000,000 steps; stops at HALT, breakpoints and watchpoints |
+| `z80_get_state` | Registers, flags, devices, history position, totals and memory |
+| `z80_input` | Send text or Break to the UART, set the DIP switches |
+| `z80_history` | Move through the history (back, forward, seek, latest, find) and explain a step |
+| `z80_build_share_url` | Make a `#code=` URL that opens the source in the web app |
+
+Results are JSON, in the text and in `structuredContent`. A failed call has `isError` set and returns `{"error": {"kind": ...}}`; `z80_get_board_spec` lists the kinds.
+
 ## License
 
 | What | License |
@@ -130,3 +176,25 @@ node scripts/check-dist.mjs dist --base /z80-lens/
 | Palo Alto Tiny BASIC 2.0 (`src/roms/basic/`) | The original notice is "@COPYLEFT ALL WRONGS RESERVED". It is based on `tiny2.a80` in [maly/arduino8080basic](https://github.com/maly/arduino8080basic), which is under the MIT License (Copyright (c) 2017 Martin Malý). Where it comes from, what was changed and the license text are kept in the comment at the top of the source, which is included in the build |
 | ZEXDOC (`tests/fixtures/zexdoc/`) | GPL v2 or later (Frank D. Cringle). Used only by the tests. It is **not** included in `dist/`; `npm run check:dist` checks this |
 | Bundled libraries (React, CodeMirror, `@asm80/core` and others) | Their licenses are written to `dist/third-party-licenses.md` by `npm run build` |
+| Libraries built into the MCP server | Listed below. `npm run build:mcp` writes their licenses to `dist-mcp/third-party-licenses.md` |
+
+Libraries built into the MCP server (`dist-mcp/z80-lens-mcp.mjs`):
+
+| Package | Version | License |
+| :--- | :--- | :--- |
+| `@asm80/core` | 1.3.0 | MIT |
+| `@modelcontextprotocol/core` | 2.5.0 | Apache-2.0 |
+| `@modelcontextprotocol/server` | 2.5.0 | Apache-2.0 |
+| `@opentelemetry/api` | 1.9.1 | Apache-2.0 |
+| `zod` | 4.6.7 | MIT |
+
+Packages compiled into the files of `@modelcontextprotocol/server`. That package does not include their license texts; see each repository:
+
+| Package | Version | License | Repository |
+| :--- | :--- | :--- | :--- |
+| `ajv` | 8.18.0 | MIT | <https://github.com/ajv-validator/ajv> |
+| `ajv-formats` | 3.0.1 | MIT | <https://github.com/ajv-validator/ajv-formats> |
+| `content-type` | 1.0.5 | MIT | <https://github.com/jshttp/content-type> |
+| `fast-deep-equal` | 3.1.3 | MIT | <https://github.com/epoberezkin/fast-deep-equal> |
+| `fast-uri` | 3.1.9 | BSD-3-Clause | <https://github.com/fastify/fast-uri> |
+| `json-schema-traverse` | 1.0.0 | MIT | <https://github.com/epoberezkin/json-schema-traverse> |

@@ -12,7 +12,7 @@
 | Stage 2a: 観察地点の探索強化（履歴の検索・Watchpoint） | **実装完了・Codex レビュー済み・公開済み（v1.1.0）**（2026-12-16。S2a-9 のステップ 0〜6 が完了。Codex のレビューの指摘への対応は S2a-12 (a)〜(g)、再レビュー（1 回目）の指摘への対応は S2a-12 (h)〜(j)、再レビュー（2 回目）の指摘への対応は S2a-12 (k)〜(m)、再レビュー（3 回目）の指摘への対応は S2a-12 (n)、再レビュー（4 回目）の指摘への対応は S2a-12 (o)、再レビュー（5 回目）の指摘への対応は S2a-12 (p)、再レビュー（6 回目）の指摘への対応は S2a-12 (q)、再レビュー（7 回目）の指摘への対応は S2a-12 (r)。Stage 2a の節。範囲は S2a-1 節、実装計画は S2a-9 節、確認事項と答えは S2a-10 節、実装の記録と測った値は S2a-11 節。版は 1.1.0（S2a-14 節）） |
 | Stage 2b: CPU データフロー可視化 & 命令解説 | **実装完了・Codex レビュー済み・公開済み（v1.2.1）**（2026-12-17。S2b-9 のステップ 0〜6 が完了。Codex のレビューの指摘への対応は S2b-12 (a)〜(h)、再レビュー（1 回目）の指摘への対応は S2b-12 (i)〜(n)、再レビュー（2 回目）の指摘への対応は S2b-12 (o)〜(r)、再レビュー（3 回目）の指摘への対応は S2b-12 (s)〜(v)。範囲は S2b-1 節、実装計画は S2b-9 節、確認事項と答えは S2b-10 節、実装の記録と測った値は S2b-11 節。版は 1.2.0（S2b-13 節）。公開の後の直しは S2b-14 節で、版は 1.2.1（S2b-15 節）） |
 | Stage 2c-1: Intel HEX ローダー & SDCC 最小 BSP | **実装完了・Codex レビュー済み・公開済み（v1.3.0）**（2026-12-17。S2c1-9 のステップ 0〜5 が完了。Codex のレビューの 17 件と、再レビューの 13 件、2 回目の再レビューの 12 件、3 回目の再レビューの 11 件、4 回目の再レビューの 8 件、5 回目の再レビューの 12 件、6 回目の再レビューの 9 件を直した。7 回目の再レビューの 9 件は、影響を評価して、1 件を前の形に戻し、3 件にテストを足し、5 件を既知の限界として記録した。8 回目の再レビューで、3 つの単位とも通過した（文の 2 件を直し、参考の 1 件を既知の限界とした）（S2c1-12）。範囲は S2c1-1 節、実装計画は S2c1-9 節、確認事項と答えは S2c1-10 節、実装の記録は S2c1-11 節。版は 1.3.0（S2c1-13 節）） |
-| Stage 2c-2: ローカル MCP サーバー | **実装中**（2026-12-17 に設計の合意。S2c2-10 のステップ 0〜5 が完了。範囲は S2c2-1 節、実装計画は S2c2-10 節、確認事項と答えは S2c2-11 節、SDK と依存の調べた結果は S2c2-7 節、実装の記録は S2c2-12 節） |
+| Stage 2c-2: ローカル MCP サーバー | **実装中**（2026-12-17 に設計の合意。S2c2-10 のステップ 0〜6 が完了。残りは Codex のレビューと版 1.4.0。範囲は S2c2-1 節、実装計画は S2c2-10 節、確認事項と答えは S2c2-11 節、SDK と依存の調べた結果は S2c2-7 節、実装の記録は S2c2-12 節） |
 
 ---
 
@@ -6921,7 +6921,7 @@ Codex のレビューと 8 回の再レビューへの対応の後、利用者�
 
 ## Stage 2c-2: ローカル MCP サーバー
 
-**状況: 実装中（S2c2-10 のステップ 0〜5 が完了）。設計の合意は 2026-12-17（利用者が「Go」と答え、確認事項はすべて勧める案にした）。** 要件は、`requirements.md` の「Stage 2c-2: ローカル MCP サーバー」の節と、引き継ぎ `docs/gemini-handoff-stage2c2.md` への Gemini の答え（2026-12-17）。答えは要件書に「反映した」としているが、届いたファイルには入っていないので、ステップ 0 で答えの文のまま入れる（Stage 2c-1 と同じ）。答えにある Stage 2c-1 の節の 3 か所の直し（「エラー検出」「UI 連携」「構成」）も、ステップ 0 で入れる。S2c2-10 のステップ 0 から実装し、1 ステップを 1 コミットにする。記録は S2c2-12 に書く。Stage の最後に Codex のレビューを受け、版を 1.4.0 にする（要件の目標版）。
+**状況: 実装中（S2c2-10 のステップ 0〜6 が完了。残りは Codex のレビューと版 1.4.0）。設計の合意は 2026-12-17（利用者が「Go」と答え、確認事項はすべて勧める案にした）。** 要件は、`requirements.md` の「Stage 2c-2: ローカル MCP サーバー」の節と、引き継ぎ `docs/gemini-handoff-stage2c2.md` への Gemini の答え（2026-12-17）。答えは要件書に「反映した」としているが、届いたファイルには入っていないので、ステップ 0 で答えの文のまま入れる（Stage 2c-1 と同じ）。答えにある Stage 2c-1 の節の 3 か所の直し（「エラー検出」「UI 連携」「構成」）も、ステップ 0 で入れる。S2c2-10 のステップ 0 から実装し、1 ステップを 1 コミットにする。記録は S2c2-12 に書く。Stage の最後に Codex のレビューを受け、版を 1.4.0 にする（要件の目標版）。
 
 ### S2c2-1. 範囲
 
@@ -7084,7 +7084,7 @@ export function moduleReferences(file: string, source: string): ModuleReference[
 
 ### S2c2-6. 組み立てと起動（ステップ 4）
 
-* `vite.mcp.config.ts`: `build.ssr` で `src/mcp/main.ts` を、`dist-mcp/z80-lens-mcp.mjs` の 1 つのファイルに組み立てる（Node.js 向け）。依存も中に入れ（`ssr.noExternal: true`）、外に残るのは `node:` の組み込みだけ（起動に `node_modules` の並びが要らない。結合テストで確かめる）。React と Tailwind の部品は使わない。テストのファイルと `bsp/` を入れない守りは、サイトの組み立てと同じもの（`vite.config.ts` から出す）。`build.license` で `dist-mcp/third-party-licenses.md`（中に入れた依存のライセンス）を作る（SSR の組み立てでも作れることを、ステップ 4 で確かめる）。
+* `vite.mcp.config.ts`: `build.ssr` で `src/mcp/main.ts` を、`dist-mcp/z80-lens-mcp.mjs` の 1 つのファイルに組み立てる（Node.js 向け）。依存も中に入れ（`ssr.noExternal: true`）、外に残るのは `node:` の組み込みだけ（起動に `node_modules` の並びが要らない。結合テストで確かめる）。React と Tailwind の部品は使わない。テストのファイルを入れない守りは、サイトの組み立てと同じもの（`vite.config.ts` の `forbidTestFiles`）。`bsp/` は、`src/` のどこからも読まないことをテストが見る（`tests/bsp/files.test.ts`。`src/mcp/` も入る。ステップ 6 の突き合わせで、前の「`bsp/` も同じ守り」という書き方を直した）。`build.license` で `dist-mcp/third-party-licenses.md`（中に入れた依存のライセンス）を作る（SSR の組み立てでも作れることを、ステップ 4 で確かめる）。
 * `package.json` のスクリプト: `build:mcp`（`vite build --config vite.mcp.config.ts`）、`mcp`（`node dist-mcp/z80-lens-mcp.mjs`）。`typecheck` に `tsc --noEmit -p src/mcp` を足す。`vite.mcp.config.ts` は `tests/tsconfig.json` で見る（今の `vite.config.ts` と同じ）。
 * サーバーの名前は `z80-lens`、版は `package.json` の `version`（組み立てのときに入れる）。
 * クライアントへの登録: `npm run` は、スクリプトの前に見出しの行を標準出力に書くので、標準入出力の JSON-RPC を壊す。README では、`node <リポジトリ>/dist-mcp/z80-lens-mcp.mjs` を直接登録する形を勧める（`npm run --silent mcp` なら見出しが出ないことも書く）。例は Claude Code（`claude mcp add`）と Claude Desktop（設定の JSON）。
@@ -7241,3 +7241,13 @@ export function moduleReferences(file: string, source: string): ModuleReference[
 * `tests/mcp/stdio.test.ts`（新規。4 件）: `vite.mcp.config.ts` で一時のフォルダーへ組み立て（Vite の `build()`。`dist-mcp/` は変えない）、そのフォルダーを作業のフォルダーにして `node` で起こす。置き場所の上に `node_modules` が無いことを先に確かめる（依存を中に入れたことの確かめの前提）。`initialize`（名前と `package.json` の版）→ `notifications/initialized` → `tools/list`（10 のツールの順）→ `tools/call`（載せる前の `z80_run` は `no-program` → `z80_load_program` → `z80_run` で UART の出力 `Hi\r\n`。文と `structuredContent` が同じ）。標準入力を閉じると 0 で終わる、標準エラーは空、標準出力は答えの JSON-RPC の行だけ（id の順）。組み立てたものが import するのは `node:` の組み込みだけ（構文木の走査。ajv がコードを作るときの文字列の中の `require` は数えない）。ライセンスの表記に、中に入れた依存 5 つの節と、SDK の中にまとめて入っている包みの表（`@cfworker/json-schema` を除く表の名前と同じ）。組み立てと 4 件で 1 秒かからない。
 * CI（`deploy.yml`）は変えない。`npm run test` の中で組み立てる（S2c2-6）。
 * 確かめ: 変異チェック 7 件（標準出力に知らせを書く、標準エラーに知らせを書く、入力を閉じても終わらない、依存を外に残す（`ssr.noExternal` を外す）、版を入れない、まとめて入っている包みの表を足さない、ライセンスの表記を作らない）を、すべてテストが見つけた。型の検査・lint・ビルド（CSS は変わらない）・`check:dist`・`build:mcp` が通る。テストは 199 ファイル、7,974 件が通る（ほかに 1 件を飛ばす）。
+
+**ステップ 6: 仕上げ**（2026-12-17）
+
+* README（日英）: 「ローカル MCP サーバー」の節（ライセンスの節の前）を足した。何ができるか（標準入出力だけ、1 プロセスにボード 1 つ、ファイルを読み書きしない、npm に公開しない）、組み立てと起動、Claude Code（`claude mcp add`）と Claude Desktop（`claude_desktop_config.json`）への登録の例（組み立てたファイルを省かない道筋で）、`npm run --silent mcp`、10 のツールの表、結果と誤りの形。ライセンスの節に、MCP のサーバーに組み込んだライブラリ 5 つ（包み・版・ライセンス）と、`@modelcontextprotocol/server` のファイルの中にまとめて入っている包み 6 つ（と出どころ）の一覧を足した（S2c2-11 の 2）。
+* テスト（6 件と、直したもの）: `tests/mcp/readme.test.ts`（新規。4 件）: 日英のツールの表が一覧の順の 10 のツール、組み立て・起動・登録の例のコードが、組み立てたファイルの名前とサーバーの名前を使う（Claude Desktop の例は JSON として読む）。`tests/mcp/stdio.test.ts` に 2 件: 日英のライセンスの一覧が、組み立てたものの一覧（中に入れた依存の見出しと、まとめて入っている包みの表）と同じ。`tests/scripts/repository-files.test.ts`: README の `npm run` の名前の読み取りが、`--silent` などの印を飛ばす（`mcp` を読むことも見る）。
+* ブラウザでの確かめ（Chrome、組み立てたもの、`vite preview`。利用者のクリップボードを上書きしないよう、ページの中で `navigator.clipboard.writeText` を渡された URL を覚えるだけの関数に替えた。初めと終わりで `z80-lens.` の付く localStorage は無い）: LED カウンタで「URL をコピー」を押すと `?sample=led-counter` の URL と「コピーしました」。1 行目に書き足して押すと `#code=` の URL（706 文字）。同じソース（24 行、930 文字）で MCP の `z80_build_share_url`（`baseUrl` は `http://localhost:4173/`）が作る URL と、SHA-256 が同じ（ステップ 2 で符号化を `src/share/` に移した後も、画面と MCP が同じ URL を作る）。その URL を開くと、書き足したソースがエディタに入り、「Assemble を押すと、ボードに載ります」の案内が出る（URL のソースは自動でアセンブルしない。今の仕様のとおり）。
+* 実際のクライアントでの確かめ（勧め。完了の条件ではない）は、まだしていない。手元の Claude Code への登録（`claude mcp add`）は利用者の設定を変えるので、了解を得てから行う。
+* 設計とコードの突き合わせ: S2c2-6 の「`bsp/` を入れない守りもサイトの組み立てと同じ」を直した（上）。ほかの節（S2c2-5 のファイルと結果の形とツール、S2c2-6 の組み立て・スクリプト・`.gitignore`・Tailwind・`check:dist`・README、S2c2-9 のテスト）は、コードと合っている。
+* 確かめ: 変異チェック 11 件（ツールの表の行を落とす・順を替える、登録の名前、Claude Desktop の道筋、起動の例のファイル、依存の版、まとめて入っている包みの行を落とす、ライセンスの種類、出どころ、知らない依存の行を足す、`npm run` の名前）を、すべてテストが見つけた。型の検査・lint・ビルド（CSS は `index-rqMcn_Tp.css` の 27.63 kB のまま。README と設計書の語を Tailwind が拾っても変わらない）・`check:dist`・`build:mcp` が通る。テストは 200 ファイル、7,980 件が通る（ほかに 1 件を飛ばす）。
+* 残っている相談事: `z80_step` の結果の大きさ（1,000 ステップで 1.2〜1.6 MB。ステップ 3 の測った値）。SDK の中にまとめて入っている包みのライセンスの全文（今は名前・版・種類・出どころの一覧だけ）。

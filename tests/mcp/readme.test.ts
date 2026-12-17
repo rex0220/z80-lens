@@ -1,0 +1,48 @@
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { describe, expect, it } from 'vitest';
+import { SERVER_NAME } from '../../src/mcp/server';
+import { TOOL_DEFINITIONS } from '../../src/mcp/tools';
+import { MCP_ENTRY_FILE, MCP_OUT_DIR } from '../../vite.mcp.config.ts';
+import { codeBlocks, sections } from '../helpers/markdown';
+
+// README（日英）の「ローカル MCP サーバー」の節（docs/architecture.md S2c2-6・S2c2-9）。ライセンスの表と、
+// 組み立てたものの一覧との突き合わせは tests/mcp/stdio.test.ts（組み立てたものを使う）。
+
+const ROOT = fileURLToPath(new URL('../..', import.meta.url));
+const READMES = [
+  ['README.md', 'Local MCP server\n'],
+  ['README.ja.md', 'ローカル MCP サーバー\n'],
+] as const;
+
+/** README の、MCP のサーバーの節。 */
+function mcpSection(file: string, heading: string): string {
+  const section = sections(readFileSync(join(ROOT, file), 'utf8')).find((each) => each.startsWith(heading));
+  if (section === undefined) {
+    throw new Error(`${file} に「${heading.trim()}」の節が無い`);
+  }
+  return section;
+}
+
+describe.each(READMES)('%s の MCP のサーバーの節', (file, heading) => {
+  const section = mcpSection(file, heading);
+
+  it('ツールの表は、10 のツールを一覧の順に並べる', () => {
+    const names = section
+      .split('\n')
+      .map((line) => /^\| `(z80_[a-z_]+)` \|/.exec(line)?.[1])
+      .filter((name) => name !== undefined);
+    expect(names).toEqual(TOOL_DEFINITIONS.map(({ name }) => name));
+  });
+
+  it('組み立て・起動・登録の例は、組み立てたファイルとサーバーの名前を使う', () => {
+    const built = `${MCP_OUT_DIR}/${MCP_ENTRY_FILE}`;
+    const blocks = codeBlocks(section).map((block) => block.trimEnd());
+    expect(blocks[0]).toBe(`npm ci\nnpm run build:mcp\nnode ${built}`);
+    expect(blocks[1]).toBe(`claude mcp add ${SERVER_NAME} -- node /path/to/z80-lens/${built}`);
+    const desktop = JSON.parse(blocks[2] ?? '') as { mcpServers: Record<string, { command: string; args: string[] }> };
+    expect(desktop).toEqual({ mcpServers: { [SERVER_NAME]: { command: 'node', args: [`/path/to/z80-lens/${built}`] } } });
+    expect(blocks).toHaveLength(3);
+  });
+});

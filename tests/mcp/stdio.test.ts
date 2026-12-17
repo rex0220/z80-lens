@@ -8,6 +8,7 @@ import { build } from 'vite';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { BUNDLED_INSIDE_LICENSES, MCP_ENTRY_FILE, MCP_LICENSE_FILE } from '../../vite.mcp.config.ts';
 import { moduleReferences } from '../helpers/import-scan';
+import { sections } from '../helpers/markdown';
 import { HELLO } from './helpers';
 
 // 標準入出力の結合テスト（docs/architecture.md S2c2-9 の「標準入出力」）: vite.mcp.config.ts で一時のフォルダーへ
@@ -194,5 +195,38 @@ describe('組み立てたサーバー（標準入出力）', () => {
         .filter((name) => name !== '@cfworker/json-schema')
         .sort(),
     );
+  });
+
+  /** 組み立てたもののライセンスの表記から: 中に入れた依存（名前・版・ライセンス）と、まとめて入っている包み（と出どころ）。 */
+  function builtLicenses(): { readonly direct: string[][]; readonly inside: string[][] } {
+    const licenses = readFileSync(join(outDir, MCP_LICENSE_FILE), 'utf8');
+    const direct = [...licenses.matchAll(/^## (\S+) - (\S+) \((.+)\)$/gm)].map(([, name = '', version = '', license = '']) => [name, version, license]);
+    const marker = '\n## Packages bundled inside the dependencies above\n';
+    const inside = licenses
+      .slice(licenses.indexOf(marker) + marker.length)
+      .split('\n')
+      .filter((line) => line.startsWith('| ') && !line.startsWith('| Package') && !line.startsWith('| :'))
+      .map((line) => line.split('|').slice(1, -1).map((cell) => cell.trim()))
+      .map(([name = '', version = '', license = '', repository = '']) => [name, version, license, repository]);
+    return { direct, inside };
+  }
+
+  it.each([
+    ['README.md', 'License\n'],
+    ['README.ja.md', 'ライセンス\n'],
+  ])('%s の MCP のライセンスの表は、組み立てたものの一覧と同じ（S2c2-11 の 2）', (file, heading) => {
+    const section = sections(readFileSync(join(ROOT, file), 'utf8')).find((each) => each.startsWith(heading)) ?? '';
+    const rows = section
+      .split('\n')
+      .filter((line) => line.startsWith('| `'))
+      .map((line) => line.split('|').slice(1, -1).map((cell) => cell.trim()))
+      .filter((cells) => /^\d+\.\d+\.\d+/.test(cells[1] ?? ''))
+      .map(([name = '', ...rest]) => [name.replace(/^`(.*)`$/, '$1'), ...rest.map((cell) => cell.replace(/^<(.*)>$/, '$1'))]);
+    const { direct, inside } = builtLicenses();
+    expect(direct.length).toBeGreaterThan(0);
+    expect(inside.length).toBeGreaterThan(0);
+    expect(rows.filter((cells) => cells.length === 3)).toEqual(direct);
+    expect(rows.filter((cells) => cells.length === 4)).toEqual(inside);
+    expect(rows).toHaveLength(direct.length + inside.length);
   });
 });

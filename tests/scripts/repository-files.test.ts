@@ -75,8 +75,9 @@ describe('README に書いた名前', () => {
     expect(text).toMatch(/Node\.js 22\.x from 22\.12\.0, or 24\.0\.0 or later|Node\.js 22 系の 22\.12\.0 以降、または 24\.0\.0 以降/);
   });
 
-  it.each(READMES)('%s の npm run は、どれも package.json にある', (_name, text) => {
-    const used = [...text.matchAll(/npm run ([\w:-]+)/g)].map(([, script]) => script ?? '');
+  it.each(READMES)('%s の npm run は、どれも package.json にある（`--silent` などの印は飛ばす）', (_name, text) => {
+    const used = [...text.matchAll(/npm run (?:--[\w-]+ )*([\w:-]+)/g)].map(([, script]) => script ?? '');
+    expect(used).toContain('mcp');
     expect(used.length).toBeGreaterThan(0);
     for (const script of used) {
       expect(PACKAGE.scripts, script).toHaveProperty([script]);
