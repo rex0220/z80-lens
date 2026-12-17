@@ -642,6 +642,30 @@ describe('キーの入力元（重ねて押す・離し忘れ）', () => {
     expect(workbench.board.keys.value).toBe(0x80);
   });
 
+  it.each([
+    ['Space', ' ', false],
+    ['Enter', 'Enter', false],
+    ['NumpadEnter', 'Enter', false],
+    ['Space', ' ', true],
+    ['Enter', 'Enter', true],
+    ['NumpadEnter', 'Enter', true],
+  ])('⌘ は、ボタンの上の %s で押していたキーも離す（%s、変換中 = %s）', async (code, key, isComposing) => {
+    const { workbench } = await opened();
+    // 領域のキー（Z）、ボタンの上のキー（B のボタン）、ポインター（D のボタン）を、一緒に押す。
+    fireEvent.pointerDown(keyButton(7), { pointerId: 1 });
+    act(() => keyButton(5).focus());
+    fireEvent.keyDown(keyButton(5), { code, key });
+    fireEvent.keyDown(keyButton(5), { code: 'KeyZ', key: 'z' });
+    expect(workbench.board.keys.value).toBe(0xB0);
+    expect(fireEvent.keyDown(keyButton(5), { code: 'MetaLeft', key: 'Meta', metaKey: true, isComposing })).toBe(true);
+    // キーボードから来たキーは、どちらも離れる。ポインターのキーは残る。
+    expect(workbench.board.keys.value).toBe(0x80);
+    expect(keyButton(5).getAttribute('aria-pressed')).toBe('false');
+    // 後から届いた「離した」は、何もしない（既定の動きも止めない）。
+    expect(fireEvent.keyUp(keyButton(5), { code, key })).toBe(true);
+    expect(workbench.board.keys.value).toBe(0x80);
+  });
+
   it('押した後に変換が始まったキーは、離すと離れるが、既定の動きは止めない', async () => {
     const { workbench } = await opened();
     fireEvent.keyDown(region(), { code: 'KeyZ', key: 'z' });
@@ -662,6 +686,17 @@ describe('キーの入力元（重ねて押す・離し忘れ）', () => {
     const hint = screen.getByText(/Z X C V = A B C D/);
     expect(hint.textContent).toMatch(/Space/);
     expect(hint.textContent).toMatch(/Enter/);
+    expect(hint.textContent).toMatch(/押している間/);
+  });
+
+  it('英語の表示でも、案内は、ボタンの上の Space・Enter を伝える', async () => {
+    fakeCanvas();
+    const workbench = new Workbench({ clock: new FakeClock(), assembler: createAsm80Adapter() });
+    expect((await workbench.loadSource(COUNT)).status).toBe('loaded');
+    render(<App workbench={workbench} initialLang="en" startupScreenOpen />);
+    const hint = screen.getByText(/Z X C V = A B C D/);
+    expect(hint.textContent).toMatch(/key button/);
+    expect(hint.textContent).toMatch(/hold Space or Enter/);
   });
 
   it.each([
