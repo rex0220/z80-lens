@@ -1,6 +1,7 @@
-import { useId, useState } from 'react';
+import { useId, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { useMessages } from '../hooks/use-lang';
+import { useScrollPadding } from '../hooks/use-scroll-padding';
 import { buildHistoryControls } from '../model/history-view';
 import { describeMeasuredSpeed, describeRunState, describeTotals } from '../model/messages';
 import { SPEED_OPTIONS, speedLabel } from '../model/run-scheduler';
@@ -92,10 +93,14 @@ function ControlBar({ workbench, snapshot }: ControlPanelProps) {
   const { running, history } = snapshot;
   const t = useMessages();
   const controls = buildHistoryControls(history, running, t.history);
+  // フォーカスの移った先が、残っている帯の下に隠れないように、帯の高さを、ページのスクロールの余白にする。
+  const bar = useRef<HTMLDivElement>(null);
+  const runRow = useRef<HTMLDivElement>(null);
+  useScrollPadding(bar, runRow);
 
   return (
-    <div data-control="bar" className={BAR_CLASS}>
-      <div data-control="run" className={RUN_ROW_CLASS}>
+    <div ref={bar} data-control="bar" className={BAR_CLASS}>
+      <div ref={runRow} data-control="run" className={RUN_ROW_CLASS}>
         <ControlButton primary onClick={() => workbench.run()} disabled={running}>
           ▶ Run
         </ControlButton>
