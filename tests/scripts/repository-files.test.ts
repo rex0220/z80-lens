@@ -189,8 +189,8 @@ describe('LICENSE と package.json', () => {
     expect(PACKAGE.repository).toEqual({ type: 'git', url: 'git+https://github.com/rex0220/z80-lens.git' });
   });
 
-  it('版は 1.7.0（S3c-15。1.6.0 は S3b-15、1.5.0 は S3a-13、1.4.0 は S2c2-13、1.3.0 は S2c1-13、1.2.1 は S2b-15、1.2.0 は S2b-13、1.1.0 は S2a-14、1.0.0 は S1-6 (e)）', () => {
-    expect(PACKAGE.version).toBe('1.7.0');
+  it('版は 1.8.0（SU1-12。1.7.0 は S3c-15、1.6.0 は S3b-15、1.5.0 は S3a-13、1.4.0 は S2c2-13、1.3.0 は S2c1-13、1.2.1 は S2b-15、1.2.0 は S2b-13、1.1.0 は S2a-14、1.0.0 は S1-6 (e)）', () => {
+    expect(PACKAGE.version).toBe('1.8.0');
   });
 
   it('package-lock.json のルートも MIT で、版が同じ', () => {
