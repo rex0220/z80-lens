@@ -296,6 +296,41 @@ export const en = {
     hex: '(Intel HEX loaded)',
   },
 
+  /** ボードのモード（標準 / CP/M）の切り替えと、CP/M モードの案内（docs/architecture.md S3b-8）。 */
+  mode: {
+    switcher: 'Board mode',
+    /** 切り替えの「標準」のボタン。「CP/M」のボタンは、言語によらず同じ（辞書に置かない）。 */
+    standard: 'Standard',
+    /** 切り替えのボタンのツールチップ。 */
+    titles: {
+      standard: 'Standard mode (16 KB ROM and 48 KB RAM, with the editor and the samples)',
+      cpm: 'CP/M mode (all 64 KB is RAM; Z80 Lens DOS runs from virtual disks)',
+    },
+    loading: 'Loading CP/M mode…',
+    noticeLabel: 'Mode notice',
+    notices: {
+      unknownMode: 'The mode value in the URL is not recognized. Opened in Standard mode.',
+      modeUnused: 'The URL has code or sample, so mode was not used. Opened in Standard mode.',
+      cpmLoadFailed:
+        'Could not load the CP/M mode files. Still in Standard mode. Check your connection and choose it again.',
+    },
+    dismiss: 'Dismiss',
+    /** エディタの代わりに出す案内。 */
+    noEditor: 'The editor is not available in CP/M mode. To write and assemble source, go back to Standard mode.',
+    backToStandard: 'Back to Standard mode',
+    /** CP/M モードの、サンプルの選択の最初の項目。 */
+    sampleChoose: 'Choose one to open in Standard mode',
+    /** 標準モードへ切り替える前に確かめる部品の名前（読み上げ）。 */
+    confirmLabel: 'Confirm switching to Standard mode',
+    switchForSample: (title: string) => `Switch to Standard mode and open "${title}"?`,
+    switchForCode: 'A source arrived in the URL. Switch to Standard mode and open it?',
+    switchAndOpen: 'Switch and open',
+    cancel: 'Cancel',
+    /** ページにファイルを落としたときの帯の名前（読み上げ）。 */
+    dropLabel: 'File drop notice',
+    dropNotAccepted: 'Files dropped on the page cannot be opened in CP/M mode. Add files from the Disk panel.',
+  },
+
   /** ソースのパネル。Assemble のボタンは英語のまま。 */
   source: {
     title: 'Source',

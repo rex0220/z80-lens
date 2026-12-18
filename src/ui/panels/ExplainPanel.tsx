@@ -1,4 +1,5 @@
 import { useId, useMemo, useState } from 'react';
+import type { BoardMode } from '../../core';
 import { readFlowOpen, rememberFlowOpen } from '../browser-flow';
 import { useMessages } from '../hooks/use-lang';
 import { pendingEffect } from '../model/effects';
@@ -9,6 +10,8 @@ import { FlowDiagram } from './FlowDiagram';
 
 /** 帯が使う、スナップショットの部分。 */
 export interface ExplainPanelSnapshot extends ExplainSource {
+  /** ボードのモード（番地の領域・ポートの機器・図の番地の範囲を、ボードの形から出す）。 */
+  readonly mode: BoardMode;
   /** 演出の合図。図の動きに使う。 */
   readonly effect: number | undefined;
 }
@@ -35,12 +38,12 @@ export function ExplainPanel({ snapshot }: ExplainPanelProps) {
   const [flowOpen, setFlowOpen] = useState(() => readFlowOpen());
   const bodyId = useId();
   const diagramId = useId();
-  const { running, speedId, lastStep, cpu, effect } = snapshot;
+  const { running, speedId, lastStep, cpu, effect, mode } = snapshot;
   /** 図を描き始めたときの `effect`（その番号の動きは出さない）。 */
   const [shownEffect, setShownEffect] = useState(effect);
   const band = useMemo(
-    () => (open ? buildExplainBand({ running, speedId, lastStep, cpu }, t.explain) : undefined),
-    [open, running, speedId, lastStep, cpu, t],
+    () => (open ? buildExplainBand({ running, speedId, lastStep, cpu, mode }, t.explain) : undefined),
+    [open, running, speedId, lastStep, cpu, mode, t],
   );
   const flow = useMemo(
     () => (flowOpen && band?.kind === 'explained' ? buildFlowView(band.explanation, cpu) : undefined),
@@ -156,6 +159,7 @@ export function ExplainPanel({ snapshot }: ExplainPanelProps) {
                   view={flow}
                   label={t.explainPanel.diagramLabel(band.lines.meaning)}
                   effect={pendingEffect(effect, shownEffect)}
+                  mode={mode}
                 />
               )}
             </div>

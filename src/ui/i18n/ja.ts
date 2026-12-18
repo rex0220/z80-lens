@@ -217,6 +217,36 @@ export const ja: Messages = {
     hex: '（Intel HEX を載せています）',
   },
 
+  mode: {
+    switcher: 'ボードのモード',
+    standard: '標準',
+    titles: {
+      standard: '標準モード（ROM 16 KB と RAM 48 KB。エディタとサンプルを使えます）',
+      cpm: 'CP/M モード（64 KB すべてが RAM。仮想ディスクから Z80 Lens DOS が動きます）',
+    },
+    loading: 'CP/M モードを読み込み中…',
+    noticeLabel: 'モードについての知らせ',
+    notices: {
+      unknownMode: 'URL の mode の値が分かりません。標準モードで開きました。',
+      modeUnused: 'URL に code か sample があるので、mode は使わず、標準モードで開きました。',
+      cpmLoadFailed:
+        'CP/M モードの部品を読み込めませんでした。標準モードのままです。接続を確かめて、もう一度選んでください。',
+    },
+    dismiss: '閉じる',
+    noEditor:
+      'CP/M モードでは、エディタは使えません。ソースを書いてアセンブルするには、標準モードへ戻ってください。',
+    backToStandard: '標準モードへ戻る',
+    sampleChoose: '選ぶと標準モードで開く',
+    confirmLabel: '標準モードへ切り替える前の確認',
+    switchForSample: (title) => `標準モードへ切り替えて、「${title}」を開きますか。`,
+    switchForCode: 'URL のソースが届きました。標準モードへ切り替えて開きますか。',
+    switchAndOpen: '切り替えて開く',
+    cancel: 'やめる',
+    dropLabel: 'ファイルのドロップについての知らせ',
+    dropNotAccepted:
+      'CP/M モードでは、ページに落としたファイルは開けません。ファイルは、ディスクのパネルから入れてください。',
+  },
+
   source: {
     title: 'ソース',
     dirty: '未反映の変更あり',

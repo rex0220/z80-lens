@@ -737,7 +737,10 @@ function checkDist(dir, base) {
     }
   }
 
-  if (osFiles.size > 0) {
+  if (osFiles.size === 0) {
+    // 画面は、CP/M モードを選んだときに OS を読む。どこにも無ければ、CP/M モードが動かない。
+    problems.push(`CP/M モードの OS（${CPM_OS_IMAGE.name}）が、どのファイルにも無い（CP/M モードを選んだときに読む別のファイルに、1 つだけ置く）`);
+  } else {
     const initial = isRegularFile(join(dir, 'index.html')) ? initialFiles(dir, base, names) : new Set();
     for (const [name, label] of osFiles) {
       if (initial.has(name)) {

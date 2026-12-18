@@ -1,0 +1,133 @@
+import { useCallback, useEffect, useState } from 'react';
+import { listenForFileDrop } from './browser-file';
+import { useCodeArrival } from './hooks/use-code-arrival';
+import { LangContext } from './hooks/use-lang';
+import { useLangState } from './hooks/use-lang-state';
+import { useWorkbench } from './hooks/use-workbench';
+import type { Lang } from './i18n';
+import { isInPast } from './model/history-view';
+import type { Workbench } from './model/workbench';
+import { DeviceRow, MemoryRow } from './panels/BoardRows';
+import { ControlPanel } from './panels/ControlPanel';
+import { CpmDropNotice, CpmEditorNote } from './panels/CpmNotes';
+import { CpmCodeConfirm, CpmSampleSelect } from './panels/CpmSwitch';
+import { DisassemblyPanel } from './panels/DisassemblyPanel';
+import { ExplainPanel } from './panels/ExplainPanel';
+import { FlagPanel } from './panels/FlagPanel';
+import { LangToggle } from './panels/LangToggle';
+import { ModeToggle } from './panels/ModeToggle';
+import { RegisterPanel } from './panels/RegisterPanel';
+
+/**
+ * CP/M モードから標準モードへ戻るときに、標準モードで開くもの。
+ *
+ * - `plain`: 何も開かない（標準モードのエディタとボードは、CP/M モードへ入ったときのまま）
+ * - `sample`: サンプルを開く
+ * - `code`: URL の `#code=` のソースを開く（標準モードの画面が、ほどいてエディタに入れる）
+ */
+export type LeaveCpmRequest =
+  | { readonly kind: 'plain' | 'code' }
+  | { readonly kind: 'sample'; readonly id: string };
+
+/** 標準モードへ切り替える前に、確かめているもの。一度に 1 つだけ出す。 */
+type PendingSwitch = { readonly kind: 'code' } | { readonly kind: 'sample'; readonly id: string };
+
+interface CpmAppProps {
+  /** CP/M モードの Workbench（`WorkbenchOptions.cpm` を渡して作ったもの）。 */
+  readonly workbench: Workbench;
+  /** 最初の言語（モードの外で持っている、今の言語）。 */
+  readonly initialLang: Lang;
+  /** 言語を切り替えたときに呼ぶ。描くたびに変わらない関数を渡す。 */
+  readonly onLangChange?: ((lang: Lang) => void) | undefined;
+  /** 標準モードへ戻るときに呼ぶ。 */
+  readonly onLeave: (request: LeaveCpmRequest) => void;
+  /**
+   * 起動のときに読んだ URL（`?mode=cpm` で始めたとき）。画面を描くまでに `#` の後ろが変わっていたら、
+   * 変わったときと同じように扱う。無ければ、この確かめはしない。
+   */
+  readonly startupHref?: string | undefined;
+}
+
+/**
+ * CP/M モードの画面全体（docs/architecture.md S3b-8 (b)）。標準モードの画面（App）と同じパネルを使い、
+ * エディタ・Assemble・共有・Intel HEX の読み込み・「画面とキー」のパネルを出さない。
+ *
+ * - エディタの場所には、案内と「標準モードへ戻る」
+ * - サンプルの選択と、届いた URL のソース（`#code=`）は、標準モードへ切り替えるかを確かめる
+ * - ページへのファイルのドロップは受けない（ブラウザがファイルを開くのは止めて、知らせを出す）
+ */
+export function CpmApp({ workbench, initialLang, onLangChange, onLeave, startupHref }: CpmAppProps) {
+  const snapshot = useWorkbench(workbench);
+  const inPast = isInPast(snapshot.history);
+  const langState = useLangState(initialLang, onLangChange);
+  const [pending, setPending] = useState<PendingSwitch>();
+  const [dropNotice, setDropNotice] = useState(false);
+
+  // URL のソースが届いたら、サンプルの確かめを閉じて、こちらを出す。`#code=` が消えたら、こちらだけを閉じる。
+  const onCodeChange = useCallback((hasCode: boolean) => {
+    setPending((current) => (hasCode ? { kind: 'code' } : current?.kind === 'code' ? undefined : current));
+  }, []);
+  useCodeArrival(onCodeChange, startupHref);
+
+  useEffect(
+    () =>
+      listenForFileDrop(window, {
+        // 運んでいるあいだの案内の枠は出さない（落としても読み込まない）。
+        onDraggingChange: () => undefined,
+        onDrop: () => setDropNotice(true),
+      }),
+    [],
+  );
+
+  return (
+    <LangContext value={langState}>
+      <div className="mx-auto flex min-h-screen max-w-[112rem] flex-col gap-3 p-3">
+        <header className="rounded-lg border border-line bg-panel px-4 py-3">
+          <div className="mb-3 flex flex-wrap items-center justify-between gap-x-6 gap-y-2">
+            <div className="flex flex-wrap items-baseline gap-x-3">
+              <h1 className="m-0 text-xl font-bold">Z80 Lens</h1>
+              <p className="m-0 text-sm text-muted">See inside every instruction.</p>
+            </div>
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+              <CpmSampleSelect
+                pendingId={pending?.kind === 'sample' ? pending.id : undefined}
+                onPendingIdChange={(id) => setPending(id === undefined ? undefined : { kind: 'sample', id })}
+                onOpen={(id) => onLeave({ kind: 'sample', id })}
+              />
+              <ModeToggle mode="cpm" onSelect={() => onLeave({ kind: 'plain' })} />
+              <LangToggle />
+            </div>
+          </div>
+          <ControlPanel workbench={workbench} snapshot={snapshot} />
+        </header>
+
+        {dropNotice ? <CpmDropNotice onDismiss={() => setDropNotice(false)} /> : null}
+        {pending?.kind === 'code' ? (
+          <CpmCodeConfirm onOpen={() => onLeave({ kind: 'code' })} onCancel={() => setPending(undefined)} />
+        ) : null}
+
+        <main className="flex flex-col gap-3">
+          <ExplainPanel snapshot={snapshot} />
+          <CpmEditorNote onBack={() => onLeave({ kind: 'plain' })} />
+
+          {/*
+            コードとレジスタ。xl 以上: 逆アセンブル | フラグとレジスタ。それより狭い画面: 縦に積む。
+            逆アセンブルは、置かれた場所の高さいっぱいに広がるので、場所に最小の高さを与える。
+          */}
+          <div className="grid gap-3 xl:grid-cols-[minmax(0,1fr)_39rem]">
+            <div className="min-h-[26rem] min-w-0">
+              <DisassemblyPanel workbench={workbench} snapshot={snapshot} />
+            </div>
+            <div className="grid min-w-0 content-start gap-3">
+              <FlagPanel snapshot={snapshot} />
+              <RegisterPanel snapshot={snapshot} />
+            </div>
+          </div>
+
+          <DeviceRow workbench={workbench} snapshot={snapshot} inPast={inPast} />
+          <MemoryRow workbench={workbench} snapshot={snapshot} />
+        </main>
+      </div>
+    </LangContext>
+  );
+}

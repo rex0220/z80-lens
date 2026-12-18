@@ -7,7 +7,7 @@
 // 数は、今の画面と同じ書き方（`0x` と大文字の 16 進。8bit は 2 桁、16bit は 4 桁）。
 
 import { REGISTER_LABELS } from '../../core';
-import type { Condition, CpuState, StepResult } from '../../core';
+import type { BoardMode, Condition, CpuState, StepResult } from '../../core';
 import { explainStep } from '../../explain';
 import type {
   BranchOutcome,
@@ -68,6 +68,8 @@ export interface ExplainSource {
   readonly lastStep: StepResult | undefined;
   /** `lastStep` の直後の状態。 */
   readonly cpu: Readonly<CpuState>;
+  /** ボードのモード（番地の領域とポートの機器を、ボードの形から出す）。無ければ、標準モード。 */
+  readonly mode?: BoardMode | undefined;
 }
 
 /** 解説の帯に出すもの。 */
@@ -98,7 +100,7 @@ export type ExplainBand =
  * （S2b-12）。着いたステップが無ければ（Reset・配置の直後に Run したとき）、連続実行中の案内。
  */
 export function buildExplainBand(source: ExplainSource, t: ExplainMessages): ExplainBand {
-  const { running, speedId, lastStep, cpu } = source;
+  const { running, speedId, lastStep, cpu, mode } = source;
   if (running && (lastStep === undefined || !explainsWhileRunning(speedId))) {
     return { kind: 'running', text: t.running };
   }
@@ -106,7 +108,7 @@ export function buildExplainBand(source: ExplainSource, t: ExplainMessages): Exp
     return { kind: 'guide', text: t.guide };
   }
   try {
-    const explanation = explainStep(lastStep, cpu);
+    const explanation = explainStep(lastStep, cpu, mode);
     return { kind: 'explained', explanation, lines: describeExplanation(explanation, t) };
   } catch {
     return { kind: 'failed', text: t.failed };

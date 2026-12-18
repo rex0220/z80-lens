@@ -1,34 +1,28 @@
-import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useEffectEvent, useRef, useState } from 'react';
+import type { ReactNode } from 'react';
 import { listenForFileDrop } from './browser-file';
 import type { HexFile } from './browser-file';
-import { rememberLang } from './browser-lang';
 import { readScreenOpen, rememberScreenOpen } from './browser-screen';
 import { useHashShare } from './hooks/use-hash-share';
 import { useHexLoad } from './hooks/use-hex-load';
 import { LangContext } from './hooks/use-lang';
-import type { LangState } from './hooks/use-lang';
+import { useLangState } from './hooks/use-lang-state';
 import { useWorkbench } from './hooks/use-workbench';
-import { MESSAGES } from './i18n';
 import type { Lang } from './i18n';
 import { isInPast } from './model/history-view';
 import type { Workbench } from './model/workbench';
+import { DeviceRow, MemoryRow } from './panels/BoardRows';
 import { ControlPanel } from './panels/ControlPanel';
-import { DipSwitchPanel } from './panels/DipSwitchPanel';
 import { DisassemblyPanel } from './panels/DisassemblyPanel';
 import { ExplainPanel } from './panels/ExplainPanel';
 import { FlagPanel } from './panels/FlagPanel';
 import { HexLoadNotice } from './panels/HexLoadNotice';
 import { HexOpenButton } from './panels/HexOpenButton';
 import { LangToggle } from './panels/LangToggle';
-import { LedPanel } from './panels/LedPanel';
-import { MemoryPanel } from './panels/MemoryPanel';
 import { RegisterPanel } from './panels/RegisterPanel';
 import { SampleSelect } from './panels/SampleSelect';
 import { ScreenPanel } from './panels/ScreenPanel';
-import { SevenSegmentPanel } from './panels/SevenSegmentPanel';
 import { SourcePanel } from './panels/SourcePanel';
-import { StackPanel } from './panels/StackPanel';
-import { TerminalPanel } from './panels/TerminalPanel';
 import { UrlConfirm } from './panels/UrlConfirm';
 import { UrlNotice } from './panels/UrlNotice';
 import type { ShareNotice } from './url-share';
@@ -52,16 +46,37 @@ interface AppProps {
    * docs/architecture.md S3a-4 (d)）。覚えた開閉より先に見る。覚えはしない。
    */
   readonly startupScreenOpen?: boolean | undefined;
+  /**
+   * 始めから、読み込む前の確かめを出しておくサンプルの `id`（CP/M モードでサンプルを選んで戻ってきて、
+   * エディタに、失われると困る内容があったとき。docs/architecture.md S3b-8 (b)）。
+   */
+  readonly startupPendingSampleId?: string | undefined;
+  /** 言語を切り替えたときに呼ぶ（モードを持つ部品が、今の言語を覚える）。描くたびに変わらない関数を渡す。 */
+  readonly onLangChange?: ((lang: Lang) => void) | undefined;
+  /** ヘッダーに置く、ボードのモードの切り替え（docs/architecture.md S3b-8 (b)）。無ければ、置かない。 */
+  readonly modeControl?: ReactNode;
+  /** ヘッダーの下に置く、モードについての知らせの帯。無ければ、置かない。 */
+  readonly modeNotice?: ReactNode;
 }
 
 /** 画面全体のレイアウト。画面の言語を持ち、切り替えるとボードの状態はそのままで文だけが変わる。 */
-export function App({ workbench, initialLang, startupNotice, startupHref, startupScreenOpen }: AppProps) {
+export function App({
+  workbench,
+  initialLang,
+  startupNotice,
+  startupHref,
+  startupScreenOpen,
+  startupPendingSampleId,
+  onLangChange,
+  modeControl,
+  modeNotice,
+}: AppProps) {
   const snapshot = useWorkbench(workbench);
   const inPast = isInPast(snapshot.history);
-  const [lang, setLang] = useState(initialLang);
+  const langState = useLangState(initialLang, onLangChange);
   const [notice, setNotice] = useState(startupNotice);
   // サンプルの選択の確かめ。URL のソースの確かめと、一度に 1 つだけ出す（docs/architecture.md S1-4 (g)）。
-  const [pendingSampleId, setPendingSampleId] = useState<string>();
+  const [pendingSampleId, setPendingSampleId] = useState(startupPendingSampleId);
   const closeSampleConfirm = useCallback(() => setPendingSampleId(undefined), []);
   // 開いた後に URL の `#` の後ろが変わったら、`#code=` のソースをエディタに入れる（docs/architecture.md S1-4 (g)）。
   const hashShare = useHashShare(workbench, setNotice, { startupHref, closeOtherConfirm: closeSampleConfirm });
@@ -98,22 +113,6 @@ export function App({ workbench, initialLang, startupNotice, startupHref, startu
     shownProgram.current = snapshot.program;
     setNotice((current) => (current?.kind === 'sourceInEditor' ? undefined : current));
   }, [snapshot.program]);
-  const langState = useMemo<LangState>(
-    () => ({
-      lang,
-      messages: MESSAGES[lang],
-      setLang: (next) => {
-        setLang(next);
-        rememberLang(next);
-      },
-    }),
-    [lang],
-  );
-
-  // 読み上げや文字の選び方（字形）が、画面の言語に合うように。
-  useEffect(() => {
-    document.documentElement.lang = lang;
-  }, [lang]);
 
   return (
     <LangContext value={langState}>
@@ -134,12 +133,14 @@ export function App({ workbench, initialLang, startupNotice, startupHref, startu
                 onScreenSample={openScreenForSample}
               />
               <HexOpenButton onFiles={loadHexFiles} />
+              {modeControl}
               <LangToggle />
             </div>
           </div>
           <ControlPanel workbench={workbench} snapshot={snapshot} />
         </header>
 
+        {modeNotice}
         {notice === undefined ? null : <UrlNotice notice={notice} onDismiss={() => setNotice(undefined)} />}
         {hexLoad.failure === undefined ? null : (
           <HexLoadNotice failure={hexLoad.failure} onDismiss={hexLoad.dismiss} />
@@ -172,27 +173,8 @@ export function App({ workbench, initialLang, startupNotice, startupHref, startu
             </div>
           </div>
 
-          {/*
-            デバイス。lg 以上: UART ターミナル | LED・DIP スイッチ・7 セグ（縦に並べる）。
-            それより狭い画面: ターミナルの下に、LED などを 2 列（sm 未満は 1 列）で並べる。
-            プログラムの出力なので、コードのすぐ下に置く（メモリとスタックより上）。
-          */}
-          <div className="grid gap-3 lg:grid-cols-[minmax(0,1fr)_22rem]">
-            <div className="min-w-0">
-              <TerminalPanel
-                workbench={workbench}
-                screen={snapshot.terminal}
-                settings={snapshot.terminalSettings}
-                uart={snapshot.devices.uart}
-                inPast={inPast}
-              />
-            </div>
-            <div className="grid min-w-0 content-start gap-3 sm:grid-cols-2 lg:grid-cols-1">
-              <LedPanel value={snapshot.devices.leds} />
-              <DipSwitchPanel workbench={workbench} value={snapshot.devices.dip} inPast={inPast} />
-              <SevenSegmentPanel digits={snapshot.devices.sevenSegment} />
-            </div>
-          </div>
+          {/* デバイス（ターミナルと LED など）。プログラムの出力なので、コードのすぐ下に置く。 */}
+          <DeviceRow workbench={workbench} snapshot={snapshot} inPast={inPast} />
 
           {/* 画面（VRAM）とキー入力。デバイスの段のすぐ下に、横いっぱいに置く。閉じているあいだは、写しの番号を渡さない（描き直さない）。 */}
           <ScreenPanel
@@ -203,15 +185,7 @@ export function App({ workbench, initialLang, startupNotice, startupHref, startu
             open={screenOpen}
             onOpenChange={changeScreenOpen}
           />
-          {/* メモリとスタック。lg 以上: メモリ | スタック。それより狭い画面: 縦に積む。 */}
-          <div className="grid gap-3 lg:grid-cols-[minmax(0,1fr)_22rem]">
-            <div className="min-w-0">
-              <MemoryPanel workbench={workbench} snapshot={snapshot} />
-            </div>
-            <div className="min-w-0">
-              <StackPanel workbench={workbench} snapshot={snapshot} />
-            </div>
-          </div>
+          <MemoryRow workbench={workbench} snapshot={snapshot} />
         </main>
       </div>
 

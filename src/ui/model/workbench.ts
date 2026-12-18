@@ -8,10 +8,11 @@
 
 import type { AssembleError, AssembledProgram, AssemblerAdapter } from '../../assembler';
 import { Board, KEY_COUNT, WatchSet, runBatch } from '../../core';
-import type { CpuState, HistoryQuery, InterruptKind, StepResult, WatchHit, WatchTarget } from '../../core';
+import type { BoardMode, CpuState, HistoryQuery, InterruptKind, StepResult, WatchHit, WatchTarget } from '../../core';
 import { parseIntelHex } from '../../loader';
 import type { IntelHexError, IntelHexProgram } from '../../loader';
 import { breakpointAddressOfLine, breakpointsOnLine, clampErrorLines } from './code-view';
+import type { CpmKit } from './cpm-kit';
 import { readDevices } from './device-view';
 import type { DeviceSnapshot } from './device-view';
 import type { HistorySearchResult, SearchDirection } from './history-search';
@@ -108,6 +109,8 @@ export type SourceView = 'editor' | 'hex';
 export interface WorkbenchSnapshot {
   /** スナップショットを作り直すたびに 1 増える。 */
   readonly version: number;
+  /** ボードのモード（作るときに決まり、変わらない。docs/architecture.md S3b-8 (a)）。 */
+  readonly mode: BoardMode;
   readonly cpu: Readonly<CpuState>;
   /**
    * 今の状態へ着いた命令の結果（変化したレジスタやメモリの強調に使う）。
@@ -211,15 +214,28 @@ export type HexLoadOutcome =
 export interface WorkbenchOptions {
   readonly clock: FrameClock;
   readonly assembler: AssemblerAdapter;
+  /**
+   * CP/M モードの部品（OS のイメージと初期ディスク）。渡すと、CP/M モードのボードを作る
+   * （docs/architecture.md S3b-8 (a)）。渡さなければ、標準モード。
+   */
+  readonly cpm?: CpmKit | undefined;
 }
+
+/** CP/M モードの速度（`SPEED_OPTIONS` の `id`）。当時の機械に近い 4 MHz で始める。 */
+export const CPM_SPEED_ID = '4mhz';
+
+/** ディスクのドライブの番号。 */
+const DRIVE_A = 0;
 
 export class Workbench {
   /**
    * 仮想ワンボードマイコン。メモリダンプなど、スナップショットに入れない大きなデータは
    * ここから直接読む（`board.memory.peek`）。状態を変える操作は Workbench のメソッドを通す。
    */
-  readonly board = new Board();
+  readonly board: Board;
 
+  /** CP/M モードの部品。標準モードでは undefined。 */
+  private readonly cpm: CpmKit | undefined;
   private readonly assembler: AssemblerAdapter;
   private readonly scheduler: RunScheduler;
   private readonly meter = new SpeedMeter();
@@ -232,7 +248,7 @@ export class Workbench {
   private effectSerial = 0;
   private history: HistorySnapshot;
   private stop: StopNotice | undefined;
-  private speedId = DEFAULT_SPEED_ID;
+  private speedId: string;
   private breakpoints: ReadonlySet<number> = new Set<number>();
   private watchpoints: readonly Watchpoint[] = NO_WATCHPOINTS;
   /** 次に足す Watchpoint の `id`。 */
@@ -254,14 +270,30 @@ export class Workbench {
   private devices: DeviceSnapshot;
   private snapshot: WorkbenchSnapshot;
 
+  /**
+   * 標準モードでは、空のボードを作る。CP/M モード（`options.cpm`）では、OS を置き、A: に初期ディスク・
+   * B: に空のディスクを入れて、コールドブートの入口から始める。速度は 4 MHz。
+   */
   constructor(options: WorkbenchOptions) {
     this.assembler = options.assembler;
+    this.cpm = options.cpm;
+    this.board = new Board(this.cpm === undefined ? {} : { mode: 'cpm' });
+    this.speedId = this.cpm === undefined ? DEFAULT_SPEED_ID : CPM_SPEED_ID;
     this.scheduler = new RunScheduler(
       options.clock,
       this.executeFrame,
       this.handleFrame,
-      speedSettingOf(DEFAULT_SPEED_ID),
+      speedSettingOf(this.speedId),
     );
+    if (this.cpm !== undefined) {
+      const { disk } = this.board;
+      if (disk === undefined) {
+        throw new Error('The CP/M board has no disk');
+      }
+      // B: は、デバイスの始めのまま（空のディスク。全部 0xE5）。
+      disk.setMedium(DRIVE_A, this.cpm.createInitialDisk());
+      this.board.loadProgram(this.cpm.os);
+    }
     this.devices = readDevices(this.board);
     this.history = this.readHistory(undefined);
     this.snapshot = this.createSnapshot();
@@ -292,6 +324,7 @@ export class Workbench {
    * Intel HEX を出していたら、エディタを出す（外から入れたソースが見えるように。同じ文でも）。
    */
   setSource(source: string): void {
+    this.assertStandardMode('setSource');
     if (source === this.source && this.sourceView === 'editor') {
       return;
     }
@@ -331,6 +364,7 @@ export class Workbench {
   }
 
   private async load(source: string, preset: boolean): Promise<LoadOutcome> {
+    this.assertStandardMode(preset ? 'loadPreset' : 'loadSource');
     const generation = ++this.loadGeneration;
     if (source !== this.source || this.sourceView !== 'editor') {
       // アセンブルを待たずに、エディタの表示を先に切り替える。
@@ -386,6 +420,7 @@ export class Workbench {
    * 読めなければ、何も変えずに誤りを返す（アセンブルを待っているなら、そのまま待つ）。
    */
   loadHex(fileName: string, text: string): HexLoadOutcome {
+    this.assertStandardMode('loadHex');
     const result = parseIntelHex(text);
     if (!result.ok) {
       return { status: 'failed', error: result.error };
@@ -589,12 +624,19 @@ export class Workbench {
    *
    * 履歴は消える（Reset をまたいでは戻れない）。過去の位置を表示中なら、最新へ戻してから
    * Reset する: 過去は見ているだけなので、残るメモリと DIP スイッチは、最新の位置のものにする。
+   *
+   * CP/M モードでは、OS のイメージを置き直して、コールドブートする（メモリは消える。ディスクの中身と
+   * ターミナルの画面、DIP スイッチは残る。docs/architecture.md S3b-8 (a)）。
    */
   reset(): void {
     this.scheduler.stop();
     const { history } = this.board;
     history.seek(history.length);
-    this.board.reset();
+    if (this.cpm === undefined) {
+      this.board.reset();
+    } else {
+      this.board.loadProgram(this.cpm.os);
+    }
     this.clearExecutionRecord();
     this.publish();
   }
@@ -876,6 +918,16 @@ export class Workbench {
   // 内部
   // -------------------------------------------------------------------------
 
+  /**
+   * 標準モードだけの操作（アセンブル・サンプルと Intel HEX の読み込み・エディタのソース）を、CP/M モードで
+   * 呼んでいないか。CP/M モードの画面は、これらを呼ばない（呼んだら、作りの誤り）。
+   */
+  private assertStandardMode(operation: string): void {
+    if (this.cpm !== undefined) {
+      throw new Error(`Workbench.${operation} is not available in CP/M mode`);
+    }
+  }
+
   /** スケジューラから呼ばれる: 言われた量だけボードを進める。画面には知らせない。 */
   private readonly executeFrame = (limits: FrameLimits) => {
     // 実行中の runBatch が持っている WatchSet は書き換えない（一覧を変えたら、作り直したものを次に渡す）。
@@ -1003,6 +1055,7 @@ export class Workbench {
   private createSnapshot(): WorkbenchSnapshot {
     return Object.freeze({
       version: this.version,
+      mode: this.board.mode,
       cpu: Object.freeze(this.board.cpu.getState()),
       lastStep: this.lastStep,
       effect: this.effect,

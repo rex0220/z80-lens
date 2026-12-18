@@ -1,5 +1,6 @@
 import { useId } from 'react';
 import type { ReactNode } from 'react';
+import type { BoardMode } from '../../core';
 import { useMessages } from '../hooks/use-lang';
 import { FLOW_DRAW_CLASS, FLOW_FADE_CLASS, effectClass, effectKey } from '../model/effects';
 import {
@@ -8,9 +9,9 @@ import {
   FLAG_CELLS,
   FLOW_BOXES,
   FLOW_VIEW_BOX,
-  MEMORY_RANGES,
   REGISTER_SLOTS,
   SLOT_IDS,
+  memoryRangesOf,
 } from '../model/flow-view';
 import type { ArrowTone, FlowArrow, FlowBoxId, FlowState, FlowView, Rect } from '../model/flow-view';
 
@@ -20,6 +21,8 @@ interface FlowDiagramProps {
   readonly label: string;
   /** 演出の合図（`snapshot.effect`）。新しい番号のときだけ、矢印を 1 回だけ動かす。 */
   readonly effect: number | undefined;
+  /** ボードのモード（ROM・RAM の箱に書く番地の範囲）。 */
+  readonly mode: BoardMode;
 }
 
 /** 箱・枠の、光らせ方ごとの色（枠の線と塗り、文字）。 */
@@ -45,8 +48,9 @@ const TONES = Object.keys(TONE_STYLES) as ArrowTone[];
  * 命令の流れの図（docs/architecture.md S2b-6）。箱を固定の場所に置き、直前のステップで関わった箱を光らせ、
  * 値の動きを矢印と札で示す。読み上げは、図の名前（意味の 1 文）だけ（同じことは帯の文にある）。
  */
-export function FlowDiagram({ view, label, effect }: FlowDiagramProps) {
+export function FlowDiagram({ view, label, effect, mode }: FlowDiagramProps) {
   const t = useMessages();
+  const ranges = memoryRangesOf(mode);
   // `useId` の値には、`url(#…)` でそのまま書けない文字が入るので、英数字だけにする。
   const markerId = `flow${useId().replace(/[^A-Za-z0-9]/g, '')}`;
   const marker = (tone: ArrowTone): string => `url(#${markerId}-${tone})`;
@@ -139,10 +143,10 @@ export function FlowDiagram({ view, label, effect }: FlowDiagramProps) {
       </Box>
       <Box id="interrupt" state={view.boxes.interrupt} title={view.interrupt ?? 'INT / NMI'} middle />
       <Box id="rom" state={view.boxes.rom} title="ROM" titleClass="fill-rom">
-        <SubLine rect={FLOW_BOXES.rom} text={MEMORY_RANGES.rom} state="idle" mono />
+        <SubLine rect={FLOW_BOXES.rom} text={ranges.rom} state="idle" mono />
       </Box>
       <Box id="ram" state={view.boxes.ram} title="RAM">
-        <SubLine rect={FLOW_BOXES.ram} text={MEMORY_RANGES.ram} state="idle" mono />
+        <SubLine rect={FLOW_BOXES.ram} text={ranges.ram} state="idle" mono />
       </Box>
       <Box id="io" state={view.boxes.io} title={t.explainPanel.boxes.io}>
         {view.port === undefined ? null : (

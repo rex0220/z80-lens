@@ -499,7 +499,7 @@ describe('説明できないとき', () => {
     };
     render(
       <ExplainPanel
-        snapshot={{ running: false, speedId: '100', lastStep: step, cpu: createResetState(), effect: undefined }}
+        snapshot={{ mode: 'standard', running: false, speedId: '100', lastStep: step, cpu: createResetState(), effect: undefined }}
       />,
       { wrapper: langWrapper('ja') },
     );

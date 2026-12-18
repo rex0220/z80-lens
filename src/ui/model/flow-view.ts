@@ -3,8 +3,8 @@
 // 箱の固定の配置（座標）と、説明（`StepExplanation`）の矢印・読み書きから、光らせる箱、矢印の道筋、
 // 矢印の札を作る。札は数と名前だけで、言語によらない（箱の名前と機器の名前は、画面が辞書から出す）。
 
-import { STANDARD_MEMORY_MAP } from '../../core';
-import type { CpuState, InterruptKind } from '../../core';
+import { memoryMapOf } from '../../core';
+import type { BoardMode, CpuState, InterruptKind } from '../../core';
 import type {
   DataFlow,
   FlagName,
@@ -130,14 +130,25 @@ export const FLAG_CELLS: readonly { readonly flag: FlagName; readonly label: str
   rect: { x: 30 + index * 26, y: 148, width: 24, height: 34 },
 }));
 
-/** ROM・RAM の箱に書く番地の範囲（ボードのメモリの割り当てから）。 */
-export const MEMORY_RANGES: Readonly<Record<'rom' | 'ram', string>> = {
-  rom: memoryRange('rom'),
-  ram: memoryRange('ram'),
+/** ROM・RAM の箱に書く番地の範囲。その種類の領域が無ければ、空の文字（CP/M モードの ROM）。 */
+export type MemoryRanges = Readonly<Record<'rom' | 'ram', string>>;
+
+/** ボードのモードごとの、ROM・RAM の箱に書く番地の範囲（ボードのメモリの割り当てから）。 */
+const MEMORY_RANGES_BY_MODE: Readonly<Record<BoardMode, MemoryRanges>> = {
+  standard: { rom: memoryRange('standard', 'rom'), ram: memoryRange('standard', 'ram') },
+  cpm: { rom: memoryRange('cpm', 'rom'), ram: memoryRange('cpm', 'ram') },
 };
 
-function memoryRange(kind: 'rom' | 'ram'): string {
-  const regions = STANDARD_MEMORY_MAP.filter((region) => region.kind === kind);
+/** 標準モードの、ROM・RAM の箱に書く番地の範囲。 */
+export const MEMORY_RANGES: MemoryRanges = MEMORY_RANGES_BY_MODE.standard;
+
+/** `mode` のボードの、ROM・RAM の箱に書く番地の範囲。 */
+export function memoryRangesOf(mode: BoardMode): MemoryRanges {
+  return MEMORY_RANGES_BY_MODE[mode];
+}
+
+function memoryRange(mode: BoardMode, kind: 'rom' | 'ram'): string {
+  const regions = memoryMapOf(mode).filter((region) => region.kind === kind);
   const first = regions[0];
   const last = regions[regions.length - 1];
   if (first === undefined || last === undefined) {

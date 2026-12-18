@@ -1,0 +1,195 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { PRESET_PROGRAMS } from '../roms/presets';
+import { App } from './App';
+import { CpmApp } from './CpmApp';
+import type { LeaveCpmRequest } from './CpmApp';
+import type { Lang } from './i18n';
+import { loadSample, wouldLoseEdits } from './model/sample-choice';
+import type { Workbench } from './model/workbench';
+import { ModeNotice } from './panels/ModeNotice';
+import { ModeToggle } from './panels/ModeToggle';
+import type { ModeNoticeKind } from './url-mode';
+import { withoutHash } from './url-mode';
+import type { ShareNotice } from './url-share';
+
+/** 標準モードの画面を作るときに渡すもの（App の起動のときの props）。 */
+export interface StandardStartup {
+  /** 起動のときの帯。 */
+  readonly notice?: ShareNotice | undefined;
+  /** 起動のときに読んだ URL（`#` の後ろがこれと違えば、標準モードの画面が扱う）。 */
+  readonly href?: string | undefined;
+  /** 画面とキーのパネルを開いておくか。 */
+  readonly screenOpen?: boolean | undefined;
+  /** 読み込む前に確かめるサンプルの `id`。 */
+  readonly pendingSampleId?: string | undefined;
+}
+
+/**
+ * 出している画面。2 つの画面は別の部品なので、モードを切り替えるたびに、画面は作り直される
+ * （前の画面の状態は持ち越さない）。
+ */
+type View =
+  | { readonly mode: 'standard'; readonly startup: StandardStartup }
+  | { readonly mode: 'cpm'; readonly workbench: Workbench; readonly startupHref: string | undefined };
+
+interface ModeShellProps {
+  /** 標準モードの Workbench。ずっと残す（CP/M モードの間も、エディタのソースなどを持っている）。 */
+  readonly standard: Workbench;
+  /** 最初の言語。 */
+  readonly initialLang: Lang;
+  /** 起動のときに、標準モードの画面に渡すもの。CP/M モードで始めたときは、`href` だけを使う。 */
+  readonly startup?: StandardStartup | undefined;
+  /** CP/M モードの Workbench を作る（部品を読んで、新しい Workbench を返す）。CP/M モードへ入るたびに呼ぶ。 */
+  readonly loadCpm: () => Promise<Workbench>;
+  /** 起動のときに読んでおいた CP/M モードの Workbench（`?mode=cpm`）。あれば、CP/M モードで始める。 */
+  readonly initialCpm?: Workbench | undefined;
+  /** 起動のときの、モードについての知らせ。 */
+  readonly initialModeNotice?: ModeNoticeKind | undefined;
+  /** 部品を読めなかった理由を渡す先。 */
+  readonly report?: ((error: unknown) => void) | undefined;
+}
+
+/**
+ * ボードのモード（標準 / CP/M）と、2 つの Workbench を持つ（docs/architecture.md S3b-8 (a)）。
+ * 出す画面は、どちらか 1 つ（標準モードの App か、CP/M モードの CpmApp）。
+ *
+ * - **標準モードの Workbench は、ずっと残す。** CP/M モードへ入るときに、実行を止めて Reset する（履歴は消える）。
+ *   エディタのソース・ブレークポイント・メモリは残るので、戻ったときに、書きかけのソースが消えない
+ * - CP/M モードの Workbench は、入るたびに `loadCpm` で新しく作り、出るときに捨てる（ディスクの変更は消える）
+ * - 部品を読んでいる間は「読み込み中」を出し、読めたら切り替える。読めなければ、標準モードのまま知らせを出す
+ * - 言語は、ここで今の値を覚え、作り直した画面に渡す
+ *
+ * モードは、URL に書き戻さず、ブラウザにも覚えない。
+ */
+export function ModeShell({
+  standard,
+  initialLang,
+  startup,
+  loadCpm,
+  initialCpm,
+  initialModeNotice,
+  report = console.error,
+}: ModeShellProps) {
+  const [lang, setLang] = useState(initialLang);
+  const [view, setView] = useState<View>(() =>
+    initialCpm === undefined
+      ? { mode: 'standard', startup: startup ?? {} }
+      : { mode: 'cpm', workbench: initialCpm, startupHref: startup?.href },
+  );
+  const [loading, setLoading] = useState(false);
+  const [modeNotice, setModeNotice] = useState(initialModeNotice);
+  // 出している画面と、読み込み中かどうか。続けて押されたときに、描き直しを待たずに見る。
+  const current = useRef(view);
+  const loadingNow = useRef(false);
+  // 画面を外した後に読み終わった Workbench は、使わずに捨てる。
+  const mounted = useRef(false);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
+
+  const show = useCallback((next: View) => {
+    current.current = next;
+    setView(next);
+  }, []);
+
+  const enterCpm = useCallback(() => {
+    if (loadingNow.current || current.current.mode !== 'standard') {
+      return;
+    }
+    loadingNow.current = true;
+    setLoading(true);
+    setModeNotice(undefined);
+    void loadCpm()
+      .then(
+        (workbench) => {
+          if (!mounted.current) {
+            workbench.dispose();
+            return;
+          }
+          // 要件の「Reset と履歴の消去」。実行も止まる。
+          standard.reset();
+          show({ mode: 'cpm', workbench, startupHref: undefined });
+        },
+        (error: unknown) => {
+          report(error);
+          if (mounted.current) {
+            setModeNotice('cpmLoadFailed');
+          }
+        },
+      )
+      .finally(() => {
+        loadingNow.current = false;
+        if (mounted.current) {
+          setLoading(false);
+        }
+      });
+  }, [loadCpm, report, show, standard]);
+
+  const leaveCpm = useCallback(
+    (request: LeaveCpmRequest) => {
+      const shown = current.current;
+      if (shown.mode !== 'cpm') {
+        return;
+      }
+      shown.workbench.dispose();
+      show({ mode: 'standard', startup: startupFor(request, standard) });
+    },
+    [show, standard],
+  );
+
+  if (view.mode === 'cpm') {
+    return (
+      <CpmApp
+        workbench={view.workbench}
+        initialLang={lang}
+        onLangChange={setLang}
+        onLeave={leaveCpm}
+        startupHref={view.startupHref}
+      />
+    );
+  }
+  return (
+    <App
+      workbench={standard}
+      initialLang={lang}
+      onLangChange={setLang}
+      startupNotice={view.startup.notice}
+      startupHref={view.startup.href}
+      startupScreenOpen={view.startup.screenOpen}
+      startupPendingSampleId={view.startup.pendingSampleId}
+      modeControl={<ModeToggle mode="standard" loading={loading} onSelect={enterCpm} />}
+      modeNotice={
+        modeNotice === undefined ? null : <ModeNotice kind={modeNotice} onDismiss={() => setModeNotice(undefined)} />
+      }
+    />
+  );
+}
+
+/**
+ * CP/M モードから戻るときに、標準モードで開くものを決める（サンプルは、ここで載せ始める）。
+ *
+ * - サンプル: 標準モードのエディタに、失われると困る内容があれば、読み込む前に確かめる（標準モードの
+ *   サンプルの選択と同じ確かめを、出した状態で始める）。無ければ、すぐに載せ始める
+ * - URL のソース: 標準モードの画面に、`#` の後ろが無い URL を「起動のときの URL」として渡す
+ *   （今の `#code=` を、変わったものとして扱う: ほどく・手を加えた内容があれば確かめる・読めなければ警告）
+ */
+function startupFor(request: LeaveCpmRequest, standard: Workbench): StandardStartup {
+  if (request.kind === 'code') {
+    return { href: withoutHash(window.location.href) };
+  }
+  if (request.kind === 'sample') {
+    const sample = PRESET_PROGRAMS.find((candidate) => candidate.id === request.id);
+    if (sample === undefined) {
+      return {};
+    }
+    if (wouldLoseEdits(PRESET_PROGRAMS, standard.getSnapshot().source)) {
+      return { pendingSampleId: sample.id };
+    }
+    void loadSample(standard, sample);
+    return { screenOpen: sample.usesScreen === true };
+  }
+  return {};
+}

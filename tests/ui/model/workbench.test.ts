@@ -109,6 +109,7 @@ describe('最初の状態', () => {
     const { snapshot } = createHarness();
     expect(snapshot()).toEqual({
       version: 0,
+      mode: 'standard',
       cpu: createResetState(),
       lastStep: undefined,
       effect: undefined,

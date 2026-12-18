@@ -17,6 +17,9 @@ const BSP_COUNTER = readFileSync(join(ROOT, 'bsp', 'sdcc', 'examples', 'counter.
 const CPM_OS = readFileSync(join(ROOT, 'os', 'cpm', 'build', 'zlos.ihx'));
 const CPM_HELLO = readFileSync(join(ROOT, 'os', 'cpm', 'build', 'hello.ihx'));
 
+/** OS のイメージを、文字として持つ JavaScript（`?raw` で入ったときの形）。 */
+const OS_MODULE = `const hex = ${JSON.stringify(CPM_OS.toString('latin1'))};export{hex};`;
+
 const INDEX_HTML = (base: string) => `<!doctype html>
 <html lang="en">
   <head>
@@ -60,6 +63,7 @@ afterEach(() => {
 
 /**
  * 偽の dist を作る。`files` は、足すか上書きするファイル（null なら作らない）。
+ * CP/M モードの OS は、後から読むファイル（`assets/cpm-abc.js`。どこからも読まれない）に 1 つ置いてある。
  * dist は、テストだけの一時フォルダーの中の `dist`（`../` で始まる名前は、その一時フォルダーに置く）。
  */
 function fakeDist(files: Record<string, string | Buffer | null> = {}, base = '/'): string {
@@ -72,6 +76,7 @@ function fakeDist(files: Record<string, string | Buffer | null> = {}, base = '/'
     'assets/index-abc.js': 'console.log("Z80 Lens");',
     'assets/react-abc.js': 'export const react = 1;',
     'assets/index-abc.css': 'body{color:#f8f8f2}',
+    'assets/cpm-abc.js': OS_MODULE,
     ...files,
   };
   for (const [name, content] of Object.entries(all)) {
@@ -115,7 +120,7 @@ describe('check-dist', () => {
   it('問題が無ければ 0 で終わる', () => {
     const result = run(fakeDist());
     expect(result).toMatchObject({ status: 0, stderr: '' });
-    expect(result.stdout).toContain('問題なし（5 ファイル、公開する場所 /）');
+    expect(result.stdout).toContain('問題なし（6 ファイル、公開する場所 /）');
   });
 
   it('--base の下に置いたビルドも、その場所で確かめる', () => {
@@ -988,8 +993,6 @@ describe('ライセンスの表記', () => {
 });
 
 describe('CP/M モードの OS は、始めに読むファイルに入れない（docs/architecture.md S3b-7）', () => {
-  /** OS のイメージを、文字として持つ JavaScript（`?raw` で入ったときの形）。 */
-  const OS_MODULE = `const hex = ${JSON.stringify(CPM_OS.toString('latin1'))};export{hex};`;
   const OS_IN_INITIAL = 'zlos.ihx のバイト列がある（CP/M モードの OS。始めに読むファイルには入れず、';
 
   it('目印にするところ（イメージの頭）は、JavaScript の文字列にしても変わらない', () => {
@@ -1010,6 +1013,31 @@ describe('CP/M モードの OS は、始めに読むファイルに入れない�
 
   it('どこからも読まれないファイルにあっても 0（始めに読むファイルでない）', () => {
     expect(run(fakeDist({ 'assets/cpm-abc.js': OS_MODULE })).status).toBe(0);
+  });
+
+  it('どのファイルにも無ければ 1（CP/M モードを選んでも、OS を読めない）', () => {
+    const result = run(fakeDist({ 'assets/cpm-abc.js': null }));
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain(
+      'CP/M モードの OS（zlos.ihx）が、どのファイルにも無い（CP/M モードを選んだときに読む別のファイルに、1 つだけ置く）',
+    );
+    expect(result.stderr).toContain('問題が 1 件');
+  });
+
+  it('始めに読むファイルにだけあれば、始めのものだけを問題にする（「無い」とは言わない）', () => {
+    const result = run(fakeDist({ 'assets/index-abc.js': OS_MODULE, 'assets/cpm-abc.js': null }));
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain(`assets/index-abc.js: ${OS_IN_INITIAL}`);
+    expect(result.stderr).not.toContain('どのファイルにも無い');
+    expect(result.stderr).toContain('問題が 1 件');
+  });
+
+  it('OS があるのが、初期ディスクのプログラム（hello.ihx）だけのファイルなら、無いものとして 1', () => {
+    const result = run(
+      fakeDist({ 'assets/cpm-abc.js': `const hex = ${JSON.stringify(CPM_HELLO.toString('latin1'))};export{hex};` }),
+    );
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain('どのファイルにも無い');
   });
 
   it.each([
