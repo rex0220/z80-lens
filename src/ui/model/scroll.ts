@@ -33,14 +33,3 @@ export function scrollDeltaToReveal(
   }
   return 0;
 }
-
-/**
- * 画面の上に残る帯（高さ `overlay`。画面の上の端から）が、枠（上の端が画面の `top`、高さ `height`）を
- * 覆っている高さ。覆っていなければ 0。枠の高さより大きくはならない。数として読めない値は、0 として扱う。
- */
-export function coveredTop(overlay: number, top: number, height: number): number {
-  if (!(overlay > 0) || !(height > 0) || !Number.isFinite(top)) {
-    return 0;
-  }
-  return Math.min(Math.max(overlay - top, 0), height);
-}

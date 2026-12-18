@@ -8,6 +8,7 @@ import { defaultKeymap } from '@codemirror/commands';
 import { Compartment, EditorState } from '@codemirror/state';
 import type { Extension } from '@codemirror/state';
 import { EditorView, drawSelection, keymap, lineNumbers } from '@codemirror/view';
+import { stickyBarMargins } from './covered-margins';
 import { editorTheme } from './theme';
 
 /** 行番号を押しても何も起きないので、指の形にしない（エディタの見た目は、押すとブレークポイント）。 */
@@ -38,6 +39,8 @@ export function createHexViewerState(text: string, label: string): EditorState {
       hexViewerTheme,
       lineNumbers(),
       drawSelection(),
+      // カーソルや選択の移った先が、画面の上に残る帯の下に入らないようにする。
+      stickyBarMargins,
       EditorState.readOnly.of(true),
       keymap.of(defaultKeymap),
       labelCompartment.of(contentAttributes(label)),

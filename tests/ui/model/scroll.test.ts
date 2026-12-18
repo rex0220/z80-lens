@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { coveredTop, scrollDeltaToReveal } from '../../../src/ui/model/scroll';
+import { scrollDeltaToReveal } from '../../../src/ui/model/scroll';
 
 // 見えている範囲が 100〜300、行の高さが 20、余白が 20 の場合で確かめる。
 const reveal = (top: number, bottom: number): number => scrollDeltaToReveal(top, bottom, 100, 300, 20);
@@ -71,33 +71,5 @@ describe('scrollDeltaToReveal', () => {
     expect(scrollDeltaToReveal(40, 60, 0, 0, 20)).toBe(0);
     expect(scrollDeltaToReveal(400, 420, 100, 100, 20)).toBe(0);
     expect(scrollDeltaToReveal(400, 420, 100, 50, 20)).toBe(0);
-  });
-});
-
-describe('coveredTop（画面の上に残る帯が、枠を覆っている高さ）', () => {
-  it.each([
-    // [帯の高さ, 枠の上の端, 枠の高さ, 覆っている高さ]
-    [94, 444, 528, 0], // 枠は、帯より下にある。
-    [94, 94, 528, 0], // 枠の上の端が、ちょうど帯の下の端。
-    [94, 93, 528, 1],
-    [94, 0, 528, 94],
-    [94, -250, 528, 344], // 枠の上が画面の外へ出ていて、その下に帯がある。
-    [94, -434, 528, 528], // 枠の下の端が、ちょうど帯の下の端。
-    [94, -1000, 528, 528], // 枠が、すっかり上へ出ている（枠の高さまで）。
-    [173, 100, 50, 50],
-  ])('帯 %d・枠の上 %d・枠の高さ %d → %d', (overlay, top, height, expected) => {
-    expect(coveredTop(overlay, top, height)).toBe(expected);
-  });
-
-  it.each([
-    [0, -100, 528],
-    [-5, -100, 528],
-    [Number.NaN, -100, 528], // スクロールの余白が「auto」のとき（数として読めない）。
-    [94, -100, 0], // 枠が表示されていない。
-    [94, -100, Number.NaN],
-    [94, Number.NaN, 528],
-    [94, Number.NEGATIVE_INFINITY, 528],
-  ])('帯が無い・測れていない（%d, %d, %d）なら 0', (overlay, top, height) => {
-    expect(coveredTop(overlay, top, height)).toBe(0);
   });
 });

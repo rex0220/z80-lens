@@ -6,7 +6,8 @@ import { defaultKeymap, history, historyKeymap } from '@codemirror/commands';
 import { Compartment, EditorState } from '@codemirror/state';
 import type { Extension } from '@codemirror/state';
 import { EditorView, drawSelection, keymap } from '@codemirror/view';
-import { coveredTop, scrollDeltaToReveal } from '../model/scroll';
+import { scrollDeltaToReveal } from '../model/scroll';
+import { stickyBarMargins } from './covered-margins';
 import { asmHighlight } from './highlight';
 import { insertSoftTab } from './keys';
 import {
@@ -79,21 +80,6 @@ const followScrollHandler = EditorView.scrollHandler.of((view, _range, options) 
     view.scrollDOM.scrollTop += delta;
   }
   return true;
-});
-
-/**
- * 画面の上に残る帯（操作の帯。docs/architecture.md SU1-3）が、エディタの上の端を覆っているぶんを、
- * CodeMirror に伝える。CodeMirror が行を見せるとき（カーソルの移動、エラーの行へ移るとき）に、
- * 行が帯の下に入らない。帯の高さは、ページの根の要素のスクロールの余白（`useScrollPadding` が入れる）から読む。
- * 帯がエディタを覆っていなければ、何も変えない。実行中の行を追いかける動き（`followScrollHandler`）は、
- * 枠の中だけを動かすもので、これを使わない。
- */
-const stickyBarMargins = EditorView.scrollMargins.of((view) => {
-  const root = view.dom.ownerDocument.documentElement;
-  const overlay = Number.parseFloat(getComputedStyle(root).scrollPaddingTop);
-  const frame = view.dom.getBoundingClientRect();
-  const top = coveredTop(overlay, frame.top, frame.height);
-  return top > 0 ? { top } : null;
 });
 
 /**
