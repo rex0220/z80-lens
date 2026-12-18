@@ -66,6 +66,9 @@ interface Loader {
   /** 待たせているときに、いちばん古い呼び出しを終わらせる。 */
   finish(): Promise<void>;
   fail(error: unknown): Promise<void>;
+  /** 待たせているときに、いちばん新しい呼び出しを終わらせる（終わる順を、始めた順と逆にする）。 */
+  finishLatest(): Promise<void>;
+  failLatest(error: unknown): Promise<void>;
 }
 
 /** CP/M モードの Workbench を作る関数。`hold` なら、`finish`・`fail` を呼ぶまで待たせる。 */
@@ -115,6 +118,15 @@ function loader(hold = false): Loader {
     },
     fail: async (error) => {
       waiting.shift()?.reject(error);
+      await settle();
+    },
+    finishLatest: async () => {
+      const next = waiting.pop();
+      next?.resolve(next.create());
+      await settle();
+    },
+    failLatest: async (error) => {
+      waiting.pop()?.reject(error);
       await settle();
     },
   };
@@ -1454,6 +1466,90 @@ TEXT:   DB   "SENT FROM THE EDITOR",0x0D,0x0A,"$"
       await cpm.finish();
       expect(pressedMode()).toEqual(['CP/M']);
     });
+
+    // 上の 3 つは、やめた回が先に終わる順。ここは逆: 後から始めた回が先に終わって画面が決まり、その後で、
+    // やめた回が終わる（成功でも失敗でも、決まった画面と標準モードのボードに、触らない）。
+    const LATE_CASES = [
+      { next: '「CP/M」のボタン', resend: false, later: '入る', newOk: true, stale: '読める', oldOk: true },
+      { next: '「CP/M」のボタン', resend: false, later: '入る', newOk: true, stale: '読めない', oldOk: false },
+      { next: '「CP/M」のボタン', resend: false, later: '読めない', newOk: false, stale: '読める', oldOk: true },
+      { next: '「CP/M」のボタン', resend: false, later: '読めない', newOk: false, stale: '読めない', oldOk: false },
+      { next: 'もう一度送る', resend: true, later: '入る', newOk: true, stale: '読める', oldOk: true },
+      { next: 'もう一度送る', resend: true, later: '入る', newOk: true, stale: '読めない', oldOk: false },
+      { next: 'もう一度送る', resend: true, later: '読めない', newOk: false, stale: '読める', oldOk: true },
+      { next: 'もう一度送る', resend: true, later: '読めない', newOk: false, stale: '読めない', oldOk: false },
+    ] as const;
+
+    it.each(LATE_CASES)(
+      'やめた後に $next。後の回が先に終わり（$later）、やめた回が後から終わっても（$stale）、何も変わらない',
+      async ({ resend, newOk, oldOk }) => {
+        const { standard, cpm, before, reported } = await sendAndHold();
+        const reset = vi.spyOn(standard, 'reset');
+        fireEvent.click(screen.getByRole('button', { name: 'やめる' }));
+        if (resend) {
+          await send('second');
+        } else {
+          fireEvent.click(modeButton('CP/M'));
+        }
+        expect(cpm.calls()).toBe(2);
+        expect(loadingText()).toBe('CP/M モードを読み込み中…');
+        const laterFailure = new Error('later');
+        const staleFailure = new Error('stale');
+
+        /** 後から始めた回で決まった画面。やめた回が終わる前と後で、同じであること。 */
+        const settled = (): void => {
+          expect(loadingText()).toBe('');
+          if (newOk) {
+            expect(pressedMode()).toEqual(['CP/M']);
+            expect(modeNotice()).toBeNull();
+            expect(sentNotice()?.getAttribute('data-com-sent') ?? null).toBe(resend ? 'SECOND.COM' : null);
+            expect(driveOrigin('A')).toBe(resend ? '初期ディスク + SECOND.COM' : '初期ディスク');
+            // 入った Workbench は、生きている。標準モードのボードの Reset は、入ったときの 1 回だけ。
+            expect(cpm.made[0]).toMatchObject({ disposed: false, disposals: 0 });
+            expect(reset).toHaveBeenCalledTimes(1);
+          } else {
+            expect(pressedMode()).toEqual(['標準']);
+            expect(modeNotice()?.getAttribute('data-mode-notice')).toBe('cpmLoadFailed');
+            expect(modeButton('CP/M').disabled).toBe(false);
+            expect(sentNotice()).toBeNull();
+            // 標準モードのボードは、そのまま。
+            expect(reset).not.toHaveBeenCalled();
+            expect(standard.getSnapshot().totalSteps).toBe(before.totalSteps);
+            expect(standard.board.history.length).toBe(before.history);
+            expect(standard.getSnapshot().cpu.PC).toBe(before.pc);
+          }
+          expect(standard.getSnapshot().source).toBe(HELLO_COM);
+        };
+
+        // 後から始めた回が、先に終わる。
+        if (newOk) {
+          await cpm.finishLatest();
+        } else {
+          await cpm.failLatest(laterFailure);
+        }
+        expect(cpm.made).toHaveLength(newOk ? 1 : 0);
+        expect(cpm.files).toEqual([
+          [expect.objectContaining({ name: 'PROG.COM' })],
+          resend ? [expect.objectContaining({ name: 'SECOND.COM' })] : undefined,
+        ]);
+        expect(reported).toEqual(newOk ? [] : [laterFailure]);
+        settled();
+
+        // やめた回が、後から終わる。
+        if (oldOk) {
+          await cpm.finish();
+        } else {
+          await cpm.fail(staleFailure);
+        }
+        settled();
+        // やめた回の Workbench は、使わずに、1 回だけ捨てる。失敗は、記録にだけ残す。
+        expect(cpm.made).toHaveLength((newOk ? 1 : 0) + (oldOk ? 1 : 0));
+        if (oldOk) {
+          expect(cpm.made.at(-1)).toMatchObject({ disposed: true, disposals: 1 });
+        }
+        expect(reported).toEqual([...(newOk ? [] : [laterFailure]), ...(oldOk ? [] : [staleFailure])]);
+      },
+    );
 
     it('「CP/M」のボタンで始めた読み込みは、欄を閉じても、やめない', async () => {
       const { cpm } = await renderShell({ hold: true });

@@ -46,6 +46,8 @@ interface Options {
   /** 「CP/M へ送る…」のつなぎを渡さない。 */
   readonly withoutControl?: boolean;
   readonly name?: string;
+  /** StrictMode で包まない（開発のときのつなぎ直しを入れずに、呼ばれた回数を初めから数える）。 */
+  readonly plain?: boolean;
 }
 
 interface HarnessProps {
@@ -88,12 +90,10 @@ async function renderPanel(options: Options = {}) {
   workbench.setSource(options.source ?? HELLO);
   const sent: ComProgram[] = [];
   const cancelled: string[] = [];
-  const { unmount } = render(
-    <StrictMode>
-      <Harness workbench={workbench} sent={sent} cancelled={cancelled} options={options} />
-    </StrictMode>,
-    { wrapper: langWrapper(options.lang ?? 'ja') },
-  );
+  const harness = <Harness workbench={workbench} sent={sent} cancelled={cancelled} options={options} />;
+  const { unmount } = render(options.plain === true ? harness : <StrictMode>{harness}</StrictMode>, {
+    wrapper: langWrapper(options.lang ?? 'ja'),
+  });
   return { workbench, sent, cancelled, unmount };
 }
 
@@ -545,6 +545,26 @@ describe('欄が閉じたことを、外へ伝える（onCancel。読み込み�
     const opened = cancelled.length;
     fireEvent.change(nameField(), { target: { value: 'ABC' } });
     expect(cancelled).toHaveLength(opened);
+  });
+
+  it('呼ぶのは、欄が消えたときだけ（つなぎ直しの無い描き方で、初めから数える）', async () => {
+    // 上のテストは、開いた後の回数をもとにするので、開いた瞬間の余計な 1 回を見つけない。ここでは、
+    // StrictMode で包まずに、呼ばれたものを初めから全部見る。
+    const { cancelled, unmount } = await renderPanel({ plain: true });
+    expect(cancelled).toEqual([]);
+    openForm();
+    expect(cancelled).toEqual([]);
+    fireEvent.change(nameField(), { target: { value: 'ABC' } });
+    expect(cancelled).toEqual([]);
+    fireEvent.click(screen.getByRole('button', { name: 'やめる' }));
+    expect(cancelled).toEqual(['ABC']);
+    // もう一度開いても、呼ばない。
+    openForm();
+    fireEvent.change(nameField(), { target: { value: 'XYZ' } });
+    expect(cancelled).toEqual(['ABC']);
+    // パネルごと消えたら、1 回。
+    unmount();
+    expect(cancelled).toEqual(['ABC', 'XYZ']);
   });
 
   it('呼ぶのは、いちばん新しく渡された関数（開いた後に描き直されていても）', async () => {
