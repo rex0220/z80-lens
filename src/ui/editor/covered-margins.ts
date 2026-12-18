@@ -2,6 +2,7 @@
 //
 // CodeMirror に触るのは src/ui/editor/ の中だけにする。
 
+import { cursorPageDown, cursorPageUp } from '@codemirror/commands';
 import { Prec } from '@codemirror/state';
 import type { Extension } from '@codemirror/state';
 import { EditorView, keymap } from '@codemirror/view';
@@ -35,16 +36,18 @@ const coveredByBar: Extension = EditorView.coveredMargins.of((view) => {
   return top > 0 ? { top, elt: view.dom } : null;
 });
 
+/** カーソルと、見えている範囲の端のあいだに空ける高さ（px）。CodeMirror が行を見せるときの既定と同じ。 */
+const CURSOR_MARGIN = 5;
+
 /**
  * エディタの枠の上の端が帯の下に入っていたら、ページを動かして、枠の上の端を帯のすぐ下に出す。
- * いつも「扱っていない」（false）を返すので、同じキーの、元の動きが続けて走る。
  *
  * ページ単位のカーソルの移動（CodeMirror の `cursorPageUp` / `cursorPageDown`）は、カーソルを、枠の
  * 上の端から同じ距離に保とうとする。そのとき、枠の上の端を「覆われていない」ものとして数えるので、
  * 枠の上が帯の下に入っていると、覆われたぶんだけ下にずれて、カーソルが枠の下の外に出て見えなくなる。
  * 先に枠の上の端を出しておけば、ずれない。帯が無いときは、何もしない。
  */
-export const revealEditorTop: Command = (view) => {
+export function revealEditorTop(view: EditorView): void {
   const top = coveredTop(view);
   if (top > 0) {
     const hidden = top - view.scrollDOM.getBoundingClientRect().top;
@@ -52,20 +55,77 @@ export const revealEditorTop: Command = (view) => {
       view.dom.ownerDocument.defaultView?.scrollBy({ top: -hidden, behavior: 'instant' });
     }
   }
-  return false;
-};
+}
 
 /**
- * ページ単位でカーソルを動かすキー（`@codemirror/commands` の `standardKeymap` と同じ並び）。
+ * カーソルが、帯の下か、画面の下の端の外にあれば、ページを要るぶんだけ動かして、見える所に出す。
+ *
+ * CodeMirror は、ページ単位のカーソルの移動の後、カーソルが枠の中の同じ高さに来るように、ページも
+ * 動かす（帯が無いころからの動き）。そのとき、枠の中の高さを、ページの側の余白にも使うので、画面の
+ * 高さが低いと、カーソルが帯の下に入る・画面の下の外に出ることがある。帯が無いときは、何もしない。
+ */
+export function keepCursorVisible(view: EditorView): void {
+  const win = view.dom.ownerDocument.defaultView;
+  const covered = coveredTop(view);
+  if (win === null || !view.dom.isConnected || !(covered > 0)) {
+    return;
+  }
+  // 位置を読むと、CodeMirror は、待っているスクロール（ページ送りのぶん）を先に済ませる。
+  const cursor = view.coordsAtPos(view.state.selection.main.head);
+  if (cursor === null) {
+    return;
+  }
+  const top = covered + CURSOR_MARGIN;
+  const bottom = (win.visualViewport?.height ?? win.innerHeight) - CURSOR_MARGIN;
+  if (cursor.top < top) {
+    win.scrollBy({ top: cursor.top - top, behavior: 'instant' });
+  } else if (cursor.bottom > bottom) {
+    win.scrollBy({ top: cursor.bottom - bottom, behavior: 'instant' });
+  }
+}
+
+/**
+ * ページ単位のカーソルの移動を、帯に合わせて包む: 先に枠の上の端を出し、CodeMirror のもとの動きを
+ * 呼び、その描き直しの後で、カーソルが見える所にあるかを確かめる。
+ *
+ * カーソルが動かなかったとき（文書の端）は、「扱っていない」を返して、後ろ（標準のキー）に任せる。
+ * 帯が無いときは、前と後の 2 つが何もしないので、もとの動きだけが走る。
+ */
+function pageMove(move: Command): Command {
+  return (view) => {
+    revealEditorTop(view);
+    if (!move(view)) {
+      return false;
+    }
+    // CodeMirror が自分の描き直しを頼んだ後に頼むので、同じ描画の中で、その後に走る。
+    view.dom.ownerDocument.defaultView?.requestAnimationFrame(() => keepCursorVisible(view));
+    return true;
+  };
+}
+
+const pageUp = pageMove(cursorPageUp);
+const pageDown = pageMove(cursorPageDown);
+
+type PageMoveKey =
+  | { readonly key: string; readonly forward: boolean }
+  | { readonly mac: string; readonly forward: boolean };
+
+/**
+ * ページ単位でカーソルを動かすキーと、向き（`@codemirror/commands` の `standardKeymap` と同じ並び）。
  * Shift を押した版（選択を伸ばす）は、行を見せるふつうの動きを使うので、入れない。
  */
-export const PAGE_MOVE_KEYS: readonly KeyBinding[] = [
-  { key: 'PageUp', run: revealEditorTop },
-  { key: 'PageDown', run: revealEditorTop },
-  { mac: 'Ctrl-ArrowUp', run: revealEditorTop },
-  { mac: 'Ctrl-ArrowDown', run: revealEditorTop },
-  { mac: 'Ctrl-v', run: revealEditorTop },
+export const PAGE_MOVE_KEYS: readonly PageMoveKey[] = [
+  { key: 'PageUp', forward: false },
+  { key: 'PageDown', forward: true },
+  { mac: 'Ctrl-ArrowUp', forward: false },
+  { mac: 'Ctrl-ArrowDown', forward: true },
+  { mac: 'Ctrl-v', forward: true },
 ];
 
+const pageMoveKeymap: readonly KeyBinding[] = PAGE_MOVE_KEYS.map(({ forward, ...keys }) => ({
+  ...keys,
+  run: forward ? pageDown : pageUp,
+}));
+
 /** 画面の上に残る帯と、エディタの中の動きを合わせる。ソースのエディタと HEX の表示の両方に入れる。 */
-export const stickyBarMargins: Extension = [coveredByBar, Prec.high(keymap.of(PAGE_MOVE_KEYS))];
+export const stickyBarMargins: Extension = [coveredByBar, Prec.high(keymap.of(pageMoveKeymap))];

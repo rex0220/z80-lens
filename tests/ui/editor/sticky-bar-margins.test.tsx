@@ -1,7 +1,8 @@
 import { cursorPageDown, cursorPageUp, standardKeymap } from '@codemirror/commands';
-import { EditorView, keymap, runScopeHandlers } from '@codemirror/view';
+import { EditorSelection } from '@codemirror/state';
+import { EditorView, runScopeHandlers } from '@codemirror/view';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { PAGE_MOVE_KEYS, revealEditorTop, stickyBarMargins } from '../../../src/ui/editor/covered-margins';
+import { PAGE_MOVE_KEYS, keepCursorVisible, revealEditorTop } from '../../../src/ui/editor/covered-margins';
 import { createHexViewerView } from '../../../src/ui/editor/hex-viewer-view';
 import { createSourceEditorView } from '../../../src/ui/editor/source-editor-view';
 
@@ -24,6 +25,28 @@ interface Controller {
 const created: { controller: Controller; host: HTMLElement }[] = [];
 
 const FRAME_HEIGHT = 528;
+
+const ORIGINAL_INNER_HEIGHT = window.innerHeight;
+const ORIGINAL_VISUAL_VIEWPORT = Object.getOwnPropertyDescriptor(window, 'visualViewport');
+
+/** 画面の高さを偽る。`visual` を渡すと、見えている範囲の高さ（`visualViewport`）も偽る。 */
+function setViewport(height: number, visual?: number): void {
+  Object.defineProperty(window, 'innerHeight', { configurable: true, writable: true, value: height });
+  Object.defineProperty(window, 'visualViewport', {
+    configurable: true,
+    writable: true,
+    value: visual === undefined ? undefined : { height: visual },
+  });
+}
+
+function restoreViewport(): void {
+  Object.defineProperty(window, 'innerHeight', { configurable: true, writable: true, value: ORIGINAL_INNER_HEIGHT });
+  if (ORIGINAL_VISUAL_VIEWPORT === undefined) {
+    Reflect.deleteProperty(window, 'visualViewport');
+  } else {
+    Object.defineProperty(window, 'visualViewport', ORIGINAL_VISUAL_VIEWPORT);
+  }
+}
 const PROPERTY = 'scroll-padding-top';
 
 function create(kind: Kind): EditorView {
@@ -114,6 +137,7 @@ afterEach(() => {
   }
   vi.restoreAllMocks();
   document.documentElement.style.removeProperty(PROPERTY);
+  restoreViewport();
 });
 
 describe.each(KINDS)('画面の上に残る帯と、CodeMirror の見えている範囲（%s）', (kind) => {
@@ -200,135 +224,320 @@ describe('HEX の表示', () => {
 });
 
 // ページ単位のカーソルの移動（PageUp・PageDown など）は、カーソルを、枠の上の端から同じ距離に保とうとする。
-// そのとき CodeMirror は、枠の上の端を「覆われていない」ものとして数えるので、枠の上が帯の下に入って
-// いると、覆われたぶんだけ下にずれて、カーソルが枠の外に出る（実際のブラウザで見つけた）。
-// 先にページを動かして、枠の上の端を帯のすぐ下に出す。
+//
+// - そのとき CodeMirror は、枠の上の端を「覆われていない」ものとして数えるので、枠の上が帯の下に入って
+//   いると、覆われたぶんだけ下にずれて、カーソルが枠の外に出る。先にページを動かして、枠の上の端を帯の
+//   すぐ下に出す
+// - CodeMirror は、その後、カーソルが枠の中の同じ高さに来るように、ページも動かす。画面の高さが低いと、
+//   カーソルが帯の下に入る・画面の下の外に出る（Codex の再レビューの指摘）。描き直しの後で、カーソルの
+//   位置を確かめて、ページを要るぶんだけ動かす
+//
+// happy-dom は配置を計算しないので、縦に動いた先（`moveVertically`）と、カーソルの位置（`coordsAtPos`）を偽る。
+// CodeMirror のもとの動き（`cursorPageUp` / `cursorPageDown`、Shift を押した版）は、本物が走る。
 function press(view: EditorView, key: string, init: KeyboardEventInit = {}): boolean {
   return runScopeHandlers(view, new KeyboardEvent('keydown', { key, ...init }), 'editor');
 }
 
-function spyScrollBy(): ReturnType<typeof vi.fn> {
-  const spy = vi.fn();
-  vi.spyOn(window, 'scrollBy').mockImplementation(spy);
-  return spy;
+/** 文書の真ん中あたり。ここから、下へは文書の終わり、上へは文書の頭へ動く（偽った動き）。 */
+const START = 4;
+
+interface Rig {
+  readonly view: EditorView;
+  /** ページを動かした量（`scrollBy` に渡した `top`）。呼んだ順。 */
+  readonly scrolled: number[];
+  /** 起きたことを、順に（`scroll <量>`・`up`・`down`）。 */
+  readonly log: string[];
+  /** カーソルの位置（画面の座標）を偽る。`null` は、読めないとき。 */
+  cursorAt(position: { top: number; bottom: number } | null): void;
+  /** 描き直しのときに走るものを、すべて走らせる。 */
+  runFrames(): void;
+}
+
+function rig(kind: Kind, padding: string | undefined, frameTop: number): Rig {
+  const view = create(kind);
+  setPadding(padding);
+  setFrame(view, frameTop);
+  setViewport(900);
+  view.dispatch({ selection: { anchor: START } });
+  const scrolled: number[] = [];
+  const log: string[] = [];
+  vi.spyOn(window, 'scrollBy').mockImplementation(((options: ScrollToOptions) => {
+    expect(options.behavior).toBe('instant');
+    expect(options.left).toBeUndefined();
+    scrolled.push(options.top ?? Number.NaN);
+    log.push(`scroll ${String(options.top)}`);
+  }) as typeof window.scrollBy);
+  vi.spyOn(view, 'moveVertically').mockImplementation((_range, forward) => {
+    log.push(forward ? 'down' : 'up');
+    return EditorSelection.cursor(forward ? view.state.doc.length : 0);
+  });
+  // 初めは、帯より下・画面の中（見えている）。
+  let cursor: { top: number; bottom: number } | null = { top: 300, bottom: 317 };
+  vi.spyOn(view, 'coordsAtPos').mockImplementation(() =>
+    cursor === null ? null : { top: cursor.top, bottom: cursor.bottom, left: 10, right: 10 },
+  );
+  const frames: FrameRequestCallback[] = [];
+  vi.spyOn(window, 'requestAnimationFrame').mockImplementation((callback) => {
+    frames.push(callback);
+    return frames.length;
+  });
+  return {
+    view,
+    scrolled,
+    log,
+    cursorAt: (position) => {
+      cursor = position;
+    },
+    runFrames: () => {
+      for (let round = 0; round < 20 && frames.length > 0; round += 1) {
+        for (const callback of frames.splice(0)) {
+          callback(0);
+        }
+      }
+      expect(frames).toHaveLength(0);
+    },
+  };
 }
 
 describe.each(KINDS)('ページ単位のカーソルの移動の前に、枠の上の端を出す（%s）', (kind) => {
-  it.each(['PageUp', 'PageDown'])('枠の上が帯の下に入っていたら、%s で、入っているぶんだけページを戻す', (key) => {
-    const view = create(kind);
-    setPadding('94px');
-    setFrame(view, -250);
-    const scrollBy = spyScrollBy();
-    press(view, key);
-    expect(scrollBy.mock.calls).toEqual([[{ top: -344, behavior: 'instant' }]]);
+  it.each([
+    ['PageUp', 'up'],
+    ['PageDown', 'down'],
+  ])('枠の上が帯の下に入っていたら、%s で、先に、入っているぶんだけページを戻す', (key, direction) => {
+    const { view, log, runFrames } = rig(kind, '94px', -250);
+    expect(press(view, key)).toBe(true);
+    runFrames();
+    // 先にページを戻し、その後で、もとの動きが 1 回だけ走る（キーは、ここで受ける。標準のキーが、もう 1 回走らない）。
+    expect(log).toEqual(['scroll -344', direction]);
   });
 
   it.each([
     [93, -1],
+    [93.5, -0.5],
     [0, -94],
     [-600, -694],
   ])('枠の上の端が %d px なら、%d px 動かす', (frameTop, expected) => {
-    const view = create(kind);
-    setPadding('94px');
-    setFrame(view, frameTop);
-    const scrollBy = spyScrollBy();
+    const { view, scrolled, runFrames } = rig(kind, '94px', frameTop);
     press(view, 'PageDown');
-    expect(scrollBy.mock.calls).toEqual([[{ top: expected, behavior: 'instant' }]]);
+    runFrames();
+    expect(scrolled).toEqual([expected]);
   });
 
   it.each([94, 95, 444])('枠の上の端が帯の下の端より下（%d px）なら、ページを動かさない', (frameTop) => {
-    const view = create(kind);
-    setPadding('94px');
-    setFrame(view, frameTop);
-    const scrollBy = spyScrollBy();
+    const { view, scrolled, log, runFrames } = rig(kind, '94px', frameTop);
     press(view, 'PageDown');
     press(view, 'PageUp');
-    expect(scrollBy).not.toHaveBeenCalled();
+    runFrames();
+    expect(scrolled).toEqual([]);
+    expect(log).toEqual(['down', 'up']);
   });
 
-  it.each([undefined, '0px', 'auto'])('ページにスクロールの余白が無い（%s）なら、ページを動かさない', (padding) => {
-    const view = create(kind);
-    setPadding(padding);
-    setFrame(view, -250);
-    const scrollBy = spyScrollBy();
-    press(view, 'PageDown');
-    press(view, 'PageUp');
-    expect(scrollBy).not.toHaveBeenCalled();
+  it('もとの動きが走って、カーソルが動く', () => {
+    const { view, runFrames } = rig(kind, '94px', -250);
+    const end = view.state.doc.length;
+    expect(view.state.selection.main.head).toBe(START);
+    expect(press(view, 'PageDown')).toBe(true);
+    expect(view.state.selection.main).toMatchObject({ anchor: end, head: end });
+    expect(press(view, 'PageUp')).toBe(true);
+    expect(view.state.selection.main).toMatchObject({ anchor: 0, head: 0 });
+    runFrames();
   });
 
-  it('Shift を押した版（選択を伸ばす）と、ほかのキーでは、ページを動かさない', () => {
-    const view = create(kind);
-    setPadding('94px');
-    setFrame(view, -250);
-    const scrollBy = spyScrollBy();
-    press(view, 'PageDown', { shiftKey: true });
-    press(view, 'PageUp', { shiftKey: true });
+  it.each([undefined, '0px', 'auto'])(
+    'ページにスクロールの余白が無い（%s）なら、ページを動かさない（もとの動きだけが走る）',
+    (padding) => {
+      const { view, scrolled, log, cursorAt, runFrames } = rig(kind, padding, -250);
+      // カーソルが、画面の上の外にあっても（帯が無いころからの動き）、ページを動かさない。
+      cursorAt({ top: -40, bottom: -23 });
+      expect(press(view, 'PageDown')).toBe(true);
+      expect(view.state.selection.main.head).toBe(view.state.doc.length);
+      expect(press(view, 'PageUp')).toBe(true);
+      runFrames();
+      expect(scrolled).toEqual([]);
+      expect(log).toEqual(['down', 'up']);
+    },
+  );
+
+  it('Shift を押した版（選択を伸ばす）では、ページを動かさない。選択は伸びる', () => {
+    const { view, scrolled, cursorAt, runFrames } = rig(kind, '94px', -250);
+    cursorAt({ top: 62, bottom: 78 });
+    expect(press(view, 'PageDown', { shiftKey: true })).toBe(true);
+    expect(view.state.selection.main).toMatchObject({ anchor: START, head: view.state.doc.length });
+    expect(press(view, 'PageUp', { shiftKey: true })).toBe(true);
+    expect(view.state.selection.main).toMatchObject({ anchor: START, head: 0 });
+    runFrames();
+    expect(scrolled).toEqual([]);
+  });
+
+  it('ほかのキー（↑・↓・End）では、ページを動かさない', () => {
+    const { view, scrolled, cursorAt, runFrames } = rig(kind, '94px', -250);
+    cursorAt({ top: 62, bottom: 78 });
     press(view, 'ArrowDown');
     press(view, 'ArrowUp');
     press(view, 'End');
-    expect(scrollBy).not.toHaveBeenCalled();
+    runFrames();
+    expect(scrolled).toEqual([]);
+  });
+
+  it('カーソルが動かなかったとき（文書の端）は、「扱っていない」を返し、後からページを動かさない', () => {
+    const { view, scrolled, cursorAt, runFrames } = rig(kind, '94px', 200);
+    view.dispatch({ selection: { anchor: view.state.doc.length } });
+    cursorAt({ top: 62, bottom: 78 });
+    expect(press(view, 'PageDown')).toBe(false);
+    runFrames();
+    expect(scrolled).toEqual([]);
   });
 });
 
-describe('ページ単位のカーソルの移動の前に、枠の上の端を出す（しくみ）', () => {
-  it('ページを動かした後で、同じキーの元の動きが走る（キーを取ってしまわない）', () => {
-    const order: string[] = [];
-    const host = document.createElement('div');
-    document.body.appendChild(host);
-    const view = new EditorView({
-      parent: host,
-      doc: 'NOP',
-      extensions: [
-        // 元の動きの代わりに置く、後ろの順位のキー。
-        keymap.of([
-          {
-            key: 'PageDown',
-            run: () => {
-              order.push('元の動き');
-              return true;
-            },
-          },
-        ]),
-        stickyBarMargins,
-      ],
-    });
-    created.push({ controller: { view, destroy: () => view.destroy() }, host });
-    setPadding('94px');
-    setFrame(view, -250);
-    vi.spyOn(window, 'scrollBy').mockImplementation(() => {
-      order.push('ページを動かす');
-    });
+describe.each(KINDS)('ページ単位のカーソルの移動の後で、カーソルを見える所に出す（%s）', (kind) => {
+  it('カーソルが帯の下に入ったら、描き直しの後で、帯のすぐ下（5 px 空ける）までページを戻す', () => {
+    // Codex の再レビューで分かった形: 画面の高さ 450 px。ページ送りの後、カーソルは 62〜78 px（帯は 94 px まで）。
+    const { view, scrolled, cursorAt, runFrames } = rig(kind, '94px', 200);
+    setViewport(450);
+    cursorAt({ top: 62, bottom: 78 });
     expect(press(view, 'PageDown')).toBe(true);
-    expect(order).toEqual(['ページを動かす', '元の動き']);
+    // キーを受けた時点では、まだ動かさない（CodeMirror のスクロールは、描き直しのときに済む）。
+    expect(scrolled).toEqual([]);
+    runFrames();
+    expect(scrolled).toEqual([62 - 99]);
   });
 
-  it('枠の上を出す動きは、いつも「扱っていない」を返す', () => {
-    const view = create('source');
-    spyScrollBy();
-    for (const [padding, frameTop] of [
-      ['94px', -250],
-      ['94px', 444],
-      [undefined, -250],
-    ] as const) {
-      setPadding(padding);
-      setFrame(view, frameTop);
-      expect(revealEditorTop(view)).toBe(false);
-    }
+  it('カーソルが画面の下の外に出たら、描き直しの後で、下の端（5 px 空ける）までページを進める', () => {
+    const { view, scrolled, cursorAt, runFrames } = rig(kind, '94px', 200);
+    setViewport(450);
+    cursorAt({ top: 476, bottom: 497 });
+    press(view, 'PageUp');
+    expect(scrolled).toEqual([]);
+    runFrames();
+    expect(scrolled).toEqual([497 - 445]);
   });
 
-  it('CodeMirror の標準のキーのうち、ページ単位でカーソルを動かすものを、すべて拾う', () => {
+  it.each([
+    // [カーソルの上の端, 下の端, 動かす量（無ければ undefined）]
+    [99, 116, undefined], // 帯の下の端 + 5 px ちょうど。
+    [98.5, 115.5, -0.5],
+    [428, 445, undefined], // 画面の下の端 − 5 px ちょうど。
+    [428.5, 445.5, 0.5],
+    [-300, -283, -399], // 画面の上の外。
+    [900, 917, 472], // 画面の下の外。
+  ])('画面の高さ 450 px・帯 94 px で、カーソルが %d〜%d px なら、%s', (top, bottom, expected) => {
+    const { view, scrolled, cursorAt, runFrames } = rig(kind, '94px', 200);
+    setViewport(450);
+    cursorAt({ top, bottom });
+    press(view, 'PageDown');
+    runFrames();
+    expect(scrolled).toEqual(expected === undefined ? [] : [expected]);
+  });
+
+  it('帯の高さと、画面の高さを、そのときに読む', () => {
+    const { view, scrolled, cursorAt, runFrames } = rig(kind, '143px', 200);
+    setViewport(600);
+    cursorAt({ top: 100, bottom: 117 });
+    press(view, 'PageDown');
+    runFrames();
+    expect(scrolled).toEqual([100 - 148]);
+    cursorAt({ top: 590, bottom: 607 });
+    press(view, 'PageUp');
+    runFrames();
+    expect(scrolled).toEqual([100 - 148, 607 - 595]);
+  });
+
+  it('見えている範囲の高さ（`visualViewport`）があれば、そちらを使う（CodeMirror と同じ）', () => {
+    const { view, scrolled, cursorAt, runFrames } = rig(kind, '94px', 200);
+    setViewport(900, 450);
+    cursorAt({ top: 476, bottom: 497 });
+    press(view, 'PageDown');
+    runFrames();
+    expect(scrolled).toEqual([497 - 445]);
+  });
+
+  it('上にも下にも収まらないほど低い画面では、帯の下に出すほうを取る', () => {
+    const { view, scrolled, cursorAt, runFrames } = rig(kind, '94px', 200);
+    setViewport(100);
+    cursorAt({ top: 80, bottom: 97 });
+    press(view, 'PageDown');
+    runFrames();
+    expect(scrolled).toEqual([80 - 99]);
+  });
+
+  it('枠の上を出した後で、カーソルを確かめる（順は、戻す → もとの動き → 確かめて動かす）', () => {
+    const { view, log, cursorAt, runFrames } = rig(kind, '94px', -250);
+    setViewport(450);
+    cursorAt({ top: 62, bottom: 78 });
+    press(view, 'PageDown');
+    expect(log).toEqual(['scroll -344', 'down']);
+    runFrames();
+    expect(log).toEqual(['scroll -344', 'down', 'scroll -37']);
+  });
+
+  it('カーソルの位置が読めないとき・画面から外した後は、何もしない', () => {
+    const first = rig(kind, '94px', 200);
+    first.cursorAt(null);
+    press(first.view, 'PageDown');
+    first.runFrames();
+    expect(first.scrolled).toEqual([]);
+
+    first.cursorAt({ top: 62, bottom: 78 });
+    press(first.view, 'PageUp');
+    first.view.dom.remove();
+    expect(() => first.runFrames()).not.toThrow();
+    expect(first.scrolled).toEqual([]);
+  });
+});
+
+describe('ページ単位のカーソルの移動（しくみ）', () => {
+  it('枠の上を出す動きは、帯が無い・枠が帯より下なら、何もしない', () => {
+    const { view, scrolled } = rig('source', '94px', 444);
+    revealEditorTop(view);
+    setPadding(undefined);
+    setFrame(view, -250);
+    revealEditorTop(view);
+    expect(scrolled).toEqual([]);
+    setPadding('94px');
+    revealEditorTop(view);
+    expect(scrolled).toEqual([-344]);
+  });
+
+  it('カーソルを確かめる動きは、帯が無いなら、何もしない', () => {
+    const { view, scrolled, cursorAt } = rig('source', undefined, 200);
+    setViewport(450);
+    cursorAt({ top: -40, bottom: -23 });
+    keepCursorVisible(view);
+    expect(scrolled).toEqual([]);
+    setPadding('94px');
+    keepCursorVisible(view);
+    expect(scrolled).toEqual([-40 - 99]);
+  });
+
+  it('カーソルを確かめる動きは、選択の、動かす側の端（head）の位置を読む', () => {
+    const { view, scrolled } = rig('source', '94px', 200);
+    view.dispatch({ selection: { anchor: 2, head: 9 } });
+    const positions: number[] = [];
+    // 選択の始まりの側（2）は、帯の下。動かす側（9）は、見えている。
+    vi.spyOn(view, 'coordsAtPos').mockImplementation((position) => {
+      positions.push(position);
+      return position === 9 ? { top: 300, bottom: 317, left: 10, right: 10 } : { top: 40, bottom: 57, left: 10, right: 10 };
+    });
+    keepCursorVisible(view);
+    expect(positions).toEqual([9]);
+    expect(scrolled).toEqual([]);
+  });
+
+  it('CodeMirror の標準のキーのうち、ページ単位でカーソルを動かすものを、向きも含めて、すべて拾う', () => {
+    const name = (binding: { key?: string; mac?: string }, forward: boolean): string =>
+      `${binding.mac === undefined ? `key:${String(binding.key)}` : `mac:${binding.mac}`} ${forward ? 'down' : 'up'}`;
     const standard = standardKeymap
       .filter((binding) => binding.run === cursorPageUp || binding.run === cursorPageDown)
-      .map((binding) => (binding.mac === undefined ? `key:${String(binding.key)}` : `mac:${binding.mac}`))
+      .map((binding) => name(binding, binding.run === cursorPageDown))
       .sort();
-    const ours = PAGE_MOVE_KEYS.map((binding) =>
-      binding.mac === undefined ? `key:${String(binding.key)}` : `mac:${binding.mac}`,
-    ).sort();
-    expect(standard).toEqual(['key:PageDown', 'key:PageUp', 'mac:Ctrl-ArrowDown', 'mac:Ctrl-ArrowUp', 'mac:Ctrl-v']);
+    const ours = PAGE_MOVE_KEYS.map((binding) => name(binding, binding.forward)).sort();
+    expect(standard).toEqual([
+      'key:PageDown down',
+      'key:PageUp up',
+      'mac:Ctrl-ArrowDown down',
+      'mac:Ctrl-ArrowUp up',
+      'mac:Ctrl-v down',
+    ]);
     expect(ours).toEqual(standard);
-    for (const binding of PAGE_MOVE_KEYS) {
-      expect(binding.run).toBe(revealEditorTop);
-      expect(binding.shift).toBeUndefined();
-    }
   });
 });
