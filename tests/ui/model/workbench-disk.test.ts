@@ -320,12 +320,78 @@ describe('イメージを保存する', () => {
     expect(disks()).toBe(before);
     expect(disks()[0]).toMatchObject({ origin: { kind: 'initial' }, dirty: true });
     expect(notified()).toBe(notifiedBefore);
-    // 次の知らせの後も、もとは初期ディスクのまま（中で、先に書き換えていない）。
+    // ディスクを変えずに、次の知らせを出させても、変更あり・もとは初期ディスクのまま
+    // （中で、保存した版やもとを、渡す前に書き換えていない）。
+    workbench.clearTerminal();
+    expect(notified()).toBe(notifiedBefore + 1);
+    expect(disks()).toBe(before);
+    expect(disks()[0]).toMatchObject({ origin: { kind: 'initial' }, dirty: true });
     workbench.addDiskFile(0, 'more.txt', bytesOf('more'));
     expect(disks()[0]).toMatchObject({ origin: { kind: 'initial' }, dirty: true });
     // 次に渡せたら、保存になる。
     expect(workbench.saveDiskImage(0, () => undefined)?.name).toBe('z80-lens-a.img');
     expect(disks()[0]).toMatchObject({ origin: { kind: 'image', name: 'z80-lens-a.img' }, dirty: false });
+  });
+
+  it('渡している間にそのドライブへ足したファイルは、保存していない変更として残る', () => {
+    const { disks, workbench } = created();
+    workbench.addDiskFile(1, 'a.txt', bytesOf('a'));
+    const saved = workbench.saveDiskImage(1, () => {
+      expect(workbench.addDiskFile(1, 'b.txt', bytesOf('b')).ok).toBe(true);
+    });
+    // 保存したのは、取り出したときの中身（A.TXT だけ）。
+    expect(listFiles(saved?.bytes ?? new Uint8Array(0)).map((file) => file.name)).toEqual(['A.TXT']);
+    expect(listFiles(workbench.readDisk(1)).map((file) => file.name)).toEqual(['A.TXT', 'B.TXT']);
+    expect(disks()[1]).toMatchObject({ origin: { kind: 'image', name: 'z80-lens-b.img' }, dirty: true });
+    // ディスクを変えずに、次の知らせを出させても、変更ありのまま。
+    workbench.clearTerminal();
+    expect(disks()[1]?.dirty).toBe(true);
+    // もう一度保存すれば、変更は無くなる。
+    expect(listFiles(workbench.saveDiskImage(1)?.bytes ?? new Uint8Array(0)).map((file) => file.name)).toEqual(['A.TXT', 'B.TXT']);
+    expect(disks()[1]).toMatchObject({ origin: { kind: 'image', name: 'z80-lens-b.img' }, dirty: false });
+  });
+
+  it('渡している間に、ほかのドライブが変わっても、渡したドライブは保存になる', () => {
+    const { disks, workbench } = created();
+    workbench.addDiskFile(1, 'a.txt', bytesOf('a'));
+    workbench.saveDiskImage(1, () => {
+      workbench.addDiskFile(0, 'other.txt', bytesOf('o'));
+    });
+    expect(disks()[1]).toMatchObject({ origin: { kind: 'image', name: 'z80-lens-b.img' }, dirty: false });
+    expect(disks()[0]).toMatchObject({ origin: { kind: 'initial' }, dirty: true });
+  });
+
+  it('渡している間にイメージを開いたら、開いたディスクのもとと状態は、そのまま', () => {
+    const { disks, workbench } = created();
+    workbench.addDiskFile(1, 'a.txt', bytesOf('a'));
+    const saved = workbench.saveDiskImage(1, () => {
+      expect(workbench.loadDiskImage(1, 'work.dsk', WORK_IMAGE).ok).toBe(true);
+    });
+    expect(saved?.name).toBe('z80-lens-b.img');
+    expect(listFiles(saved?.bytes ?? new Uint8Array(0)).map((file) => file.name)).toEqual(['A.TXT']);
+    expect(disks()[1]).toMatchObject({ origin: { kind: 'image', name: 'work.dsk' }, dirty: false });
+    workbench.clearTerminal();
+    expect(disks()[1]).toMatchObject({ origin: { kind: 'image', name: 'work.dsk' }, dirty: false });
+  });
+
+  it('渡している間にイメージを開いて、さらに変えたら、開いたディスクは変更ありのまま', () => {
+    const { disks, workbench } = created();
+    workbench.saveDiskImage(1, () => {
+      workbench.loadDiskImage(1, 'work.dsk', WORK_IMAGE);
+      workbench.addDiskFile(1, 'new.txt', bytesOf('n'));
+    });
+    expect(disks()[1]).toMatchObject({ origin: { kind: 'image', name: 'work.dsk' }, dirty: true });
+    // ディスクを変えずに、次の知らせを出させても、変更ありのまま（中で、保存したことにしていない）。
+    workbench.clearTerminal();
+    expect(disks()[1]).toMatchObject({ origin: { kind: 'image', name: 'work.dsk' }, dirty: true });
+    // 同じ名前のイメージを開き直したときも、同じ（もとは、新しく開いたもの）。
+    workbench.loadDiskImage(0, 'work.dsk', WORK_IMAGE);
+    workbench.saveDiskImage(0, () => {
+      workbench.loadDiskImage(0, 'work.dsk', WORK_IMAGE);
+      workbench.addDiskFile(0, 'new.txt', bytesOf('n'));
+    });
+    workbench.clearTerminal();
+    expect(disks()[0]).toMatchObject({ origin: { kind: 'image', name: 'work.dsk' }, dirty: true });
   });
 
   it('過去の位置では、渡す先を呼ばない', () => {

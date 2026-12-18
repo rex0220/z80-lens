@@ -32,7 +32,7 @@ interface FakeLink {
 }
 
 /** `failAt` を渡すと、その手順で例外を投げる（ブラウザが、ダウンロードを始めさせないとき）。 */
-function fakeBrowser(failAt?: 'append' | 'click', failure: unknown = new Error('blocked')) {
+function fakeBrowser(failAt?: 'create' | 'append' | 'click', failure: unknown = new Error('blocked')) {
   const log: string[] = [];
   const blobs: Blob[] = [];
   const links: FakeLink[] = [];
@@ -42,6 +42,9 @@ function fakeBrowser(failAt?: 'append' | 'click', failure: unknown = new Error('
     document: {
       createElement: (tag) => {
         log.push(`create ${tag}`);
+        if (failAt === 'create') {
+          throw failure;
+        }
         const link: FakeLink = {
           href: '',
           download: '',
@@ -131,6 +134,8 @@ describe('downloadBytes', () => {
   it.each([
     ['click', ['create a', 'append', 'click a.img blob:fake/1 hidden=true', 'remove']],
     ['append', ['create a', 'append', 'remove']],
+    // リンクを作れなかったときは、外すリンクが無い。URL は捨てる。
+    ['create', ['create a']],
   ] as const)('ブラウザに渡せなければ（%s で例外）、その例外を投げる。リンクは外し、URL も捨てる', (failAt, steps) => {
     const failure = new Error('blocked');
     const { browser, log, revoked, timers } = fakeBrowser(failAt, failure);
@@ -138,6 +143,29 @@ describe('downloadBytes', () => {
     expect(log).toEqual(steps);
     expect(timers.map(({ timeout }) => timeout)).toEqual([DOWNLOAD_URL_LIFETIME_MS]);
     expect(revoked).toEqual([]);
+    timers[0]?.handler();
+    expect(revoked).toEqual(['blob:fake/1']);
+  });
+
+  it('リンクを外せなくても、URL は捨てる', () => {
+    const failure = new Error('cannot remove');
+    const { browser, links, revoked, timers } = fakeBrowser();
+    const broken: typeof browser = {
+      ...browser,
+      document: {
+        ...browser.document,
+        createElement: (tag) => {
+          const link = browser.document.createElement(tag);
+          link.remove = () => {
+            throw failure;
+          };
+          return link;
+        },
+      },
+    };
+    expect(() => downloadBytes('a.img', Uint8Array.of(1), broken)).toThrow(failure);
+    expect(links).toHaveLength(1);
+    expect(timers.map(({ timeout }) => timeout)).toEqual([DOWNLOAD_URL_LIFETIME_MS]);
     timers[0]?.handler();
     expect(revoked).toEqual(['blob:fake/1']);
   });

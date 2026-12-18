@@ -816,6 +816,11 @@ describe('イメージを、ブラウザに渡せなかったとき', () => {
     expect(names(1)).toEqual(['MINE.TXT']);
     expect(saved).toEqual([]);
     expect(message('A')).toBeUndefined();
+    // ディスクを変えずに、次の知らせを出させても、「変更あり」のまま（中で、保存したことにしていない）。
+    act(() => workbench.clearTerminal());
+    expect(workbench.getSnapshot().disks).toBe(before);
+    expect(dirtyBadge('B')?.textContent).toBe('変更あり');
+    expect(origin('B')).toEqual({ kind: 'blank', text: '空のディスク' });
   });
 
   it('入れ替える前の確かめは、そのまま働く（変更は、まだ保存していない）', () => {

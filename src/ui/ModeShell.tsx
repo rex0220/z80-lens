@@ -41,7 +41,11 @@ interface ModeShellProps {
   readonly startup?: StandardStartup | undefined;
   /** CP/M モードの Workbench を作る（部品を読んで、新しい Workbench を返す）。CP/M モードへ入るたびに呼ぶ。 */
   readonly loadCpm: () => Promise<Workbench>;
-  /** 起動のときに読んでおいた CP/M モードの Workbench（`?mode=cpm`）。あれば、CP/M モードで始める。 */
+  /**
+   * 起動のときに読んでおいた CP/M モードの Workbench（`?mode=cpm`）。あれば、CP/M モードで始める。
+   * 渡した Workbench は、この部品のものになる（CP/M モードを出るときと、この部品を外すときに、ここが捨てる）。
+   * 渡した側は、その後は使わない（ほかの ModeShell にも渡さない）。
+   */
   readonly initialCpm?: Workbench | undefined;
   /** 起動のときの、モードについての知らせ。 */
   readonly initialModeNotice?: ModeNoticeKind | undefined;
@@ -56,7 +60,8 @@ interface ModeShellProps {
  * - **標準モードの Workbench は、ずっと残す。** CP/M モードへ入るときに、実行を止めて Reset する（履歴は消える）。
  *   エディタのソース・ブレークポイント・メモリは残るので、戻ったときに、書きかけのソースが消えない
  * - CP/M モードの Workbench は、入るたびに `loadCpm` で新しく作り、出るとき（と、この部品を外すとき）に捨てる
- *   （ディスクの変更は消える）。`initialCpm` も、ここが捨てる
+ *   （ディスクの変更は消える）。`initialCpm` も、ここが捨てる（渡された Workbench は、この部品のもの）。
+ *   同じ Workbench を、二度は捨てない
  * - 部品を読んでいる間は「読み込み中」を出し、読めたら切り替える。読めなければ、標準モードのまま知らせを出す
  * - 言語は、ここで今の値を覚え、作り直した画面に渡す
  *
@@ -84,21 +89,32 @@ export function ModeShell({
   const loadingNow = useRef(false);
   // 画面を外した後に読み終わった Workbench は、使わずに捨てる。
   const mounted = useRef(false);
+  // ここが捨てた Workbench。同じものを、二度は捨てない（後始末の確かめが 2 つ残っていても、捨てるのは 1 回）。
+  const [discarded] = useState(() => new WeakSet<Workbench>());
+  const discard = useCallback(
+    (workbench: Workbench) => {
+      if (!discarded.has(workbench)) {
+        discarded.add(workbench);
+        workbench.dispose();
+      }
+    },
+    [discarded],
+  );
   useEffect(() => {
     mounted.current = true;
     return () => {
       mounted.current = false;
       // 外すときに出していた CP/M モードの Workbench も、捨てる（連続実行のフレームの予約を残さない）。
       // 開発のときの StrictMode は、後始末のすぐ後に、もう一度つなぐ。本当に外れたときだけ捨てるように、
-      // 今の処理が終わってから確かめる。
+      // 今の処理が終わってから確かめる（つなぎ直した直後に外れると、確かめは 2 つ走る）。
       queueMicrotask(() => {
         const shown = current.current;
         if (!mounted.current && shown.mode === 'cpm') {
-          shown.workbench.dispose();
+          discard(shown.workbench);
         }
       });
     };
-  }, []);
+  }, [discard]);
 
   const show = useCallback((next: View) => {
     current.current = next;
@@ -116,7 +132,7 @@ export function ModeShell({
       .then(
         (workbench) => {
           if (!mounted.current) {
-            workbench.dispose();
+            discard(workbench);
             return;
           }
           // 要件の「Reset と履歴の消去」。実行も止まる。
@@ -136,7 +152,7 @@ export function ModeShell({
           setLoading(false);
         }
       });
-  }, [loadCpm, report, show, standard]);
+  }, [discard, loadCpm, report, show, standard]);
 
   const leaveCpm = useCallback(
     (request: LeaveCpmRequest) => {
@@ -144,10 +160,10 @@ export function ModeShell({
       if (shown.mode !== 'cpm') {
         return;
       }
-      shown.workbench.dispose();
+      discard(shown.workbench);
       show({ mode: 'standard', startup: startupFor(request, standard) });
     },
-    [show, standard],
+    [discard, show, standard],
   );
 
   if (view.mode === 'cpm') {

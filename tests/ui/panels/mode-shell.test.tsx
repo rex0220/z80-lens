@@ -126,6 +126,8 @@ interface ShellOptions {
   readonly startup?: StandardStartup;
   readonly startInCpm?: boolean;
   readonly notice?: ModeNoticeKind;
+  /** 描いた直後（StrictMode のつなぎ直しの確かめが、まだ走っていないうち）に、画面を外す。 */
+  readonly unmountAtOnce?: boolean;
 }
 
 async function renderShell(options: ShellOptions = {}): Promise<Shell> {
@@ -148,6 +150,9 @@ async function renderShell(options: ShellOptions = {}): Promise<Shell> {
       />
     </StrictMode>,
   );
+  if (options.unmountAtOnce === true) {
+    unmount();
+  }
   return { standard, clock, cpm, reported, unmount };
 }
 
@@ -501,6 +506,13 @@ describe('画面を外すとき', () => {
     await settleMicrotasks();
     expect(made.disposals).toBe(1);
     expect(made.clock.pendingCount).toBe(0);
+  });
+
+  it('描いた直後に外しても、捨てるのは 1 回（StrictMode のつなぎ直しの確かめと、外したときの確かめが、両方残る）', async () => {
+    const { cpm } = await renderShell({ startInCpm: true, unmountAtOnce: true });
+    await settleMicrotasks();
+    expect(cpm.made[0]!.disposals).toBe(1);
+    expect(cpm.made[0]!.clock.pendingCount).toBe(0);
   });
 
   it('標準モードを出していたら、何も捨てない', async () => {

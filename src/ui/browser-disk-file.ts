@@ -43,16 +43,18 @@ export const DOWNLOAD_URL_LIFETIME_MS = 10_000;
 export function downloadBytes(name: string, bytes: Uint8Array, browser: DownloadBrowser = window): void {
   // 写しを渡す（`bytes` が、後から書き換えられても、保存する中身は変わらない）。
   const url = browser.URL.createObjectURL(new Blob([bytes.slice()], { type: 'application/octet-stream' }));
-  const link = browser.document.createElement('a');
-  link.href = url;
-  link.download = name;
-  link.hidden = true;
+  // URL を作った後は、どこで例外になっても（リンクを作れない・付けられない・押せない）、リンクと URL を残さない。
+  let link: HTMLAnchorElement | undefined;
   try {
+    link = browser.document.createElement('a');
+    link.href = url;
+    link.download = name;
+    link.hidden = true;
     browser.document.body.append(link);
     link.click();
   } finally {
-    // 始められなかった（例外）ときも、リンクと URL を残さない。
-    link.remove();
+    // URL を捨てる予約を、先にする（リンクを外すところで例外になっても、URL は残らない）。
     browser.setTimeout(() => browser.URL.revokeObjectURL(url), DOWNLOAD_URL_LIFETIME_MS);
+    link?.remove();
   }
 }

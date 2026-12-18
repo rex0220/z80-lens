@@ -1021,11 +1021,16 @@ export class Workbench {
    *
    * @param deliver 取り出した名前と中身を、渡す先（ブラウザのダウンロード）。例外を投げたら、何も変えずに、
    *   その例外をそのまま投げる（渡せなかったのに、保存していない変更が無いことにしない）。
+   *   保存したことにするのは、取り出したときの中身だけ: 渡している間にこのドライブのディスクが変わったら、
+   *   その分は、保存していない変更として残る。渡している間にディスクが入れ替わったら（もとが変わったら）、
+   *   新しいディスクの状態には触らない。
    * @returns ファイルの名前と中身。履歴の過去の位置を表示中は、何もせずに undefined。
    * @throws 標準モードの場合、`drive` が 0・1 でない場合、`deliver` が例外を投げた場合。
    */
   saveDiskImage(drive: number, deliver?: (name: string, bytes: Uint8Array) => void): SavedDiskImage | undefined {
     const { disk } = this.cpmOf('saveDiskImage');
+    // 中身と、その中身の版は、同じときに取る（`deliver` の後に版を読むと、渡していない変更まで、保存したことになる）。
+    const version = disk.mediumVersion(drive);
     const bytes = disk.readMedium(drive);
     const origin = this.diskOrigins[drive];
     if (origin === undefined || !this.board.history.isAtLatest) {
@@ -1033,11 +1038,15 @@ export class Workbench {
     }
     const name = diskImageFileName(origin, drive);
     deliver?.(name, bytes);
+    if (this.diskOrigins[drive] !== origin) {
+      // 渡している間に、別のディスクに入れ替わった: 保存したのは前のディスク。今のディスクの状態は、そのまま。
+      return { name, bytes };
+    }
     // 同じ名前で保存し直したときは、もとのオブジェクトをそのまま使う（写しの `disks` が、変わらない）。
     if (origin.kind !== 'image' || origin.name !== name) {
       this.diskOrigins[drive] = { kind: 'image', name };
     }
-    this.diskSavedVersions[drive] = disk.mediumVersion(drive);
+    this.diskSavedVersions[drive] = version;
     this.publish();
     return { name, bytes };
   }
