@@ -1,0 +1,290 @@
+// Z80 Lens DOS のファイル（os/cpm/。docs/architecture.md S3b-6）: ライセンスの行、ビルドの設定、
+// OS の中の定数がボードとディスクの形に合うこと、ビルド済みのイメージがソースと合うこと。
+
+import { spawnSync } from 'node:child_process';
+import { copyFileSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { describe, expect, it } from 'vitest';
+import {
+  DISK_BLANK_BYTE,
+  DISK_COMMAND_ACKNOWLEDGE_CHANGE,
+  DISK_COMMAND_READ,
+  DISK_COMMAND_REWIND,
+  DISK_COMMAND_WRITE,
+  DISK_DRIVE_COUNT,
+  DISK_SECTOR_SIZE,
+  DISK_STATUS_CHANGED,
+  DISK_STATUS_ERROR,
+  PORT_DISK_COMMAND,
+  PORT_DISK_DATA,
+  PORT_DISK_DRIVE,
+  PORT_DISK_SECTOR,
+  PORT_DISK_TRACK,
+  PORT_UART_DATA,
+  PORT_UART_STATUS,
+  UART_STATUS_RX_READY,
+  UART_STATUS_TX_READY,
+} from '../../src/core';
+import {
+  DISK_BLOCK_COUNT,
+  DISK_DIRECTORY_BLOCKS,
+  DISK_DIRECTORY_ENTRIES,
+  DISK_DIRECTORY_ENTRY_SIZE,
+  DISK_EMPTY_BYTE,
+  DISK_RECORDS_PER_EXTENT,
+  DISK_RECORD_SIZE,
+  DISK_RESERVED_TRACKS,
+  DISK_SECTORS_PER_TRACK,
+  FILE_EXTENSION_LENGTH,
+  FILE_NAME_LENGTH,
+} from '../../src/disk';
+import { OS_BASE, OS_DATA, TPA, loadOsImage, readSymbols, symbol } from './machine';
+
+const OS_DIR = fileURLToPath(new URL('../../os/cpm', import.meta.url));
+
+function read(path: string): string {
+  return readFileSync(join(OS_DIR, path), 'utf8');
+}
+
+const MAKEFILE = read('Makefile');
+const HEAD = read('src/head.s');
+const HEADER = read('src/os.h');
+const SOURCES = readdirSync(join(OS_DIR, 'src')).sort();
+
+/** POSIX の `cksum` の値（CRC。多項式 0x04C11DB7、中身の後ろに長さを足して、最後に反転）。 */
+function cksum(bytes: Uint8Array): number {
+  let crc = 0;
+  const feed = (byte: number): void => {
+    crc ^= (byte & 0xFF) << 24;
+    for (let bit = 0; bit < 8; bit++) {
+      crc = (crc & 0x80000000) !== 0 ? (crc << 1) ^ 0x04C11DB7 : crc << 1;
+    }
+  };
+  bytes.forEach(feed);
+  for (let length = bytes.length; length > 0; length = Math.floor(length / 256)) {
+    feed(length & 0xFF);
+  }
+  return ~crc >>> 0;
+}
+
+/** Makefile の `NAME := 値` の値。 */
+function makeVariable(name: string): string | undefined {
+  return new RegExp(`^${name} :?= (.*)$`, 'm').exec(MAKEFILE)?.[1];
+}
+
+/** os.h の `#define NAME 値` の値（数）。 */
+function define(name: string): number | undefined {
+  const match = new RegExp(`^#define ${name} (0x[0-9A-Fa-f]+|\\d+)\\b`, 'm').exec(HEADER);
+  return match?.[1] === undefined ? undefined : Number(match[1]);
+}
+
+/** head.s の `NAME = 値` の値（数）。 */
+function equate(name: string): number | undefined {
+  const match = new RegExp(`^${name}\\s*=\\s*(0x[0-9A-Fa-f]+|\\d+)\\b`, 'm').exec(HEAD);
+  return match?.[1] === undefined ? undefined : Number(match[1]);
+}
+
+describe('os/cpm のファイル', () => {
+  it('ソースは、入口のアセンブリ・共通のヘッダ・C のファイル', () => {
+    expect(SOURCES).toEqual(['bdos.c', 'ccp.c', 'head.s', 'os.h']);
+  });
+
+  it('どのソースと Makefile も、先頭の行が MIT のライセンスの印', () => {
+    expect(MAKEFILE.split('\n')[0]).toBe('# SPDX-License-Identifier: MIT');
+    for (const name of SOURCES) {
+      const first = read(`src/${name}`).split('\n')[0];
+      expect(first, name).toBe(name.endsWith('.s') ? '; SPDX-License-Identifier: MIT' : '/* SPDX-License-Identifier: MIT */');
+    }
+  });
+
+  it('ビルド済みは、イメージ・記号の一覧・ソースの検査の値だけ', () => {
+    expect(readdirSync(join(OS_DIR, 'build')).sort()).toEqual(['zlos.cksum', 'zlos.ihx', 'zlos.noi']);
+  });
+
+  it('途中のファイルのフォルダー（obj/）だけを、git に入れない', () => {
+    const ignored = read('.gitignore')
+      .split('\n')
+      .map((line) => line.trim())
+      .filter((line) => line !== '' && !line.startsWith('#'));
+    expect(ignored).toEqual(['obj/']);
+  });
+});
+
+describe('os/cpm/Makefile', () => {
+  it('コードと変数の番地が、テストの助けと、ビルド済みの記号の一覧に合う', () => {
+    const symbols = readSymbols();
+    expect(Number(makeVariable('OS_BASE'))).toBe(OS_BASE);
+    expect(Number(makeVariable('OS_DATA'))).toBe(OS_DATA);
+    expect(symbol(symbols, 's__CODE')).toBe(OS_BASE);
+    expect(symbol(symbols, 's__DATA')).toBe(OS_DATA);
+  });
+
+  it('SDCC のライブラリと起動コードを使わず、番地は変数から渡す', () => {
+    const flags = (makeVariable('LDFLAGS') ?? '').split(' ');
+    expect(flags).toEqual(['-mz80', '--no-std-crt0', '--nostdlib', '--code-loc', '$(OS_BASE)', '--data-loc', '$(OS_DATA)']);
+    expect((makeVariable('CFLAGS') ?? '').split(' ')).toEqual(['-mz80', '--opt-code-size', '-Isrc']);
+  });
+
+  it('リンクするのは、先頭に head、続けて src/ の C のファイルのすべて', () => {
+    const objects = (makeVariable('OS_OBJECTS') ?? '').split(' ');
+    expect(objects[0]).toBe('obj/head.rel');
+    const fromC = SOURCES.filter((name) => name.endsWith('.c')).map((name) => `obj/${name.replace(/\.c$/, '.rel')}`);
+    expect(objects.slice(1).sort()).toEqual(fromC.sort());
+  });
+
+  it('build/ が無くても作れる（写す前に、フォルダーを作る）', () => {
+    const recipe = MAKEFILE.split('\n').filter((line) => line.startsWith('\t'));
+    const made = recipe.indexOf('\tmkdir -p build');
+    const copied = recipe.findIndex((line) => line.includes(' build/'));
+    expect(made).toBeGreaterThanOrEqual(0);
+    expect(copied).toBeGreaterThan(made);
+  });
+
+  /**
+   * 一時のフォルダーに Makefile を置き、`files` の空のファイル（`/` で終わる名前はフォルダー）を作って、
+   * make clean を走らせる（SDCC は呼ばない）。終わりの値と、残ったもの（フォルダーは `/` で終わる名前）を返す。
+   */
+  function makeClean(files: readonly string[]): { readonly status: number | null; readonly left: string[] } {
+    const directory = mkdtempSync(join(tmpdir(), 'z80lens-os-clean-'));
+    try {
+      copyFileSync(join(OS_DIR, 'Makefile'), join(directory, 'Makefile'));
+      for (const name of files) {
+        if (name.endsWith('/')) {
+          mkdirSync(join(directory, name), { recursive: true });
+        } else {
+          writeFileSync(join(directory, name), '');
+        }
+      }
+      const result = spawnSync('make', ['clean'], { cwd: directory, encoding: 'utf8' });
+      // make を起動できなかったときは、その誤りを出す。
+      if (result.error !== undefined) {
+        throw result.error;
+      }
+      const left = readdirSync(directory, { recursive: true, encoding: 'utf8' })
+        .map((path) => (statSync(join(directory, path)).isDirectory() ? `${path}/` : path).split('\\').join('/'))
+        .sort();
+      return { status: result.status, left };
+    } finally {
+      rmSync(directory, { recursive: true, force: true });
+    }
+  }
+
+  it('make clean は、obj/ だけを消す（ソースとビルド済みは残す）', () => {
+    const kept = ['Makefile', 'build/', 'build/zlos.cksum', 'build/zlos.ihx', 'build/zlos.noi', 'src/', 'src/bdos.c', 'src/head.s', 'src/os.h'];
+    const result = makeClean(['src/', 'build/', 'obj/', ...kept.filter((name) => name.includes('/') && !name.endsWith('/')), 'obj/bdos.rel', 'obj/zlos.ihx', 'obj/zlos.map']);
+    expect(result.status).toBe(0);
+    expect(result.left).toEqual(kept);
+  });
+
+  it('make clean は、obj/ が無くても誤りにならない', () => {
+    const result = makeClean(['src/', 'src/bdos.c']);
+    expect(result.status).toBe(0);
+    expect(result.left).toEqual(['Makefile', 'src/', 'src/bdos.c']);
+  });
+});
+
+describe('OS の中の定数', () => {
+  it('head.s のポートとコマンドは、ボードの実装と同じ', () => {
+    expect(equate('UART_DATA')).toBe(PORT_UART_DATA);
+    expect(equate('UART_STATUS')).toBe(PORT_UART_STATUS);
+    expect(equate('DISK_DRIVE')).toBe(PORT_DISK_DRIVE);
+    expect(equate('DISK_TRACK')).toBe(PORT_DISK_TRACK);
+    expect(equate('DISK_SECTOR')).toBe(PORT_DISK_SECTOR);
+    expect(equate('DISK_COMMAND')).toBe(PORT_DISK_COMMAND);
+    expect(equate('DISK_DATA')).toBe(PORT_DISK_DATA);
+    expect(equate('DISK_REWIND')).toBe(DISK_COMMAND_REWIND);
+    expect(equate('DISK_READ')).toBe(DISK_COMMAND_READ);
+    expect(equate('DISK_WRITE')).toBe(DISK_COMMAND_WRITE);
+    expect(equate('DISK_ACK')).toBe(DISK_COMMAND_ACKNOWLEDGE_CHANGE);
+    expect(equate('SECTOR_SIZE')).toBe(DISK_SECTOR_SIZE);
+    expect(equate('TPA_START')).toBe(TPA);
+  });
+
+  it('head.s が見るステータスのビットは、ボードの実装と同じ', () => {
+    // 数を直に書いているところ（and a, #0xNN）を、名前のある定数に替えてあること。
+    expect(equate('UART_RX_READY')).toBe(UART_STATUS_RX_READY);
+    expect(equate('UART_TX_READY')).toBe(UART_STATUS_TX_READY);
+    expect(equate('DISK_ERROR')).toBe(DISK_STATUS_ERROR);
+    expect(equate('DISK_CHANGED')).toBe(DISK_STATUS_CHANGED);
+    expect(HEAD).not.toMatch(/and\s+a, #0x/);
+  });
+
+  it('os.h のディスクの形は、src/disk とデバイスの値と同じ', () => {
+    expect(define('DRIVE_COUNT')).toBe(DISK_DRIVE_COUNT);
+    expect(define('RECORD_SIZE')).toBe(DISK_RECORD_SIZE);
+    expect(define('SECTORS_PER_TRACK')).toBe(DISK_SECTORS_PER_TRACK);
+    expect(define('RESERVED_TRACKS')).toBe(DISK_RESERVED_TRACKS);
+    expect(define('BLOCK_COUNT')).toBe(DISK_BLOCK_COUNT);
+    expect(define('DIRECTORY_BLOCKS')).toBe(DISK_DIRECTORY_BLOCKS);
+    expect(define('DIRECTORY_ENTRIES')).toBe(DISK_DIRECTORY_ENTRIES);
+    expect(define('ENTRY_SIZE')).toBe(DISK_DIRECTORY_ENTRY_SIZE);
+    expect(define('RECORDS_PER_EXTENT')).toBe(DISK_RECORDS_PER_EXTENT);
+    expect(define('ALLOCATION_BYTES')).toBe(Math.ceil(DISK_BLOCK_COUNT / 8));
+    expect(define('EMPTY')).toBe(DISK_EMPTY_BYTE);
+    expect(define('EMPTY')).toBe(DISK_BLANK_BYTE);
+    expect(define('NAME_LENGTH')).toBe(FILE_NAME_LENGTH + FILE_EXTENSION_LENGTH);
+  });
+});
+
+describe('ビルド済みのイメージとソース', () => {
+  const image = loadOsImage();
+  const bytes = image.segments[0]?.bytes ?? [];
+  const text = String.fromCharCode(...Array.from(bytes));
+
+  it('cksum の計算は、POSIX の決まりの値になる（空・1 文字・よく使われる 9 文字）', () => {
+    const bytes = (value: string): Uint8Array => Uint8Array.from(value, (character) => character.charCodeAt(0));
+    expect(cksum(bytes(''))).toBe(4_294_967_295);
+    expect(cksum(bytes('a'))).toBe(1_220_704_766);
+    expect(cksum(bytes('123456789'))).toBe(930_766_865);
+  });
+
+  it('ビルド済みは、今のソースと Makefile から作ったもの（build/zlos.cksum の値が、今のファイルと合う）', () => {
+    // 合わないときは、os/cpm で make をし直す（SDCC が要る）。
+    const recorded = read('build/zlos.cksum')
+      .split('\n')
+      .filter((line) => line !== '')
+      .map((line) => {
+        const [crc, size, name] = line.split(/\s+/);
+        return { name, crc: Number(crc), size: Number(size) };
+      });
+    expect(recorded.map((entry) => entry.name).sort()).toEqual(['Makefile', ...SOURCES.map((name) => `src/${name}`)].sort());
+    expect((makeVariable('OS_SOURCES') ?? '').split(' ')).toEqual(recorded.map((entry) => entry.name));
+    for (const entry of recorded) {
+      const bytes = readFileSync(join(OS_DIR, entry.name ?? ''));
+      expect({ name: entry.name, crc: cksum(bytes), size: bytes.length }).toEqual(entry);
+    }
+  });
+
+  it('挨拶は bdos.c の文と同じで、TPA の大きさ（K。切り捨て）が OS の番地と合う', () => {
+    const banner = /"\\r\\n(Z80 Lens DOS [^"\\]*)\\r\\n"/.exec(read('src/bdos.c'))?.[1];
+    expect(banner).toBe(`Z80 Lens DOS (CP/M 2.2 compatible subset)  ${Math.floor((OS_BASE - TPA) / 1024)}K TPA`);
+    expect(text).toContain(`\r\n${banner}\r\n`);
+  });
+
+  it('ソースの中の文字列（C の "..."）は、どれもイメージの中にある（ビルドし直していないソースを見つける）', () => {
+    const strings: string[] = [];
+    for (const name of SOURCES.filter((source) => source.endsWith('.c'))) {
+      const code = read(`src/${name}`)
+        .replace(/\/\*[\s\S]*?\*\//g, '')
+        .replace(/^#include .*$/gm, '');
+      for (const match of code.matchAll(/"((?:[^"\\]|\\.)*)"/g)) {
+        strings.push((match[1] ?? '').replace(/\\r/g, '\r').replace(/\\n/g, '\n'));
+      }
+    }
+    expect(strings.length).toBeGreaterThan(1);
+    for (const value of strings) {
+      expect(value).not.toMatch(/\\/);
+      expect(text, JSON.stringify(value)).toContain(`${value}\0`);
+    }
+  });
+
+  it('記号の一覧の番地は、イメージの中身と合う（入口の JP の先が、記号の番地）', () => {
+    const symbols = readSymbols();
+    // 0x0005 の JP の先（BDOS の入口）は、名前の無いラベル。BIOS の入力（4 番目の JP）の先は _con_in。
+    const target = (index: number): number => (bytes[index * 3 + 1] ?? 0) | ((bytes[index * 3 + 2] ?? 0) << 8);
+    expect(target(4)).toBe(symbol(symbols, '_con_in'));
+    expect(symbol(symbols, '_con_in_end')).toBe(symbol(symbols, '_con_in') + 6);
+  });
+});
