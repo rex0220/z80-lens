@@ -63,6 +63,9 @@ export function revealEditorTop(view: EditorView): void {
  * CodeMirror は、ページ単位のカーソルの移動の後、カーソルが枠の中の同じ高さに来るように、ページも
  * 動かす（帯が無いころからの動き）。そのとき、枠の中の高さを、ページの側の余白にも使うので、画面の
  * 高さが低いと、カーソルが帯の下に入る・画面の下の外に出ることがある。帯が無いときは、何もしない。
+ *
+ * 帯の下の端と、画面の下の端のあいだ（それぞれ少し空ける）に、カーソルが収まらないほど低い画面では、
+ * いつも、帯のすぐ下に出すほうを取る（続けて呼んでも、ページが行き来しない）。
  */
 export function keepCursorVisible(view: EditorView): void {
   const win = view.dom.ownerDocument.defaultView;
@@ -77,10 +80,15 @@ export function keepCursorVisible(view: EditorView): void {
   }
   const top = covered + CURSOR_MARGIN;
   const bottom = (win.visualViewport?.height ?? win.innerHeight) - CURSOR_MARGIN;
-  if (cursor.top < top) {
-    win.scrollBy({ top: cursor.top - top, behavior: 'instant' });
+  const fits = cursor.bottom - cursor.top <= bottom - top;
+  let delta = 0;
+  if (cursor.top < top || !fits) {
+    delta = cursor.top - top;
   } else if (cursor.bottom > bottom) {
-    win.scrollBy({ top: cursor.bottom - bottom, behavior: 'instant' });
+    delta = cursor.bottom - bottom;
+  }
+  if (delta !== 0) {
+    win.scrollBy({ top: delta, behavior: 'instant' });
   }
 }
 
@@ -98,7 +106,13 @@ function pageMove(move: Command): Command {
       return false;
     }
     // CodeMirror が自分の描き直しを頼んだ後に頼むので、同じ描画の中で、その後に走る。
-    view.dom.ownerDocument.defaultView?.requestAnimationFrame(() => keepCursorVisible(view));
+    // それまでに文書が入れ替わったら（別の HEX・別のソースを出した）、前の文書のための確かめは、やめる。
+    const { doc } = view.state;
+    view.dom.ownerDocument.defaultView?.requestAnimationFrame(() => {
+      if (view.state.doc === doc) {
+        keepCursorVisible(view);
+      }
+    });
     return true;
   };
 }

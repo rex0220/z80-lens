@@ -1,5 +1,5 @@
 import { cursorPageDown, cursorPageUp, standardKeymap } from '@codemirror/commands';
-import { EditorSelection } from '@codemirror/state';
+import { EditorSelection, EditorState } from '@codemirror/state';
 import { EditorView, runScopeHandlers } from '@codemirror/view';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { PAGE_MOVE_KEYS, keepCursorVisible, revealEditorTop } from '../../../src/ui/editor/covered-margins';
@@ -458,6 +458,103 @@ describe.each(KINDS)('ページ単位のカーソルの移動の後で、カー�
     press(view, 'PageDown');
     runFrames();
     expect(scrolled).toEqual([80 - 99]);
+  });
+
+  it.each([
+    // [画面の高さ, カーソルの上の端, 下の端, 動かす量（無ければ undefined）]
+    // 高さ 17 px のカーソルが収まるのは、画面の高さ 121 px から（94 + 5 + 17 + 5）。
+    [100, 99, 116, undefined], // もう帯のすぐ下にある。下の端が画面の外でも、動かさない（行き来しない）。
+    [115, 99, 116, undefined],
+    [115, 93, 110, -6], // 下の端に合わせた位置（帯の下に 1 px 入る）からは、帯のすぐ下へ戻す。
+    [115, 120, 137, 21], // 下にあるときも、下の端ではなく、帯のすぐ下に合わせる。
+    [120.5, 99, 116, undefined], // 0.5 px 足りない。
+    [120.5, 104, 121, 5],
+    [121, 99, 116, undefined], // ちょうど収まる。
+    [121, 100, 117, 1], // ちょうど収まる高さでは、下の端に合わせる。
+    [121, 98, 115, -1],
+  ])('画面の高さ %d px・帯 94 px で、カーソルが %d〜%d px なら、%s', (height, top, bottom, expected) => {
+    const { view, scrolled, cursorAt, runFrames } = rig(kind, '94px', 200);
+    setViewport(height);
+    cursorAt({ top, bottom });
+    press(view, 'PageDown');
+    runFrames();
+    expect(scrolled).toEqual(expected === undefined ? [] : [expected]);
+  });
+
+  it('収まらないほど低い画面で、続けて確かめても、ページは行き来しない', () => {
+    const { view, scrolled, cursorAt } = rig(kind, '94px', 200);
+    setViewport(100);
+    let cursor = { top: 80, bottom: 97 };
+    for (let round = 0; round < 4; round += 1) {
+      cursorAt(cursor);
+      const before = scrolled.length;
+      keepCursorVisible(view);
+      // 動かしたぶんだけ、カーソルの位置が変わる（ページを進めると、カーソルは上がる）。
+      const moved = scrolled.slice(before).reduce((sum, amount) => sum + amount, 0);
+      cursor = { top: cursor.top - moved, bottom: cursor.bottom - moved };
+    }
+    expect(scrolled).toEqual([80 - 99]);
+    expect(cursor).toEqual({ top: 99, bottom: 116 });
+  });
+
+  it('読むのは、描き直しのときのカーソルの位置（キーを受けた時点の位置ではない）', () => {
+    // キーを受けた時点では見えていて、描き直しの後（CodeMirror がページを動かした後）は、帯の下。
+    const hidden = rig(kind, '94px', 200);
+    setViewport(450);
+    hidden.cursorAt({ top: 300, bottom: 317 });
+    press(hidden.view, 'PageDown');
+    hidden.cursorAt({ top: 62, bottom: 78 });
+    hidden.runFrames();
+    expect(hidden.scrolled).toEqual([62 - 99]);
+
+    // 逆: キーを受けた時点では帯の下で、描き直しの後は、見えている。
+    const shown = rig(kind, '94px', 200);
+    setViewport(450);
+    shown.cursorAt({ top: 62, bottom: 78 });
+    press(shown.view, 'PageDown');
+    shown.cursorAt({ top: 300, bottom: 317 });
+    shown.runFrames();
+    expect(shown.scrolled).toEqual([]);
+  });
+
+  it('描き直しまでに文書が入れ替わったら、前の文書のための確かめは、やめる', () => {
+    const { view, scrolled, cursorAt, runFrames } = rig(kind, '94px', 200);
+    setViewport(450);
+    cursorAt({ top: 62, bottom: 78 });
+    expect(press(view, 'PageDown')).toBe(true);
+    // 別の HEX・別のソースを出すときと同じく、状態を作り直す。
+    view.setState(EditorState.create({ doc: view.state.doc.toString() }));
+    runFrames();
+    expect(scrolled).toEqual([]);
+  });
+
+  it('描き直しまでに、文書を変えない変化（選択の移動）があっても、確かめる', () => {
+    const { view, scrolled, cursorAt, runFrames } = rig(kind, '94px', 200);
+    setViewport(450);
+    cursorAt({ top: 62, bottom: 78 });
+    press(view, 'PageDown');
+    view.dispatch({ selection: { anchor: 1 } });
+    runFrames();
+    expect(scrolled).toEqual([62 - 99]);
+  });
+
+  it('描き直しの前に、続けてキーが来ても、動かすのは 1 回', () => {
+    const { view, scrolled, log, cursorAt, runFrames } = rig(kind, '94px', 200);
+    setViewport(450);
+    view.dispatch({ selection: { anchor: 0 } });
+    press(view, 'PageDown');
+    press(view, 'PageUp');
+    expect(log).toEqual(['down', 'up']);
+    let cursor = { top: 62, bottom: 78 };
+    cursorAt(cursor);
+    vi.mocked(window.scrollBy).mockImplementation(((options: ScrollToOptions) => {
+      const amount = options.top ?? 0;
+      scrolled.push(amount);
+      cursor = { top: cursor.top - amount, bottom: cursor.bottom - amount };
+      cursorAt(cursor);
+    }) as typeof window.scrollBy);
+    runFrames();
+    expect(scrolled).toEqual([62 - 99]);
   });
 
   it('枠の上を出した後で、カーソルを確かめる（順は、戻す → もとの動き → 確かめて動かす）', () => {
