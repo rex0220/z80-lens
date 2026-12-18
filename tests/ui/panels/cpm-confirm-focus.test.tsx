@@ -110,6 +110,38 @@ describe('利用者が押して出した帯（ディスクに保存していな�
     expect(leaves).toEqual([]);
   });
 
+  // 押したボタンは、クリックの出来事から受け取る。Safari は、クリックしたボタンにフォーカスを置かないので、
+  // 押したときにフォーカスがあるところ（`document.activeElement`）へ戻してはいけない。
+  it.each(OPENERS)('%s: フォーカスが別のボタンにあるまま押しても、やめたら、押したボタンへ戻す', (_, find) => {
+    const { workbench, leaves } = renderApp();
+    makeDirty(workbench);
+    const other = screen.getByRole('button', { name: /Run/ }) as HTMLButtonElement;
+    other.focus();
+    let focusedAtClick: Element | null = null;
+    find().addEventListener('click', () => {
+      focusedAtClick = document.activeElement;
+    });
+    fireEvent.click(find());
+    expect(focusedAtClick).toBe(other);
+    expect(document.activeElement).toBe(cancelButton());
+    fireEvent.click(cancelButton());
+    expect(switchConfirm()).toBeNull();
+    expect(document.activeElement).toBe(find());
+    expect(document.activeElement).not.toBe(other);
+    expect(leaves).toEqual([]);
+  });
+
+  it.each(OPENERS)('%s: フォーカスが別のボタンにあるまま押しても、Esc でやめたら、押したボタンへ戻す', (_, find) => {
+    const { workbench } = renderApp();
+    makeDirty(workbench);
+    const other = screen.getByRole('button', { name: /Run/ }) as HTMLButtonElement;
+    other.focus();
+    fireEvent.click(find());
+    fireEvent.keyDown(cancelButton(), { key: 'Escape' });
+    expect(switchConfirm()).toBeNull();
+    expect(document.activeElement).toBe(find());
+  });
+
   it('文が、確かめの説明としてつながっている', () => {
     const { workbench } = renderApp();
     makeDirty(workbench);

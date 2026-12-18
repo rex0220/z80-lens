@@ -1346,4 +1346,198 @@ TEXT:   DB   "SENT FROM THE EDITOR",0x0D,0x0A,"$"
     expect(sentNotice()?.getAttribute('role')).toBe('status');
     expect(sentNotice()?.previousElementSibling?.tagName).toBe('HEADER');
   });
+
+  describe('部品を読んでいる間に、欄を閉じる（送るのを、やめる）', () => {
+    const CLOSERS = [
+      ['「やめる」', () => fireEvent.click(screen.getByRole('button', { name: 'やめる' }))],
+      ['Esc', () => fireEvent.keyDown(nameField(), { key: 'Escape' })],
+      ['開くボタン', () => fireEvent.click(opener())],
+    ] as const;
+
+    /** 標準モードのボードを少し動かしてから、送って、部品の読み込みで待たせる。 */
+    async function sendAndHold() {
+      const shell = await renderShell({ hold: true });
+      act(() => {
+        shell.standard.step();
+        shell.standard.step();
+        shell.standard.setSource(HELLO_COM);
+      });
+      const before = {
+        totalSteps: shell.standard.getSnapshot().totalSteps,
+        history: shell.standard.board.history.length,
+        pc: shell.standard.getSnapshot().cpu.PC,
+      };
+      expect(before.totalSteps).toBe(2);
+      expect(before.history).toBeGreaterThan(0);
+      await send();
+      expect(shell.cpm.calls()).toBe(1);
+      expect(loadingText()).toBe('CP/M モードを読み込み中…');
+      return { ...shell, before };
+    }
+
+    it.each(CLOSERS)('%s で閉じたら、読み終わっても切り替えない。標準モードのボードも、そのまま', async (_, close) => {
+      const { standard, cpm, before } = await sendAndHold();
+      close();
+      expect(sendForm()).toBeNull();
+      // 「読み込み中」は消えて、「CP/M」のボタンは、また押せる。
+      expect(loadingText()).toBe('');
+      expect(modeButton('CP/M').disabled).toBe(false);
+      await cpm.finish();
+      expect(pressedMode()).toEqual(['標準']);
+      expect(panelTitles()).toEqual(STANDARD_PANELS);
+      expect(sentNotice()).toBeNull();
+      expect(modeNotice()).toBeNull();
+      // 読み終わった Workbench は、1 回だけ捨てる。
+      expect(cpm.made).toHaveLength(1);
+      expect(cpm.made[0]).toMatchObject({ disposed: true, disposals: 1 });
+      // Reset していない（実行した数・履歴・PC・ソース）。
+      expect(standard.getSnapshot().totalSteps).toBe(before.totalSteps);
+      expect(standard.board.history.length).toBe(before.history);
+      expect(standard.getSnapshot().cpu.PC).toBe(before.pc);
+      expect(standard.getSnapshot().source).toBe(HELLO_COM);
+    });
+
+    it('やめた後に読めなかったら、知らせは出さない（理由は、記録へ）', async () => {
+      const { cpm, reported } = await sendAndHold();
+      fireEvent.click(screen.getByRole('button', { name: 'やめる' }));
+      const failure = new Error('offline');
+      await cpm.fail(failure);
+      expect(pressedMode()).toEqual(['標準']);
+      expect(modeNotice()).toBeNull();
+      expect(reported).toEqual([failure]);
+      expect(loadingText()).toBe('');
+    });
+
+    it('やめた後、すぐに「CP/M」のボタンで入れる（前の回は捨てる。入るのは、何も足していない CP/M モード）', async () => {
+      const { cpm } = await sendAndHold();
+      fireEvent.click(screen.getByRole('button', { name: 'やめる' }));
+      fireEvent.click(modeButton('CP/M'));
+      expect(cpm.calls()).toBe(2);
+      expect(loadingText()).toBe('CP/M モードを読み込み中…');
+      // 前の回（送り）が、先に読み終わる。まだ切り替えない。後の回の「読み込み中」も、消さない。
+      await cpm.finish();
+      expect(pressedMode()).toEqual(['標準']);
+      expect(loadingText()).toBe('CP/M モードを読み込み中…');
+      expect(modeButton('CP/M').disabled).toBe(true);
+      expect(cpm.made[0]).toMatchObject({ disposed: true, disposals: 1 });
+      await cpm.finish();
+      expect(pressedMode()).toEqual(['CP/M']);
+      expect(cpm.files).toEqual([[expect.objectContaining({ name: 'PROG.COM' })], undefined]);
+      expect(sentNotice()).toBeNull();
+      expect(driveOrigin('A')).toBe('初期ディスク');
+      expect(cpm.made[1]?.disposed).toBe(false);
+    });
+
+    it('やめた後、もう一度送れる（入るのは、後から送ったほう）', async () => {
+      const { cpm } = await sendAndHold();
+      fireEvent.click(screen.getByRole('button', { name: 'やめる' }));
+      await send('second');
+      expect(cpm.calls()).toBe(2);
+      await cpm.finish();
+      expect(pressedMode()).toEqual(['標準']);
+      expect(loadingText()).toBe('CP/M モードを読み込み中…');
+      await cpm.finish();
+      expect(pressedMode()).toEqual(['CP/M']);
+      expect(sentNotice()?.getAttribute('data-com-sent')).toBe('SECOND.COM');
+      expect(driveOrigin('A')).toBe('初期ディスク + SECOND.COM');
+      expect(cpm.made.map(({ disposed }) => disposed)).toEqual([true, false]);
+    });
+
+    it('やめた後で前の回が読めなくても、後から始めた回の「読み込み中」と結果は、そのまま', async () => {
+      const { cpm, reported } = await sendAndHold();
+      fireEvent.click(screen.getByRole('button', { name: 'やめる' }));
+      fireEvent.click(modeButton('CP/M'));
+      await cpm.fail(new Error('first'));
+      expect(reported).toHaveLength(1);
+      expect(modeNotice()).toBeNull();
+      expect(loadingText()).toBe('CP/M モードを読み込み中…');
+      await cpm.finish();
+      expect(pressedMode()).toEqual(['CP/M']);
+    });
+
+    it('「CP/M」のボタンで始めた読み込みは、欄を閉じても、やめない', async () => {
+      const { cpm } = await renderShell({ hold: true });
+      fireEvent.click(opener());
+      fireEvent.click(modeButton('CP/M'));
+      expect(cpm.calls()).toBe(1);
+      fireEvent.click(screen.getByRole('button', { name: 'やめる' }));
+      expect(sendForm()).toBeNull();
+      expect(loadingText()).toBe('CP/M モードを読み込み中…');
+      await cpm.finish();
+      expect(pressedMode()).toEqual(['CP/M']);
+      expect(cpm.made[0]?.disposed).toBe(false);
+    });
+
+    it('送って切り替わった（欄が消えた）後も、戻って、また送れる', async () => {
+      const { standard, cpm } = await renderShell();
+      act(() => standard.setSource(HELLO_COM));
+      await send();
+      await waitFor(() => expect(pressedMode()).toEqual(['CP/M']));
+      fireEvent.click(modeButton('標準'));
+      expect(pressedMode()).toEqual(['標準']);
+      expect(loadingText()).toBe('');
+      expect(modeButton('CP/M').disabled).toBe(false);
+      await send('again');
+      await waitFor(() => expect(pressedMode()).toEqual(['CP/M']));
+      expect(cpm.calls()).toBe(2);
+      expect(sentNotice()?.getAttribute('data-com-sent')).toBe('AGAIN.COM');
+    });
+
+    it('読んでいる間は、名前を変えられない', async () => {
+      await sendAndHold();
+      expect(nameField().readOnly).toBe(true);
+    });
+  });
+
+  describe('入れたプログラムの帯は、A: にそのプログラムがあるあいだだけ出す', () => {
+    async function sent() {
+      const shell = await renderShell();
+      act(() => shell.standard.setSource(HELLO_COM));
+      await send();
+      await waitFor(() => expect(sentNotice()).not.toBeNull());
+      return shell.cpm.made[0]!.workbench;
+    }
+
+    it('A: の「初期ディスクに戻す」を押したら、帯を閉じる（プログラムは、もう無い）', async () => {
+      const workbench = await sent();
+      fireEvent.click(screen.getByRole('button', { name: '初期ディスクに戻す' }));
+      expect(driveOrigin('A')).toBe('初期ディスク');
+      expect(workbench.readDiskFile(0, 'PROG.COM')).toBeUndefined();
+      expect(sentNotice()).toBeNull();
+    });
+
+    it.each([
+      ['空のディスクにする', (workbench: Workbench) => workbench.resetDisk(0, 'blank')],
+      ['イメージを開く', (workbench: Workbench) => workbench.loadDiskImage(0, 'other.img', KIT.createInitialDisk())],
+    ] as const)('A: を入れ替えたら（%s）、帯を閉じる', async (_, replace) => {
+      const workbench = await sent();
+      act(() => {
+        replace(workbench);
+      });
+      expect(driveOrigin('A')).not.toContain('PROG.COM');
+      expect(sentNotice()).toBeNull();
+    });
+
+    it('B: を変えても、Reset しても、A: にファイルを足しても、帯は残る', async () => {
+      const workbench = await sent();
+      act(() => {
+        expect(workbench.addDiskFile(1, 'note.txt', Uint8Array.of(0x41))).toMatchObject({ ok: true });
+        expect(workbench.resetDisk(1, 'blank')).toBe(true);
+        expect(workbench.addDiskFile(0, 'more.txt', Uint8Array.of(0x42))).toMatchObject({ ok: true });
+        workbench.reset();
+      });
+      expect(driveOrigin('A')).toBe('初期ディスク + PROG.COM');
+      expect(sentNotice()).not.toBeNull();
+    });
+
+    it('閉じた帯は、出し直さない', async () => {
+      const workbench = await sent();
+      fireEvent.click(within(sentNotice()!).getByRole('button', { name: '閉じる' }));
+      expect(sentNotice()).toBeNull();
+      act(() => {
+        workbench.reset();
+      });
+      expect(sentNotice()).toBeNull();
+    });
+  });
 });

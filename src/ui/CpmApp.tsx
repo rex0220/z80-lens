@@ -80,6 +80,11 @@ export function CpmApp({ workbench, initialLang, onLangChange, onLeave, startupH
   const [pending, setPending] = useState<PendingSwitch>();
   const [dropNotice, setDropNotice] = useState(false);
   const [sentNotice, setSentNotice] = useState(sent !== undefined);
+  // 送ったプログラムの知らせは、A: が「初期ディスク + そのファイル」のあいだだけ出す。A: を入れ替えたら
+  // （初期ディスクに戻す・空にする・イメージを開く）、そのプログラムは、もう無い。
+  const originA = snapshot.disks[0]?.origin;
+  const sentOnDisk =
+    sent !== undefined && originA?.kind === 'initial' && originA.added?.includes(sent.fileName) === true;
   const diskDirty = snapshot.disks.some((drive) => drive.dirty);
   // 「保存していない変更があります」の確かめを出したまま、保存して変更が無くなったら、確かめを閉じる
   // （標準モードへは、切り替えない。サンプルと URL の確かめは、残す）。
@@ -158,7 +163,7 @@ export function CpmApp({ workbench, initialLang, onLangChange, onLeave, startupH
           <ControlPanel workbench={workbench} snapshot={snapshot} />
         </header>
 
-        {sent !== undefined && sentNotice ? (
+        {sent !== undefined && sentNotice && sentOnDisk ? (
           <CpmSentNotice program={sent} onDismiss={() => setSentNotice(false)} />
         ) : null}
         {dropNotice ? <CpmDropNotice onDismiss={() => setDropNotice(false)} /> : null}

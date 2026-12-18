@@ -16,6 +16,11 @@ export interface ComSendControl {
   readonly busy: boolean;
   /** プログラムができたときに呼ぶ（A: に入れて、CP/M モードへ切り替える）。 */
   readonly onSend: (program: ComProgram) => void;
+  /**
+   * 欄が閉じたときに呼ぶ（「やめる」・Esc・開くボタン・HEX を出した・パネルが消えた）。`onSend` の後で、
+   * CP/M モードの部品を読んでいる途中なら、その切り替えをやめる。途中でなければ、何もしない。
+   */
+  readonly onCancel: () => void;
 }
 
 /**
@@ -76,6 +81,11 @@ export function ComSendForm({ id, workbench, source, control, onClose }: ComSend
   const alive = useRef(false);
   const [problem, setProblem] = useState<Problem>();
   const [assembling, setAssembling] = useState(false);
+  // 閉じたときに呼ぶ `onCancel` の、いちばん新しいもの（下の effect は、初めの 1 回だけなので）。
+  const cancel = useRef(control.onCancel);
+  useEffect(() => {
+    cancel.current = control.onCancel;
+  });
 
   useEffect(() => {
     alive.current = true;
@@ -84,6 +94,8 @@ export function ComSendForm({ id, workbench, source, control, onClose }: ComSend
     input.current?.select();
     return () => {
       alive.current = false;
+      // 閉じたら、送りの途中の切り替えをやめる（アセンブルの途中なら、上の `alive` で送らない）。
+      cancel.current();
     };
   }, []);
 
@@ -163,6 +175,9 @@ export function ComSendForm({ id, workbench, source, control, onClose }: ComSend
             ref={input}
             type="text"
             value={control.name}
+            // 送っている途中（アセンブル・部品の読み込み）は、名前を変えられない（送る名前と、欄の名前を
+            // 食い違わせない）。フォーカスは残したいので、`disabled` ではなく、読むだけにする。
+            readOnly={busy}
             onChange={(event) => control.onNameChange(event.target.value)}
             spellCheck={false}
             autoComplete="off"

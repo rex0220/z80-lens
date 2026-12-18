@@ -101,6 +101,10 @@ export function ModeShell({
   // 出している画面と、読み込み中かどうか。続けて押されたときに、描き直しを待たずに見る。
   const current = useRef(view);
   const loadingNow = useRef(false);
+  // 読み込みの回の番号と、今の読み込みが「CP/M へ送る…」のものか。欄を閉じて送りをやめたら、番号を進める
+  // （前の回の読み込みが後から終わっても、切り替えない）。
+  const loadRequest = useRef(0);
+  const sendLoading = useRef(false);
   // 画面を外した後に読み終わった Workbench は、使わずに捨てる。
   const mounted = useRef(false);
   // ここが捨てた Workbench。同じものを、二度は捨てない（後始末の確かめが 2 つ残っていても、捨てるのは 1 回）。
@@ -141,16 +145,21 @@ export function ModeShell({
       if (loadingNow.current || current.current.mode !== 'standard') {
         return;
       }
+      const request = ++loadRequest.current;
       loadingNow.current = true;
+      sendLoading.current = program !== undefined;
       setLoading(true);
       setModeNotice(undefined);
       void loadCpm(program === undefined ? undefined : [{ name: program.fileName, data: program.bytes }])
         .then(
           (workbench) => {
-            if (!mounted.current) {
+            // 画面を外した後と、やめた回（`cancelSend`）の Workbench は、使わずに捨てる。標準モードの
+            // ボードにも触らない。
+            if (!mounted.current || request !== loadRequest.current) {
               discard(workbench);
               return;
             }
+            loadingNow.current = false;
             // 要件の「Reset と履歴の消去」。実行も止まる。
             standard.reset();
             show({
@@ -162,12 +171,17 @@ export function ModeShell({
           },
           (error: unknown) => {
             report(error);
-            if (mounted.current) {
+            // やめた回の失敗は、知らせない（もう、切り替えようとしていない）。
+            if (mounted.current && request === loadRequest.current) {
               setModeNotice('cpmLoadFailed');
             }
           },
         )
         .finally(() => {
+          // やめた回は、やめたときに戻してある（その後に始めた回の「読み込み中」を、消さない）。
+          if (request !== loadRequest.current) {
+            return;
+          }
           loadingNow.current = false;
           if (mounted.current) {
             setLoading(false);
@@ -176,6 +190,21 @@ export function ModeShell({
     },
     [discard, loadCpm, report, show, standard],
   );
+
+  /**
+   * 「CP/M へ送る…」の欄が閉じた。送りのための読み込みの途中なら、切り替えをやめる（読み終わった
+   * Workbench は捨てる。標準モードのボードは、そのまま）。「CP/M」のボタンで始めた読み込みは、やめない。
+   */
+  const cancelSend = useCallback(() => {
+    if (!loadingNow.current || !sendLoading.current) {
+      return;
+    }
+    loadRequest.current += 1;
+    loadingNow.current = false;
+    if (mounted.current) {
+      setLoading(false);
+    }
+  }, []);
 
   const leaveCpm = useCallback(
     (request: LeaveCpmRequest) => {
@@ -211,7 +240,7 @@ export function ModeShell({
       startupScreenOpen={view.startup.screenOpen}
       startupPendingSampleId={view.startup.pendingSampleId}
       modeControl={<ModeToggle mode="standard" loading={loading} onSelect={() => enterCpm()} />}
-      comSend={{ name: comName, onNameChange: setComName, busy: loading, onSend: enterCpm }}
+      comSend={{ name: comName, onNameChange: setComName, busy: loading, onSend: enterCpm, onCancel: cancelSend }}
       modeNotice={
         modeNotice === undefined ? null : <ModeNotice kind={modeNotice} onDismiss={() => setModeNotice(undefined)} />
       }

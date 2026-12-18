@@ -943,7 +943,7 @@ describe('履歴の過去の位置', () => {
     expect(message('B')).toEqual({
       kind: 'error',
       role: 'alert',
-      text: '履歴の過去の位置では、ディスクの操作はできません。最新の位置へ戻ってから操作してください。',
+      text: '履歴の過去の位置では、ディスクを変える操作と「イメージを保存」はできません（この操作は、行いませんでした）。最新の位置で、もう一度操作してください。ファイルごとの「保存」は、過去の位置でもできます。',
     });
     expect(origin('B').kind).toBe('blank');
   });
@@ -956,7 +956,7 @@ describe('履歴の過去の位置', () => {
     fireEvent.click(within(confirm('B')!).getByRole('button', { name: '入れ替える' }));
     expect(names(1)).toEqual(['MINE.TXT']);
     expect(confirm('B')).toBeNull();
-    expect(message('B')?.text).toBe('履歴の過去の位置では、ディスクの操作はできません。最新の位置へ戻ってから操作してください。');
+    expect(message('B')?.text).toBe('履歴の過去の位置では、ディスクを変える操作と「イメージを保存」はできません（この操作は、行いませんでした）。最新の位置で、もう一度操作してください。ファイルごとの「保存」は、過去の位置でもできます。');
   });
 
   it.each([
@@ -972,7 +972,7 @@ describe('履歴の過去の位置', () => {
     await slow.finish();
     expect(names(1)).toEqual([]);
     expect(origin('B').kind).toBe('blank');
-    expect(message('B')).toEqual({ kind: 'error', role: 'alert', text: '履歴の過去の位置では、ディスクの操作はできません。最新の位置へ戻ってから操作してください。' });
+    expect(message('B')).toEqual({ kind: 'error', role: 'alert', text: '履歴の過去の位置では、ディスクを変える操作と「イメージを保存」はできません（この操作は、行いませんでした）。最新の位置で、もう一度操作してください。ファイルごとの「保存」は、過去の位置でもできます。' });
   });
 
   it('描き直しをはさまずに、過去の位置へ行って戻っても、入れない', async () => {
@@ -988,7 +988,7 @@ describe('履歴の過去の位置', () => {
     expect(workbench.board.history.isAtLatest).toBe(true);
     await slow.finish();
     expect(names(1)).toEqual([]);
-    expect(message('B')?.text).toBe('履歴の過去の位置では、ディスクの操作はできません。最新の位置へ戻ってから操作してください。');
+    expect(message('B')?.text).toBe('履歴の過去の位置では、ディスクを変える操作と「イメージを保存」はできません（この操作は、行いませんでした）。最新の位置で、もう一度操作してください。ファイルごとの「保存」は、過去の位置でもできます。');
   });
 
   it('過去の位置で読み始めたファイルは、読み終わる前に最新の位置へ戻っても、入れない', async () => {
@@ -1000,7 +1000,7 @@ describe('履歴の過去の位置', () => {
     act(() => workbench.goToLatest());
     await slow.finish();
     expect(names(1)).toEqual([]);
-    expect(message('B')?.text).toBe('履歴の過去の位置では、ディスクの操作はできません。最新の位置へ戻ってから操作してください。');
+    expect(message('B')?.text).toBe('履歴の過去の位置では、ディスクを変える操作と「イメージを保存」はできません（この操作は、行いませんでした）。最新の位置で、もう一度操作してください。ファイルごとの「保存」は、過去の位置でもできます。');
   });
 
   it('読み始める前に過去の位置へ行って戻ったのなら、入れる（読んでいるあいだだけを見る）', async () => {
@@ -1042,7 +1042,7 @@ describe('履歴の過去の位置', () => {
     expect(file.reads()).toBe(0);
     expect(names(1)).toEqual(['MINE.TXT']);
     expect(confirm('B')).toBeNull();
-    expect(message('B')).toEqual({ kind: 'error', role: 'alert', text: '履歴の過去の位置では、ディスクの操作はできません。最新の位置へ戻ってから操作してください。' });
+    expect(message('B')).toEqual({ kind: 'error', role: 'alert', text: '履歴の過去の位置では、ディスクを変える操作と「イメージを保存」はできません（この操作は、行いませんでした）。最新の位置で、もう一度操作してください。ファイルごとの「保存」は、過去の位置でもできます。' });
     // 最新の位置へ戻っても、読み始めない（もう一度、選び直す）。
     act(() => workbench.goToLatest());
     await act(async () => {
@@ -1717,7 +1717,7 @@ describe('ファイルを 1 つずつ保存する（S3c-5）', () => {
       ['保存', 'README.TXT を保存', false],
     ]);
     expect(saveButton('A', 'README.TXT').title).toBe(
-      'このファイルを、ディスクにあるままダウンロードします（128 バイトの倍数。テキストの終わりには 0x1A の詰め物が付きます）。ディスクは変わりません。',
+      'このファイルを、ディスクにあるままダウンロードします（128 バイトの倍数。長さが 128 バイトの倍数でないテキストの終わりには、0x1A の詰め物が入っています）。ディスクは変わりません。',
     );
     expect(saveButton('A', 'README.TXT').type).toBe('button');
     // 行の 3 つ目の欄にある。
@@ -1889,7 +1889,7 @@ describe('ファイルを 1 つずつ保存する（S3c-5）', () => {
       ['Save', 'Save README.TXT'],
     ]);
     expect(saveButton('A', 'README.TXT').title).toBe(
-      'Downloads this file as it is on the disk (a multiple of 128 bytes; a text file ends with 0x1A padding). The disk is not changed.',
+      'Downloads this file as it is on the disk (a multiple of 128 bytes; a text file whose length is not a multiple of 128 ends with 0x1A padding). The disk is not changed.',
     );
     fireEvent.click(saveButton('A', 'README.TXT'));
     expect(saved.map(({ name }) => name)).toEqual(['README.TXT']);

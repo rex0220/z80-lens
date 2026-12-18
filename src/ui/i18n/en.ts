@@ -358,7 +358,7 @@ export const en = {
     saveFile: 'Save',
     saveFileLabel: (name: string) => `Save ${name}`,
     saveFileTitle:
-      'Downloads this file as it is on the disk (a multiple of 128 bytes; a text file ends with 0x1A padding). The disk is not changed.',
+      'Downloads this file as it is on the disk (a multiple of 128 bytes; a text file whose length is not a multiple of 128 ends with 0x1A padding). The disk is not changed.',
     noFiles: 'No files',
     summary: (files: string, freeKb: string) => `${files} files, ${freeKb} KB free`,
     openImage: 'Open image…',
@@ -394,7 +394,8 @@ export const en = {
       /** ブラウザに渡せなかった（「変更あり」は、そのまま）。 */
       saveFailed: 'Could not start the download. The disk and its unsaved changes are unchanged.',
       fileMissing: (name: string) => `${name} is no longer on the disk.`,
-      inPast: 'Disk operations are not available at a past history position. Go back to the latest position first.',
+      inPast:
+        'At a past history position, operations that change a disk and "Save image" are not available, so this was not done. Try again at the latest position. Saving a single file works at a past position too.',
     },
   },
 
@@ -431,7 +432,7 @@ export const en = {
       nameLabel: 'Program name',
       submit: 'Put on A: and switch to CP/M mode',
       cancel: 'Cancel',
-      hint: 'Assembles the source in the editor and puts it on drive A: in CP/M mode as a .COM file. The board in Standard mode is not changed. Start the source with ORG 0x0100.',
+      hint: 'Assembles the source in the editor and puts it on drive A: in CP/M mode as a .COM file. The program is not loaded onto the Standard board. Switching to CP/M mode resets the Standard board and clears its history (the source is kept). Start the source with ORG 0x0100.',
       problems: {
         badName:
           'Enter a name of 1 to 8 letters, digits or symbols. Spaces and < > . , ; : = ? * [ ] cannot be used.',

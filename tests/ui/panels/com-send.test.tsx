@@ -51,10 +51,12 @@ interface Options {
 interface HarnessProps {
   readonly workbench: Workbench;
   readonly sent: ComProgram[];
+  /** `onCancel` が呼ばれるたびに、そのときの名前の欄の値を足す。 */
+  readonly cancelled: string[];
   readonly options: Options;
 }
 
-function Harness({ workbench, sent, options }: HarnessProps) {
+function Harness({ workbench, sent, cancelled, options }: HarnessProps) {
   const snapshot = useWorkbench(workbench);
   const [name, setName] = useState(options.name ?? 'PROG');
   return (
@@ -64,7 +66,14 @@ function Harness({ workbench, sent, options }: HarnessProps) {
       comSend={
         options.withoutControl === true
           ? undefined
-          : { name, onNameChange: setName, busy: options.busy === true, onSend: (program) => sent.push(program) }
+          : {
+              name,
+              onNameChange: setName,
+              busy: options.busy === true,
+              onSend: (program) => sent.push(program),
+              // 描くたびに、新しい関数を渡す（部品は、いちばん新しいものを呼ぶ）。
+              onCancel: () => cancelled.push(name),
+            }
       }
     />
   );
@@ -78,13 +87,14 @@ async function renderPanel(options: Options = {}) {
   }
   workbench.setSource(options.source ?? HELLO);
   const sent: ComProgram[] = [];
+  const cancelled: string[] = [];
   const { unmount } = render(
     <StrictMode>
-      <Harness workbench={workbench} sent={sent} options={options} />
+      <Harness workbench={workbench} sent={sent} cancelled={cancelled} options={options} />
     </StrictMode>,
     { wrapper: langWrapper(options.lang ?? 'ja') },
   );
-  return { workbench, sent, unmount };
+  return { workbench, sent, cancelled, unmount };
 }
 
 function opener(): HTMLButtonElement {
@@ -232,7 +242,7 @@ describe('開くボタン', () => {
     const element = openForm();
     const hint = within(element).getByText(/^エディタのソースをアセンブルして/);
     expect(hint.textContent).toBe(
-      'エディタのソースをアセンブルして、CP/M モードの A: に .COM のファイルとして入れます。標準モードのボードは変わりません。ソースは ORG 0x0100 で始めてください。',
+      'エディタのソースをアセンブルして、CP/M モードの A: に .COM のファイルとして入れます。標準モードのボードには載せません。CP/M モードへ切り替えると、標準モードのボードは Reset され、履歴は消えます（ソースは残ります）。ソースは ORG 0x0100 で始めてください。',
     );
     expect(nameField().getAttribute('aria-describedby')).toBe(hint.id);
     expect(nameField().hasAttribute('aria-invalid')).toBe(false);
@@ -493,6 +503,30 @@ describe('待っているあいだ', () => {
     unmount();
   });
 
+  it('アセンブルを待っているあいだは、名前を変えられない（読むだけ。フォーカスは残る）。終わったら、変えられる', async () => {
+    const deferred = deferredAssembler();
+    const { sent } = await renderPanel({ assembler: deferred.assembler });
+    openForm();
+    expect(nameField().readOnly).toBe(false);
+    nameField().focus();
+    await submit();
+    expect(nameField().readOnly).toBe(true);
+    expect(nameField().disabled).toBe(false);
+    expect(document.activeElement).toBe(nameField());
+    // 「やめる」は、押せるまま。
+    expect((screen.getByRole('button', { name: 'やめる' }) as HTMLButtonElement).disabled).toBe(false);
+    await deferred.finish(0);
+    expect(sent.map(({ fileName }) => fileName)).toEqual(['PROG.COM']);
+    expect(nameField().readOnly).toBe(false);
+  });
+
+  it('CP/M モードの部品を読んでいる間も、名前を変えられない', async () => {
+    await renderPanel({ busy: true });
+    openForm();
+    expect(nameField().readOnly).toBe(true);
+    expect(nameField().disabled).toBe(false);
+  });
+
   it('CP/M モードの部品を読んでいる間は、送るボタンを押せない（送っても、何もしない）', async () => {
     const deferred = deferredAssembler();
     const { sent } = await renderPanel({ assembler: deferred.assembler, busy: true });
@@ -500,6 +534,68 @@ describe('待っているあいだ', () => {
     expect(submitButton().disabled).toBe(true);
     await submit();
     expect(deferred.sources).toEqual([]);
+    expect(sent).toEqual([]);
+  });
+});
+
+describe('欄が閉じたことを、外へ伝える（onCancel。読み込みの途中の切り替えを、やめさせる）', () => {
+  it('開いただけでは、伝えない（開発のときの StrictMode のつなぎ直しの分を除く）', async () => {
+    const { cancelled } = await renderPanel();
+    openForm();
+    const opened = cancelled.length;
+    fireEvent.change(nameField(), { target: { value: 'ABC' } });
+    expect(cancelled).toHaveLength(opened);
+  });
+
+  it('呼ぶのは、いちばん新しく渡された関数（開いた後に描き直されていても）', async () => {
+    const { cancelled } = await renderPanel();
+    openForm();
+    fireEvent.change(nameField(), { target: { value: 'ABC' } });
+    fireEvent.click(screen.getByRole('button', { name: 'やめる' }));
+    expect(cancelled.at(-1)).toBe('ABC');
+  });
+
+  it.each([
+    ['「やめる」', () => fireEvent.click(screen.getByRole('button', { name: 'やめる' }))],
+    ['Esc', () => fireEvent.keyDown(nameField(), { key: 'Escape' })],
+    ['開くボタン', () => fireEvent.click(opener())],
+  ] as const)('%s で閉じたら、伝える', async (_, close) => {
+    const { cancelled } = await renderPanel();
+    openForm();
+    const opened = cancelled.length;
+    close();
+    expect(form()).toBeNull();
+    expect(cancelled).toHaveLength(opened + 1);
+  });
+
+  it('Intel HEX を出して閉じたときも、伝える', async () => {
+    const { workbench, cancelled } = await renderPanel();
+    openForm();
+    const opened = cancelled.length;
+    act(() => {
+      expect(workbench.loadHex('one.hex', HEX_TEXT).status).toBe('loaded');
+    });
+    expect(form()).toBeNull();
+    expect(cancelled).toHaveLength(opened + 1);
+  });
+
+  it('パネルが消えたときも、伝える', async () => {
+    const { cancelled, unmount } = await renderPanel();
+    openForm();
+    const opened = cancelled.length;
+    unmount();
+    expect(cancelled).toHaveLength(opened + 1);
+  });
+
+  it('アセンブルの途中で閉じたら、伝えて、送らない', async () => {
+    const deferred = deferredAssembler();
+    const { sent, cancelled } = await renderPanel({ assembler: deferred.assembler });
+    openForm();
+    await submit();
+    const opened = cancelled.length;
+    fireEvent.click(screen.getByRole('button', { name: 'やめる' }));
+    expect(cancelled).toHaveLength(opened + 1);
+    await deferred.finish(0);
     expect(sent).toEqual([]);
   });
 });
@@ -550,7 +646,7 @@ describe('英語', () => {
       'Cancel',
     ]);
     expect(within(element).getByText(/^Assembles the source/).textContent).toBe(
-      'Assembles the source in the editor and puts it on drive A: in CP/M mode as a .COM file. The board in Standard mode is not changed. Start the source with ORG 0x0100.',
+      'Assembles the source in the editor and puts it on drive A: in CP/M mode as a .COM file. The program is not loaded onto the Standard board. Switching to CP/M mode resets the Standard board and clears its history (the source is kept). Start the source with ORG 0x0100.',
     );
   });
 

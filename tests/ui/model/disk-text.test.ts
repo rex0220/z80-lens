@@ -64,8 +64,8 @@ const CASES: readonly (readonly [DiskMessage, string, string, boolean])[] = [
   ],
   [
     { kind: 'error', error: 'in-past' },
-    '履歴の過去の位置では、ディスクの操作はできません。最新の位置へ戻ってから操作してください。',
-    'Disk operations are not available at a past history position. Go back to the latest position first.',
+    '履歴の過去の位置では、ディスクを変える操作と「イメージを保存」はできません（この操作は、行いませんでした）。最新の位置で、もう一度操作してください。ファイルごとの「保存」は、過去の位置でもできます。',
+    'At a past history position, operations that change a disk and "Save image" are not available, so this was not done. Try again at the latest position. Saving a single file works at a past position too.',
     true,
   ],
 ];
