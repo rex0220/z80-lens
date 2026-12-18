@@ -117,6 +117,14 @@ function assertImage(image: Uint8Array): void {
   }
 }
 
+/**
+ * イメージの写し（別のメモリの、普通の `Uint8Array`）。`slice()` は使わない: `Uint8Array` を継いだ型
+ * （Node.js の `Buffer`）の `slice()` は、同じメモリを指すので、渡したイメージを書き換えてしまう。
+ */
+function copyOf(image: Uint8Array): Uint8Array {
+  return new Uint8Array(image);
+}
+
 /** ディレクトリの `index` 番目（0〜63）の件の、イメージの中の位置。 */
 function entryOffset(index: number): number {
   const position = index * DISK_DIRECTORY_ENTRY_SIZE;
@@ -304,7 +312,7 @@ export function deleteFile(image: Uint8Array, name: string): Uint8Array | undefi
   if (field === undefined) {
     return undefined;
   }
-  const next = image.slice();
+  const next = copyOf(image);
   return eraseEntries(next, field) > 0 ? next : undefined;
 }
 
@@ -323,7 +331,7 @@ export function writeFile(image: Uint8Array, name: string, data: Uint8Array): Wr
   if (field === undefined) {
     return { ok: false, error: 'bad-name' };
   }
-  const next = image.slice();
+  const next = copyOf(image);
   const replaced = eraseEntries(next, field) > 0;
 
   const records = Math.ceil(data.length / DISK_RECORD_SIZE);

@@ -1,7 +1,9 @@
 // ディスクの中のファイルの読み書き（docs/architecture.md S3b-5）。
 
+import { Buffer } from 'node:buffer';
 import { describe, expect, it } from 'vitest';
 import {
+  DISK_FILE_CAPACITY,
   DISK_IMAGE_SIZE,
   buildDisk,
   checkDiskImage,
@@ -83,6 +85,12 @@ describe('名前（toCpmFileName）', () => {
     ['区切り ]', 'a]b'],
     ['拡張子に使えない文字', 'a.b c'],
     ['ASCII でない文字', 'メモ.txt'],
+    ['大文字にすると SS になる文字', '\u00DF.txt'],
+    ['大文字にすると S になる文字', '\u017F.txt'],
+    ['大文字にすると I になる文字', '\u0131.com'],
+    ['大文字にすると FF になる文字', '\uFB00.bin'],
+    ['拡張子の、大文字にすると SS になる文字', 'A.\u00DF'],
+    ['8 文字に収まるように見える、大文字にすると増える文字', '123456\u00DF.ABC'],
     ['制御文字', 'a\tb.txt'],
     ['DEL', 'a\u007Fb'],
   ])('使えない: %s', (_name, value) => {
@@ -147,6 +155,51 @@ describe('writeFile と readFile', () => {
     expect(readFile(disk, 'hello.com')).toEqual(padded(data));
     expect(listFiles(disk)).toEqual([{ name: 'HELLO.COM', size: 384, records: 3 }]);
     expect(diskUsage(disk)).toEqual({ usedBlocks: 1, freeBlocks: 240, freeBytes: 245_760, usedEntries: 1, freeEntries: 63 });
+  });
+
+  it('大文字にすると ASCII になる名前で、別のファイルを置き換えない・読まない・消さない', () => {
+    // `'\u00DF.txt'.toUpperCase()` は `SS.TXT`。
+    expect('\u00DF.txt'.toUpperCase()).toBe('SS.TXT');
+    const disk = written(writeFile(createBlankDisk(), 'SS.TXT', content(10, 1)));
+    const before = disk.slice();
+    expect(writeFile(disk, '\u00DF.txt', content(10, 2))).toEqual({ ok: false, error: 'bad-name' });
+    expect(readFile(disk, '\u00DF.txt')).toBeUndefined();
+    expect(deleteFile(disk, '\u00DF.txt')).toBeUndefined();
+    expect(disk).toEqual(before);
+  });
+
+  describe('渡したイメージが Buffer（slice が同じメモリを指す型）でも、書き換えない', () => {
+    const original = (): Buffer => Buffer.from(written(writeFile(createBlankDisk(), 'A.TXT', content(10, 1))));
+
+    it('入らなかった置き換え（ディスクがいっぱい）', () => {
+      const disk = original();
+      const before = new Uint8Array(disk);
+      expect(writeFile(disk, 'A.TXT', new Uint8Array(DISK_FILE_CAPACITY + 1))).toEqual({ ok: false, error: 'disk-full' });
+      expect(new Uint8Array(disk)).toEqual(before);
+      expect(listFiles(disk)).toEqual([{ name: 'A.TXT', size: 128, records: 1 }]);
+    });
+
+    it('入った書き込み。返したイメージは、別のメモリ', () => {
+      const disk = original();
+      const before = new Uint8Array(disk);
+      const next = written(writeFile(disk, 'A.TXT', content(10, 2)));
+      expect(new Uint8Array(disk)).toEqual(before);
+      expect(readFile(next, 'A.TXT')?.[0]).toBe(content(10, 2)[0]);
+      next[0] = 0x12;
+      expect(new Uint8Array(disk)).toEqual(before);
+    });
+
+    it('消す。返したイメージは、別のメモリ', () => {
+      const disk = original();
+      const before = new Uint8Array(disk);
+      const next = deleteFile(disk, 'A.TXT');
+      expect(next === undefined ? undefined : listFiles(next)).toEqual([]);
+      expect(new Uint8Array(disk)).toEqual(before);
+      if (next !== undefined) {
+        next[0] = 0x12;
+      }
+      expect(new Uint8Array(disk)).toEqual(before);
+    });
   });
 
   it('渡したイメージは書き換えない', () => {

@@ -12,6 +12,9 @@ export const FILE_NAME_FIELD_LENGTH = FILE_NAME_LENGTH + FILE_EXTENSION_LENGTH;
 /** 名前に使えない文字（コマンドの行の区切りと、ワイルドカード）。空白・制御文字・ASCII でない文字も使えない。 */
 const FORBIDDEN = '<>.,;:=?*[]';
 
+/** ASCII でない文字（1 つでもあれば、名前に使えない）。 */
+const NOT_ASCII = /[\u0080-\uFFFF]/;
+
 function isNameCharacter(character: string): boolean {
   const code = character.charCodeAt(0);
   return code > 0x20 && code < 0x7F && !FORBIDDEN.includes(character);
@@ -23,9 +26,15 @@ function isNameCharacter(character: string): boolean {
  *
  * 区切りは、最後の `.`。名前は 1〜8 文字、拡張子は 0〜3 文字。小文字は大文字にする。
  *
+ * 文字は、大文字にする**前**に確かめる（`ß` → `SS`、`ı` → `I` のように、大文字にすると ASCII の別の名前に
+ * なる文字がある。そのまま通すと、別のファイルを置き換える）。
+ *
  * @returns 収まらない、使えない文字がある、名前が空の場合は undefined。
  */
 export function encodeFileName(name: string): Uint8Array | undefined {
+  if (NOT_ASCII.test(name)) {
+    return undefined;
+  }
   const upper = name.toUpperCase();
   const dot = upper.lastIndexOf('.');
   const base = dot < 0 ? upper : upper.slice(0, dot);

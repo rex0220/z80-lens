@@ -196,7 +196,8 @@ export class Board {
    * @throws `mode` が知らない値、`historyCapacity` が 1 以上の整数でない場合。
    */
   constructor(options: BoardOptions = {}) {
-    const mode = options.mode ?? 'standard';
+    // `??` にしない（null は、知らないモードとして断る）。
+    const mode = options.mode === undefined ? 'standard' : options.mode;
     if (mode !== 'standard' && mode !== 'cpm') {
       throw new RangeError(`Board mode must be 'standard' or 'cpm': ${describeValue(mode)}`);
     }

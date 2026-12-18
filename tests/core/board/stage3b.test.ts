@@ -147,7 +147,7 @@ describe('Board: モード', () => {
   });
 
   it('知らないモードは断る', () => {
-    for (const mode of ['CPM', 'cp/m', '', 0, false]) {
+    for (const mode of ['CPM', 'cp/m', '', 0, false, null]) {
       expect(() => new Board({ mode: mode as BoardMode })).toThrow(RangeError);
     }
   });

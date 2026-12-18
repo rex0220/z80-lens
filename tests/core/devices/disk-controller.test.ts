@@ -321,17 +321,27 @@ describe('DiskController: 書く', () => {
     ['トラック 77', 0, 77, 1],
     ['セクタ 0', 0, 0, 0],
     ['セクタ 27', 1, 0, 27],
-  ] as const)('範囲の外（%s）は誤り。ディスクは変わらない', (_name, drive, track, sector) => {
+  ] as const)('範囲の外（%s）は誤り。ディスクもバッファも変わらない', (_name, drive, track, sector) => {
     const disk = new DiskController();
-    disk.write(PORT_DISK_DATA, 0x11);
+    const filled = Array.from({ length: 128 }, (_, index) => (index * 17 + 0x53) & 0xFF);
+    for (const byte of filled) {
+      disk.write(PORT_DISK_DATA, byte);
+    }
+    disk.read(PORT_DISK_DATA); // 位置を 1 にしておく（誤りでも、位置は 0 に戻る）
     select(disk, drive, track, sector);
     disk.write(PORT_DISK_COMMAND, DISK_COMMAND_WRITE);
     expect(disk.read(PORT_DISK_COMMAND) & DISK_STATUS_ERROR).toBe(DISK_STATUS_ERROR);
     expect(disk.getState().position).toBe(0);
+    expect(Array.from(disk.peekBuffer())).toEqual(filled);
     expect(disk.getState().mediumVersions).toEqual([0, 0]);
     for (const each of [0, 1]) {
       expect(disk.readMedium(each).every((byte) => byte === 0xE5)).toBe(true);
     }
+    // バッファを入れ直さずに、正しい場所へ書ける。
+    select(disk, 0, 76, 26);
+    disk.write(PORT_DISK_COMMAND, DISK_COMMAND_WRITE);
+    expect(disk.read(PORT_DISK_COMMAND) & DISK_STATUS_ERROR).toBe(0);
+    expect(Array.from(disk.readMedium(0).subarray(-128))).toEqual(filled);
   });
 });
 
@@ -466,15 +476,25 @@ describe('DiskController: 変化（巻き戻し）', () => {
     return changes;
   }
 
-  it('届け先が無い間は、変化を作らない', () => {
+  it('届け先を途中から付けると、付けた後の変化だけが届き、戻すと付ける前の状態になる', () => {
     const disk = new DiskController();
     disk.setMedium(0, patterned(1));
     select(disk, 0, 1, 1);
     disk.write(PORT_DISK_COMMAND, DISK_COMMAND_READ);
     disk.read(PORT_DISK_DATA);
     disk.write(PORT_DISK_DATA, 1);
+    const before = visible(disk);
     const changes = collect(disk);
     expect(changes).toHaveLength(0);
+    disk.write(PORT_DISK_DATA, 0x42);
+    expect(changes).toHaveLength(1);
+    const after = visible(disk);
+    expect(after).not.toEqual(before);
+    changes[0]?.undo();
+    expect(visible(disk)).toEqual(before);
+    changes[0]?.redo();
+    expect(visible(disk)).toEqual(after);
+    expect(changes).toHaveLength(1);
   });
 
   it('レジスタ・読む・データの読み書き・書く・位置を戻す、のどれも戻せて、やり直せる', () => {
