@@ -6,6 +6,7 @@ import { App } from '../../../src/ui/App';
 import { CpmApp } from '../../../src/ui/CpmApp';
 import type { Lang } from '../../../src/ui/i18n';
 import { buildCpmKit } from '../../../src/ui/model/cpm-kit';
+import { ModeToggle } from '../../../src/ui/panels/ModeToggle';
 import { Workbench } from '../../../src/ui/model/workbench';
 import { FakeClock } from '../../helpers/fake-clock';
 
@@ -39,7 +40,14 @@ async function renderMode(mode: Mode, lang: Lang = 'ja'): Promise<Workbench> {
   }
   const workbench = new Workbench({ clock, assembler: createAsm80Adapter() });
   expect((await workbench.loadSource(COUNTER)).status).toBe('loaded');
-  render(<App workbench={workbench} initialLang={lang} />);
+  // 実際の画面（ModeShell）と同じく、モードの切り替えを題の部分に入れる。
+  render(
+    <App
+      workbench={workbench}
+      initialLang={lang}
+      modeControl={<ModeToggle mode="standard" onSelect={() => undefined} />}
+    />,
+  );
   return workbench;
 }
 
@@ -154,8 +162,13 @@ describe.each(MODES)('操作の帯の骨組み（%s）', (mode) => {
       '検索',
       'ウォッチポイント',
     ]);
-    // 題の部分のもの（モード・言語など）は、すべて、実行の操作より前。
-    expect(order.slice(0, start)).toEqual(expect.arrayContaining(['JA', 'EN']));
+    // 題の部分のもの（サンプル・HEX・モード・言語）は、この順で、すべて、実行の操作より前。
+    // （`input:file` は、「Intel HEX を開く…」のボタンが開く、見えない入力。）
+    expect(order.slice(0, start)).toEqual(
+      mode === 'cpm'
+        ? ['select', '標準', 'CP/M', 'JA', 'EN']
+        : ['select', 'Intel HEX を開く…', 'input:file', '標準', 'CP/M', 'JA', 'EN'],
+    );
     const title = part('title');
     for (const element of Array.from(title.querySelectorAll('button, select, input'))) {
       expect(element.compareDocumentPosition(part('run')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
@@ -190,6 +203,35 @@ describe.each(MODES)('操作の帯の骨組み（%s）', (mode) => {
     }
     // 残る帯は、下のパネルが透けないように、塗ってある。
     expect(classes(part('bar'))).toContain('lg:bg-panel');
+  });
+
+  it('残る帯は、縦に並ぶ 1 つの箱として、枠と塗りを持つ。狭い画面では、行のそれぞれが枠と塗りを持つ', async () => {
+    await renderMode(mode);
+    // 広い画面: 残す部分が、実行の行と履歴の行を縦に並べる箱になり、左右と上下の枠・塗り・内側の余白を持つ。
+    expect(classes(part('bar'))).toEqual(
+      expect.arrayContaining(['lg:flex-col', 'lg:gap-3', 'lg:border', 'lg:border-line', 'lg:bg-panel', 'lg:px-4', 'lg:py-2']),
+    );
+    // 狭い画面: 残る実行の行が、四方の枠・塗り・内側の余白を持つ。
+    expect(classes(part('run'))).toEqual(
+      expect.arrayContaining(['max-lg:border', 'max-lg:border-line', 'max-lg:bg-panel', 'max-lg:px-4', 'max-lg:py-2']),
+    );
+    // 狭い画面: 流れる履歴の行は、左右の枠と塗りで、上下の部分とつながって見える。
+    expect(classes(historyRow())).toEqual(
+      expect.arrayContaining(['max-lg:border-x', 'max-lg:border-line', 'max-lg:bg-panel', 'max-lg:px-4', 'max-lg:pt-3']),
+    );
+    // 広い画面では、行そのものは枠も塗りも持たない（箱が持つ）。どの幅でも効く枠・塗りの指定は、行には無い。
+    for (const row of [part('run'), historyRow()]) {
+      expect(classes(row).filter((name) => /^(border|bg-|p[xytb]?-)/.test(name))).toEqual([]);
+    }
+    expect(classes(part('bar')).filter((name) => /^(border|bg-|p[xytb]?-|flex)/.test(name))).toEqual([]);
+    // 角の丸みは、残る帯と、その中の行には付けない（上の題・下の流れる部分と、まっすぐつながる）。
+    for (const element of [part('bar'), part('run'), historyRow()]) {
+      expect(classes(element).filter((name) => name.includes('rounded'))).toEqual([]);
+    }
+    // 上の題と、下の流れる部分も、同じ枠の色と塗り。
+    for (const element of [part('title'), part('rest')]) {
+      expect(classes(element)).toEqual(expect.arrayContaining(['border', 'border-line', 'bg-panel', 'px-4']));
+    }
   });
 
   it('ヘッダーの 3 つの部分は、すき間なしでつながり、知らせの帯と main のあいだには、すき間がある', async () => {
