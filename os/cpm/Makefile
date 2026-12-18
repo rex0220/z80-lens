@@ -40,8 +40,8 @@ BUILT := build/zlos.ihx build/zlos.noi $(APPS) $(APPS:.ihx=.noi)
 SOURCES := Makefile src/head.s src/os.h src/bdos.c src/bdos_file.c src/ccp.c apps/com_crt0.s apps/cpm.h apps/hello.c apps/copy.c
 
 .PHONY: all clean
-# 型の決まり（%）で作る途中のファイル（OS の C の .rel と、サンプルの .rel）を、make が消さないようにする。
-.SECONDARY: $(OS_OBJECTS) $(APPS:build/%.ihx=obj/app_%.rel)
+# サンプルの .rel は、型の決まり（%）で作る途中のファイル。make が消さないようにする。
+.SECONDARY: $(APPS:build/%.ihx=obj/app_%.rel)
 
 # 検査の値は、最後に作る（どれかの組み立てが止まったら、古い値のまま残る）。
 all: $(BUILT) build/sources.cksum
@@ -52,7 +52,9 @@ obj:
 obj/head.rel: src/head.s Makefile | obj
 	$(SDAS) -plosgffw $@ $<
 
-obj/%.rel: src/%.c src/os.h Makefile | obj
+# OS の C の .rel は、名前を挙げた規則にする（型の決まりだけで作ると、下のリンクの規則も型の決まりなので、
+# make が途中のファイルとして扱い、リンクの後に消す）。
+$(filter-out obj/head.rel,$(OS_OBJECTS)): obj/%.rel: src/%.c src/os.h Makefile | obj
 	$(SDCC) $(CFLAGS) -c $< -o $@
 
 # リンクは obj/ の下で行い、イメージと記号の一覧だけを build/ に写す。記号の一覧（.noi）も、作るものとして

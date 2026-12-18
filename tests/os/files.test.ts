@@ -2,7 +2,20 @@
 // OS の中の定数がボードとディスクの形に合うこと、ビルド済みのイメージがソースと合うこと。
 
 import { spawnSync } from 'node:child_process';
-import { chmodSync, copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import {
+  chmodSync,
+  copyFileSync,
+  cpSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  utimesSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -198,7 +211,7 @@ describe('os/cpm/Makefile', () => {
   });
 
   it('ターゲットを 2 つ並べた規則は、どれも型の決まり（%）（型が無いと、別々の 2 つの規則になり、make -j で 2 回走る）', () => {
-    const rules = MAKEFILE.split('\n').filter((line) => /^[^\t#.][^=]*:/.test(line) && !line.includes(':='));
+    const rules = MAKEFILE.split('\n').filter((line) => /^[^\t#.$][^=]*:/.test(line) && !line.includes(':='));
     const several = rules.filter((line) => (line.split(':')[0] ?? '').trim().split(/\s+/).length > 1);
     expect(several).toEqual(['%/zlos.ihx %/zlos.noi: $(OS_OBJECTS)', 'build/%.ihx build/%.noi: obj/com_crt0.rel obj/app_%.rel']);
     for (const line of several) {
@@ -209,10 +222,11 @@ describe('os/cpm/Makefile', () => {
   });
 
   it('ソースは、ヘッダと Makefile が変わっても作り直す', () => {
-    const rules = MAKEFILE.split('\n').filter((line) => /^obj\/\S+\.rel:/.test(line));
+    const rules = MAKEFILE.split('\n').filter((line) => /^(obj\/\S+\.rel|\$\(\S+ \S+\)):/.test(line));
     expect(rules).toEqual([
       'obj/head.rel: src/head.s Makefile | obj',
-      'obj/%.rel: src/%.c src/os.h Makefile | obj',
+      // OS の C の .rel は、名前を挙げた規則（型の決まりだけにすると、make がリンクの後に消す）。
+      '$(filter-out obj/head.rel,$(OS_OBJECTS)): obj/%.rel: src/%.c src/os.h Makefile | obj',
       'obj/com_crt0.rel: apps/com_crt0.s Makefile | obj',
       'obj/app_%.rel: apps/%.c apps/cpm.h Makefile | obj',
     ]);
@@ -220,7 +234,7 @@ describe('os/cpm/Makefile', () => {
 
   it('サンプルの途中のファイル（.rel）を、make が消さない（次の make が、何もせずに済む）', () => {
     const secondary = MAKEFILE.split('\n').filter((line) => line.startsWith('.SECONDARY'));
-    expect(secondary).toEqual(['.SECONDARY: $(OS_OBJECTS) $(APPS:build/%.ihx=obj/app_%.rel)']);
+    expect(secondary).toEqual(['.SECONDARY: $(APPS:build/%.ihx=obj/app_%.rel)']);
   });
 
   /**
@@ -248,7 +262,8 @@ describe('os/cpm/Makefile', () => {
       directory,
       run: () => {
         rmSync(log, { force: true });
-        const result = spawnSync('make', ['-j8', 'SDCC=./fake-sdcc', 'SDAS=./fake-sdas'], { cwd: directory, encoding: 'utf8' });
+        // 終わらない make（古い make の、並列の不具合）で、テストの全体を止めない。
+        const result = spawnSync('make', ['-j8', 'SDCC=./fake-sdcc', 'SDAS=./fake-sdas'], { cwd: directory, encoding: 'utf8', timeout: 20_000 });
         if (result.error !== undefined) {
           throw result.error;
         }
@@ -277,6 +292,39 @@ describe('os/cpm/Makefile', () => {
         expect(readdirSync(join(build.directory, 'build')).sort(), name).toEqual(built);
       }
       expect(build.run()).toEqual([]);
+    } finally {
+      build.dispose();
+    }
+  });
+
+  it('make clean の後の make は、OS もサンプルも、コンパイルからやり直す', () => {
+    const build = fakeBuild();
+    try {
+      build.run();
+      // 時刻を、ソース → ビルド済みの順に、昔へずらす（make は、秒の単位で比べることがある）。
+      const now = Date.now() / 1000;
+      const age = (folder: string, seconds: number): void => {
+        for (const name of readdirSync(join(build.directory, folder))) {
+          utimesSync(join(build.directory, folder, name), now - seconds, now - seconds);
+        }
+      };
+      utimesSync(join(build.directory, 'Makefile'), now - 60, now - 60);
+      age('src', 60);
+      age('apps', 60);
+      age('build', 30);
+      const clean = spawnSync('make', ['clean'], { cwd: build.directory, encoding: 'utf8' });
+      expect(clean.status, clean.stderr).toBe(0);
+      expect(existsSync(join(build.directory, 'obj'))).toBe(false);
+      expect(build.run()).toEqual(['obj/copy.ihx', 'obj/hello.ihx', 'obj/zlos.ihx']);
+      expect(readdirSync(join(build.directory, 'obj')).filter((name) => name.endsWith('.rel')).sort()).toEqual([
+        'app_copy.rel',
+        'app_hello.rel',
+        'bdos.rel',
+        'bdos_file.rel',
+        'ccp.rel',
+        'com_crt0.rel',
+        'head.rel',
+      ]);
     } finally {
       build.dispose();
     }
