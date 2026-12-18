@@ -1,14 +1,21 @@
 # SPDX-License-Identifier: MIT
 #
-# Z80 Lens DOS（CP/M 2.2 互換の小さな OS）を、SDCC（4.2 以降）で組み立てる。
+# Z80 Lens DOS（CP/M 2.2 互換の小さな OS）と、サンプルの .COM を、SDCC（4.2 以降）で組み立てる。
 #
-#   make         build/ の下に、OS のイメージ（zlos.ihx）、記号の一覧（zlos.noi）、ソースの検査の値（zlos.cksum）を作る
+#   make         build/ の下に、次を作る
+#                  zlos.ihx・zlos.noi   OS のイメージと、記号の一覧
+#                  hello.ihx・copy.ihx  サンプルのプログラム（0x0100 から。初期ディスクに入れるときに .COM にする）
+#                  hello.noi・copy.noi  サンプルの記号の一覧
+#                  sources.cksum        ビルド済みの元になった、ソースの検査の値
 #   make clean   途中のファイル（obj/）を消す（build/ の下は残す）
 #
 # メモリ: コードと定数は OS_BASE（0xD000）から、変数は OS_DATA（0xF800）から、スタックは 0xFFFF から下へ。
 # 0x0006 の値（TPA の上の端）が OS_BASE になる。OS_BASE を変えたら、src/bdos.c の挨拶の「51K TPA」も直す。
 # SDCC のライブラリは使わない（--nostdlib。足りない関数があれば、リンクで誤りになる）。
 # src/head.rel を、リンクの先頭に渡す（決まった番地の入口が、コードの先頭に来るように）。
+#
+# サンプルの .COM（apps/）: コードと定数は 0x0100 から。変数は、そのすぐ後ろに続く（--data-loc 0）。
+# apps/com_crt0.rel を、リンクの先頭に渡す（プログラムの入口が 0x0100 に来るように）。
 
 SDCC ?= sdcc
 SDAS ?= sdasz80
@@ -21,13 +28,21 @@ LDFLAGS := -mz80 --no-std-crt0 --nostdlib --code-loc $(OS_BASE) --data-loc $(OS_
 
 OS_OBJECTS := obj/head.rel obj/bdos.rel obj/bdos_file.rel obj/ccp.rel
 
-# ビルド済みが、どのソースから作ったものかを残す（build/zlos.cksum。POSIX の cksum の値）。
+APP_BASE := 0x0100
+APP_CFLAGS := -mz80 --opt-code-size -Iapps
+APP_LDFLAGS := -mz80 --no-std-crt0 --nostdlib --code-loc $(APP_BASE) --data-loc 0
+APPS := build/hello.ihx build/copy.ihx
+
+# ビルド済みが、どのソースから作ったものかを残す（build/sources.cksum。POSIX の cksum の値）。
 # ソースを直して make し忘れると、テスト（tests/os/files.test.ts）が、値の違いで見つける。
-OS_SOURCES := Makefile src/head.s src/os.h src/bdos.c src/bdos_file.c src/ccp.c
+SOURCES := Makefile src/head.s src/os.h src/bdos.c src/bdos_file.c src/ccp.c apps/com_crt0.s apps/cpm.h apps/hello.c apps/copy.c
 
 .PHONY: all clean
+# サンプルの .rel は、型の決まり（%）で作る途中のファイル。make が消さないようにする。
+.SECONDARY: $(APPS:build/%.ihx=obj/app_%.rel)
 
-all: build/zlos.ihx
+# 検査の値は、最後に作る（どれかの組み立てが止まったら、古い値のまま残る）。
+all: build/zlos.ihx $(APPS) build/sources.cksum
 
 obj:
 	mkdir -p obj
@@ -44,7 +59,21 @@ build/zlos.ihx: $(OS_OBJECTS)
 	mkdir -p build
 	cp obj/zlos.ihx build/zlos.ihx
 	cp obj/zlos.noi build/zlos.noi
-	cksum $(OS_SOURCES) > build/zlos.cksum
+
+obj/com_crt0.rel: apps/com_crt0.s Makefile | obj
+	$(SDAS) -plosgffw $@ $<
+
+obj/app_%.rel: apps/%.c apps/cpm.h Makefile | obj
+	$(SDCC) $(APP_CFLAGS) -c $< -o $@
+
+build/%.ihx: obj/com_crt0.rel obj/app_%.rel
+	$(SDCC) $(APP_LDFLAGS) -o obj/$*.ihx obj/com_crt0.rel obj/app_$*.rel
+	mkdir -p build
+	cp obj/$*.ihx build/$*.ihx
+	cp obj/$*.noi build/$*.noi
+
+build/sources.cksum: $(SOURCES) build/zlos.ihx $(APPS)
+	cksum $(SOURCES) > $@
 
 clean:
 	rm -rf ./obj

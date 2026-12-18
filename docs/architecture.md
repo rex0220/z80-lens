@@ -7897,17 +7897,19 @@ B: の初めは、空のディスク。
     ├── src/                # head.s、os.h、bdos.c（振り分けとコンソール）、bdos_file.c（ファイル）、ccp.c
     ├── apps/               # com_crt0.s、cpm.h（BDOS を呼ぶ関数）、hello.c、copy.c
     ├── disk/               # README.TXT（初期ディスクに入れるテキスト）
-    └── build/              # ビルド済み（リポジトリに置く）: OS の zlos.ihx・zlos.noi（記号の一覧）・zlos.cksum（ソースの検査の値）、hello.ihx、copy.ihx
+    └── build/              # ビルド済み（リポジトリに置く）: OS の zlos.ihx・zlos.noi（記号の一覧）、サンプルの hello.ihx・hello.noi・copy.ihx・copy.noi、sources.cksum（OS とサンプルのソースの検査の値）
 
 ビルド済みのものは `.ihx`（文字）で置く。`.COM`（バイナリ）は置かず、初期ディスクを組み立てるときに、`.ihx` の `0x0100` からのバイトを取り出して `.COM` にする。
 
 ### S3b-7. サイトへの入れ方
 
-* `src/roms/cpm/index.ts`: `os/cpm/build/*.ihx` と `os/cpm/disk/README.TXT` を、文字として読む（`?raw`）だけのモジュール。`src/` で `os/` を指すのは、ここだけ（テストが見る）。
-* 組み立ては `src/ui/model/cpm-kit.ts`（React・DOM を使わない）: `.ihx` を `src/loader/` で読み、OS の `ProgramImage`（入口 `0xD003`）と、`src/disk/` の `buildDisk` で初期ディスクを作る。
-* **読むのは、CP/M モードを選んだとき**（`import('../roms/cpm')`）。Vite が別のファイルに分け、`index.html` は先読みしない。読めなかったとき（オフラインなど）は、標準モードのままにして、知らせを出す。
-* `check:dist` に足す確かめ: OS のイメージの目印（`.ihx` の行）が、`index.html` が読むファイル（先読みを含む）の中に無く、`dist/` のほかのファイルの中にちょうど 1 つあること。
-* `src/ui/theme.css` に `@source not '../../os'` を足す（Tailwind が、C のソースの語をクラスの名前と取り違えないように。`bsp/` と同じ）。`vite.config.ts` は、`os/cpm/` の下を読めるようにする（`tests/` を断つ仕組みは、そのまま）。
+* `src/roms/cpm/index.ts`: `os/cpm/build/` の 3 つの `.ihx` と `os/cpm/disk/README.TXT` を、文字として読む（`?raw`）だけのモジュール。部品をまとめた `CPM_PARTS`（OS の HEX、初期ディスクに入れるプログラムの名前と HEX、テキストの名前と中身）を出す。`src/` で `os/` を指すのは、ここだけ（テストが見る）。`?raw` の型は、となりの `raw-text.d.ts`（`*.ihx?raw`・`*.TXT?raw` だけ。画面の型の設定には Vite の型があるが、根とテストの設定には無い）。
+* 組み立ては `src/ui/model/cpm-kit.ts`（React・DOM を使わない）の `buildCpmKit(parts)`: 部品は引数で受け取り、`src/roms/` は読まない（`sample-choice.ts` と同じ形）。`.ihx` を `src/loader/` で読み、OS の `ProgramImage`（入口 `0xD003`）と、`src/disk/` の `buildDisk` で初期ディスクを作る。返すのは、OS のイメージと、初期ディスクを新しく作る関数（呼ぶたびに別のバイト列）。
+  * OS のイメージは、いちばん小さい番地が `0xD000` であること。プログラムは、`0x0100` からのひと続きであること（そのバイトが `.COM`）。テキストは ASCII（印字できる文字・タブ・改行）で、改行（LF・CR LF・CR）を CR LF にして入れる。合わなければ投げる（部品の作りの誤り）。
+  * `src/ui/model/` が読んでよい層に、`src/disk/` の公開の入口を足す（境界のテスト）。
+* **読むのは、CP/M モードを選んだとき**: `src/ui/cpm-kit-loader.ts` の `loadCpmKit()` が、`import('../roms/cpm')` で読んで組み立てる。Vite が別のファイルに分け、`index.html` は先読みしない。`src/roms/cpm/` を読むのは、この `import()` だけ（テストが見る）。読めなかったとき（オフラインなど）は、標準モードのままにして、知らせを出す。
+* `check:dist` に足す確かめ: OS のイメージの目印（`zlos.ihx` の頭の 45 バイト。そのままの文字・16 進の文字・Base64）が、**始めに読むファイル**の中に無く、`dist/` のほかのファイルの中にちょうど 1 つあること。始めに読むファイルは、`index.html` が読むファイル（先読みを含む）と、そこから普通の import（`import … from`・`import "…"`・`export … from`）でたどれる JavaScript（`import()` はたどらない）。
+* `src/ui/theme.css` に `@source not '../../os'` を足す（Tailwind が、C のソースの語をクラスの名前と取り違えないように。`bsp/` と同じ）。`vite.config.ts` は変えない（`os/` を断つ仕組みは無く、プロジェクトの根の下なので、開発サーバーも読める。`tests/` を断つ仕組みは、そのまま）。
 * MCP のまとまり（`dist-mcp/`）には入れない（`src/mcp/` は `src/roms/cpm/` も `src/disk/` も import しない。境界のテストが見る）。
 
 ### S3b-8. UI
@@ -8087,7 +8089,7 @@ B: の初めは、空のディスク。
 
 **ステップ 3（OS その 1: 入口・BIOS・コンソールの BDOS・CCP のプロンプト）**
 
-* `os/cpm/`（新しい）: `Makefile`、`.gitignore`（`obj/`）、`src/head.s`・`os.h`・`bdos.c`・`ccp.c`、`build/zlos.ihx`・`zlos.noi`・`zlos.cksum`。
+* `os/cpm/`（新しい）: `Makefile`、`.gitignore`（`obj/`）、`src/head.s`・`os.h`・`bdos.c`・`ccp.c`、`build/zlos.ihx`・`zlos.noi`・`zlos.cksum`（ステップ 5 で、サンプルのソースも入れて `sources.cksum` に名前を替えた）。
   * `head.s`: `0xD000` の `JP`、BIOS の入口の 17 個、コールドブート（変数を 0 に、`0x0003`・`0x0004` を 0 に、挨拶）、ウォームブート（ページ 0 の 2 つの `JP` を作り直す）、BDOS の入口（スタックの切り替え、IX・IY を守る）、コンソール、セクタの読み書き、BIOS のディスクの入口、スキューの表、DPB・DPH。
   * `bdos.c`: 振り分けと、機能 0・1・2・6・9・10・11・12・13・14・25・26。一覧に無い番号は `0xFFFF`。**ファイルの機能（15〜23）は、ステップ 4**（今は、一覧に無い番号と同じ答え）。
   * `ccp.c`: プロンプト、1 行を読む、大文字にする、`A:`・`B:`、ほかは「名前`?`」。**組み込みのコマンドと `.COM` の実行は、ステップ 4。**
@@ -8136,3 +8138,31 @@ B: の初めは、空のディスク。
   * 途中で 10 件が生き残ったので、テストを足した: ほかのユーザー番号の件・33 件目から後ろの件のブロックを数える、ウォームブートの後に割り当てを作り直す（閉じなかったファイルのブロックが空きに戻る。A:・B:）、`*` の後ろの文字、英字でない文字と `:`、名前が空のコマンド、`TYPE` の後の `.COM` の実行。
   * 止まらなくなる変異（読み書きの位置を進めない、など）では、テストが上限（240,000,000 T ステート）まで走るので、変異チェックのときは、最初の失敗で止める（`--bail=1`）。
   * テストのプログラムの FCB は、後ろの 20 バイトも 0 を書く（`DS` は、プログラムのバイト列に入らない。前のプログラムの値が残って、位置が 0 でなくなった）。
+
+**ステップ 5（`.COM` のサンプル、CP/M モードの部品、`check:dist`）**
+
+* `os/cpm/apps/`（新しい）: `com_crt0.s`（`.COM` の起動コード）、`cpm.h`（BDOS を呼ぶ関数・機能の番号・ページ 0 の場所）、`hello.c`、`copy.c`。`os/cpm/disk/README.TXT`（初期ディスクに入れる説明。ASCII、1 行 64 文字まで、改行は LF）。`Makefile` に、サンプルの組み立てを足した。
+  * **大きさ:** `HELLO.COM` 155 バイト、`COPY.COM` 495 バイト（変数 36 バイトは、ファイルに入らない）。
+  * 起動コード: スタックを TPA の上の端（`0x0006` の値）から下へ取り、変数を 0 にして、`main()` を呼ぶ。戻ったら `JP 0`。`bdos()` は、IX を守ってから `0x0005` を呼ぶ。SDCC が呼ぶ助け（`___sdcc_enter_ix`）も置く（今の 2 つのサンプルは使わないが、C で `.COM` を書く人のプログラムが、リンクで止まらないように）。
+  * サンプルは `--code-loc 0x0100 --data-loc 0` でリンクする（変数が、コードと定数のすぐ後ろに続く）。起動コードに領域の並びを書かなくても、同じイメージになる（書いたものと 1 バイトも違わないことを確かめて、外した）。
+  * `COPY 元 先`: 名前が足りなければ使い方、`*`・`?` があれば `Wildcards are not supported`、同じファイル（ドライブと名前）なら `Same file`、元が無ければ `No file`（先に同じ名前のファイルがあっても、消さない）。先を消して作り直し、128 バイトずつ写す。作れなければ `Directory full`、書けなくなったら、途中までのファイルを閉じて消し、`Disk full`。終わりに閉じて `Copied`。
+  * **`build/` に置くものが変わった:** サンプルの `hello.ihx`・`copy.ihx` と、その記号の一覧（`hello.noi`・`copy.noi`。テストが、関数と変数の番地を名前で読む。BSP のサンプルと同じ）。ソースの検査の値は、サンプルのソースも入れて、`zlos.cksum` から `sources.cksum` に名前を替えた。
+* `src/roms/cpm/`（新しい）: `index.ts`（`CPM_PARTS`）と `raw-text.d.ts`。`src/ui/model/cpm-kit.ts`（`buildCpmKit`）、`src/ui/cpm-kit-loader.ts`（`loadCpmKit`）。作りは S3b-7 のとおり（設計の文を、できたものに合わせて直した）。
+  * 設計と違えたところ: 組み立て（`src/ui/model/`）は、部品を引数で受け取る。`import()` は、`src/ui/` の直下の別のファイルに置いた（`src/ui/model/` は、`src/roms/` を読まない決まりのまま）。
+  * **画面は、まだ `loadCpmKit` を呼ばない**（ステップ 6）。今のサイトには、部品も組み立ても入らない（JS は変わらない）。
+* `scripts/check-dist.mjs`: OS のイメージ（`zlos.ihx` の頭の 45 バイト。そのままの文字・16 進の文字・Base64・Base64URL）が、始めに読むファイルに無いこと、ほかのファイルのうち OS があるのは 1 つまでであること。**「ちょうど 1 つある」にするのは、画面が部品を読むようになるステップ 6**（今は、どこにも無いのが正しい）。
+  * 始めに読むファイル: `index.html` が読むファイル（先読みも）と、そこから普通の import でたどれる JavaScript。たどるのは、`from "./x.js"`・`import "./x.js"` の形（正規表現。文字列の中の同じ形にも当たるので、多めに数える側にずれる）。`import("./x.js")` はたどらない。
+  * 目印にするのは OS のイメージだけ（初期ディスクの 3 つは、同じモジュールが読むので、OS と一緒に動く）。
+  * **本物の Vite で確かめた**（`main.tsx` を一時的に書き換えて、別のフォルダーへ組み立てた。終わりに元へ戻した）: `loadCpmKit` を使うと、OS は別のファイル（`cpm-….js` 13.09 kB）に分かれ、`index.html` は先読みせず、`check:dist` は通る。`CPM_PARTS` を普通の import で読むと、最初の JS に入り、`check:dist` が止める。
+* `vite.config.ts` は変えていない（`os/` を断つ仕組みは無い）。`src/ui/theme.css` の `@source not '../../os'` は、ステップ 0 で入れたもの。
+* 境界のテスト:
+  * `src/roms/`: `cpm/index.ts` だけが、決めた 4 つの行き先（`?raw` まで同じ文字）を読める（`tests/roms/boundaries.test.ts`）。
+  * `src/` で `os/` を指すのは、その 4 つだけ。`src/roms/cpm/` を読むのは、`src/ui/cpm-kit-loader.ts` の `import()` だけ（`tests/roms/cpm.test.ts`。構文木で拾った参照を、行き先で見る）。
+  * `src/ui/`・`src/ui/model/` は、`src/disk/` の公開の入口を読める（中のファイルは読めない）。`src/mcp/` は、`roms/cpm`・`disk`・`cpm-kit` を読めない（規則の例を足した）。
+  * `src/disk/` の境界のテストは、相対パスを行き先で見る形に直した（`os/cpm/disk/README.TXT` の道筋に `disk` の区切りがあり、文字だけの見分けでは `src/disk/` と取り違えた）。
+* テスト（足したもの 193 件）: `tests/os/apps.test.ts`（34 件。`HELLO` の出力・引数・スタック、`COPY` の写し方と断り方、起動コードの `bdos()`・`___sdcc_enter_ix`・変数を 0 にするところを、記号の一覧の番地で直に呼ぶ）、`tests/ui/model/cpm-kit.test.ts`（35 件。OS のイメージ、初期ディスクの中身、改行の直し方、壊れた部品、組み立てたもので OS が起動して `DIR`・`HELLO`・`TYPE`・`COPY` が動く、読み込みの入口）、`tests/roms/cpm.test.ts`（44 件）、`tests/scripts/check-dist.test.ts`（OS の置き場所の 30 件）、`tests/os/files.test.ts` と境界のテストへの追加。
+* 確かめ: 型の検査 0、lint 0。テストは 224 ファイル・8,949 件が通過（1 件はスキップ）。ビルドの CSS は `index-Rfdu4-Oh.css` 28.12 kB、JS は `index-OY_Xuaia.js` 330.39 kB のまま。`check:dist` は問題なし（9 ファイル）。`build:mcp` は 1,513.32 kB のまま。
+* 変異チェック:
+  * サンプルと `Makefile`（1 件ごとに SDCC で作り直した）: 96 件を当てて、93 件を検出。残る 3 件は、同じ動きになる変異（文字を出す機能を 2 から 6 に替える: 印字できる文字では同じ。ディスクがいっぱいのときに、閉じずに消す: 閉じていない件のブロックは、プログラムが終わった後のウォームブートで空きに戻る。`___sdcc_enter_ix` の終わりを `PUSH HL`・`RET` にする: `JP (HL)` と同じ）。
+  * 初めは 12 件が生き残ったので、直した: `bdos()` が IX を守ること・`___sdcc_enter_ix` は、記号の一覧を `build/` に置いて、テストから直に呼ぶ。起動コードが変数を 0 にすることは、`COPY` が自分で 0 を書いていて見えなかったので、`COPY` の重なった処理を外し、使い方の確かめを先にした（引数が無ければ、変数に触れずに終わる）。`COPY` の境目（名前の 1 文字目・拡張子の最後の文字の `?` と違い、1 つ目の名前だけが無い）と、`Makefile` の頼り先の行は、テストを足した。
+  * TypeScript（組み立て・部品・読み込みの入口・`check:dist`・境界の規則）: 78 件を当てて、すべて検出（初めは 2 件が生き残り、規則の例を足した）。

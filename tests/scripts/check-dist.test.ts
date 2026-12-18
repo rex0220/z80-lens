@@ -14,6 +14,8 @@ const ZEXDOC_COM = readFileSync(join(ROOT, 'tests', 'fixtures', 'zexdoc', 'zexdo
 const ZEXDOC_Z80 = readFileSync(join(ROOT, 'tests', 'fixtures', 'zexdoc', 'zexdoc.z80'));
 const BSP_HELLO = readFileSync(join(ROOT, 'bsp', 'sdcc', 'examples', 'hello.ihx'));
 const BSP_COUNTER = readFileSync(join(ROOT, 'bsp', 'sdcc', 'examples', 'counter.ihx'));
+const CPM_OS = readFileSync(join(ROOT, 'os', 'cpm', 'build', 'zlos.ihx'));
+const CPM_HELLO = readFileSync(join(ROOT, 'os', 'cpm', 'build', 'hello.ihx'));
 
 const INDEX_HTML = (base: string) => `<!doctype html>
 <html lang="en">
@@ -982,5 +984,136 @@ describe('ライセンスの表記', () => {
     const result = run(dir);
     expect(result.status).toBe(1);
     expect(result.stderr).toContain('third-party-licenses.md が無い（普通のファイルとして）');
+  });
+});
+
+describe('CP/M モードの OS は、始めに読むファイルに入れない（docs/architecture.md S3b-7）', () => {
+  /** OS のイメージを、文字として持つ JavaScript（`?raw` で入ったときの形）。 */
+  const OS_MODULE = `const hex = ${JSON.stringify(CPM_OS.toString('latin1'))};export{hex};`;
+  const OS_IN_INITIAL = 'zlos.ihx のバイト列がある（CP/M モードの OS。始めに読むファイルには入れず、';
+
+  it('目印にするところ（イメージの頭）は、JavaScript の文字列にしても変わらない', () => {
+    const head = CPM_OS.subarray(0, 45).toString('latin1');
+    expect(head).toMatch(/^:[0-9A-F]{44}$/);
+    expect(OS_MODULE).toContain(head);
+  });
+
+  it('別のファイル（import() で読む）にあれば 0', () => {
+    const result = run(
+      fakeDist({
+        'assets/index-abc.js': 'const load=()=>import("./cpm-abc.js");load();',
+        'assets/cpm-abc.js': OS_MODULE,
+      }),
+    );
+    expect(result).toMatchObject({ status: 0, stderr: '' });
+  });
+
+  it('どこからも読まれないファイルにあっても 0（始めに読むファイルでない）', () => {
+    expect(run(fakeDist({ 'assets/cpm-abc.js': OS_MODULE })).status).toBe(0);
+  });
+
+  it.each([
+    ['最初のモジュール', 'assets/index-abc.js'],
+    ['先読みするモジュール（modulepreload）', 'assets/react-abc.js'],
+  ])('%sにあれば 1', (_label, name) => {
+    const result = run(fakeDist({ [name]: OS_MODULE }));
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain(`${name}: ${OS_IN_INITIAL}`);
+  });
+
+  it.each([
+    ['import{a}from"./dep-abc.js";'],
+    ['import"./dep-abc.js";'],
+    ["import './dep-abc.js';"],
+    ['import a from\n  "./dep-abc.js";'],
+    ['export*from"./dep-abc.js";'],
+    ['export{hex}from"./dep-abc.js";'],
+    ['import{a}from"../assets/dep-abc.js";'],
+    ['import{a}from"./dep-abc.js?v=1";'],
+    ['import{a}from"./x/../dep-abc.js";'],
+  ])('最初のモジュールが、普通の import で読むファイルにあれば 1（%j）', (source) => {
+    const result = run(fakeDist({ 'assets/index-abc.js': `${source}console.log(1);`, 'assets/dep-abc.js': OS_MODULE }));
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain(`assets/dep-abc.js: ${OS_IN_INITIAL}`);
+  });
+
+  it('普通の import を 2 つたどった先にあっても 1（輪になっていても終わる）', () => {
+    const result = run(
+      fakeDist({
+        'assets/index-abc.js': 'import{a}from"./one-abc.js";',
+        'assets/one-abc.js': 'import{b}from"./two-abc.js";import"./index-abc.js";export const a=b;',
+        'assets/two-abc.js': `import"./one-abc.js";${OS_MODULE}`,
+      }),
+    );
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain(`assets/two-abc.js: ${OS_IN_INITIAL}`);
+    expect(result.stderr).toContain('問題が 1 件');
+  });
+
+  it.each([
+    ['import("./cpm-abc.js")'],
+    ['import ("./cpm-abc.js")'],
+    ['import(\n"./cpm-abc.js")'],
+    ['const deps=["./cpm-abc.js"];const from=1;'],
+    ['const text="./cpm-abc.js";'],
+  ])('import() と、ただの文字列はたどらない（%j）', (source) => {
+    const result = run(fakeDist({ 'assets/index-abc.js': `${source};`, 'assets/cpm-abc.js': OS_MODULE }));
+    expect(result).toMatchObject({ status: 0, stderr: '' });
+  });
+
+  it('後から読むファイルが、普通の import で読むファイルにあるのはよい（始めには読まない）', () => {
+    const result = run(
+      fakeDist({
+        'assets/index-abc.js': 'const load=()=>import("./lazy-abc.js");',
+        'assets/lazy-abc.js': 'import{hex}from"./cpm-abc.js";export{hex};',
+        'assets/cpm-abc.js': OS_MODULE,
+      }),
+    );
+    expect(result).toMatchObject({ status: 0, stderr: '' });
+  });
+
+  it('JavaScript でないファイル（スタイルシート）の中の import の形は、たどらない', () => {
+    const result = run(fakeDist({ 'assets/index-abc.css': 'a{content:"from\\"./cpm-abc.js\\""}@import "./cpm-abc.js";', 'assets/cpm-abc.js': OS_MODULE }));
+    expect(result.status).toBe(0);
+  });
+
+  it.each([0, 1, 2])('始めに読むスタイルシートに、Base64 で入っていれば 1（先頭に %i バイト足して、区切りをずらす）', (pad) => {
+    const shifted = Buffer.concat([Buffer.alloc(pad, 0x0A), CPM_OS]);
+    const result = run(fakeDist({ 'assets/index-abc.css': `a{background:url(data:text/plain;base64,${shifted.toString('base64')})}` }));
+    expect(result.status).toBe(1);
+    expect(result.stderr).toMatch(/assets\/index-abc\.css: zlos\.ihx の Base64（ずれ [012]）がある（CP\/M モードの OS。/);
+  });
+
+  it('別のファイル（?url）として置いたものも、index.html が先読みすれば 1', () => {
+    const head = `${MODULE}<link rel="preload" href="/z80-lens/assets/zlos-abc.ihx" as="fetch">`;
+    const result = checkHead(head, { 'assets/zlos-abc.ihx': CPM_OS });
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain(`assets/zlos-abc.ihx: ${OS_IN_INITIAL}`);
+  });
+
+  it('--base の下に置いたビルドでも、始めに読むファイルを同じに見る', () => {
+    const lazy = run(fakeDist({ 'assets/cpm-abc.js': OS_MODULE }, '/z80-lens/'), '--base', '/z80-lens/');
+    expect(lazy.status).toBe(0);
+    const initial = run(fakeDist({ 'assets/react-abc.js': OS_MODULE }, '/z80-lens/'), '--base', '/z80-lens/');
+    expect(initial.status).toBe(1);
+    expect(initial.stderr).toContain(`assets/react-abc.js: ${OS_IN_INITIAL}`);
+  });
+
+  it('後から読むファイルの 2 つにあれば 1（同じものを 2 つ置かない）', () => {
+    const result = run(fakeDist({ 'assets/cpm-abc.js': OS_MODULE, 'assets/cpm-def.js': OS_MODULE }));
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain('CP/M モードの OS（zlos.ihx）が、2 個のファイルにある（1 つだけに置く）: assets/cpm-abc.js、assets/cpm-def.js');
+  });
+
+  it('始めに読むファイルと、後から読むファイルの両方にあれば、始めのものだけを問題にする', () => {
+    const result = run(fakeDist({ 'assets/index-abc.js': OS_MODULE, 'assets/cpm-abc.js': OS_MODULE }));
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain(`assets/index-abc.js: ${OS_IN_INITIAL}`);
+    expect(result.stderr).toContain('問題が 1 件');
+  });
+
+  it('初期ディスクのプログラム（hello.ihx）だけなら、OS とは数えない', () => {
+    const result = run(fakeDist({ 'assets/index-abc.js': `const hex = ${JSON.stringify(CPM_HELLO.toString('latin1'))};` }));
+    expect(result).toMatchObject({ status: 0, stderr: '' });
   });
 });

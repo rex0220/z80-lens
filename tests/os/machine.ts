@@ -81,6 +81,24 @@ export function symbol(symbols: ReadonlyMap<string, number>, name: string): numb
   return value;
 }
 
+/**
+ * ビルド済みのサンプル（`hello.ihx` など。0x0100 から）を、`.COM` のバイト列にする。
+ *
+ * @throws 0x0100 から始まるひと続きでない場合。
+ */
+export function loadCom(name: string): Uint8Array {
+  const result = parseIntelHex(readBuilt(name));
+  if (!result.ok) {
+    throw new Error(`${name}: ${result.error.kind}`);
+  }
+  const { segments } = result.program;
+  const [segment] = segments;
+  if (segments.length !== 1 || segment === undefined || segment.address !== TPA) {
+    throw new Error(`${name}: not a single segment from 0x0100`);
+  }
+  return Uint8Array.from(segment.bytes);
+}
+
 /** ビルド済みの OS のイメージ（入口は、コールドブート）。 */
 export function loadOsImage(): ProgramImage {
   const result = parseIntelHex(readBuilt('zlos.ihx'));

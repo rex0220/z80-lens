@@ -52,6 +52,7 @@ const MAKEFILE = read('Makefile');
 const HEAD = read('src/head.s');
 const HEADER = read('src/os.h');
 const SOURCES = readdirSync(join(OS_DIR, 'src')).sort();
+const APP_SOURCES = readdirSync(join(OS_DIR, 'apps')).sort();
 
 /** POSIX の `cksum` の値（CRC。多項式 0x04C11DB7、中身の後ろに長さを足して、最後に反転）。 */
 function cksum(bytes: Uint8Array): number {
@@ -91,16 +92,36 @@ describe('os/cpm のファイル', () => {
     expect(SOURCES).toEqual(['bdos.c', 'bdos_file.c', 'ccp.c', 'head.s', 'os.h']);
   });
 
+  it('サンプルのプログラムのソースは、起動コード・共通のヘッダ・C のファイル。初期ディスクに入れるテキストは 1 つ', () => {
+    expect(APP_SOURCES).toEqual(['com_crt0.s', 'copy.c', 'cpm.h', 'hello.c']);
+    expect(readdirSync(join(OS_DIR, 'disk')).sort()).toEqual(['README.TXT']);
+  });
+
   it('どのソースと Makefile も、先頭の行が MIT のライセンスの印', () => {
     expect(MAKEFILE.split('\n')[0]).toBe('# SPDX-License-Identifier: MIT');
-    for (const name of SOURCES) {
-      const first = read(`src/${name}`).split('\n')[0];
-      expect(first, name).toBe(name.endsWith('.s') ? '; SPDX-License-Identifier: MIT' : '/* SPDX-License-Identifier: MIT */');
+    for (const path of [...SOURCES.map((name) => `src/${name}`), ...APP_SOURCES.map((name) => `apps/${name}`)]) {
+      const first = read(path).split('\n')[0];
+      expect(first, path).toBe(path.endsWith('.s') ? '; SPDX-License-Identifier: MIT' : '/* SPDX-License-Identifier: MIT */');
     }
   });
 
-  it('ビルド済みは、イメージ・記号の一覧・ソースの検査の値だけ', () => {
-    expect(readdirSync(join(OS_DIR, 'build')).sort()).toEqual(['zlos.cksum', 'zlos.ihx', 'zlos.noi']);
+  it('ビルド済みは、OS とサンプルのプログラムのイメージと記号の一覧・ソースの検査の値だけ', () => {
+    expect(readdirSync(join(OS_DIR, 'build')).sort()).toEqual([
+      'copy.ihx',
+      'copy.noi',
+      'hello.ihx',
+      'hello.noi',
+      'sources.cksum',
+      'zlos.ihx',
+      'zlos.noi',
+    ]);
+  });
+
+  it('初期ディスクに入れるテキストは、ASCII だけ（1 行は 64 文字まで）', () => {
+    const text = read('disk/README.TXT');
+    expect(text).toMatch(/^[\x20-\x7E\n]+$/);
+    expect(text.endsWith('\n')).toBe(true);
+    expect(Math.max(...text.split('\n').map((line) => line.length))).toBeLessThanOrEqual(64);
   });
 
   it('途中のファイルのフォルダー（obj/）だけを、git に入れない', () => {
@@ -134,12 +155,49 @@ describe('os/cpm/Makefile', () => {
     expect(objects.slice(1).sort()).toEqual(fromC.sort());
   });
 
-  it('build/ が無くても作れる（写す前に、フォルダーを作る）', () => {
-    const recipe = MAKEFILE.split('\n').filter((line) => line.startsWith('\t'));
-    const made = recipe.indexOf('\tmkdir -p build');
-    const copied = recipe.findIndex((line) => line.includes(' build/'));
-    expect(made).toBeGreaterThanOrEqual(0);
-    expect(copied).toBeGreaterThan(made);
+  it('build/ が無くても作れる（build/ へ写す行の前に、フォルダーを作る行がある）', () => {
+    const lines = MAKEFILE.split('\n');
+    const copies = lines.flatMap((line, index) => (line.startsWith('\tcp ') && line.includes(' build/') ? [index] : []));
+    expect(copies).toHaveLength(4);
+    for (const index of copies) {
+      // その規則の中（前の空の行より後ろ）に、mkdir -p build がある。
+      const start = lines.lastIndexOf('', index);
+      expect(lines.slice(start, index), lines[index]).toContain('\tmkdir -p build');
+    }
+  });
+
+  it('サンプルの .COM は、0x0100 から。変数は、コードのすぐ後ろ。ライブラリと起動コードは使わない', () => {
+    expect(Number(makeVariable('APP_BASE'))).toBe(TPA);
+    expect((makeVariable('APP_LDFLAGS') ?? '').split(' ')).toEqual(['-mz80', '--no-std-crt0', '--nostdlib', '--code-loc', '$(APP_BASE)', '--data-loc', '0']);
+    expect((makeVariable('APP_CFLAGS') ?? '').split(' ')).toEqual(['-mz80', '--opt-code-size', '-Iapps']);
+    const apps = APP_SOURCES.filter((name) => name.endsWith('.c')).map((name) => `build/${name.replace(/\.c$/, '.ihx')}`);
+    expect((makeVariable('APPS') ?? '').split(' ').sort()).toEqual(apps.sort());
+    // 起動コードを、リンクの先頭に渡す。
+    expect(MAKEFILE).toContain('-o obj/$*.ihx obj/com_crt0.rel obj/app_$*.rel');
+  });
+
+  it('サンプルは、イメージと記号の一覧を build/ に写す', () => {
+    expect(MAKEFILE).toContain('\tcp obj/$*.ihx build/$*.ihx\n\tcp obj/$*.noi build/$*.noi\n');
+  });
+
+  it('ソースは、ヘッダと Makefile が変わっても作り直す', () => {
+    const rules = MAKEFILE.split('\n').filter((line) => /^obj\/\S+\.rel:/.test(line));
+    expect(rules).toEqual([
+      'obj/head.rel: src/head.s Makefile | obj',
+      'obj/%.rel: src/%.c src/os.h Makefile | obj',
+      'obj/com_crt0.rel: apps/com_crt0.s Makefile | obj',
+      'obj/app_%.rel: apps/%.c apps/cpm.h Makefile | obj',
+    ]);
+  });
+
+  it('サンプルの途中のファイル（.rel）を、make が消さない（次の make が、何もせずに済む）', () => {
+    const secondary = MAKEFILE.split('\n').filter((line) => line.startsWith('.SECONDARY'));
+    expect(secondary).toEqual(['.SECONDARY: $(APPS:build/%.ihx=obj/app_%.rel)']);
+  });
+
+  it('検査の値は、ビルド済みのすべてができた後に作る', () => {
+    expect(MAKEFILE).toMatch(/^all: build\/zlos\.ihx \$\(APPS\) build\/sources\.cksum$/m);
+    expect(MAKEFILE).toMatch(/^build\/sources\.cksum: \$\(SOURCES\) build\/zlos\.ihx \$\(APPS\)$/m);
   });
 
   /**
@@ -172,7 +230,7 @@ describe('os/cpm/Makefile', () => {
   }
 
   it('make clean は、obj/ だけを消す（ソースとビルド済みは残す）', () => {
-    const kept = ['Makefile', 'build/', 'build/zlos.cksum', 'build/zlos.ihx', 'build/zlos.noi', 'src/', 'src/bdos.c', 'src/head.s', 'src/os.h'];
+    const kept = ['Makefile', 'build/', 'build/sources.cksum', 'build/zlos.ihx', 'build/zlos.noi', 'src/', 'src/bdos.c', 'src/head.s', 'src/os.h'];
     const result = makeClean(['src/', 'build/', 'obj/', ...kept.filter((name) => name.includes('/') && !name.endsWith('/')), 'obj/bdos.rel', 'obj/zlos.ihx', 'obj/zlos.map']);
     expect(result.status).toBe(0);
     expect(result.left).toEqual(kept);
@@ -240,17 +298,19 @@ describe('ビルド済みのイメージとソース', () => {
     expect(cksum(bytes('123456789'))).toBe(930_766_865);
   });
 
-  it('ビルド済みは、今のソースと Makefile から作ったもの（build/zlos.cksum の値が、今のファイルと合う）', () => {
+  it('ビルド済みは、今のソースと Makefile から作ったもの（build/sources.cksum の値が、今のファイルと合う）', () => {
     // 合わないときは、os/cpm で make をし直す（SDCC が要る）。
-    const recorded = read('build/zlos.cksum')
+    const recorded = read('build/sources.cksum')
       .split('\n')
       .filter((line) => line !== '')
       .map((line) => {
         const [crc, size, name] = line.split(/\s+/);
         return { name, crc: Number(crc), size: Number(size) };
       });
-    expect(recorded.map((entry) => entry.name).sort()).toEqual(['Makefile', ...SOURCES.map((name) => `src/${name}`)].sort());
-    expect((makeVariable('OS_SOURCES') ?? '').split(' ')).toEqual(recorded.map((entry) => entry.name));
+    expect(recorded.map((entry) => entry.name).sort()).toEqual(
+      ['Makefile', ...SOURCES.map((name) => `src/${name}`), ...APP_SOURCES.map((name) => `apps/${name}`)].sort(),
+    );
+    expect((makeVariable('SOURCES') ?? '').split(' ')).toEqual(recorded.map((entry) => entry.name));
     for (const entry of recorded) {
       const bytes = readFileSync(join(OS_DIR, entry.name ?? ''));
       expect({ name: entry.name, crc: cksum(bytes), size: bytes.length }).toEqual(entry);

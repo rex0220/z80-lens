@@ -32,12 +32,19 @@
 //    （属性の前に空白が無い など）、script・link の属性の文字参照（`&`）、script の中の `<!--`、`<base>`
 //    （読む起点が変わる）、`<template>`（中は読み込まれない）、`<svg>`・`<math>`・`<noscript>` など中の読み方が
 //    変わる要素。
+// 5. CP/M モードの OS のイメージ（os/cpm/build/zlos.ihx。docs/architecture.md S3b-7）は、始めに読むファイルに
+//    入れない（CP/M モードを選んだときに読む、別のファイルに置く）。探すのは、イメージの頭の 45 バイトの、
+//    そのままのバイト列（`?raw` の文字）・16 進の文字・Base64・Base64URL。始めに読むファイルは、index.html が読む
+//    ファイル（先読みも）と、そこから普通の import（`import … from "./x.js"`・`import "./x.js"`・
+//    `export … from "./x.js"`）でたどれる JavaScript。`import("./x.js")` はたどらない。
+//    - 始めに読むファイルのどれにも、OS が無い
+//    - ほかのファイルのうち、OS があるのは 1 つまで（同じものを 2 つ置かない）
 //
 // 使い方: node scripts/check-dist.mjs [dist のフォルダー。既定は dist] [--base /z80-lens/]
 // 問題が無ければ 0、あれば 1 で終わる（見つけたものを標準エラーに出す）。
 
 import { existsSync, lstatSync, readFileSync, readdirSync } from 'node:fs';
-import { join, relative, resolve, sep } from 'node:path';
+import { join, posix, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 
@@ -156,6 +163,16 @@ const BSP_PLAIN_RUN = new RegExp(`[\\x20\\x21\\x23\\x25\\x26\\x28-\\x3B\\x3D-\\x
 /** BSP の目印の窓に要る、違う文字の数（`-----` のような、どこにでもある並びを選ばない）。 */
 const BSP_DISTINCT_CHARACTERS = 12;
 
+/** CP/M モードの OS のイメージ（ビルド済み。サイトでは、CP/M モードを選んだときに読む別のファイルに入る）。 */
+const CPM_OS_IMAGE = { name: 'zlos.ihx', path: join(ROOT, 'os', 'cpm', 'build', 'zlos.ihx') };
+
+/**
+ * JavaScript の、普通の import の行き先（相対パス）。`from "./x.js"`（import・export）と、`import "./x.js"`。
+ * `import("./x.js")` は、間に `(` があるので当たらない。文字列やコメントの中の同じ形にも当たる（始めに読む
+ * ファイルを多めに数える側にずれる）。
+ */
+const STATIC_IMPORT = /\b(?:from|import)\s*(["'])(\.{1,2}\/[^"'\\\n]*)\1/g;
+
 /** dist/ に無ければならないファイル。 */
 const REQUIRED_FILES = ['index.html', 'third-party-licenses.md'];
 
@@ -263,6 +280,7 @@ function stripSpaces(text) {
 const ZEXDOC_NOTE = '（ZEXDOC に関連する目印。GPL v2 の ZEXDOC が入っていないか確かめる）';
 const BSP_NOTE = '（SDCC の BSP の目印。bsp/ の中身はサイトに入れない）';
 const MCP_NOTE = '（ローカル MCP サーバーの目印。src/mcp/ と MCP の SDK はサイトに入れない）';
+const CPM_NOTE = '（CP/M モードの OS。始めに読むファイルには入れず、CP/M モードを選んだときに読む別のファイルに置く）';
 
 /**
  * @typedef {{ label: string; bytes: Buffer; where: 'raw' | 'compact' | 'compact-lower' }} ByteMarker
@@ -543,6 +561,19 @@ const PAGE_ORIGINS = ['https://a.pages.invalid', 'https://b.pages.invalid'];
  * @returns {string | undefined}
  */
 function checkReference(names, base, url) {
+  const resolved = resolveReference(names, base, url);
+  return 'problem' in resolved ? resolved.problem : undefined;
+}
+
+/**
+ * 読むファイル 1 つの、dist の中の名前（dist からのパス。区切りは `/`）。指していなければ、その理由。
+ *
+ * @param {ReadonlySet<string>} names dist の中の普通のファイル（dist からのパス。区切りは `/`）
+ * @param {string} base
+ * @param {string} url
+ * @returns {{ name: string } | { problem: string }}
+ */
+function resolveReference(names, base, url) {
   /** @type {URL[]} */
   let parsed;
   try {
@@ -550,31 +581,76 @@ function checkReference(names, base, url) {
     // 違う起点になる。
     parsed = PAGE_ORIGINS.map((origin) => new URL(url, `${origin}${base}`));
   } catch {
-    return 'を、URL として読めない';
+    return { problem: 'を、URL として読めない' };
   }
   if (parsed.some((each, index) => each.origin !== PAGE_ORIGINS[index])) {
-    return 'は、ほかのサイトなどにある（dist の中のファイルだけを読む）';
+    return { problem: 'は、ほかのサイトなどにある（dist の中のファイルだけを読む）' };
   }
   const { pathname } = /** @type {URL} */ (parsed[0]);
   if (!pathname.startsWith(base)) {
-    return `が、公開する場所 ${base} の下にない`;
+    return { problem: `が、公開する場所 ${base} の下にない` };
   }
   /** @type {string[]} */
   let segments;
   try {
     segments = pathname.slice(base.length).split('/').map(decodeURIComponent);
   } catch {
-    return 'のパスを読めない（% の後ろが壊れている）';
+    return { problem: 'のパスを読めない（% の後ろが壊れている）' };
   }
   if (segments.some((segment) => segment === '' || segment === '.' || segment === '..' || /[/\\]/.test(segment))) {
-    return 'が、ファイルを指していない（フォルダー、空の区切り、. や .. がある）';
+    return { problem: 'が、ファイルを指していない（フォルダー、空の区切り、. や .. がある）' };
   }
   // dist の中の普通のファイルの名前と、そのまま比べる（大文字と小文字を区別しないファイルシステムでも、
   // 公開する先と同じに。dist の外は、名前の一覧に無い）。
-  if (!names.has(segments.join('/'))) {
-    return 'が dist の中に無い（普通のファイルとして。名前は大文字と小文字まで同じに）';
+  const name = segments.join('/');
+  if (!names.has(name)) {
+    return { problem: 'が dist の中に無い（普通のファイルとして。名前は大文字と小文字まで同じに）' };
   }
-  return undefined;
+  return { name };
+}
+
+/**
+ * 始めに読むファイル（dist からのパス。区切りは `/`）: index.html が読むファイル（先読みも）と、そこから普通の
+ * import でたどれる JavaScript（STATIC_IMPORT）。dist の中に無い行き先は数えない（index.html のものは、
+ * checkIndexReferences が問題にする）。
+ *
+ * @param {string} dir
+ * @param {string} base
+ * @param {ReadonlySet<string>} names dist の中の普通のファイル（dist からのパス。区切りは `/`）
+ * @returns {Set<string>}
+ */
+function initialFiles(dir, base, names) {
+  /** @type {Set<string>} */
+  const found = new Set();
+  /** @type {string[]} */
+  const queue = [];
+  /** @param {string} name */
+  const add = (name) => {
+    if (names.has(name) && !found.has(name)) {
+      found.add(name);
+      queue.push(name);
+    }
+  };
+  const { references } = resourceReferences(readFileSync(join(dir, 'index.html'), 'utf8'));
+  for (const { url } of references) {
+    const resolved = resolveReference(names, base, url);
+    if ('name' in resolved) {
+      add(resolved.name);
+    }
+  }
+  for (let name = queue.pop(); name !== undefined; name = queue.pop()) {
+    if (!/\.m?js$/.test(name)) {
+      continue;
+    }
+    const text = readFileSync(join(dir, ...name.split('/')), 'latin1');
+    for (const match of text.matchAll(STATIC_IMPORT)) {
+      // 行き先の後ろの `?…`・`#…` は、ファイルの名前でない。
+      const specifier = (match[2] ?? '').replace(/[?#].*$/, '');
+      // `join` が、`./`・`../` を整える（dist の外へ出るものは、名前の一覧に無い）。
+      add(posix.join(posix.dirname(name), specifier));
+    }
+  }
+  return found;
 }
 
 /**
@@ -610,6 +686,10 @@ function checkDist(dir, base) {
     ...zexdocMarkers().map((marker) => ({ ...marker, note: ZEXDOC_NOTE })),
     ...bspMarkers().map((marker) => ({ ...marker, note: BSP_NOTE })),
   ];
+  const osContent = readFileSync(CPM_OS_IMAGE.path);
+  const osMarkers = byteMarkers(CPM_OS_IMAGE.name, osContent, 0);
+  /** OS のイメージがあるファイル（dist からのパス。区切りは `/`）と、見つけた形。 @type {Map<string, string>} */
+  const osFiles = new Map();
   const textMarkers = [
     ...TEXT_MARKERS.map((marker) => ({ marker, note: ZEXDOC_NOTE, found: textFinder(marker, false) })),
     ...BSP_TEXT_MARKERS.map(({ marker, word }) => ({ marker, note: BSP_NOTE, found: textFinder(marker, word) })),
@@ -648,6 +728,25 @@ function checkDist(dir, base) {
       if (haystack.includes(marker)) {
         problems.push(`${name}: ${label}がある${note}`);
       }
+    }
+    const osFound = osMarkers.find(({ bytes: marker, where }) =>
+      (where === 'raw' ? bytes : where === 'compact' ? compact : compactLower).includes(marker),
+    );
+    if (osFound !== undefined) {
+      osFiles.set(name.split(sep).join('/'), osFound.label);
+    }
+  }
+
+  if (osFiles.size > 0) {
+    const initial = isRegularFile(join(dir, 'index.html')) ? initialFiles(dir, base, names) : new Set();
+    for (const [name, label] of osFiles) {
+      if (initial.has(name)) {
+        problems.push(`${name}: ${label}がある${CPM_NOTE}`);
+      }
+    }
+    const later = [...osFiles.keys()].filter((name) => !initial.has(name)).sort();
+    if (later.length > 1) {
+      problems.push(`CP/M モードの OS（${CPM_OS_IMAGE.name}）が、${later.length} 個のファイルにある（1 つだけに置く）: ${later.join('、')}`);
     }
   }
 
