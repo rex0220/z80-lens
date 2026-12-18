@@ -628,6 +628,83 @@ describe('履歴の過去の位置では、受けない（何も変えない・�
   });
 });
 
+describe('ファイルを 1 つ読む（readDiskFile。S3c-5）', () => {
+  it('ディスクにあるままの中身（128 バイトの倍数。テキストの終わりは 0x1A）', () => {
+    const { workbench } = created();
+    const expected = readFile(KIT.createInitialDisk(), 'README.TXT');
+    const bytes = workbench.readDiskFile(0, 'README.TXT');
+    expect(bytes).toBeDefined();
+    expect(Array.from(bytes ?? [])).toEqual(Array.from(expected ?? []));
+    expect((bytes?.length ?? 1) % 128).toBe(0);
+    expect(bytes?.length).toBe(listFiles(workbench.readDisk(0)).find(({ name }) => name === 'README.TXT')?.size);
+    expect(bytes?.[bytes.length - 1]).toBe(0x1A);
+  });
+
+  it('名前は、大文字・小文字を区別しない', () => {
+    const { workbench } = created();
+    expect(Array.from(workbench.readDiskFile(0, 'hello.com') ?? [])).toEqual(
+      Array.from(workbench.readDiskFile(0, 'HELLO.COM') ?? [0]),
+    );
+  });
+
+  it('無いファイル・使えない名前は undefined', () => {
+    const { workbench } = created();
+    expect(workbench.readDiskFile(0, 'NONE.TXT')).toBeUndefined();
+    expect(workbench.readDiskFile(1, 'README.TXT')).toBeUndefined();
+    expect(workbench.readDiskFile(0, 'too-long-name.txt')).toBeUndefined();
+    expect(workbench.readDiskFile(0, '')).toBeUndefined();
+  });
+
+  it('ドライブごとに読む', () => {
+    const { workbench } = created();
+    workbench.addDiskFile(1, 'b.txt', bytesOf('on B'));
+    expect(String.fromCharCode(...(workbench.readDiskFile(1, 'B.TXT')?.subarray(0, 4) ?? []))).toBe('on B');
+    expect(workbench.readDiskFile(0, 'B.TXT')).toBeUndefined();
+  });
+
+  it('呼ぶたびに、新しいバイト列（書き換えても、ディスクは変わらない）', () => {
+    const { workbench } = created();
+    const first = workbench.readDiskFile(0, 'README.TXT');
+    first?.fill(0x00);
+    const second = workbench.readDiskFile(0, 'README.TXT');
+    expect(second).not.toBe(first);
+    expect(second?.[0]).not.toBe(0x00);
+    expect(Array.from(workbench.readDisk(0))).toEqual(Array.from(KIT.createInitialDisk()));
+  });
+
+  it('何も変えない・知らせない（保存していない変更の印も、そのまま）', () => {
+    const { workbench, disks, notified } = created();
+    workbench.addDiskFile(0, 'mine.txt', bytesOf('mine'));
+    const before = workbench.getSnapshot();
+    const count = notified();
+    workbench.readDiskFile(0, 'MINE.TXT');
+    workbench.readDiskFile(0, 'NONE.TXT');
+    expect(workbench.getSnapshot()).toBe(before);
+    expect(notified()).toBe(count);
+    expect(disks()[0]?.dirty).toBe(true);
+    // 次に知らせが出たときにも、「変更あり」のまま（中の「保存した版」も、動かしていない）。
+    workbench.toggleBreakpoint(0x0100);
+    expect(notified()).toBe(count + 1);
+    expect(disks()[0]).toBe(before.disks[0]);
+    expect(disks()[0]?.dirty).toBe(true);
+  });
+
+  it('履歴の過去の位置でも読める（いつも、今の中身）', () => {
+    const { workbench } = inPast();
+    expect(workbench.readDiskFile(0, 'README.TXT')?.length).toBe(640);
+    expect(workbench.board.history.isAtLatest).toBe(false);
+  });
+
+  it('連続実行中でも読める。OS が作ったファイルも読める', () => {
+    const { workbench, command } = started();
+    command('COPY README.TXT B:R.TXT');
+    expect(workbench.getSnapshot().running).toBe(true);
+    expect(Array.from(workbench.readDiskFile(1, 'R.TXT') ?? [])).toEqual(
+      Array.from(workbench.readDiskFile(0, 'README.TXT') ?? [0]),
+    );
+  });
+});
+
 describe('作りの誤り', () => {
   it.each([
     ['readDisk', (workbench: Workbench) => workbench.readDisk(0)],
@@ -635,6 +712,7 @@ describe('作りの誤り', () => {
     ['resetDisk', (workbench: Workbench) => workbench.resetDisk(0, 'blank')],
     ['addDiskFile', (workbench: Workbench) => workbench.addDiskFile(0, 'a.txt', new Uint8Array(1))],
     ['saveDiskImage', (workbench: Workbench) => workbench.saveDiskImage(0)],
+    ['readDiskFile', (workbench: Workbench) => workbench.readDiskFile(0, 'README.TXT')],
   ] as const)('標準モードで %s を呼ぶと例外', (name, call) => {
     const standard = new Workbench({ clock: new FakeClock(), assembler: createAsm80Adapter() });
     expect(() => call(standard)).toThrow(`Workbench.${name} is only available in CP/M mode`);
@@ -648,6 +726,7 @@ describe('作りの誤り', () => {
     expect(() => workbench.resetDisk(drive, 'blank')).toThrow(RangeError);
     expect(() => workbench.addDiskFile(drive, 'a.txt', new Uint8Array(1))).toThrow(RangeError);
     expect(() => workbench.saveDiskImage(drive)).toThrow(RangeError);
+    expect(() => workbench.readDiskFile(drive, 'README.TXT')).toThrow(RangeError);
     expect(disks()).toBe(before);
   });
 });

@@ -19,7 +19,7 @@ interface DiskPanelProps {
   readonly disks: readonly DiskDriveSnapshot[];
   /** 履歴の過去の位置を表示しているか（操作は受けない）。 */
   readonly inPast: boolean;
-  /** イメージを保存する（ブラウザのダウンロード）。渡せなければ、例外を投げる。テストでは偽物を渡す。 */
+  /** イメージか、ファイル 1 つを保存する（ブラウザのダウンロード）。渡せなければ、例外を投げる。テストでは偽物を渡す。 */
   readonly download?: ((name: string, bytes: Uint8Array) => void) | undefined;
   /** イメージをブラウザに渡せなかった理由を渡す先。 */
   readonly report?: ((error: unknown) => void) | undefined;
@@ -29,7 +29,9 @@ interface DiskPanelProps {
  * 「ディスク」のパネル（docs/architecture.md S3b-8 (b)）。CP/M モードで、「画面とキー」のパネルの場所に置く。
  * A:・B: を並べ、ドライブごとに、入っているディスクのもと・ファイルの一覧・空きと、操作のボタンを出す。
  *
- * ディスクの中身は巻き戻らない。履歴の過去の位置では、今の中身を出したまま、操作のボタンを止める。
+ * ディスクの中身は巻き戻らない。履歴の過去の位置では、今の中身を出したまま、ディスクを変える操作と
+ * 「イメージを保存」（「変更あり」を消す）のボタンを止める。ファイルごとの「保存」は、何も変えないので、
+ * 過去の位置でも押せる（docs/architecture.md S3c-5）。
  */
 export function DiskPanel({ workbench, disks, inPast, download = downloadBytes, report = console.error }: DiskPanelProps) {
   const t = useMessages();
@@ -221,6 +223,26 @@ function DriveCard({ workbench, drive, state, inPast, download, report }: DriveC
     }
   };
 
+  /**
+   * 一覧のファイルを 1 つ、ディスクにあるまま保存する（ブラウザのダウンロード）。何も変えないので、
+   * 過去の位置でも受け、出している確かめも、読んでいる途中のファイルも、そのままにする。
+   */
+  const saveFile = (name: string): void => {
+    const bytes = workbench.readDiskFile(drive, name);
+    if (bytes === undefined) {
+      // 一覧を描いた後に、プログラムが消した。
+      setMessage({ kind: 'error', error: 'file-missing', name });
+      return;
+    }
+    try {
+      download(name, bytes);
+      setMessage({ kind: 'saved', name });
+    } catch (error) {
+      report(error);
+      setMessage({ kind: 'error', error: 'save-failed' });
+    }
+  };
+
   const confirmPending = (): void => {
     if (pending === undefined) {
       return;
@@ -269,8 +291,11 @@ function DriveCard({ workbench, drive, state, inPast, download, report }: DriveC
                 <th scope="col" className="py-0.5 pr-3 pl-2 text-left font-normal">
                   {t.disk.columns.name}
                 </th>
-                <th scope="col" className="py-0.5 pr-2 text-right font-normal">
+                <th scope="col" className="py-0.5 pr-3 text-right font-normal">
                   {t.disk.columns.size}
+                </th>
+                <th scope="col" className="py-0.5 pr-2 text-right font-normal">
+                  {t.disk.columns.save}
                 </th>
               </tr>
             </thead>
@@ -280,7 +305,19 @@ function DriveCard({ workbench, drive, state, inPast, download, report }: DriveC
                   <th scope="row" className="py-0.5 pr-3 pl-2 text-left font-normal text-ink">
                     {file.name}
                   </th>
-                  <td className="py-0.5 pr-2 text-right text-muted">{formatCount(file.size)}</td>
+                  <td className="py-0.5 pr-3 text-right text-muted">{formatCount(file.size)}</td>
+                  <td className="py-0.5 pr-2 text-right">
+                    <button
+                      type="button"
+                      data-disk-save-file={file.name}
+                      aria-label={t.disk.saveFileLabel(file.name)}
+                      title={t.disk.saveFileTitle}
+                      onClick={() => saveFile(file.name)}
+                      className="rounded border border-line px-2 font-sans text-xs text-ink hover:bg-raised"
+                    >
+                      {t.disk.saveFile}
+                    </button>
+                  </td>
                 </tr>
               ))}
             </tbody>

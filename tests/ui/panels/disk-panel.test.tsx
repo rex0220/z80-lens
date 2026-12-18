@@ -2,7 +2,7 @@ import { act, cleanup, fireEvent, render, screen, within } from '@testing-librar
 import { StrictMode } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createAsm80Adapter } from '../../../src/assembler';
-import { DISK_FILE_CAPACITY, DISK_IMAGE_SIZE, buildDisk, diskUsage, listFiles } from '../../../src/disk';
+import { DISK_FILE_CAPACITY, DISK_IMAGE_SIZE, buildDisk, createBlankDisk, diskUsage, listFiles } from '../../../src/disk';
 import { CPM_PARTS } from '../../../src/roms/cpm';
 import { PRESET_PROGRAMS } from '../../../src/roms/presets';
 import { encodeSharedSource } from '../../../src/share';
@@ -191,10 +191,24 @@ function button(letter: string, name: string): HTMLButtonElement {
   return within(card(letter)).getByRole('button', { name }) as HTMLButtonElement;
 }
 
+/** 操作のボタンの文（一覧の行ごとの「保存」は、除く）。 */
 function buttonNames(letter: string): string[] {
   return within(card(letter))
     .getAllByRole('button')
+    .filter((item) => !item.hasAttribute('data-disk-save-file'))
     .map((item) => item.textContent ?? '');
+}
+
+/** 一覧の行ごとの「保存」のボタン（一覧の順）。 */
+function saveButtons(letter: string): HTMLButtonElement[] {
+  return Array.from(card(letter).querySelectorAll<HTMLButtonElement>('button[data-disk-save-file]'));
+}
+
+/** ファイル `name` の行の「保存」のボタン（読み上げの名前で探す）。 */
+function saveButton(letter: string, name: string): HTMLButtonElement {
+  const found = within(card(letter)).getByRole('button', { name: new RegExp(`^(${name} を保存|Save ${name})$`) });
+  expect(found.getAttribute('data-disk-save-file')).toBe(name);
+  return found as HTMLButtonElement;
 }
 
 function origin(letter: string): { kind: string | null; text: string } {
@@ -212,8 +226,9 @@ function files(letter: string): string | string[][] {
   if (table === null) {
     return card(letter).querySelector('[data-disk-files="none"]')?.textContent ?? '(nothing)';
   }
+  // 3 つ目の欄は「保存」のボタン（下の「ファイルを 1 つずつ保存する」で見る）。
   return Array.from(table.querySelectorAll('tbody tr'), (row) =>
-    Array.from(row.children, (cell) => cell.textContent ?? ''),
+    Array.from(row.children, (cell) => cell.textContent ?? '').slice(0, 2),
   );
 }
 
@@ -295,7 +310,7 @@ describe('ドライブの表示', () => {
     expect(origin('A')).toEqual({ kind: 'initial', text: '初期ディスク' });
     expect(INITIAL_FILES.map(({ name }) => name)).toEqual(['COPY.COM', 'HELLO.COM', 'README.TXT']);
     expect(files('A')).toEqual(EXPECTED_INITIAL_ROWS);
-    expect(within(card('A')).getAllByRole('columnheader').map((cell) => cell.textContent)).toEqual(['ファイル', 'バイト数']);
+    expect(within(card('A')).getAllByRole('columnheader').map((cell) => cell.textContent)).toEqual(['ファイル', 'バイト数', '保存']);
     expect(summary('A')).toBe(`3 個のファイル、空き ${INITIAL_FREE_KB} KB`);
     expect(dirtyBadge('A')).toBeNull();
     expect(message('A')).toBeUndefined();
@@ -366,7 +381,7 @@ describe('ドライブの表示', () => {
     expect(origin('B').text).toBe('Blank disk');
     expect(files('B')).toBe('No files');
     expect(summary('B')).toBe('0 files, 241 KB free');
-    expect(within(card('A')).getAllByRole('columnheader').map((cell) => cell.textContent)).toEqual(['File', 'Bytes']);
+    expect(within(card('A')).getAllByRole('columnheader').map((cell) => cell.textContent)).toEqual(['File', 'Bytes', 'Save']);
     expect(buttonNames('A')).toEqual(['Open image…', 'Save image', 'Add file…', 'Make blank', 'Restore initial disk']);
     expect(button('A', 'Save image').title).toBe(
       'Download the current contents as a disk image. "Modified" is cleared as soon as the download starts; if you cancel the download, save again.',
@@ -894,13 +909,16 @@ describe('履歴の過去の位置', () => {
     const notice = document.querySelector('[data-disk-notice]');
     expect(notice?.getAttribute('data-disk-notice')).toBe('past');
     expect(notice?.textContent).toBe(
-      'ディスクの中身は巻き戻りません（今の中身を出しています）。履歴の過去の位置では、ディスクの操作はできません。',
+      'ディスクの中身は巻き戻りません（今の中身を出しています）。履歴の過去の位置では、ディスクを変える操作と「イメージを保存」はできません。ファイルごとの「保存」はできます。',
     );
     for (const letter of ['A', 'B']) {
-      for (const item of within(card(letter)).getAllByRole('button')) {
-        expect((item as HTMLButtonElement).disabled).toBe(true);
+      // ファイルごとの「保存」だけは、押せる（何も変えないので。S3c-5）。
+      for (const item of within(card(letter)).getAllByRole<HTMLButtonElement>('button')) {
+        expect(item.disabled).toBe(!item.hasAttribute('data-disk-save-file'));
       }
     }
+    expect(saveButtons('A')).toHaveLength(3);
+    expect(saveButtons('B')).toHaveLength(1);
     expect(files('A')).toEqual(EXPECTED_INITIAL_ROWS);
     expect(files('B')).toEqual([['MINE.TXT', '128']]);
     expect(dirtyBadge('B')).not.toBeNull();
@@ -1682,6 +1700,190 @@ describe('ページを離れる前の確かめ（beforeunload）', () => {
       workbench.addDiskFile(0, 'more.txt', bytesOf('more'));
     });
     expect(live()).toBe(1);
+  });
+});
+
+describe('ファイルを 1 つずつ保存する（S3c-5）', () => {
+  it('一覧の行ごとに「保存」。読み上げの名前は「README.TXT を保存」', () => {
+    renderPanel();
+    expect(within(card('A')).getAllByRole('columnheader').map((cell) => cell.textContent)).toEqual([
+      'ファイル',
+      'バイト数',
+      '保存',
+    ]);
+    expect(saveButtons('A').map((item) => [item.textContent, item.getAttribute('aria-label'), item.disabled])).toEqual([
+      ['保存', 'COPY.COM を保存', false],
+      ['保存', 'HELLO.COM を保存', false],
+      ['保存', 'README.TXT を保存', false],
+    ]);
+    expect(saveButton('A', 'README.TXT').title).toBe(
+      'このファイルを、ディスクにあるままダウンロードします（128 バイトの倍数。テキストの終わりには 0x1A の詰め物が付きます）。ディスクは変わりません。',
+    );
+    expect(saveButton('A', 'README.TXT').type).toBe('button');
+    // 行の 3 つ目の欄にある。
+    expect(saveButton('A', 'README.TXT').closest('tr')?.children[2]?.contains(saveButton('A', 'README.TXT'))).toBe(true);
+    // ファイルの無いドライブには、一覧が無い。
+    expect(saveButtons('B')).toEqual([]);
+  });
+
+  it('押すと、ディスクにあるままの中身を、ディスクの上の名前で渡す', () => {
+    const { saved, workbench } = renderPanel();
+    fireEvent.click(saveButton('A', 'README.TXT'));
+    expect(saved).toHaveLength(1);
+    expect(saved[0]?.name).toBe('README.TXT');
+    const text = CPM_PARTS.texts.find(({ name }) => name === 'README.TXT')?.text.replace(/\r\n?|\n/g, '\r\n') ?? '';
+    expect(text.length).toBeGreaterThan(0);
+    const bytes = saved[0]!.bytes;
+    // 128 バイトの倍数。テキストの後ろは、0x1A の詰め物。
+    expect(bytes.length).toBe(Math.ceil(text.length / 128) * 128);
+    expect(bytes.length).toBe(INITIAL_FILES.find(({ name }) => name === 'README.TXT')?.size);
+    expect(String.fromCharCode(...bytes.subarray(0, text.length))).toBe(text);
+    expect(Array.from(bytes.subarray(text.length)).every((byte) => byte === 0x1A)).toBe(true);
+    expect(bytes.length).toBeGreaterThan(text.length);
+    expect(message('A')).toEqual({ kind: 'done', role: 'status', text: '「README.TXT」のダウンロードを始めました。' });
+    expect(message('B')).toBeUndefined();
+    expect(Array.from(workbench.readDisk(0))).toEqual(Array.from(KIT.createInitialDisk()));
+  });
+
+  it('プログラムも、そのまま渡す（押した行のファイル）', () => {
+    const { saved, workbench } = renderPanel();
+    fireEvent.click(saveButton('A', 'HELLO.COM'));
+    fireEvent.click(saveButton('A', 'COPY.COM'));
+    expect(saved.map(({ name }) => name)).toEqual(['HELLO.COM', 'COPY.COM']);
+    expect(Array.from(saved[0]!.bytes)).toEqual(Array.from(workbench.readDiskFile(0, 'HELLO.COM')!));
+    expect(Array.from(saved[1]!.bytes)).toEqual(Array.from(workbench.readDiskFile(0, 'COPY.COM')!));
+    expect(saved[0]!.bytes.length).not.toBe(saved[1]!.bytes.length);
+    expect(message('A')?.text).toBe('「COPY.COM」のダウンロードを始めました。');
+  });
+
+  it('何も変えない: 「変更あり」も、もとも、写しも、そのまま', () => {
+    const { saved, workbench } = renderPanel();
+    makeDirty(workbench);
+    const before = workbench.getSnapshot();
+    fireEvent.click(saveButton('B', 'MINE.TXT'));
+    expect(saved.map(({ name }) => name)).toEqual(['MINE.TXT']);
+    expect(String.fromCharCode(...saved[0]!.bytes.subarray(0, 4))).toBe('mine');
+    expect(workbench.getSnapshot()).toBe(before);
+    expect(dirtyBadge('B')?.textContent).toBe('変更あり');
+    expect(origin('B')).toEqual({ kind: 'blank', text: '空のディスク' });
+    expect(files('B')).toEqual([['MINE.TXT', '128']]);
+  });
+
+  it('履歴の過去の位置でも、保存できる（ほかのボタンは止まったまま）', () => {
+    const { saved, workbench } = renderPanel();
+    goToPast(workbench);
+    expect(saveButton('A', 'README.TXT').disabled).toBe(false);
+    expect(button('A', 'イメージを保存').disabled).toBe(true);
+    fireEvent.click(saveButton('A', 'README.TXT'));
+    expect(saved.map(({ name }) => name)).toEqual(['README.TXT']);
+    expect(message('A')).toEqual({ kind: 'done', role: 'status', text: '「README.TXT」のダウンロードを始めました。' });
+    expect(workbench.board.history.isAtLatest).toBe(false);
+  });
+
+  it('OS が動いているあいだも、保存できる。OS が作ったファイルも', () => {
+    const { clock, command, saved, workbench } = renderPanel();
+    act(() => {
+      workbench.run();
+      clock.frames(SETTLE_FRAMES);
+    });
+    command('COPY README.TXT B:R.TXT');
+    expect(workbench.getSnapshot().running).toBe(true);
+    fireEvent.click(saveButton('B', 'R.TXT'));
+    fireEvent.click(saveButton('A', 'README.TXT'));
+    expect(saved.map(({ name }) => name)).toEqual(['R.TXT', 'README.TXT']);
+    expect(Array.from(saved[0]!.bytes)).toEqual(Array.from(saved[1]!.bytes));
+    expect(workbench.getSnapshot().running).toBe(true);
+  });
+
+  it('後から入れたファイルにも、ボタンが付く', async () => {
+    const { saved } = renderPanel();
+    await choose('B', 'file', fileOf('note.txt', bytesOf('hello')));
+    expect(saveButtons('B').map((item) => item.getAttribute('aria-label'))).toEqual(['NOTE.TXT を保存']);
+    fireEvent.click(saveButton('B', 'NOTE.TXT'));
+    expect(saved[0]?.name).toBe('NOTE.TXT');
+    expect(saved[0]?.bytes.length).toBe(128);
+    expect(message('B')?.text).toBe('「NOTE.TXT」のダウンロードを始めました。');
+  });
+
+  it('押したときに、もう無いファイル: 知らせて、何も渡さない', () => {
+    const { saved, workbench } = renderPanel();
+    // 一覧を描いた後に、プログラムが消した（まだ、画面には知らせが届いていない）。
+    workbench.board.disk?.setMedium(0, createBlankDisk());
+    fireEvent.click(saveButton('A', 'README.TXT'));
+    expect(saved).toEqual([]);
+    expect(message('A')).toEqual({ kind: 'error', role: 'alert', text: 'README.TXT は、もうありません。' });
+  });
+
+  it('ブラウザに渡せなかったとき: 理由を report へ渡し、知らせる', () => {
+    const reported: unknown[] = [];
+    const failure = new Error('blocked');
+    const { workbench } = renderPanel('ja', {
+      download: () => {
+        throw failure;
+      },
+      report: (error) => reported.push(error),
+    });
+    makeDirty(workbench);
+    fireEvent.click(saveButton('B', 'MINE.TXT'));
+    expect(reported).toEqual([failure]);
+    expect(message('B')).toEqual({
+      kind: 'error',
+      role: 'alert',
+      text: 'ダウンロードを始められませんでした。ディスクと、保存していない変更は、そのままです。',
+    });
+    expect(dirtyBadge('B')).not.toBeNull();
+  });
+
+  it('入れ替える前の確かめを出したままでも、保存できる（確かめは、閉じない）', () => {
+    const { saved, workbench, names } = renderPanel();
+    makeDirty(workbench);
+    fireEvent.click(button('B', '空のディスクにする'));
+    expect(confirm('B')).not.toBeNull();
+    fireEvent.click(saveButton('B', 'MINE.TXT'));
+    expect(saved.map(({ name }) => name)).toEqual(['MINE.TXT']);
+    expect(confirm('B')).not.toBeNull();
+    expect(message('B')?.text).toBe('「MINE.TXT」のダウンロードを始めました。');
+    fireEvent.click(within(confirm('B')!).getByRole('button', { name: '入れ替える' }));
+    expect(names(1)).toEqual([]);
+    expect(message('B')?.text).toBe('空のディスクにしました。');
+  });
+
+  it('読んでいる途中のファイルを、捨てない（読み終わったら、入る）', async () => {
+    const { saved, workbench, names } = renderPanel();
+    makeDirty(workbench);
+    const slow = slowFile('note.txt', bytesOf('hello'));
+    await choose('B', 'file', slow.file);
+    fireEvent.click(saveButton('B', 'MINE.TXT'));
+    expect(saved.map(({ name }) => name)).toEqual(['MINE.TXT']);
+    await slow.finish();
+    expect(names(1)).toEqual(['MINE.TXT', 'NOTE.TXT']);
+    expect(message('B')?.text).toBe('NOTE.TXT を入れました。');
+  });
+
+  it('英語の表示', () => {
+    const { saved } = renderPanel('en');
+    expect(saveButtons('A').map((item) => [item.textContent, item.getAttribute('aria-label')])).toEqual([
+      ['Save', 'Save COPY.COM'],
+      ['Save', 'Save HELLO.COM'],
+      ['Save', 'Save README.TXT'],
+    ]);
+    expect(saveButton('A', 'README.TXT').title).toBe(
+      'Downloads this file as it is on the disk (a multiple of 128 bytes; a text file ends with 0x1A padding). The disk is not changed.',
+    );
+    fireEvent.click(saveButton('A', 'README.TXT'));
+    expect(saved.map(({ name }) => name)).toEqual(['README.TXT']);
+    expect(message('A')?.text).toBe('Started downloading "README.TXT".');
+  });
+
+  it('英語の、過去の位置の注意と、無いファイルの知らせ', () => {
+    const { workbench } = renderPanel('en');
+    goToPast(workbench);
+    expect(document.querySelector('[data-disk-notice]')?.textContent).toBe(
+      'Disk contents do not rewind (the current contents are shown). At a past history position, operations that change a disk and "Save image" are not available. Saving a single file still works.',
+    );
+    workbench.board.disk?.setMedium(0, createBlankDisk());
+    fireEvent.click(saveButton('A', 'README.TXT'));
+    expect(message('A')?.text).toBe('README.TXT is no longer on the disk.');
   });
 });
 

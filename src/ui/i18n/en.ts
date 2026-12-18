@@ -347,13 +347,18 @@ export const en = {
     location: 'Ports 0x30–0x34',
     /** 履歴の過去の位置で出す注意。 */
     pastNotice:
-      'Disk contents do not rewind (the current contents are shown). Disk operations are not available at a past history position.',
+      'Disk contents do not rewind (the current contents are shown). At a past history position, operations that change a disk and "Save image" are not available. Saving a single file still works.',
     drive: (letter: string) => `Drive ${letter}:`,
     /** 入っているディスクのもと。開いたイメージは、ファイルの名前を出す。 */
     origins: { initial: 'Initial disk', blank: 'Blank disk' },
     dirty: 'Modified',
     dirtyTitle: 'The contents changed after the disk was inserted (or saved). Use "Save image" to keep them.',
-    columns: { name: 'File', size: 'Bytes' },
+    columns: { name: 'File', size: 'Bytes', save: 'Save' },
+    /** ファイルごとの「保存」（docs/architecture.md S3c-5）。ボタンの文と、読み上げの名前、ツールチップ。 */
+    saveFile: 'Save',
+    saveFileLabel: (name: string) => `Save ${name}`,
+    saveFileTitle:
+      'Downloads this file as it is on the disk (a multiple of 128 bytes; a text file ends with 0x1A padding). The disk is not changed.',
     noFiles: 'No files',
     summary: (files: string, freeKb: string) => `${files} files, ${freeKb} KB free`,
     openImage: 'Open image…',
@@ -388,6 +393,7 @@ export const en = {
       readFailed: (name: string) => `Could not read "${name}". The disk is unchanged.`,
       /** ブラウザに渡せなかった（「変更あり」は、そのまま）。 */
       saveFailed: 'Could not start the download. The disk and its unsaved changes are unchanged.',
+      fileMissing: (name: string) => `${name} is no longer on the disk.`,
       inPast: 'Disk operations are not available at a past history position. Go back to the latest position first.',
     },
   },

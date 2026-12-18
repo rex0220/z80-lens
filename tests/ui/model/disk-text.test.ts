@@ -57,6 +57,12 @@ const CASES: readonly (readonly [DiskMessage, string, string, boolean])[] = [
     true,
   ],
   [
+    { kind: 'error', error: 'file-missing', name: 'README.TXT' },
+    'README.TXT は、もうありません。',
+    'README.TXT is no longer on the disk.',
+    true,
+  ],
+  [
     { kind: 'error', error: 'in-past' },
     '履歴の過去の位置では、ディスクの操作はできません。最新の位置へ戻ってから操作してください。',
     'Disk operations are not available at a past history position. Go back to the latest position first.',

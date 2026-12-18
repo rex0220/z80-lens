@@ -21,7 +21,7 @@ import type {
 import { parseIntelHex } from '../../loader';
 import type { IntelHexError, IntelHexProgram } from '../../loader';
 import { breakpointAddressOfLine, breakpointsOnLine, clampErrorLines } from './code-view';
-import { checkDiskImage, createBlankDisk, writeFile } from '../../disk';
+import { checkDiskImage, createBlankDisk, readFile, writeFile } from '../../disk';
 import { COM_EXTENSION } from './com-image';
 import { CPM_TPA_START } from './cpm-kit';
 import type { CpmKit } from './cpm-kit';
@@ -1030,6 +1030,20 @@ export class Workbench {
    */
   readDisk(drive: number): Uint8Array {
     return this.cpmOf('readDisk').disk.readMedium(drive);
+  }
+
+  /**
+   * ドライブ `drive` のディスクにある、ファイル `name`（`README.TXT`）の中身（docs/architecture.md S3c-5）。
+   * ディスクにあるまま（128 バイトの倍数。テキストの終わりには、0x1A の詰め物が付く）。新しいバイト列を返す。
+   *
+   * 何も変えない（ディスクも、保存していない変更の印も）。履歴の過去の位置でも、連続実行中でも読める
+   * （ディスクの中身は巻き戻らないので、いつも今の中身）。
+   *
+   * @returns その名前のファイルが無い（名前が使えない）場合は undefined。
+   * @throws 標準モードの場合、`drive` が 0・1 でない場合。
+   */
+  readDiskFile(drive: number, name: string): Uint8Array | undefined {
+    return readFile(this.cpmOf('readDiskFile').disk.readMedium(drive), name);
   }
 
   /**
