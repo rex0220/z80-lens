@@ -1,8 +1,13 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
+import { PORT_DISK_COMMAND, PORT_DISK_DATA, PORT_DISK_DRIVE, PORT_DISK_SECTOR, PORT_DISK_TRACK, PORT_UART_DATA, PORT_UART_STATUS } from '../../src/core';
+import { DISK_IMAGE_SIZE, DISK_RECORD_SIZE, DISK_SECTORS_PER_TRACK, DISK_TRACKS } from '../../src/disk';
+import { CPM_PARTS } from '../../src/roms/cpm';
 import { PRESET_PROGRAMS } from '../../src/roms/presets';
 import { SAMPLE_PROGRAMS } from '../../src/roms/samples';
+import { MODE_PARAM } from '../../src/ui/url-mode';
 import { codeBlocks, inlineCode, keys, links, sections, tableRows } from '../helpers/markdown';
+import { OS_BASE, TPA } from '../os/machine';
 
 // ルートの README（英語・日本語）、LICENSE、package.json（docs/architecture.md S1-5 (a)〜(c)）。
 // 文の中身は比べない。日英で並びと、コード・キー・リンクが揃っていること、書いた名前が実在することを確かめる。
@@ -104,6 +109,50 @@ describe('README に書いた名前', () => {
     }
     expect(license).toContain('@COPYLEFT ALL WRONGS RESERVED');
     expect(license).toContain('Copyright (c) 2017 Martin Malý');
+  });
+});
+
+describe('README の CP/M モード（docs/architecture.md S3b-11 のステップ 8）', () => {
+  const hex = (value: number, digits: number): string => `\`0x${value.toString(16).toUpperCase().padStart(digits, '0')}\``;
+  const cpmSection = (text: string): string => sections(text).find((section) => /^CP\/M (mode|モード)\n/.test(section)) ?? '';
+
+  it.each(READMES)('%s に、CP/M モードの節と、URL の mode', (_name, text) => {
+    expect(cpmSection(text)).not.toBe('');
+    expect(MODE_PARAM).toBe('mode');
+    expect(text).toContain(`| \`${MODE_PARAM}\` | \`?${MODE_PARAM}=cpm\` |`);
+    expect(cpmSection(text)).toContain(`\`?${MODE_PARAM}=cpm\``);
+  });
+
+  it.each(READMES)('%s の番地とポートは、ボードと OS の定数', (_name, text) => {
+    const rows = cpmSection(text)
+      .split('\n')
+      .filter((line) => line.startsWith('| ') && !line.startsWith('| :'));
+    expect(rows).toHaveLength(5);
+    expect([...(rows[1] ?? '').matchAll(/`[^`]+`/g)].map(([code]) => code)).toEqual(['`0x0000`', '`0xFFFF`', hex(TPA, 4), hex(OS_BASE, 4)]);
+    expect([...(rows[2] ?? '').matchAll(/`[^`]+`/g)].map(([code]) => code)).toEqual([PORT_UART_DATA, PORT_UART_STATUS].map((port) => hex(port, 2)));
+    expect([...(rows[3] ?? '').matchAll(/`[^`]+`/g)].map(([code]) => code)).toEqual(
+      [PORT_DISK_DRIVE, PORT_DISK_TRACK, PORT_DISK_SECTOR, PORT_DISK_COMMAND, PORT_DISK_DATA].map((port) => hex(port, 2)),
+    );
+    expect(cpmSection(text)).toContain(hex(PORT_DISK_DATA, 2));
+  });
+
+  it.each(READMES)('%s に書いた初期ディスクのファイルは、部品のファイル', (_name, text) => {
+    const names = [...CPM_PARTS.programs, ...CPM_PARTS.texts].map(({ name }) => name);
+    expect(names.sort()).toEqual(['COPY.COM', 'HELLO.COM', 'README.TXT']);
+    for (const name of names) {
+      expect(inlineCode(cpmSection(text))).toContain(name);
+    }
+  });
+
+  it('ディスクのイメージの大きさは、src/disk の定数', () => {
+    const size = DISK_IMAGE_SIZE.toLocaleString('en-US');
+    expect(cpmSection(README_EN)).toContain(`${size} bytes: ${DISK_TRACKS} tracks of ${DISK_SECTORS_PER_TRACK} sectors of ${DISK_RECORD_SIZE} bytes`);
+    expect(cpmSection(README_JA)).toContain(`${size} バイトで、${DISK_TRACKS} トラック × ${DISK_SECTORS_PER_TRACK} セクタ × ${DISK_RECORD_SIZE} バイト`);
+  });
+
+  it.each(READMES)('%s のライセンスの節に、OS の行', (_name, text) => {
+    const license = sections(text).at(-1) ?? '';
+    expect(license).toMatch(/\| Z80 Lens DOS .*`os\/cpm\/`.* \| .*MIT/);
   });
 });
 

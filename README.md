@@ -44,6 +44,7 @@ Everything runs in the browser. There is no server.
 - **Samples**: 10 small programs (LEDs, flags, stack, shadow registers, UART, 7-segment, interrupts, and a small game for the screen and keys) and **Palo Alto Tiny BASIC 2.0**. BASIC runs as Z80 machine code on the simulated CPU; type `PRINT 1+2` in the terminal.
 - **Share a link**: **Copy URL** copies a link that opens your current source. An unchanged sample is shared by its name.
 - **Intel HEX and C**: load an Intel HEX file (`.ihx` / `.hex`), for example a C program built with SDCC and the board support package in [`bsp/sdcc/`](./bsp/sdcc/).
+- **CP/M mode**: the **Standard** / **CP/M** switch in the header turns the board into a CP/M machine with 64 KB of RAM and two virtual floppy disk drives, and starts **Z80 Lens DOS**, a small CP/M 2.2 compatible system written for this project ([`os/cpm/`](./os/cpm/)). At the `A>` prompt, type `DIR`. See **CP/M mode** below.
 - **English and Japanese** (the `EN` / `JA` toggle in the header).
 
 ## Keyboard shortcuts
@@ -69,11 +70,13 @@ Everything runs in the browser. There is no server.
 | `lang` | `?lang=en` | Language (`en` or `ja`) |
 | `sample` | `?sample=tiny-basic` | Open a sample by its id |
 | `code` | `#code=1.…` | Open a shared source (made by **Copy URL**). It goes after `#`, so it is not sent to the server |
+| `mode` | `?mode=cpm` | Start in CP/M mode |
 
 - `code` wins over `sample`. `?code=` is also read.
 - A shared source opens in the editor but is not assembled: press **Assemble** to load it onto the board. A sample (`sample`) opens loaded on the board. Nothing runs until you press **Run**.
 - If a link cannot be read when the page opens, a notice says why and a sample opens instead.
 - A shared source can be up to 256 KiB (UTF-8).
+- `mode=cpm` is not used when the link also has `code` or `sample`: they open in Standard mode, and a notice says that `mode` was not used. A value that is not known opens Standard mode with a notice. The mode is not written to the URL, and the browser does not remember it.
 - In a tab that already has Z80 Lens open, pasting a link that differs only after `#` (`#code=`) puts the source in the editor without a reload. If that would discard your edits, it asks first; if the link cannot be read, the editor is left unchanged. A link that also differs before `#` reloads the page and your edits are lost, so open it in a new tab.
 
 ## Assembler notes
@@ -106,6 +109,30 @@ cd bsp/sdcc
 make
 ```
 
+## CP/M mode
+
+Press **CP/M** in the header (or open the page with `?mode=cpm`), then press **Run**. The terminal shows `A>`, the prompt of **Z80 Lens DOS**. Z80 Lens DOS is a small system that is compatible with a subset of CP/M 2.2. It was written for this project, and has no code from CP/M or from other compatible systems. Its source is in [`os/cpm/`](./os/cpm/).
+
+| Part | Address / port |
+| :--- | :--- |
+| RAM | `0x0000`–`0xFFFF` (there is no ROM). Programs are loaded at `0x0100`; the system is at `0xD000` and above |
+| UART (the console) | ports `0x00` and `0x01`, as in Standard mode |
+| Disk drives A: and B: | ports `0x30` (drive), `0x31` (track), `0x32` (sector), `0x33` (command / status) and `0x34` (data) |
+| LEDs, DIP switches, 7-segment LED | the same ports as in Standard mode |
+
+- **Commands**: `DIR`, `TYPE`, `ERA`, `REN`, `A:` and `B:`, and the name of a `.COM` file to run it. Disk A: starts with `HELLO.COM` and `COPY.COM` (both written in C) and `README.TXT`. Disk B: starts blank. Try `TYPE README.TXT`, or `COPY README.TXT B:COPY.TXT` and then `DIR B:`.
+- **Disks panel**: for each drive, it lists the files and the free space, and has the buttons **Open image…**, **Save image**, **Add file…**, **Make blank** and (for A:) **Restore initial disk**. A disk image (`.img` / `.dsk`) is 256,256 bytes: 77 tracks of 26 sectors of 128 bytes, the standard 8-inch single-density CP/M format. A file that you add gets a name of up to 8 + 3 characters in capital letters.
+- **Disks are kept only in the page.** A drive whose disk has changed is marked **Modified**; save the image to keep it. Z80 Lens asks before it replaces a modified disk and before it goes back to Standard mode, and the browser asks before the page is closed or reloaded. The buttons of the Disks panel also work while the system is running. If you replace a disk or add a file while a program is writing to that disk, what is on the disk can be damaged, as when a real disk is pulled out while it is being written.
+- **See inside, as in Standard mode**: Step, Step Back, the history, watchpoints, the explanation and the diagram all work. You can follow a BDOS call (`CALL 0x0005`), or watch a sector arrive one byte at a time through port `0x34`. Going back through the history rewinds the CPU, the memory and the registers of the disk device, but not what is on the disks. At a past position, the buttons of the Disks panel are off.
+- **Standard mode only**: the editor, **Assemble**, **Copy URL**, the samples and Intel HEX. Choosing a sample, or pasting a `#code=` link, asks whether to switch to Standard mode. Going into CP/M mode resets the Standard board; the source in the editor is kept.
+- The speed starts at 4 MHz. **Reset** starts the system again (a cold boot) and leaves the disks as they are.
+- To write your own program in C and put it on a disk, see [`os/cpm/`](./os/cpm/).
+
+```sh
+cd os/cpm
+make
+```
+
 ## Local development
 
 Requires Node.js 22.x from 22.12.0, or 24.0.0 or later.
@@ -130,7 +157,7 @@ node scripts/check-dist.mjs dist --base /z80-lens/
 
 ## Local MCP server
 
-Z80 Lens also runs as a local MCP server, so that an AI client such as Claude Code can assemble, load and run programs on the same virtual board and read its state. It talks over standard input and output only (it opens no network port), keeps one board per process, and reads or writes no files. It is not published to npm: build it from this repository (Node.js as above) and run it with `node`.
+Z80 Lens also runs as a local MCP server, so that an AI client such as Claude Code can assemble, load and run programs on the same virtual board (the Standard board; there is no CP/M mode here) and read its state. It talks over standard input and output only (it opens no network port), keeps one board per process, and reads or writes no files. It is not published to npm: build it from this repository (Node.js as above) and run it with `node`.
 
 ```sh
 npm ci
@@ -180,6 +207,7 @@ Results are JSON, in the text and in `structuredContent`. A call that the tool r
 | :--- | :--- |
 | Z80 Lens itself | MIT ([`LICENSE`](./LICENSE)) |
 | Palo Alto Tiny BASIC 2.0 (`src/roms/basic/`) | The original notice is "@COPYLEFT ALL WRONGS RESERVED". It is based on `tiny2.a80` in [maly/arduino8080basic](https://github.com/maly/arduino8080basic), which is under the MIT License (Copyright (c) 2017 Martin Malý). Where it comes from, what was changed and the license text are kept in the comment at the top of the source, which is included in the build |
+| Z80 Lens DOS and its sample programs (`os/cpm/`) | MIT, like Z80 Lens itself. Written for this project; it has no code from CP/M or from other CP/M compatible systems |
 | ZEXDOC (`tests/fixtures/zexdoc/`) | GPL v2 or later (Frank D. Cringle). Used only by the tests. It is **not** included in `dist/`; `npm run check:dist` checks this |
 | Bundled libraries (React, CodeMirror, `@asm80/core` and others) | Their licenses are written to `dist/third-party-licenses.md` by `npm run build` |
 | Libraries built into the MCP server | Listed below. `npm run build:mcp` writes their licenses to `dist-mcp/third-party-licenses.md` |

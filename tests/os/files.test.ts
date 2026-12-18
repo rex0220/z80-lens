@@ -29,17 +29,23 @@ import {
 } from '../../src/core';
 import {
   DISK_BLOCK_COUNT,
+  DISK_BLOCK_SIZE,
   DISK_DIRECTORY_BLOCKS,
   DISK_DIRECTORY_ENTRIES,
   DISK_DIRECTORY_ENTRY_SIZE,
   DISK_EMPTY_BYTE,
+  DISK_FILE_CAPACITY,
+  DISK_IMAGE_SIZE,
   DISK_RECORDS_PER_EXTENT,
   DISK_RECORD_SIZE,
   DISK_RESERVED_TRACKS,
   DISK_SECTORS_PER_TRACK,
+  DISK_SKEW,
+  DISK_TRACKS,
   FILE_EXTENSION_LENGTH,
   FILE_NAME_LENGTH,
 } from '../../src/disk';
+import { codeBlocks, inlineCode, links, sections, tableRows } from '../helpers/markdown';
 import { OS_BASE, OS_DATA, TPA, loadOsImage, readSymbols, symbol } from './machine';
 
 const OS_DIR = fileURLToPath(new URL('../../os/cpm', import.meta.url));
@@ -346,5 +352,179 @@ describe('ビルド済みのイメージとソース', () => {
     const target = (index: number): number => (bytes[index * 3 + 1] ?? 0) | ((bytes[index * 3 + 2] ?? 0) << 8);
     expect(target(4)).toBe(symbol(symbols, '_con_in'));
     expect(symbol(symbols, '_con_in_end')).toBe(symbol(symbols, '_con_in') + 6);
+  });
+});
+
+describe('README の日英（os/cpm/）', () => {
+  const EN = read('README.md');
+  const JA = read('README.ja.md');
+  const hex = (value: number, digits: number): string => `0x${value.toString(16).toUpperCase().padStart(digits, '0')}`;
+  /** `title` の節（見出しの行から、次の見出しの前まで）。 */
+  const sectionOf = (text: string, title: string): string => sections(text).find((section) => section.startsWith(`${title}\n`)) ?? '';
+  /** 表の本体の行の、1 つ目の欄。 */
+  const firstCells = (section: string): string[] =>
+    section
+      .split('\n')
+      .filter((line) => line.startsWith('| ') && !line.startsWith('| :'))
+      .slice(1)
+      .map((line) => line.split('|')[1]?.trim() ?? '');
+
+  it('1 行目は、2 つの README へのリンク', () => {
+    for (const text of [EN, JA]) {
+      expect(text.split('\n')[0]).toBe('[English](./README.md) | [日本語](./README.ja.md)');
+    }
+  });
+
+  it('見出しの数・節ごとの表の行の数・コードのブロック・`...` で書いたもの・リンク先が同じ', () => {
+    expect(sections(JA).length).toBe(sections(EN).length);
+    expect(sections(EN).length).toBe(9);
+    expect(sections(JA).map(tableRows)).toEqual(sections(EN).map(tableRows));
+    expect(codeBlocks(EN)).toHaveLength(2);
+    expect(codeBlocks(JA)).toEqual(codeBlocks(EN));
+    expect(inlineCode(JA)).toEqual(inlineCode(EN));
+    expect(links(JA)).toEqual(links(EN));
+  });
+
+  it('ファイルの表の場所は、どれもある。ソースとサンプルのファイルは、すべて表にある', () => {
+    const cells = firstCells(sectionOf(EN, 'Files'));
+    const paths = cells.flatMap((cell) => [...cell.matchAll(/`([^`]+)`/g)].map(([, path]) => path ?? ''));
+    expect(paths.length).toBeGreaterThanOrEqual(11);
+    for (const path of paths) {
+      expect(statSync(join(OS_DIR, path)), path).toBeDefined();
+    }
+    for (const name of SOURCES) {
+      expect(paths).toContain(`src/${name}`);
+    }
+    for (const name of APP_SOURCES) {
+      expect(paths).toContain(`apps/${name}`);
+    }
+    expect(paths).toContain('disk/README.TXT');
+    // build/ の中身も、文に書いたとおり。
+    for (const name of readdirSync(join(OS_DIR, 'build'))) {
+      expect(inlineCode(EN).some((code) => code === name || code === `build/${name}` || (name.endsWith('.noi') && code === '.noi'))).toBe(true);
+    }
+  });
+
+  it('メモリの表の番地は、Makefile とテストの助けの番地', () => {
+    const cells = firstCells(sectionOf(EN, 'Memory'));
+    expect(cells).toEqual([
+      '`0x0000`–`0x00FF`',
+      `\`${hex(TPA, 4)}\`–\`${hex(OS_BASE - 1, 4)}\``,
+      `\`${hex(OS_BASE, 4)}\``,
+      `\`${hex(OS_BASE + 3, 4)}\`–`,
+      `\`${hex(OS_DATA, 4)}\`–\`0xFFFF\``,
+    ]);
+    expect(sectionOf(EN, 'Memory')).toContain(`TPA (${(OS_BASE - TPA).toLocaleString('en-US')} bytes)`);
+    expect(sectionOf(JA, 'メモリ')).toContain(`TPA（${(OS_BASE - TPA).toLocaleString('en-US')} バイト）`);
+    expect(sectionOf(EN, 'Memory')).toContain('17 `JP` instructions');
+  });
+
+  it('コマンドの表は、CCP の組み込みのコマンド。書いた文は、CCP が出す文', () => {
+    const ccp = read('src/ccp.c');
+    const builtIn = [...ccp.matchAll(/is_command\("([A-Z]+) *"\)/g)].map(([, name]) => name ?? '');
+    expect(builtIn).toEqual(['DIR', 'TYPE', 'ERA', 'REN']);
+    const cells = firstCells(sectionOf(EN, 'Commands'));
+    expect(cells.slice(0, 4).map((cell) => /^`([A-Z]+) /.exec(cell)?.[1])).toEqual(builtIn);
+    expect(cells.slice(4)).toEqual(['`A:`, `B:`', '`name [arguments]`']);
+    for (const message of ['No file', 'ALL (Y/N)?', 'File exists', 'Bad load']) {
+      expect(ccp).toContain(`"${message}"`);
+      expect(inlineCode(EN)).toContain(message);
+    }
+  });
+
+  it('BDOS の機能の表の番号は、振り分けの番号と同じ。名前も同じ', () => {
+    const bdos = read('src/bdos.c');
+    const cases = [...bdos.matchAll(/^ {4}case (\d+): \/\* (.+) \*\/$/gm)].map(([, number, name]) => ({
+      number: Number(number),
+      name: (name ?? '').replace('Search for ', 'Search '),
+    }));
+    expect(cases).toHaveLength(21);
+    const rows = sectionOf(EN, 'BDOS functions')
+      .split('\n')
+      .filter((line) => /^\| \d/.test(line))
+      .map((line) => line.split('|').map((cell) => cell.trim()));
+    const listed = rows.flatMap((row) => {
+      const numbers = (row[1] ?? '').split(', ').map(Number);
+      const names = (row[2] ?? '').split(', ');
+      return numbers.map((number, index) => ({ number, name: names[index] ?? '' }));
+    });
+    expect(listed).toEqual(cases);
+    // 日本語の表も、同じ番号と名前。
+    const japanese = sectionOf(JA, 'BDOS の機能')
+      .split('\n')
+      .filter((line) => /^\| \d/.test(line))
+      .map((line) => line.split('|').map((cell) => cell.trim()));
+    expect(japanese.map((row) => [(row[1] ?? '').replaceAll('、', ', '), (row[2] ?? '').replaceAll('、', ', ')])).toEqual(
+      rows.map((row) => [row[1], row[2]]),
+    );
+    for (const message of ['Bdos Err: Select', 'Bdos Err: Bad Sector']) {
+      expect(`${bdos}${read('src/bdos_file.c')}`).toContain(`\\r\\n${message}\\r\\n`);
+      expect(inlineCode(EN)).toContain(message);
+    }
+  });
+
+  it('ディスクの形の数は、src/disk の定数', () => {
+    const disk = sectionOf(EN, 'Disks');
+    expect(disk).toContain(
+      `${DISK_TRACKS} tracks × ${DISK_SECTORS_PER_TRACK} sectors × ${DISK_RECORD_SIZE} bytes = ${DISK_IMAGE_SIZE.toLocaleString('en-US')} bytes`,
+    );
+    expect(disk).toContain(`The first ${DISK_RESERVED_TRACKS} tracks`);
+    expect(DISK_BLOCK_SIZE).toBe(1024);
+    expect(disk).toContain(
+      `Units of 1 KB. ${DISK_BLOCK_COUNT} units, of which ${DISK_DIRECTORY_BLOCKS} hold the directory, so files can use ${DISK_FILE_CAPACITY / 1024} KB`,
+    );
+    expect(disk).toContain(`${DISK_DIRECTORY_ENTRIES} entries of ${DISK_DIRECTORY_ENTRY_SIZE} bytes. One entry covers up to ${(DISK_RECORDS_PER_EXTENT * DISK_RECORD_SIZE) / 1024} KB`);
+    expect(disk).toContain(`| Skew | ${DISK_SKEW} |`);
+    expect(disk).toContain(`\`${hex(DISK_EMPTY_BYTE, 2)}\` (an image filled`);
+    const japanese = sectionOf(JA, 'ディスク');
+    expect(japanese).toContain(
+      `${DISK_TRACKS} トラック × ${DISK_SECTORS_PER_TRACK} セクタ × ${DISK_RECORD_SIZE} バイト = ${DISK_IMAGE_SIZE.toLocaleString('en-US')} バイト`,
+    );
+    expect(japanese).toContain(`${DISK_BLOCK_COUNT} 個のうち ${DISK_DIRECTORY_BLOCKS} 個がディレクトリなので、ファイルに使えるのは ${DISK_FILE_CAPACITY / 1024} KB`);
+    expect(japanese).toContain(`| スキュー | ${DISK_SKEW} |`);
+  });
+
+  it('ディスクの機器の表のポートとコマンドは、core の定数', () => {
+    const rows = sectionOf(EN, 'Disks')
+      .split('\n')
+      .filter((line) => line.startsWith('| `0x3'));
+    expect(rows.map((line) => line.split('|')[1]?.trim())).toEqual(
+      [PORT_DISK_DRIVE, PORT_DISK_TRACK, PORT_DISK_SECTOR, PORT_DISK_COMMAND, PORT_DISK_COMMAND, PORT_DISK_DATA].map(
+        (port) => `\`${hex(port, 2)}\``,
+      ),
+    );
+    const command = rows[3] ?? '';
+    expect(command).toContain(`\`${hex(DISK_COMMAND_REWIND, 2)}\` go to the start of the buffer`);
+    expect(command).toContain(`\`${hex(DISK_COMMAND_READ, 2)}\` read the sector into the buffer`);
+    expect(command).toContain(`\`${hex(DISK_COMMAND_WRITE, 2)}\` write the buffer to the sector`);
+    expect(command).toContain(`\`${hex(DISK_COMMAND_ACKNOWLEDGE_CHANGE, 2)}\` clear the "disk changed" mark`);
+    expect(rows[4]).toContain(`bit ${Math.log2(DISK_STATUS_ERROR)} = the last command failed, bit ${Math.log2(DISK_STATUS_CHANGED)} = the disk`);
+    expect(rows[0]).toContain(`0 = A:, ${DISK_DRIVE_COUNT - 1} = B:`);
+    expect(rows[5]).toContain(`${DISK_SECTOR_SIZE}-byte buffer`);
+  });
+
+  it('自分のプログラムの手順は、Makefile の決まりと、サンプルのヘッダに合う', () => {
+    const steps = codeBlocks(EN)[1] ?? '';
+    expect(steps.split('\n').filter((line) => line !== '')).toEqual([
+      'cd os/cpm',
+      'cp apps/hello.c apps/mine.c',
+      'make build/mine.ihx',
+      'sdobjcopy -I ihex -O binary build/mine.ihx MINE.COM',
+    ]);
+    // build/名前.ihx は、apps/名前.c から作る決まり。
+    expect(MAKEFILE).toContain('build/%.ihx: obj/com_crt0.rel obj/app_%.rel');
+    expect(MAKEFILE).toContain('obj/app_%.rel: apps/%.c apps/cpm.h Makefile | obj');
+    expect(read('apps/cpm.h')).toContain('u8 bdos(u8 function, u16 argument);');
+    expect(inlineCode(EN)).toContain('bdos(function, argument)');
+    expect(codeBlocks(EN)[0]).toContain('cd os/cpm\nmake\nmake clean');
+  });
+
+  it('SDCC の版と、リンクの印は、ビルドの設定と同じ', () => {
+    for (const flag of ['--nostdlib', '--no-std-crt0']) {
+      expect(makeVariable('LDFLAGS')).toContain(flag);
+      expect(inlineCode(EN)).toContain(flag);
+    }
+    expect(EN).toContain('SDCC 4.2 or later');
+    expect(JA).toContain('SDCC 4.2 以降');
   });
 });
