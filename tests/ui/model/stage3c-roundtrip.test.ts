@@ -259,20 +259,37 @@ describe('README のいちばん小さいプログラム', () => {
     cpm.dispose();
   });
 
-  it('終わりの DS は、ファイルに入らない（os/cpm の README に書いた決まり）', async () => {
-    const clock = new FakeClock();
-    const standard = new Workbench({ clock, assembler: createAsm80Adapter() });
-    const sizeOf = async (text: string): Promise<number> => {
+  /** ソースを `.COM` にしたバイト列。 */
+  async function comBytesOf(text: string): Promise<number[]> {
+    const standard = new Workbench({ clock: new FakeClock(), assembler: createAsm80Adapter() });
+    try {
       standard.setSource(text);
       const outcome = await standard.assembleCom();
       const image = outcome.status === 'assembled' ? comImageOf(outcome.segments) : undefined;
       if (image === undefined || !image.ok) {
         throw new Error(`The source cannot be sent: ${JSON.stringify(outcome)}`);
       }
-      return image.bytes.length;
-    };
-    const plain = await sizeOf(source);
-    expect(await sizeOf(`${source}BUFFER: DS   128\n`)).toBe(plain);
-    standard.dispose();
+      return Array.from(image.bytes);
+    } finally {
+      standard.dispose();
+    }
+  }
+
+  it('終わりの、埋める値を付けない DS は、ファイルに入らない（os/cpm の README に書いた決まり）', async () => {
+    const plain = await comBytesOf(source);
+    expect(await comBytesOf(`${source}BUFFER: DS   128\n`)).toEqual(plain);
+  });
+
+  it('埋める値を付けた DS は、終わりに置いても、その値のバイトが入る（README の `DS 3,0xAA`）', async () => {
+    for (const path of ['os/cpm/README.md', 'os/cpm/README.ja.md']) {
+      expect(readFileSync(join(ROOT_DIR, ...path.split('/')), 'utf8'), path).toContain('`DS 3,0xAA`');
+    }
+    const plain = await comBytesOf(source);
+    expect(await comBytesOf(`${source}        DS 3,0xAA\n`)).toEqual([...plain, 0xAA, 0xAA, 0xAA]);
+  });
+
+  it('途中の DS: 値を付けたものはその値、付けないものは 0x00', async () => {
+    const lines = ['        ORG  0x0100', '        DB   0x11', '        DS   2,0xA5', '        DS   2', '        RET', '        DS   3', ''];
+    expect(await comBytesOf(lines.join('\n'))).toEqual([0x11, 0xA5, 0xA5, 0x00, 0x00, 0xC9]);
   });
 });

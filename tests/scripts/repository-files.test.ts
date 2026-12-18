@@ -144,12 +144,23 @@ describe('README の CP/M モード（docs/architecture.md S3b-11 のステッ�
       expect(inlineCode(cpmSection(text))).toContain(name);
     }
     // 部品に無いファイルを、初期ディスクにあるものとして書いていない（ファイルの名前だけを `...` で書いたもの）。
+    // 初期ディスクの中身を書いているのは、「コマンド」の項目。そこにあるファイルの名前は、部品のファイルだけ。
+    const isFileName = (code: string): boolean => /^[A-Z0-9]{1,8}\.[A-Z0-9]{1,3}$/.test(code);
+    const items = cpmSection(text).split('\n');
+    const commands = items.filter((line) => /^- \*\*(Commands|コマンド)\*\*/.test(line));
+    expect(commands).toHaveLength(1);
+    expect([...new Set(inlineCode(commands[0] ?? '').filter(isFileName))].sort()).toEqual(names);
     // エディタから送るプログラムの名前（Stage 3c。初めの名前の `PROG.COM`）は、初期ディスクのものではない。
+    // 「エディタで書く」の項目にだけ出る。節のほかのところに、部品に無いファイルの名前は無い。
     const sent = `${DEFAULT_COM_NAME}.${COM_EXTENSION}`;
     expect(sent).toBe('PROG.COM');
-    expect(inlineCode(cpmSection(text))).toContain(sent);
-    const written = inlineCode(cpmSection(text)).filter((code) => /^[A-Z0-9]{1,8}\.[A-Z0-9]{1,3}$/.test(code) && code !== sent);
-    expect([...new Set(written)].sort()).toEqual(names);
+    const sending = items.filter((line) => /^- \*\*(Write a CP\/M program in the editor|CP\/M のプログラムを、エディタで書く)\*\*/.test(line));
+    expect(sending).toHaveLength(1);
+    expect(inlineCode(sending[0] ?? '')).toContain(sent);
+    for (const line of items) {
+      const unknown = inlineCode(line).filter((code) => isFileName(code) && !names.includes(code));
+      expect([...new Set(unknown)], line.slice(0, 40)).toEqual(line === sending[0] ? [sent] : []);
+    }
   });
 
   it('ディスクのイメージの大きさは、src/disk の定数', () => {

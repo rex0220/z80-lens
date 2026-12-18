@@ -166,10 +166,12 @@ BDOS    EQU  0x0005
 TEXT:   DB   "Hello from the editor!",0x0D,0x0A,"$"
 ```
 
-- The source must start at `0x0100` and end at `0xCFFF` or below. Space in the middle (a `DS`, or a second `ORG`) is `0x00` in the file; a `DS` at the end is not in the file.
+- The source must start at `0x0100` and end at `0xCFFF` or below. Space in the middle (a `DS` without a fill value, or a second `ORG`) is `0x00` in the file; such a `DS` at the end is not in the file. A `DS` with a fill value (`DS 3,0xAA`) puts those bytes in the file, wherever it is.
 - `RET` goes back to the prompt (through a warm boot, like `JP 0`). The program starts with a small stack of the system (64 bytes); set `SP` yourself if you need more, and then end with `JP 0`.
 - In the explanation of Z80 Lens, a `CALL 0x0005` shows the name of the function, as in the table above.
 
 ### Getting a file out
 
-Each file in the list of the **Disks** panel has a **Save** button. It downloads that one file as it is on the disk. CP/M keeps the size of a file in records of 128 bytes, so the downloaded file is a multiple of 128 bytes, and a text file ends with `0x1A` padding (`TYPE` stops at the first `0x1A`).
+Each file in the list of the **Disks** panel has a **Save** button. It downloads that one file as it is on the disk. CP/M keeps the size of a file in records of 128 bytes, so the downloaded file is a multiple of 128 bytes, and a text file whose length is not a multiple of 128 ends with `0x1A` padding (`TYPE` stops at the first `0x1A`). What a program wrote with BDOS 21 comes out as the program wrote it.
+
+The list shows each name as it is in the directory. The BDOS does not change the name in an FCB, so a program can make a file with small letters in its name. The CCP cannot reach such a file (it makes what you type capital letters), but **Save** gets it.
