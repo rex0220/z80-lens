@@ -358,7 +358,7 @@ export const en = {
     saveFile: 'Save',
     saveFileLabel: (name: string) => `Save ${name}`,
     saveFileTitle:
-      'Downloads this file as it is on the disk (a multiple of 128 bytes; a text file whose length is not a multiple of 128 ends with 0x1A padding). The disk is not changed.',
+      'Downloads this file as it is on the disk (a multiple of 128 bytes; any padding in the last record is kept). The disk is not changed.',
     noFiles: 'No files',
     summary: (files: string, freeKb: string) => `${files} files, ${freeKb} KB free`,
     openImage: 'Open image…',

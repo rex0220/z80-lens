@@ -172,6 +172,6 @@ TEXT:   DB   "Hello from the editor!",0x0D,0x0A,"$"
 
 ### Getting a file out
 
-Each file in the list of the **Disks** panel has a **Save** button. It downloads that one file as it is on the disk. CP/M keeps the size of a file in records of 128 bytes, so the downloaded file is a multiple of 128 bytes, and a text file whose length is not a multiple of 128 ends with `0x1A` padding (`TYPE` stops at the first `0x1A`). What a program wrote with BDOS 21 comes out as the program wrote it.
+Each file in the list of the **Disks** panel has a **Save** button. It downloads that one file as it is on the disk. CP/M keeps the size of a file in records of 128 bytes, so the downloaded file is a multiple of 128 bytes. A file that the site put on the disk (the initial disk, **Add file…**, **Send to CP/M…**) has the rest of its last record filled with `0x1A` (`TYPE` stops at the first `0x1A`); when its length is a multiple of 128, there is no padding. What a program wrote with BDOS 21 comes out as the program wrote it, whatever the program left after its data.
 
-The list shows each name as it is in the directory. The BDOS does not change the name in an FCB, so a program can make a file with small letters in its name. The CCP cannot reach such a file (it makes what you type capital letters), but **Save** gets it.
+The list shows each name as it is in the directory. The BDOS does not change the name in an FCB, so a program can make a file with small letters in its name. The CCP makes what you type capital letters, so a command cannot name such a file (`TYPE out.txt` looks for `OUT.TXT`). `DIR` still lists it, and a wildcard still matches it: `ERA *.*` erases it too. **Save** gets it.

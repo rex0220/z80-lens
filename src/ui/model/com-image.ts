@@ -37,8 +37,9 @@ export type ComImageResult =
 /**
  * アセンブルの結果の区切りを、`.COM` のバイト列（0x0100 からのひと続き）にする。
  *
- * 区切りの間の隙間（ソースの途中の `DS`、2 つ目以降の `ORG`）は、0x00 で埋める。終わりの `DS` は、
- * アセンブラが何も出さないので、ファイルには入らない。
+ * 区切りの間の隙間（ソースの途中の、埋める値を付けない `DS`、2 つ目以降の `ORG`）は、0x00 で埋める。
+ * 終わりの、埋める値を付けない `DS` は、アセンブラが何も出さないので、ファイルには入らない。埋める値を
+ * 付けた `DS`（`DS 3,0xAA`。`DS 3,0` も）は、アセンブラがその値のバイトを出すので、終わりに置いても入る。
  */
 export function comImageOf(segments: readonly AssembledSegment[]): ComImageResult {
   const filled = segments.filter(({ bytes }) => bytes.length > 0);

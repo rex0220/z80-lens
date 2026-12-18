@@ -1717,7 +1717,7 @@ describe('ファイルを 1 つずつ保存する（S3c-5）', () => {
       ['保存', 'README.TXT を保存', false],
     ]);
     expect(saveButton('A', 'README.TXT').title).toBe(
-      'このファイルを、ディスクにあるままダウンロードします（128 バイトの倍数。長さが 128 バイトの倍数でないテキストの終わりには、0x1A の詰め物が入っています）。ディスクは変わりません。',
+      'このファイルを、ディスクにあるままダウンロードします（128 バイトの倍数。最後のレコードの詰め物も、そのまま）。ディスクは変わりません。',
     );
     expect(saveButton('A', 'README.TXT').type).toBe('button');
     // 行の 3 つ目の欄にある。
@@ -1889,7 +1889,7 @@ describe('ファイルを 1 つずつ保存する（S3c-5）', () => {
       ['Save', 'Save README.TXT'],
     ]);
     expect(saveButton('A', 'README.TXT').title).toBe(
-      'Downloads this file as it is on the disk (a multiple of 128 bytes; a text file whose length is not a multiple of 128 ends with 0x1A padding). The disk is not changed.',
+      'Downloads this file as it is on the disk (a multiple of 128 bytes; any padding in the last record is kept). The disk is not changed.',
     );
     fireEvent.click(saveButton('A', 'README.TXT'));
     expect(saved.map(({ name }) => name)).toEqual(['README.TXT']);

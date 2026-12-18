@@ -266,7 +266,7 @@ export const ja: Messages = {
     saveFile: '保存',
     saveFileLabel: (name) => `${name} を保存`,
     saveFileTitle:
-      'このファイルを、ディスクにあるままダウンロードします（128 バイトの倍数。長さが 128 バイトの倍数でないテキストの終わりには、0x1A の詰め物が入っています）。ディスクは変わりません。',
+      'このファイルを、ディスクにあるままダウンロードします（128 バイトの倍数。最後のレコードの詰め物も、そのまま）。ディスクは変わりません。',
     noFiles: 'ファイルはありません',
     summary: (files, freeKb) => `${files} 個のファイル、空き ${freeKb} KB`,
     openImage: 'イメージを開く…',

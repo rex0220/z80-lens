@@ -78,6 +78,58 @@ const SOURCE = [
   '',
 ].join('\n');
 
+/**
+ * ソースを `.COM` にして A: に入れた CP/M モードで、`PROG` と打って、終わるまで動かしたもの
+ * （`0x0100` のブレークポイントは外す）。`command` は、1 行を打って、終わるまで待つ。
+ */
+async function ranProgram(source: string): Promise<{
+  readonly cpm: Workbench;
+  readonly command: (text: string) => readonly string[];
+  readonly dispose: () => void;
+}> {
+  const clock = new FakeClock();
+  const assembler = createAsm80Adapter();
+  const standard = new Workbench({ clock, assembler });
+  standard.setSource(source);
+  const outcome = await standard.assembleCom();
+  const image = outcome.status === 'assembled' ? comImageOf(outcome.segments) : undefined;
+  if (image === undefined || !image.ok) {
+    throw new Error(`The program cannot be sent: ${JSON.stringify(outcome)}`);
+  }
+  const cpm = new Workbench({ clock, assembler, cpm: KIT, cpmFiles: [{ name: 'PROG.COM', data: image.bytes }] });
+  cpm.toggleBreakpoint(0x0100);
+  cpm.run();
+  clock.frames(SETTLE_FRAMES);
+  const command = (text: string): readonly string[] => {
+    cpm.typeText(`${text}\r`);
+    clock.frames(SETTLE_FRAMES);
+    return cpm.getSnapshot().terminal.lines;
+  };
+  command('PROG');
+  return {
+    cpm,
+    command,
+    dispose: () => {
+      standard.dispose();
+      cpm.dispose();
+    },
+  };
+}
+
+/** os/cpm の README（英・日）。 */
+const OS_README_PATHS = ['os/cpm/README.md', 'os/cpm/README.ja.md'] as const;
+
+/** README の、`needle` のある行（1 つだけのはず）。 */
+function readmeLineWith(path: string, needle: string): string {
+  const lines = readFileSync(join(ROOT_DIR, ...path.split('/')), 'utf8')
+    .split('\n')
+    .filter((line) => line.includes(needle));
+  if (lines.length !== 1 || lines[0] === undefined) {
+    throw new Error(`${path}: expected one line with ${needle}, found ${lines.length}`);
+  }
+  return lines[0];
+}
+
 /** 解説の帯の「実際の値」の初めの行（BDOS の行が出る場所）。 */
 function firstValueLine(workbench: Workbench, lang: 'ja' | 'en' = 'ja'): string | undefined {
   const { lastStep, cpu, running, speedId, mode } = workbench.getSnapshot();
@@ -174,7 +226,7 @@ describe('エディタのソース → .COM → CP/M モードで実行 → で�
 
   it('プログラムが小文字の名前で作ったファイルも、一覧の名前で取り出せる', async () => {
     // FCB の名前を小文字にする。BDOS は名前を大文字にしないので、ディスクには `out.txt` ができる
-    // （CCP からは読めない。CCP は、打った名前を大文字にする）。
+    // （CCP に名前を打っても、届かない。CCP は、打った名前を大文字にする）。
     const source = SOURCE.replace('"OUT     TXT"', '"out     txt"');
     expect(source).not.toBe(SOURCE);
     const clock = new FakeClock();
@@ -201,6 +253,58 @@ describe('エディタのソース → .COM → CP/M モードで実行 → で�
     expect(cpm.readDiskFile(0, 'OUT.TXT')).toBeUndefined();
     standard.dispose();
     cpm.dispose();
+  });
+
+  it('小文字の名前のファイルは、打った名前では届かないが、DIR に出て、ERA *.* で消える（os/cpm の README に書いた決まり）', async () => {
+    // README の文が、この 3 つのコマンドを挙げている。
+    for (const path of OS_README_PATHS) {
+      const line = readmeLineWith(path, '`TYPE out.txt`');
+      expect(line, path).toContain('`OUT.TXT`');
+      expect(line, path).toContain('`DIR`');
+      expect(line, path).toContain('`ERA *.*`');
+    }
+    const lowered = SOURCE.replace('"OUT     TXT"', '"out     txt"');
+    const { cpm, command, dispose } = await ranProgram(lowered);
+    const names = (): string[] => listFiles(cpm.readDisk(0)).map(({ name }) => name);
+    expect(names()).toEqual(['COPY.COM', 'HELLO.COM', 'PROG.COM', 'README.TXT', 'out.txt']);
+
+    // 打った名前は、CCP が大文字にする: `OUT.TXT` を探して、見つからない。
+    expect(command('TYPE out.txt').slice(-3)).toEqual(['A>TYPE out.txt', 'No file', 'A>']);
+    // 大文字の名前でも、届かない（BDOS は、大文字と小文字を区別して探す）。
+    expect(command('ERA OUT.TXT').slice(-3)).toEqual(['A>ERA OUT.TXT', 'No file', 'A>']);
+    expect(names()).toContain('out.txt');
+
+    // DIR の一覧には、ディレクトリにあるままの文字で出る。
+    const listed = command('DIR').slice(-4);
+    expect(listed[0]).toBe('A>DIR');
+    expect(listed[3]).toBe('A>');
+    expect(`${listed[1]} : ${listed[2]}`.split(' : ').map((item) => item.replace(/^A: /, ''))).toContain('out      txt');
+    // ワイルドカードは、どの文字にも合う。
+    expect(command('DIR ???.TXT').slice(-3)).toEqual(['A>DIR ???.TXT', 'No file', 'A>']);
+    expect(command('DIR ???.???').slice(-3)).toEqual(['A>DIR ???.???', 'A: out      txt', 'A>']);
+
+    // ERA *.* は、確かめてから、小文字の名前のファイルも消す。
+    expect(command('ERA *.*').at(-1)).toBe('ALL (Y/N)?');
+    expect(names()).toContain('out.txt');
+    expect(command('Y').at(-1)).toBe('A>');
+    expect(names()).toEqual([]);
+    expect(cpm.readDiskFile(0, 'out.txt')).toBeUndefined();
+    dispose();
+  });
+
+  it('プログラムが BDOS 21 で書いたレコードは、書いたとおりに出る（余りを 0x1A に変えない）', async () => {
+    // データは `A` と 0x1A の 2 バイトで、レコードの残りの 126 バイトは 0x00 のまま書くプログラム。
+    const record = [0x41, 0x1A, ...new Array<number>(126).fill(0x00)];
+    const start = SOURCE.indexOf('RECORD: DB');
+    expect(start).toBeGreaterThan(0);
+    const zeroFilled = `${SOURCE.slice(0, start)}RECORD: DB   0x41,0x1A\n        DS   126,0\n`;
+    const { cpm, command, dispose } = await ranProgram(zeroFilled);
+    const stored = cpm.readDiskFile(0, 'OUT.TXT');
+    expect(stored).toHaveLength(128);
+    expect(Array.from(stored ?? [])).toEqual(record);
+    // OS の TYPE は、最初の 0x1A で止まる。
+    expect(command('TYPE OUT.TXT').slice(-3)).toEqual(['A>TYPE OUT.TXT', 'A', 'A>']);
+    dispose();
   });
 
   it('標準モードの解説には、BDOS の行は出ない（同じ命令でも）', async () => {
@@ -286,6 +390,14 @@ describe('README のいちばん小さいプログラム', () => {
     }
     const plain = await comBytesOf(source);
     expect(await comBytesOf(`${source}        DS 3,0xAA\n`)).toEqual([...plain, 0xAA, 0xAA, 0xAA]);
+  });
+
+  it('終わりの DS: 値を省いたものは入らず、0 を付けたものは 0x00 が入る（同じではない）', async () => {
+    const head = '        ORG  0x0100\n        DB   0x11\n';
+    expect(await comBytesOf(`${head}        DS   3\n`)).toEqual([0x11]);
+    expect(await comBytesOf(`${head}        DS   3,0\n`)).toEqual([0x11, 0x00, 0x00, 0x00]);
+    // 値を付けた DS の後ろの、値を省いた DS だけが、入らない。
+    expect(await comBytesOf(`${head}        DS   3,0xAA\n        DS   3\n`)).toEqual([0x11, 0xAA, 0xAA, 0xAA]);
   });
 
   it('途中の DS: 値を付けたものはその値、付けないものは 0x00', async () => {
