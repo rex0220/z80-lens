@@ -567,11 +567,11 @@ describe('CP/M モードの履歴の検索', () => {
       workbench.step();
       workbench.step();
     });
-    const controls = document.querySelector<HTMLElement>('[data-history="controls"]');
-    if (controls === null) {
-      throw new Error('no history controls');
+    const rest = document.querySelector<HTMLElement>('[data-control="rest"]');
+    if (rest === null) {
+      throw new Error('no rest part');
     }
-    fireEvent.click(within(controls).getByRole('button', { name: t.historySearch.toggle }));
+    fireEvent.click(within(rest).getByRole('button', { name: t.historySearch.toggle }));
     const form = screen.getByRole('form', { name: t.historySearch.formLabel });
     fireEvent.change(within(form).getByRole('combobox', { name: t.historySearch.kind }), { target: { value: 'line' } });
 

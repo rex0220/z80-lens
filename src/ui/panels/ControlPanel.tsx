@@ -51,21 +51,51 @@ function Status({ label, children }: StatusProps) {
   );
 }
 
+/*
+ * 上に残す部分の見た目（docs/architecture.md SU1-3）。ヘッダーの 3 つの部分（題・残す部分・流れる部分）は、
+ * すき間なしで縦につながって、1 つの枠に見える。
+ *
+ * - 幅 1024px 以上（lg）: 残す部分（実行の行と履歴の行）が、まとめて画面の上に残る
+ * - それより狭い画面: 残す部分は箱を作らず、実行の行だけが残る。履歴の行は、その下で流れる
+ *
+ * 残る帯は、表示の領域を取りすぎないように、上下の余白を、ほかの部分より小さくする。
+ * 重なりの順（100）: パネルの中で残る表の見出し（10）より上、共有の結果の吹き出し（300）と、
+ * ファイルを運んでいるあいだの案内（400）より下。
+ */
+const BAR_CLASS =
+  'contents lg:sticky lg:top-0 lg:z-[100] lg:flex lg:flex-col lg:gap-3 lg:border lg:border-line lg:bg-panel lg:px-4 lg:py-2';
+const RUN_ROW_CLASS =
+  'flex flex-wrap items-center gap-2 max-lg:sticky max-lg:top-0 max-lg:z-[100] max-lg:border max-lg:border-line max-lg:bg-panel max-lg:px-4 max-lg:py-2';
+const HISTORY_ROW_CLASS =
+  'flex flex-wrap items-center gap-x-3 gap-y-2 max-lg:border-x max-lg:border-line max-lg:bg-panel max-lg:px-4 max-lg:pt-3';
+const REST_CLASS = 'flex flex-col gap-3 rounded-b-lg border border-t-0 border-line bg-panel px-4 py-3';
+
 /**
  * 実行コントロール: Run / Pause / Step Back / Step / Reset、速度の選択、履歴の位置と検索の欄、
  * Watchpoint の一覧、実行の状態の表示。
+ *
+ * 2 つの部分を、続けて出す。**残す部分**（実行の行と履歴の行）は、ページをスクロールしても画面の上に残る。
+ * **流れる部分**（検索・Watchpoint・状態）は、ページと一緒に流れる。置く場所は、箱を作らない `<header>` の中
+ * （残す部分が、ページ全体の高さの中で残るように。docs/architecture.md SU1-3 (b)）。
  */
 export function ControlPanel({ workbench, snapshot }: ControlPanelProps) {
-  const { running, stop, history } = snapshot;
-  const stopped = !running && stop !== undefined;
+  return (
+    <>
+      <ControlBar workbench={workbench} snapshot={snapshot} />
+      <ControlRest workbench={workbench} snapshot={snapshot} />
+    </>
+  );
+}
+
+/** 残す部分: 実行の行（Run / Pause / Step Back / Step / Reset、速度、過去を表示中のしるし）と、履歴の行。 */
+function ControlBar({ workbench, snapshot }: ControlPanelProps) {
+  const { running, history } = snapshot;
   const t = useMessages();
   const controls = buildHistoryControls(history, running, t.history);
-  const [searchOpen, setSearchOpen] = useState(false);
-  const searchId = useId();
 
   return (
-    <div className="flex flex-col gap-3">
-      <div className="flex flex-wrap items-center gap-2">
+    <div data-control="bar" className={BAR_CLASS}>
+      <div data-control="run" className={RUN_ROW_CLASS}>
         <ControlButton primary onClick={() => workbench.run()} disabled={running}>
           ▶ Run
         </ControlButton>
@@ -106,7 +136,7 @@ export function ControlPanel({ workbench, snapshot }: ControlPanelProps) {
       </div>
 
       {/* 履歴: スライダーの左端がいちばん古い位置、右端が最新。 */}
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-2" data-history="controls">
+      <div data-history="controls" className={HISTORY_ROW_CLASS}>
         <input
           type="range"
           aria-label={t.controls.historyPosition}
@@ -149,6 +179,26 @@ export function ControlPanel({ workbench, snapshot }: ControlPanelProps) {
           />
           {t.controls.recordHistory}
         </label>
+      </div>
+    </div>
+  );
+}
+
+/**
+ * 流れる部分: 履歴の検索（開閉のボタンと欄）、Watchpoint の一覧、実行の状態の表示。
+ * 開閉のボタンは、開く欄のすぐ上に置く（残す部分に置くと、ページをスクロールした先で押したときに、
+ * 開いた欄が画面の外になる。docs/architecture.md SU1-6 の 1）。
+ */
+function ControlRest({ workbench, snapshot }: ControlPanelProps) {
+  const { running, stop } = snapshot;
+  const stopped = !running && stop !== undefined;
+  const t = useMessages();
+  const [searchOpen, setSearchOpen] = useState(false);
+  const searchId = useId();
+
+  return (
+    <div data-control="rest" className={REST_CLASS}>
+      <div>
         <button
           type="button"
           aria-expanded={searchOpen}

@@ -142,9 +142,17 @@ export function CpmApp({ workbench, initialLang, onLangChange, onLeave, startupH
 
   return (
     <LangContext value={langState}>
-      <div className="mx-auto flex min-h-screen max-w-[112rem] flex-col gap-3 p-3">
-        <header className="rounded-lg border border-line bg-panel px-4 py-3">
-          <div className="mb-3 flex flex-wrap items-center justify-between gap-x-6 gap-y-2">
+      {/*
+        ページの入れ物。中身のあいだのすき間は、直接の中身（知らせの帯・main）の上の余白で取る。
+        ヘッダーは箱を作らず、中の 3 つの部分（題・残す部分・流れる部分）が、すき間なしで縦につながる
+        （残す部分が、ページ全体の高さの中で、画面の上に残る。docs/architecture.md SU1-3）。
+      */}
+      <div className="mx-auto flex min-h-screen max-w-[112rem] flex-col p-3 [&>*+*]:mt-3">
+        <header className="contents">
+          <div
+            data-control="title"
+            className="flex flex-wrap items-center justify-between gap-x-6 gap-y-2 rounded-t-lg border border-b-0 border-line bg-panel px-4 py-3"
+          >
             <div className="flex flex-wrap items-baseline gap-x-3">
               <h1 className="m-0 text-xl font-bold">Z80 Lens</h1>
               <p className="m-0 text-sm text-muted">See inside every instruction.</p>

@@ -41,16 +41,17 @@ async function renderApp(steps: number, lang: Lang = 'ja'): Promise<Screen> {
   return { workbench, clock };
 }
 
-function historyRow(): HTMLElement {
-  const element = document.querySelector<HTMLElement>('[data-history="controls"]');
+/** 操作の帯の、流れる部分（検索・Watchpoint・状態。docs/architecture.md SU1-3）。開閉のボタンは、ここにある。 */
+function restPart(): HTMLElement {
+  const element = document.querySelector<HTMLElement>('[data-control="rest"]');
   if (element === null) {
-    throw new Error('no history controls');
+    throw new Error('no rest part');
   }
   return element;
 }
 
 function toggle(name = '検索'): HTMLButtonElement {
-  return within(historyRow()).getByRole('button', { name });
+  return within(restPart()).getByRole('button', { name });
 }
 
 function open(name = '検索'): void {
@@ -106,7 +107,7 @@ function describedBy(button: HTMLElement): string | undefined {
 }
 
 describe('履歴の検索の欄: 開閉', () => {
-  it('履歴の行のボタンで開閉し、aria-expanded と aria-controls が変わる。閉じても入力は残る', async () => {
+  it('検索の欄のすぐ上のボタンで開閉し、aria-expanded と aria-controls が変わる。閉じても入力は残る', async () => {
     await renderApp(9);
     expect(toggle().textContent).toBe('▸ 検索');
     expect(toggle().getAttribute('aria-expanded')).toBe('false');
@@ -133,7 +134,7 @@ describe('履歴の検索の欄: 探す', () => {
     type('番地', '0003');
     fireEvent.click(backwardButton());
     expect(position()).toBe('6');
-    expect(historyRow().textContent).toContain('履歴 6 / 9（最新の 3 命令前）');
+    expect(document.querySelector('[data-history="controls"]')?.textContent).toContain('履歴 6 / 9（最新の 3 命令前）');
 
     fireEvent.submit(form());
     expect(position()).toBe('2');
