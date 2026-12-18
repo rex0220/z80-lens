@@ -7,15 +7,27 @@ import type { BoardMode } from '../../src/core';
 import { BDOS_ENTRY, BDOS_FUNCTIONS, explainStep } from '../../src/explain';
 import type { StepExplanation } from '../../src/explain';
 
-/** プログラムを 0x0100 に置いて `steps` 命令を進め、最後の命令を、`explainAs` のモードで解説する。 */
-function explainLast(mode: BoardMode, bytes: readonly number[], steps: number, explainAs: BoardMode | undefined = mode): StepExplanation {
+/** プログラムを 0x0100 に置いて `steps` 命令を進める。最後の命令の結果と、その後の CPU。 */
+function runLast(mode: BoardMode, bytes: readonly number[], steps: number) {
   const board = new Board({ mode });
   board.loadProgram({ entry: 0x0100, segments: [{ address: 0x0100, bytes }] });
-  let result = board.step();
+  let step = board.step();
   for (let count = 1; count < steps; count++) {
-    result = board.step();
+    step = board.step();
   }
-  return explainStep(result, board.cpu.getState(), explainAs);
+  return { step, after: board.cpu.getState() };
+}
+
+/** `steps` 命令を進め、最後の命令を、`explainAs` のモードで解説する。 */
+function explainLast(mode: BoardMode, bytes: readonly number[], steps: number, explainAs: BoardMode = mode): StepExplanation {
+  const { step, after } = runLast(mode, bytes, steps);
+  return explainStep(step, after, explainAs);
+}
+
+/** `steps` 命令を進め、最後の命令を、モードを渡さずに解説する（`explainStep` の 3 つ目の引数を省く）。 */
+function explainLastWithoutMode(mode: BoardMode, bytes: readonly number[], steps: number): StepExplanation {
+  const { step, after } = runLast(mode, bytes, steps);
+  return explainStep(step, after);
 }
 
 /** `LD C,n` / `CALL nn`。 */
@@ -61,7 +73,11 @@ describe('explainStep: BDOS の呼び出し', () => {
 
   it('標準モード（モードを渡さないときも）では、見分けない', () => {
     expect(explainLast('standard', call(9), 2).instruction?.bdos).toBeUndefined();
-    expect(explainLast('standard', call(9), 2, undefined).instruction?.bdos).toBeUndefined();
+    // モードを渡さなければ、標準モード（ボードが CP/M モードでも）。
+    expect(explainLastWithoutMode('standard', call(9), 2).instruction?.bdos).toBeUndefined();
+    expect(explainLastWithoutMode('cpm', call(9), 2).instruction?.bdos).toBeUndefined();
+    expect(explainLastWithoutMode('cpm', call(9), 2)).toEqual(explainLast('cpm', call(9), 2, 'standard'));
+    expect(explainLastWithoutMode('cpm', call(0xFF), 2).instruction?.bdos).toBeUndefined();
     // 決めるのは、解説に渡したモード（ボードではない）。
     expect(explainLast('cpm', call(9), 2, 'standard').instruction?.bdos).toBeUndefined();
     expect(explainLast('standard', call(9), 2, 'cpm').instruction?.bdos).toEqual({ number: 9, name: 'Print String' });

@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { createAsm80Adapter } from '../../../src/assembler';
+import { listFiles } from '../../../src/disk';
 import { CPM_PARTS } from '../../../src/roms/cpm';
 import { MESSAGES } from '../../../src/ui/i18n';
 import { comFileNameOf, comImageOf } from '../../../src/ui/model/com-image';
@@ -167,6 +168,37 @@ describe('エディタのソース → .COM → CP/M モードで実行 → で�
     clock.frames(SETTLE_FRAMES);
     expect(tail(3)).toEqual(['Written by a program from the editor.', '', 'A>']);
 
+    standard.dispose();
+    cpm.dispose();
+  });
+
+  it('プログラムが小文字の名前で作ったファイルも、一覧の名前で取り出せる', async () => {
+    // FCB の名前を小文字にする。BDOS は名前を大文字にしないので、ディスクには `out.txt` ができる
+    // （CCP からは読めない。CCP は、打った名前を大文字にする）。
+    const source = SOURCE.replace('"OUT     TXT"', '"out     txt"');
+    expect(source).not.toBe(SOURCE);
+    const clock = new FakeClock();
+    const assembler = createAsm80Adapter();
+    const standard = new Workbench({ clock, assembler });
+    standard.setSource(source);
+    const outcome = await standard.assembleCom();
+    const image = outcome.status === 'assembled' ? comImageOf(outcome.segments) : undefined;
+    if (image === undefined || !image.ok) {
+      throw new Error(`The program cannot be sent: ${JSON.stringify(outcome)}`);
+    }
+    const cpm = new Workbench({ clock, assembler, cpm: KIT, cpmFiles: [{ name: 'PROG.COM', data: image.bytes }] });
+    cpm.toggleBreakpoint(0x0100);
+    expect([...cpm.getSnapshot().breakpoints]).toEqual([]);
+    cpm.run();
+    clock.frames(SETTLE_FRAMES);
+    cpm.typeText('PROG\r');
+    clock.frames(SETTLE_FRAMES);
+    expect(cpm.getSnapshot().terminal.lines.slice(-3)).toEqual(['WROTE OUT.TXT', '', 'A>']);
+    const names = listFiles(cpm.readDisk(0)).map(({ name }) => name);
+    expect(names).toContain('out.txt');
+    expect(names).not.toContain('OUT.TXT');
+    expect(Array.from(cpm.readDiskFile(0, 'out.txt') ?? [])).toEqual(RECORD);
+    expect(cpm.readDiskFile(0, 'OUT.TXT')).toBeUndefined();
     standard.dispose();
     cpm.dispose();
   });

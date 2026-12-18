@@ -262,7 +262,33 @@ export function readFile(image: Uint8Array, name: string): Uint8Array | undefine
   if (field === undefined) {
     return undefined;
   }
-  const entries = readEntries(image).filter((entry) => entry.user === USER && hasName(image, entry, field));
+  return contentOf(
+    image,
+    readEntries(image).filter((entry) => entry.user === USER && hasName(image, entry, field)),
+  );
+}
+
+/**
+ * 一覧（`listFiles`）に出ている名前 `name` のファイルの中身（`readFile` と同じ形）。
+ *
+ * `readFile` は、名前を大文字にしてから探す（`readme.txt` で `README.TXT` を読む）。こちらは、一覧の名前と
+ * そのまま比べる。プログラムが、小文字の名前のファイルを作ることがある（CP/M は、FCB の名前を大文字に
+ * しない）。そのファイルは、一覧には `a.TXT` と出るが、`readFile` では読めない（`A.TXT` があれば、そちらを
+ * 読んでしまう）。一覧の行から中身を取り出すときは、こちらを使う。
+ *
+ * @returns 一覧に、その名前のファイルが無い場合は undefined。
+ * @throws `image` の大きさが違う場合。
+ */
+export function readListedFile(image: Uint8Array, name: string): Uint8Array | undefined {
+  assertImage(image);
+  return contentOf(
+    image,
+    readEntries(image).filter((entry) => entry.user === USER && nameOf(image, entry) === name),
+  );
+}
+
+/** 1 つのファイルの件 `entries` から、中身を組み立てる。件が無ければ undefined。 */
+function contentOf(image: Uint8Array, entries: readonly Entry[]): Uint8Array | undefined {
   if (entries.length === 0) {
     return undefined;
   }

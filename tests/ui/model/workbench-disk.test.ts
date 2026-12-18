@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { createAsm80Adapter } from '../../../src/assembler';
-import { DISK_FILE_CAPACITY, DISK_IMAGE_SIZE, buildDisk, createBlankDisk, listFiles, readFile } from '../../../src/disk';
+import { DISK_FILE_CAPACITY, DISK_IMAGE_SIZE, buildDisk, createBlankDisk, listFiles, readFile, recordOffset } from '../../../src/disk';
 import { CPM_PARTS } from '../../../src/roms/cpm';
 import { buildCpmKit } from '../../../src/ui/model/cpm-kit';
 import { Workbench } from '../../../src/ui/model/workbench';
@@ -640,11 +640,42 @@ describe('ファイルを 1 つ読む（readDiskFile。S3c-5）', () => {
     expect(bytes?.[bytes.length - 1]).toBe(0x1A);
   });
 
-  it('名前は、大文字・小文字を区別しない', () => {
+  it('名前は、一覧に出ているそのまま（大文字にしない）', () => {
     const { workbench } = created();
-    expect(Array.from(workbench.readDiskFile(0, 'hello.com') ?? [])).toEqual(
-      Array.from(workbench.readDiskFile(0, 'HELLO.COM') ?? [0]),
-    );
+    expect(workbench.readDiskFile(0, 'HELLO.COM')).toBeDefined();
+    expect(workbench.readDiskFile(0, 'hello.com')).toBeUndefined();
+  });
+
+  it('大文字と小文字だけが違う 2 つのファイルを、取り違えない（プログラムが作った小文字の名前）', () => {
+    const { workbench, names } = created();
+    const image = buildDisk([
+      { name: 'A.TXT', data: Uint8Array.of(0x41) },
+      { name: 'B.TXT', data: Uint8Array.of(0x42) },
+    ]);
+    // ディレクトリの 2 つ目の件の名前の 1 文字目を、小文字の a にする。
+    image[recordOffset(0) + 32 + 1] = 0x61;
+    expect(workbench.loadDiskImage(1, 'names.img', image)).toEqual({ ok: true });
+    expect(names(1)).toEqual(['A.TXT', 'a.TXT']);
+    const before = workbench.getSnapshot();
+    expect(workbench.readDiskFile(1, 'A.TXT')?.[0]).toBe(0x41);
+    expect(workbench.readDiskFile(1, 'a.TXT')?.[0]).toBe(0x42);
+    expect(workbench.readDiskFile(1, 'a.TXT')).toHaveLength(128);
+    expect(workbench.getSnapshot()).toBe(before);
+  });
+
+  it('一覧のどのファイルも、一覧の名前で読める（小文字の名前だけのファイルも）', () => {
+    const { workbench, names } = created();
+    const image = buildDisk([{ name: 'A.TXT', data: Uint8Array.of(0x63, 0x70, 0x6D) }]);
+    image[recordOffset(0) + 1] = 0x61;
+    expect(workbench.loadDiskImage(1, 'lower.img', image)).toEqual({ ok: true });
+    expect(names(1)).toEqual(['a.TXT']);
+    expect(Array.from(workbench.readDiskFile(1, 'a.TXT')?.subarray(0, 3) ?? [])).toEqual([0x63, 0x70, 0x6D]);
+    expect(workbench.readDiskFile(1, 'A.TXT')).toBeUndefined();
+    for (const drive of [0, 1]) {
+      for (const { name, size } of listFiles(workbench.readDisk(drive))) {
+        expect(workbench.readDiskFile(drive, name), name).toHaveLength(size);
+      }
+    }
   });
 
   it('無いファイル・使えない名前は undefined', () => {

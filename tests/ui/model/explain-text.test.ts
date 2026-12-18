@@ -1122,8 +1122,16 @@ describe('BDOS の呼び出し（CP/M モードの CALL 0x0005。S3c-4）', () =
     for (const [number, name] of BDOS_FUNCTIONS) {
       const japanese = lines(bdos(number)).values[0] ?? '';
       const english = lines(bdos(number), en).values[0] ?? '';
-      expect(japanese.startsWith(`BDOS ${number}: ${name}（`)).toBe(true);
-      expect(english.startsWith(`BDOS ${number}: ${name} (`)).toBe(true);
+      const japaneseText = ja.explain.bdos.functions[number] ?? '';
+      const englishText = en.explain.bdos.functions[number] ?? '';
+      // 説明の文は、空でない（前後の空白も無い）。
+      expect(japaneseText.trim().length, `ja ${number}`).toBeGreaterThan(0);
+      expect(englishText.trim().length, `en ${number}`).toBeGreaterThan(0);
+      expect(japaneseText.trim()).toBe(japaneseText);
+      expect(englishText.trim()).toBe(englishText);
+      // 行の全体: 番号・名前・かっこの中に説明。
+      expect(japanese).toBe(`BDOS ${number}: ${name}（${japaneseText}）`);
+      expect(english).toBe(`BDOS ${number}: ${name} (${englishText})`);
       expect(english).not.toMatch(JAPANESE);
       expect(japanese).toMatch(JAPANESE);
     }

@@ -21,7 +21,7 @@ import type {
 import { parseIntelHex } from '../../loader';
 import type { IntelHexError, IntelHexProgram } from '../../loader';
 import { breakpointAddressOfLine, breakpointsOnLine, clampErrorLines } from './code-view';
-import { checkDiskImage, createBlankDisk, readFile, writeFile } from '../../disk';
+import { checkDiskImage, createBlankDisk, readListedFile, writeFile } from '../../disk';
 import { COM_EXTENSION } from './com-image';
 import { CPM_TPA_START } from './cpm-kit';
 import type { CpmKit } from './cpm-kit';
@@ -452,8 +452,9 @@ export class Workbench {
    *
    * エラーがあれば `assembleErrors` に残し、エディタを出す（`loadSource` の失敗と同じ）。通ったら、
    * `assembleErrors` を空にする（エラーは、エディタのソースのもの。今のソースには無い）。
-   * アセンブルの間に、エディタのソースが変わったか、ボードに別のものを載せ始めたら（`loadSource`・
-   * `loadPreset`・`loadHex`）、何も変えずに `'superseded'`。
+   * アセンブルが終わったときに、エディタのソースが、始めたときと違うか、ボードに別のものを載せ始めて
+   * いたら（`loadSource`・`loadPreset`・`loadHex`）、何も変えずに `'superseded'`。途中でソースを変えて、
+   * 同じ文に戻したときは、捨てない（結果は、今のソースのもの）。
    *
    * @throws CP/M モードの場合。
    */
@@ -1034,16 +1035,20 @@ export class Workbench {
 
   /**
    * ドライブ `drive` のディスクにある、ファイル `name`（`README.TXT`）の中身（docs/architecture.md S3c-5）。
-   * ディスクにあるまま（128 バイトの倍数。テキストの終わりには、0x1A の詰め物が付く）。新しいバイト列を返す。
+   * ディスクにあるまま（128 バイトの倍数。最後のレコードの余りには、0x1A の詰め物が入っている）。新しい
+   * バイト列を返す。
+   *
+   * `name` は、ファイルの一覧（`listFiles`）に出ている名前そのまま。大文字と小文字を区別する（プログラムが
+   * 作った小文字の名前のファイルも、その名前で読める。`a.TXT` で `A.TXT` を読むことは無い）。
    *
    * 何も変えない（ディスクも、保存していない変更の印も）。履歴の過去の位置でも、連続実行中でも読める
    * （ディスクの中身は巻き戻らないので、いつも今の中身）。
    *
-   * @returns その名前のファイルが無い（名前が使えない）場合は undefined。
+   * @returns 一覧に、その名前のファイルが無い場合は undefined。
    * @throws 標準モードの場合、`drive` が 0・1 でない場合。
    */
   readDiskFile(drive: number, name: string): Uint8Array | undefined {
-    return readFile(this.cpmOf('readDiskFile').disk.readMedium(drive), name);
+    return readListedFile(this.cpmOf('readDiskFile').disk.readMedium(drive), name);
   }
 
   /**
@@ -1441,7 +1446,10 @@ function addStartFiles(
       throw new Error(`Workbench: cannot put ${file.name} on the initial disk (${result.error})`);
     }
     image = result.image;
-    added.push(result.name);
+    // 同じ名前が 2 つあれば、中身は後のもの（置き換え）。出どころに書く名前は、1 回だけ。
+    if (!added.includes(result.name)) {
+      added.push(result.name);
+    }
   }
   return { image, added: Object.freeze(added) };
 }

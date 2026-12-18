@@ -35,6 +35,7 @@ export {
   diskUsage,
   listFiles,
   readFile,
+  readListedFile,
   writeFile,
 } from './file-system';
 export type { DiskFile, DiskImageProblem, DiskUsage, WriteFileError, WriteFileResult } from './file-system';

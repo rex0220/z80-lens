@@ -2,7 +2,7 @@ import { act, cleanup, fireEvent, render, screen, within } from '@testing-librar
 import { StrictMode } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createAsm80Adapter } from '../../../src/assembler';
-import { DISK_FILE_CAPACITY, DISK_IMAGE_SIZE, buildDisk, createBlankDisk, diskUsage, listFiles } from '../../../src/disk';
+import { DISK_FILE_CAPACITY, DISK_IMAGE_SIZE, buildDisk, createBlankDisk, diskUsage, listFiles, recordOffset } from '../../../src/disk';
 import { CPM_PARTS } from '../../../src/roms/cpm';
 import { PRESET_PROGRAMS } from '../../../src/roms/presets';
 import { encodeSharedSource } from '../../../src/share';
@@ -1743,6 +1743,27 @@ describe('ファイルを 1 つずつ保存する（S3c-5）', () => {
     expect(message('A')).toEqual({ kind: 'done', role: 'status', text: '「README.TXT」のダウンロードを始めました。' });
     expect(message('B')).toBeUndefined();
     expect(Array.from(workbench.readDisk(0))).toEqual(Array.from(KIT.createInitialDisk()));
+  });
+
+  it('大文字と小文字だけが違う名前のファイルも、押した行のファイルを渡す', () => {
+    const { saved, workbench } = renderPanel();
+    const image = buildDisk([
+      { name: 'A.TXT', data: Uint8Array.of(0x41) },
+      { name: 'B.TXT', data: Uint8Array.of(0x42) },
+    ]);
+    // プログラムが小文字の名前で作ったファイル: ディレクトリの 2 つ目の件の 1 文字目を a にする。
+    image[recordOffset(0) + 32 + 1] = 0x61;
+    act(() => {
+      expect(workbench.loadDiskImage(1, 'names.img', image)).toEqual({ ok: true });
+    });
+    expect(saveButtons('B').map((button) => button.getAttribute('aria-label'))).toEqual(['A.TXT を保存', 'a.TXT を保存']);
+    fireEvent.click(saveButton('B', 'a.TXT'));
+    fireEvent.click(saveButton('B', 'A.TXT'));
+    expect(saved.map(({ name }) => name)).toEqual(['a.TXT', 'A.TXT']);
+    expect(saved[0]?.bytes[0]).toBe(0x42);
+    expect(saved[1]?.bytes[0]).toBe(0x41);
+    expect(saved[0]?.bytes).toHaveLength(128);
+    expect(message('B')).toEqual({ kind: 'done', role: 'status', text: '「A.TXT」のダウンロードを始めました。' });
   });
 
   it('プログラムも、そのまま渡す（押した行のファイル）', () => {

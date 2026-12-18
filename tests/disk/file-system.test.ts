@@ -12,6 +12,7 @@ import {
   diskUsage,
   listFiles,
   readFile,
+  readListedFile,
   recordOffset,
   toCpmFileName,
   writeFile,
@@ -511,6 +512,81 @@ describe('ほかの道具が作ったディスクの読み方', () => {
         expect(readFile(result.image, 'NEW.TXT')).toEqual(padded(content(100, round)));
       }
     }
+  });
+});
+
+describe('readListedFile（一覧の名前そのままで読む）', () => {
+  /** ディレクトリの `index` 番目の件の名前の、`at` 文字目（0 から）を書き換える。 */
+  function renameAt(image: Uint8Array, index: number, at: number, code: number): void {
+    image[recordOffset(Math.floor(index / 4)) + (index % 4) * 32 + 1 + at] = code;
+  }
+
+  it('大文字の名前は、readFile と同じ中身', () => {
+    const data = content(300, 5);
+    const disk = buildDisk([{ name: 'DATA.BIN', data }]);
+    expect(readListedFile(disk, 'DATA.BIN')).toEqual(padded(data));
+    expect(readListedFile(disk, 'DATA.BIN')).toEqual(readFile(disk, 'DATA.BIN'));
+    expect(readListedFile(disk, 'DATA.BIN')).not.toBe(readListedFile(disk, 'DATA.BIN'));
+  });
+
+  it('名前を大文字にしない（一覧に無い書き方では、読めない）', () => {
+    const disk = buildDisk([{ name: 'DATA.BIN', data: content(10, 1) }]);
+    expect(readFile(disk, 'data.bin')).toBeDefined();
+    expect(readListedFile(disk, 'data.bin')).toBeUndefined();
+    expect(readListedFile(disk, 'DATA')).toBeUndefined();
+    expect(readListedFile(disk, '')).toBeUndefined();
+    expect(readListedFile(createBlankDisk(), 'DATA.BIN')).toBeUndefined();
+  });
+
+  it('大文字と小文字だけが違う 2 つのファイルを、取り違えない', () => {
+    const disk = buildDisk([
+      { name: 'A.TXT', data: Uint8Array.of(0x41) },
+      { name: 'B.TXT', data: Uint8Array.of(0x42) },
+    ]);
+    // プログラムが、小文字の名前で作ったファイル（BDOS は、FCB の名前を大文字にしない）。
+    renameAt(disk, 1, 0, 0x61);
+    expect(listFiles(disk).map(({ name }) => name)).toEqual(['A.TXT', 'a.TXT']);
+    expect(readListedFile(disk, 'A.TXT')?.[0]).toBe(0x41);
+    expect(readListedFile(disk, 'a.TXT')?.[0]).toBe(0x42);
+    expect(readListedFile(disk, 'a.TXT')).toHaveLength(128);
+    // readFile は、どちらの書き方でも、大文字のほう。
+    expect(readFile(disk, 'a.TXT')?.[0]).toBe(0x41);
+  });
+
+  it('小文字の名前のファイルしか無くても、読める', () => {
+    const data = content(200, 9);
+    const disk = buildDisk([{ name: 'LOWER.TXT', data }]);
+    for (let at = 0; at < 5; at++) {
+      renameAt(disk, 0, at, 'lower'.charCodeAt(at));
+    }
+    expect(listFiles(disk).map(({ name }) => name)).toEqual(['lower.TXT']);
+    expect(readFile(disk, 'lower.TXT')).toBeUndefined();
+    expect(readListedFile(disk, 'LOWER.TXT')).toBeUndefined();
+    expect(readListedFile(disk, 'lower.TXT')).toEqual(padded(data));
+  });
+
+  it('一覧のどの名前でも、一覧の大きさと同じ長さを読む（件が 2 つ以上のファイルも）', () => {
+    const big = content(16 * 1024 + 300, 3);
+    const disk = buildDisk([
+      { name: 'BIG.DAT', data: big },
+      { name: 'EMPTY', data: new Uint8Array(0) },
+      { name: 'ONE.TXT', data: content(128, 7) },
+    ]);
+    for (const { name, size } of listFiles(disk)) {
+      expect(readListedFile(disk, name), name).toHaveLength(size);
+    }
+    expect(readListedFile(disk, 'BIG.DAT')).toEqual(padded(big));
+    expect(readListedFile(disk, 'EMPTY')).toEqual(new Uint8Array(0));
+  });
+
+  it('ユーザー番号 0 でない件は、読まない。イメージは変えない。大きさの違うイメージは例外', () => {
+    const disk = buildDisk([{ name: 'MINE.TXT', data: content(10, 2) }]);
+    const before = Uint8Array.from(disk);
+    expect(readListedFile(disk, 'MINE.TXT')).toBeDefined();
+    expect(disk).toEqual(before);
+    disk[recordOffset(0)] = 1;
+    expect(readListedFile(disk, 'MINE.TXT')).toBeUndefined();
+    expect(() => readListedFile(new Uint8Array(10), 'MINE.TXT')).toThrow();
   });
 });
 

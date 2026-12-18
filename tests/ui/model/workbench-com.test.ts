@@ -297,6 +297,33 @@ describe('assembleCom: 待っているあいだに変わったとき', () => {
     expect(await pending).toEqual({ status: 'superseded' });
   });
 
+  it('途中で変えて、同じ文に戻したら、捨てない（結果は、今のソースのもの）', async () => {
+    const deferred = deferredAssembler();
+    const { workbench, snapshot } = standard(deferred.assembler);
+    workbench.setSource(HELLO);
+    const pending = workbench.assembleCom();
+    workbench.setSource(`${HELLO}\n; edited`);
+    workbench.setSource(HELLO);
+    await deferred.finish(0);
+    const outcome = await pending;
+    expect(outcome.status).toBe('assembled');
+    expect(snapshot().source).toBe(HELLO);
+    expect(snapshot().assembleErrors).toEqual([]);
+  });
+
+  it('通らないソースを、途中で変えて同じ文に戻したら、誤りは今のソースのものとして出る', async () => {
+    const deferred = deferredAssembler();
+    const { workbench, snapshot } = standard(deferred.assembler);
+    workbench.setSource(BROKEN);
+    const pending = workbench.assembleCom();
+    workbench.setSource(HELLO);
+    workbench.setSource(BROKEN);
+    await deferred.finish(0);
+    expect((await pending).status).toBe('failed');
+    expect(snapshot().source).toBe(BROKEN);
+    expect(snapshot().assembleErrors.length).toBeGreaterThan(0);
+  });
+
   it('同じソースで Assemble を始めたら、結果を捨てる（載せるほうは、そのまま進む）', async () => {
     const deferred = deferredAssembler();
     const { workbench, snapshot } = standard(deferred.assembler);
@@ -363,6 +390,19 @@ describe('cpmFiles: 作ったとき', () => {
     expect(a?.dirty).toBe(false);
     expect(b).toMatchObject({ origin: { kind: 'blank' }, dirty: false });
     expect(Object.isFrozen(a?.origin)).toBe(true);
+  });
+
+  it('一覧に同じ名前が 2 つあれば、中身は後のもの。もとに書く名前は 1 回だけ', () => {
+    const { workbench, snapshot, names } = cpm([
+      { name: 'prog.com', data: Uint8Array.from([0x00]) },
+      { name: 'NOTE.TXT', data: Uint8Array.from([0x41]) },
+      { name: 'PROG.COM', data: Uint8Array.from([0xC9]) },
+    ]);
+    expect(names(0).filter((name) => name === 'PROG.COM')).toHaveLength(1);
+    expect(readFile(workbench.readDisk(0), 'PROG.COM')?.[0]).toBe(0xC9);
+    expect(snapshot().disks[0]?.origin).toEqual({ kind: 'initial', added: ['PROG.COM', 'NOTE.TXT'] });
+    expect(snapshot().disks[0]?.dirty).toBe(false);
+    expect([...snapshot().breakpoints]).toEqual([0x0100]);
   });
 
   it('TPA の先頭（0x0100）にブレークポイントを置く。止まったまま、コールドブートの入口から始まる', () => {
