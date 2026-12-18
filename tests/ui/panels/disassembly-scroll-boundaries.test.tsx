@@ -214,3 +214,15 @@ describe('逆アセンブルのスクロール位置の同期', () => {
     expect(peek).toHaveBeenCalled();
   });
 });
+
+describe('ページのスクロール位置の目印（scroll anchoring）', () => {
+  // 連続実行中は、一覧の行がフレームごとにずれることがある（プログラムの対応の無いメモリでは、一覧が PC から
+  // 始まる）。ブラウザが枠の中の行を目印に選ぶと、ずれたぶんだけページをスクロールし直して、ページが揺れる。
+  // happy-dom はレイアウトを持たないので、ここでは、枠が目印から外れていることだけを見る
+  // （実際の動きは、ブラウザで確かめる。docs/architecture.md S3c-13）。
+  it('スクロールする枠は、目印から外す', async () => {
+    const { frame } = await create();
+    expect(frame.classList.contains('[overflow-anchor:none]')).toBe(true);
+    expect(frame.classList.contains('overflow-auto')).toBe(true);
+  });
+});

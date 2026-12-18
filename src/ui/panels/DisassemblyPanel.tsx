@@ -203,7 +203,11 @@ export function DisassemblyPanel({ workbench, snapshot }: DisassemblyPanelProps)
         <div
           ref={scrollRef}
           onScroll={(event) => setScrollTop(event.currentTarget.scrollTop)}
-          className="absolute inset-0 overflow-auto rounded border border-line"
+          // 枠の中の行を、ページのスクロール位置の目印（scroll anchoring）にさせない。プログラムの対応の
+          // 無いメモリ（CP/M モード）では、一覧が PC から始まるので、連続実行中は、フレームごとに行が
+          // 1〜2 行ずれる。ページの上端がこの枠にかかっていると、ブラウザが枠の中の行を目印に選び、
+          // 行がずれたぶんだけページをスクロールし直すので、ページ全体が細かく上下に揺れる。
+          className="absolute inset-0 overflow-auto rounded border border-line [overflow-anchor:none]"
         >
           <table
             aria-rowcount={rowCount + 1}
