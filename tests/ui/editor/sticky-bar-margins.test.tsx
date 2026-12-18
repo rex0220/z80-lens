@@ -247,8 +247,10 @@ interface Rig {
   readonly scrolled: number[];
   /** 起きたことを、順に（`scroll <量>`・`up`・`down`）。 */
   readonly log: string[];
-  /** カーソルの位置（画面の座標）を偽る。`null` は、読めないとき。 */
+  /** カーソルの位置（画面の座標）を偽る。`null` は、読めないとき。どの文字の位置を聞かれても、同じ答え。 */
   cursorAt(position: { top: number; bottom: number } | null): void;
+  /** 文字の位置ごとに、違う座標を偽る（どの文字の位置を測ったかを、見分ける）。 */
+  cursorBy(read: (position: number) => { top: number; bottom: number }): void;
   /** 描き直しのときに走るものを、すべて走らせる。 */
   runFrames(): void;
 }
@@ -273,9 +275,11 @@ function rig(kind: Kind, padding: string | undefined, frameTop: number): Rig {
   });
   // 初めは、帯より下・画面の中（見えている）。
   let cursor: { top: number; bottom: number } | null = { top: 300, bottom: 317 };
-  vi.spyOn(view, 'coordsAtPos').mockImplementation(() =>
-    cursor === null ? null : { top: cursor.top, bottom: cursor.bottom, left: 10, right: 10 },
-  );
+  let byPosition: ((position: number) => { top: number; bottom: number }) | null = null;
+  vi.spyOn(view, 'coordsAtPos').mockImplementation((position) => {
+    const at = byPosition === null ? cursor : byPosition(position);
+    return at === null ? null : { top: at.top, bottom: at.bottom, left: 10, right: 10 };
+  });
   const frames: FrameRequestCallback[] = [];
   vi.spyOn(window, 'requestAnimationFrame').mockImplementation((callback) => {
     frames.push(callback);
@@ -287,6 +291,10 @@ function rig(kind: Kind, padding: string | undefined, frameTop: number): Rig {
     log,
     cursorAt: (position) => {
       cursor = position;
+      byPosition = null;
+    },
+    cursorBy: (read) => {
+      byPosition = read;
     },
     runFrames: () => {
       for (let round = 0; round < 20 && frames.length > 0; round += 1) {
@@ -537,6 +545,34 @@ describe.each(KINDS)('ページ単位のカーソルの移動の後で、カー�
     runFrames();
     expect(scrolled).toEqual([62 - 99]);
   });
+
+  it.each([
+    ['PageDown', 300, 62, [62 - 99]],
+    ['PageDown', 62, 300, []],
+    ['PageUp', 300, 476, [476 + 17 - 445]],
+    ['PageUp', 476, 300, []],
+  ] as const)(
+    '%s の後、描き直しまでに選択が動いたら、測るのは、今の選択の位置（キーの時の位置 %i px ではなく、今の位置 %i px）',
+    (key, staleTop, currentTop, expected) => {
+      const { view, scrolled, cursorBy, runFrames } = rig(kind, '94px', 200);
+      setViewport(450);
+      expect(press(view, key)).toBe(true);
+      const stale = view.state.selection.main.head;
+      const current = 1;
+      expect(stale).not.toBe(current);
+      const { doc } = view.state;
+      view.dispatch({ selection: { anchor: current } });
+      expect(view.state.doc).toBe(doc);
+      // キーの時の文字の位置と、今の文字の位置とで、座標を変える。
+      cursorBy((position) => {
+        const top = position === current ? currentTop : staleTop;
+        return { top, bottom: top + 17 };
+      });
+      expect(scrolled).toEqual([]);
+      runFrames();
+      expect(scrolled).toEqual(expected);
+    },
+  );
 
   it('描き直しの前に、続けてキーが来ても、動かすのは 1 回', () => {
     const { view, scrolled, log, cursorAt, runFrames } = rig(kind, '94px', 200);
