@@ -87,7 +87,7 @@ Call `0x0005` with the function number in `C` and the argument in `DE`. The resu
 | 10 | Read Console Buffer | Reads a line. Backspace and Delete remove a character. CR or LF ends the line. Ctrl+C at the start of a line is a warm boot |
 | 11 | Console Status | `0xFF` if a character is waiting, otherwise `0x00` |
 | 12 | Return Version | `HL` = `0x0022` |
-| 13 | Reset Disk System | Selects A: (and sets `0x0004` to 0), sets the DMA to `0x0080`, and forgets what it remembers about the disks |
+| 13 | Reset Disk System | Selects A: (and sets `0x0004` to 0), sets the DMA to `0x0080`, and forgets what it remembers about the disks. The directory of a drive is read again the next time that drive is used. The generation numbers of the disks are kept |
 | 14 | Select Disk | `E` = 0 (A:) or 1 (B:) |
 | 15, 16 | Open File, Close File | Closing an FCB that was not written since it was opened leaves the directory as it is |
 | 17, 18 | Search First, Search Next | `?` matches any character. The directory sector is put at the DMA; `A` is 0 to 3, or `0xFF` if there is no more |

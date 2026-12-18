@@ -87,7 +87,7 @@ make clean    # 途中のファイル（obj/）を消す。build/ は残す
 | 10 | Read Console Buffer | 1 行を読む。Backspace と Delete は 1 文字を消す。CR か LF で行の終わり。行の頭の Ctrl+C はウォームブート |
 | 11 | Console Status | 文字が待っていれば `0xFF`、無ければ `0x00` |
 | 12 | Return Version | `HL` = `0x0022` |
-| 13 | Reset Disk System | A: を選び（`0x0004` も 0 にする）、DMA を `0x0080` にして、ディスクについて覚えているものを捨てる |
+| 13 | Reset Disk System | A: を選び（`0x0004` も 0 にする）、DMA を `0x0080` にして、ディスクについて覚えているものを捨てる。ディレクトリは、そのドライブを次に使うときに読み直す。ディスクの世代の番号は、そのまま |
 | 14 | Select Disk | `E` = 0（A:）か 1（B:） |
 | 15、16 | Open File、Close File | 開いてから書いていない FCB を閉じても、ディレクトリは変わらない |
 | 17、18 | Search First、Search Next | `?` は、どの文字にも合う。ディレクトリのセクタを DMA に置く。`A` は 0〜3、もう無ければ `0xFF` |
