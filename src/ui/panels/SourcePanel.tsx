@@ -1,4 +1,4 @@
-import { useId, useMemo, useRef } from 'react';
+import { useId, useMemo, useRef, useState } from 'react';
 import { HexViewer } from '../editor/HexViewer';
 import { SourceEditor } from '../editor/SourceEditor';
 import type { SourceEditorHandle } from '../editor/SourceEditor';
@@ -6,12 +6,16 @@ import { useMessages } from '../hooks/use-lang';
 import { buildSourceMarks, errorLinesOf } from '../model/code-view';
 import { formatCount } from '../model/format';
 import type { Workbench, WorkbenchSnapshot } from '../model/workbench';
+import { ComSendForm } from './ComSendForm';
+import type { ComSendControl } from './ComSendForm';
 import { Panel } from './Panel';
 import { ShareButton } from './ShareButton';
 
 interface SourcePanelProps {
   readonly workbench: Workbench;
   readonly snapshot: WorkbenchSnapshot;
+  /** 「CP/M へ送る…」のつなぎ（docs/architecture.md S3c-3）。無ければ、ボタンを置かない。 */
+  readonly comSend?: ComSendControl | undefined;
 }
 
 /** ソースのパネルの状態の表示の種類（`data-source-state`）。 */
@@ -26,14 +30,23 @@ type SourceState = 'clean' | 'dirty' | 'hex' | 'hexOnBoard';
  *   （理由はパネルの下の案内の文）。エディタは隠すだけで消さない（元に戻す操作の履歴・カーソルを残す）
  * - エディタを出しているなら、ボードに HEX が載っていることを出す（Assemble でエディタのソースを載せる）
  * - 2 つの表示は、1 つのボタンで行き来する（押した後も、フォーカスがボタンに残るように、同じボタンの文を替える）
+ *
+ * 「CP/M へ送る…」（docs/architecture.md S3c-3 (a)）は、パネルの中に名前の欄を開く。HEX を出しているあいだは
+ * 押せず、開いていた欄は閉じる。
  */
-export function SourcePanel({ workbench, snapshot }: SourcePanelProps) {
+export function SourcePanel({ workbench, snapshot, comSend }: SourcePanelProps) {
   const editorRef = useRef<SourceEditorHandle>(null);
+  const sendButtonRef = useRef<HTMLButtonElement>(null);
+  const sendFormId = useId();
+  const [sendOpen, setSendOpen] = useState(false);
   const { program, dirty, cpu, breakpoints, assembleErrors, sourceView } = snapshot;
   const t = useMessages();
   const hintId = useId();
   const hex = program?.kind === 'hex' ? program : undefined;
   const showingHex = hex !== undefined && sourceView === 'hex';
+  if (sendOpen && showingHex) {
+    setSendOpen(false);
+  }
 
   const marks = useMemo(
     () => buildSourceMarks({ program, dirty, cpu, breakpoints, assembleErrors }),
@@ -78,6 +91,21 @@ export function SourcePanel({ workbench, snapshot }: SourcePanelProps) {
             </button>
           )}
           <ShareButton source={snapshot.source} disabled={showingHex} describedBy={showingHex ? hintId : undefined} />
+          {comSend === undefined ? null : (
+            <button
+              type="button"
+              ref={sendButtonRef}
+              data-com-send-toggle=""
+              aria-expanded={sendOpen}
+              aria-controls={sendOpen ? sendFormId : undefined}
+              onClick={() => setSendOpen((open) => !open)}
+              disabled={showingHex}
+              aria-describedby={showingHex ? hintId : undefined}
+              className="rounded border border-line px-3 py-1 text-sm text-ink enabled:hover:bg-raised disabled:cursor-not-allowed disabled:text-faint"
+            >
+              {t.source.sendToCpm}
+            </button>
+          )}
           <button
             type="button"
             onClick={() => void workbench.assemble()}
@@ -92,6 +120,19 @@ export function SourcePanel({ workbench, snapshot }: SourcePanelProps) {
         </div>
       }
     >
+      {comSend !== undefined && sendOpen ? (
+        <ComSendForm
+          id={sendFormId}
+          workbench={workbench}
+          source={snapshot.source}
+          control={comSend}
+          onClose={() => {
+            setSendOpen(false);
+            sendButtonRef.current?.focus();
+          }}
+        />
+      ) : null}
+
       {/* 中身の行数でパネルが伸びないよう、枠を決めてから、その中にエディタを置く。 */}
       <div className="relative min-h-[26rem] flex-1">
         <div className="absolute inset-0" hidden={showingHex}>

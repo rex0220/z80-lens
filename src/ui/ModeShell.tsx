@@ -4,8 +4,10 @@ import { App } from './App';
 import { CpmApp } from './CpmApp';
 import type { LeaveCpmRequest } from './CpmApp';
 import type { Lang } from './i18n';
+import { DEFAULT_COM_NAME } from './model/com-image';
+import type { ComProgram, SentProgram } from './model/com-image';
 import { loadSample, wouldLoseEdits } from './model/sample-choice';
-import type { Workbench } from './model/workbench';
+import type { CpmStartFile, Workbench } from './model/workbench';
 import { ModeNotice } from './panels/ModeNotice';
 import { ModeToggle } from './panels/ModeToggle';
 import type { ModeNoticeKind } from './url-mode';
@@ -30,7 +32,13 @@ export interface StandardStartup {
  */
 type View =
   | { readonly mode: 'standard'; readonly startup: StandardStartup }
-  | { readonly mode: 'cpm'; readonly workbench: Workbench; readonly startupHref: string | undefined };
+  | {
+      readonly mode: 'cpm';
+      readonly workbench: Workbench;
+      readonly startupHref: string | undefined;
+      /** 「CP/M へ送る…」で入ったときの、A: に入れたプログラム。 */
+      readonly sent: SentProgram | undefined;
+    };
 
 interface ModeShellProps {
   /** 標準モードの Workbench。ずっと残す（CP/M モードの間も、エディタのソースなどを持っている）。 */
@@ -39,8 +47,11 @@ interface ModeShellProps {
   readonly initialLang: Lang;
   /** 起動のときに、標準モードの画面に渡すもの。CP/M モードで始めたときは、`href` だけを使う。 */
   readonly startup?: StandardStartup | undefined;
-  /** CP/M モードの Workbench を作る（部品を読んで、新しい Workbench を返す）。CP/M モードへ入るたびに呼ぶ。 */
-  readonly loadCpm: () => Promise<Workbench>;
+  /**
+   * CP/M モードの Workbench を作る（部品を読んで、新しい Workbench を返す）。CP/M モードへ入るたびに呼ぶ。
+   * `files` を渡したら、A: の初期ディスクに足して始める（「CP/M へ送る…」。`WorkbenchOptions.cpmFiles`）。
+   */
+  readonly loadCpm: (files?: readonly CpmStartFile[]) => Promise<Workbench>;
   /**
    * 起動のときに読んでおいた CP/M モードの Workbench（`?mode=cpm`）。あれば、CP/M モードで始める。
    * 渡した Workbench は、この部品のものになる（CP/M モードを出るときと、この部品を外すときに、ここが捨てる）。
@@ -64,6 +75,8 @@ interface ModeShellProps {
  *   同じ Workbench を、二度は捨てない
  * - 部品を読んでいる間は「読み込み中」を出し、読めたら切り替える。読めなければ、標準モードのまま知らせを出す
  * - 言語は、ここで今の値を覚え、作り直した画面に渡す
+ * - 「CP/M へ送る…」（docs/architecture.md S3c-3）: ソースのパネルが作ったプログラムを、A: に入れた状態で
+ *   CP/M モードへ入る（入り方は「CP/M」のボタンと同じ）。名前の欄の値は、ここで覚える（ページを開いているあいだ）
  *
  * モードは、URL に書き戻さず、ブラウザにも覚えない。
  */
@@ -80,8 +93,9 @@ export function ModeShell({
   const [view, setView] = useState<View>(() =>
     initialCpm === undefined
       ? { mode: 'standard', startup: startup ?? {} }
-      : { mode: 'cpm', workbench: initialCpm, startupHref: startup?.href },
+      : { mode: 'cpm', workbench: initialCpm, startupHref: startup?.href, sent: undefined },
   );
+  const [comName, setComName] = useState(DEFAULT_COM_NAME);
   const [loading, setLoading] = useState(false);
   const [modeNotice, setModeNotice] = useState(initialModeNotice);
   // 出している画面と、読み込み中かどうか。続けて押されたときに、描き直しを待たずに見る。
@@ -121,38 +135,47 @@ export function ModeShell({
     setView(next);
   }, []);
 
-  const enterCpm = useCallback(() => {
-    if (loadingNow.current || current.current.mode !== 'standard') {
-      return;
-    }
-    loadingNow.current = true;
-    setLoading(true);
-    setModeNotice(undefined);
-    void loadCpm()
-      .then(
-        (workbench) => {
-          if (!mounted.current) {
-            discard(workbench);
-            return;
-          }
-          // 要件の「Reset と履歴の消去」。実行も止まる。
-          standard.reset();
-          show({ mode: 'cpm', workbench, startupHref: undefined });
-        },
-        (error: unknown) => {
-          report(error);
+  /** CP/M モードへ入る。`program` を渡したら、A: に入れた状態で入る（「CP/M へ送る…」）。 */
+  const enterCpm = useCallback(
+    (program?: ComProgram) => {
+      if (loadingNow.current || current.current.mode !== 'standard') {
+        return;
+      }
+      loadingNow.current = true;
+      setLoading(true);
+      setModeNotice(undefined);
+      void loadCpm(program === undefined ? undefined : [{ name: program.fileName, data: program.bytes }])
+        .then(
+          (workbench) => {
+            if (!mounted.current) {
+              discard(workbench);
+              return;
+            }
+            // 要件の「Reset と履歴の消去」。実行も止まる。
+            standard.reset();
+            show({
+              mode: 'cpm',
+              workbench,
+              startupHref: undefined,
+              sent: program === undefined ? undefined : { command: program.command, fileName: program.fileName },
+            });
+          },
+          (error: unknown) => {
+            report(error);
+            if (mounted.current) {
+              setModeNotice('cpmLoadFailed');
+            }
+          },
+        )
+        .finally(() => {
+          loadingNow.current = false;
           if (mounted.current) {
-            setModeNotice('cpmLoadFailed');
+            setLoading(false);
           }
-        },
-      )
-      .finally(() => {
-        loadingNow.current = false;
-        if (mounted.current) {
-          setLoading(false);
-        }
-      });
-  }, [discard, loadCpm, report, show, standard]);
+        });
+    },
+    [discard, loadCpm, report, show, standard],
+  );
 
   const leaveCpm = useCallback(
     (request: LeaveCpmRequest) => {
@@ -174,6 +197,7 @@ export function ModeShell({
         onLangChange={setLang}
         onLeave={leaveCpm}
         startupHref={view.startupHref}
+        sent={view.sent}
       />
     );
   }
@@ -186,7 +210,8 @@ export function ModeShell({
       startupHref={view.startup.href}
       startupScreenOpen={view.startup.screenOpen}
       startupPendingSampleId={view.startup.pendingSampleId}
-      modeControl={<ModeToggle mode="standard" loading={loading} onSelect={enterCpm} />}
+      modeControl={<ModeToggle mode="standard" loading={loading} onSelect={() => enterCpm()} />}
+      comSend={{ name: comName, onNameChange: setComName, busy: loading, onSend: enterCpm }}
       modeNotice={
         modeNotice === undefined ? null : <ModeNotice kind={modeNotice} onDismiss={() => setModeNotice(undefined)} />
       }

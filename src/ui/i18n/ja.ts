@@ -248,6 +248,9 @@ export const ja: Messages = {
     dropLabel: 'ファイルのドロップについての知らせ',
     dropNotAccepted:
       'CP/M モードでは、ページに落としたファイルは開けません。ファイルは、ディスクのパネルから入れてください。',
+    sentLabel: 'プログラムについての知らせ',
+    sent: (fileName, command) =>
+      `A: に ${fileName} を入れました。Run を押して、ターミナルで ${command} と打ってください。プログラムの先頭（0x0100）で止まります。`,
   },
 
   disk: {
@@ -309,9 +312,26 @@ export const ja: Messages = {
     showEditor: 'ソースの編集に戻る',
     showHex: 'Intel HEX を表示',
     hexHint:
-      'Intel HEX を表示しています。Assemble と共有は、アセンブリのソースのときだけ使えます（「ソースの編集に戻る」で戻れます）。逆アセンブル・番地のブレークポイント・ウォッチポイント・履歴・解説は、そのまま使えます。',
+      'Intel HEX を表示しています。Assemble・共有・「CP/M へ送る」は、アセンブリのソースのときだけ使えます（「ソースの編集に戻る」で戻れます）。逆アセンブル・番地のブレークポイント・ウォッチポイント・履歴・解説は、そのまま使えます。',
     hexOnBoardHint:
       'ボードには Intel HEX が載っています。行のブレークポイントは、このソースを Assemble すると使えます ／ Ctrl+Enter（macOS は ⌘+Enter）: Assemble',
+    sendToCpm: 'CP/M へ送る…',
+    com: {
+      formLabel: 'CP/M へ送る',
+      nameLabel: 'プログラムの名前',
+      submit: 'A: に入れて CP/M モードへ',
+      cancel: 'やめる',
+      hint: 'エディタのソースをアセンブルして、CP/M モードの A: に .COM のファイルとして入れます。標準モードのボードは変わりません。ソースは ORG 0x0100 で始めてください。',
+      problems: {
+        badName: '名前は、1〜8 文字の英数字・記号で入れてください。空白と < > . , ; : = ? * [ ] は使えません。',
+        builtIn: (names) => `${names} は、CP/M の組み込みのコマンドの名前です。ほかの名前にしてください。`,
+        assembleFailed: 'ソースに、アセンブルのエラーがあります。直してから、もう一度送ってください。',
+        empty: '機械語が 1 バイトもありません。',
+        start: (address) =>
+          `プログラムが 0x${address} から始まっています。CP/M のプログラムは 0x0100 から始めます（ソースの初めに ORG 0x0100）。`,
+        tooLarge: (end) => `プログラムが 0x${end} まであります。CP/M モードで使えるのは 0xCFFF までです。`,
+      },
+    },
   },
 
   disassembly: {

@@ -11,6 +11,7 @@ import { MESSAGES } from '../../../src/ui/i18n';
 import type { Lang } from '../../../src/ui/i18n';
 import { buildCpmKit } from '../../../src/ui/model/cpm-kit';
 import { Workbench } from '../../../src/ui/model/workbench';
+import type { CpmStartFile } from '../../../src/ui/model/workbench';
 import type { ModeNoticeKind } from '../../../src/ui/url-mode';
 import { FakeClock } from '../../helpers/fake-clock';
 
@@ -55,7 +56,9 @@ interface Made {
 
 interface Loader {
   /** `loadCpm` として渡す関数。 */
-  readonly load: () => Promise<Workbench>;
+  readonly load: (files?: readonly CpmStartFile[]) => Promise<Workbench>;
+  /** `load` に渡された、足して始めるファイル（呼ばれた順。渡されなければ undefined）。 */
+  readonly files: (readonly CpmStartFile[] | undefined)[];
   /** 作った CP/M モードの Workbench（作った順）。 */
   readonly made: Made[];
   /** `load` が呼ばれた回数。 */
@@ -68,11 +71,12 @@ interface Loader {
 /** CP/M モードの Workbench を作る関数。`hold` なら、`finish`・`fail` を呼ぶまで待たせる。 */
 function loader(hold = false): Loader {
   const made: Made[] = [];
-  const waiting: { resolve(workbench: Workbench): void; reject(error: unknown): void }[] = [];
+  const files: (readonly CpmStartFile[] | undefined)[] = [];
+  const waiting: { resolve(workbench: Workbench): void; reject(error: unknown): void; create(): Workbench }[] = [];
   let calls = 0;
-  const create = (): Workbench => {
+  const create = (cpmFiles?: readonly CpmStartFile[]): Workbench => {
     const clock = new FakeClock();
-    const workbench = new Workbench({ clock, assembler: createAsm80Adapter(), cpm: KIT });
+    const workbench = new Workbench({ clock, assembler: createAsm80Adapter(), cpm: KIT, cpmFiles });
     const entry: Made = { workbench, clock, disposed: false, disposals: 0 };
     const dispose = workbench.dispose.bind(workbench);
     workbench.dispose = () => {
@@ -91,17 +95,22 @@ function loader(hold = false): Loader {
     });
   };
   return {
-    load: () => {
+    load: (cpmFiles) => {
       calls += 1;
+      files.push(cpmFiles);
       if (!hold) {
-        return Promise.resolve(create());
+        return Promise.resolve(create(cpmFiles));
       }
-      return new Promise<Workbench>((resolve, reject) => waiting.push({ resolve, reject }));
+      return new Promise<Workbench>((resolve, reject) =>
+        waiting.push({ resolve, reject, create: () => create(cpmFiles) }),
+      );
     },
     made,
+    files,
     calls: () => calls,
     finish: async () => {
-      waiting.shift()?.resolve(create());
+      const next = waiting.shift();
+      next?.resolve(next.create());
       await settle();
     },
     fail: async (error) => {
@@ -1082,5 +1091,259 @@ describe('CP/M モードの Reset', () => {
     expect(workbench.getSnapshot().running).toBe(false);
     expect(workbench.getSnapshot().cpu.PC).toBe(0xD003);
     expect(terminalText()).toBe(shown);
+  });
+});
+
+describe('「CP/M へ送る…」（S3c-3）', () => {
+  /** CP/M のプログラム（1 行を出して戻る）。 */
+  const HELLO_COM = `
+BDOS    EQU  0x0005
+        ORG  0x0100
+        LD   DE,TEXT
+        LD   C,9
+        CALL BDOS
+        RET
+TEXT:   DB   "SENT FROM THE EDITOR",0x0D,0x0A,"$"
+`;
+
+  function opener(): HTMLButtonElement {
+    return screen.getByRole('button', { name: /^(CP\/M へ送る…|Send to CP\/M…)$/ }) as HTMLButtonElement;
+  }
+
+  function sendForm(): HTMLFormElement | null {
+    return screen.queryByRole('form', { name: /^(CP\/M へ送る|Send to CP\/M)$/ }) as HTMLFormElement | null;
+  }
+
+  function nameField(): HTMLInputElement {
+    return screen.getByRole('textbox', { name: /^(プログラムの名前|Program name)$/ }) as HTMLInputElement;
+  }
+
+  function sentNotice(): HTMLElement | null {
+    return screen.queryByRole('status', { name: /^(プログラムについての知らせ|Program notice)$/ });
+  }
+
+  function driveOrigin(letter: string): string {
+    const card = screen.getByRole('region', { name: new RegExp(`^(ドライブ|Drive) ${letter}:$`) });
+    return card.querySelector('[data-disk-origin]')?.textContent ?? '';
+  }
+
+  /** 欄を開いて、名前を打って（渡したとき）、送る。アセンブルと、部品の読み込みが終わるまで待つ。 */
+  async function send(name?: string): Promise<void> {
+    fireEvent.click(opener());
+    if (name !== undefined) {
+      fireEvent.change(nameField(), { target: { value: name } });
+    }
+    const form = sendForm()!;
+    await act(async () => {
+      fireEvent.submit(form);
+      for (let turn = 0; turn < 6; turn++) {
+        await Promise.resolve();
+      }
+    });
+  }
+
+  it('標準モードのソースのパネルに、ボタンがある（初めの名前は PROG）', async () => {
+    await renderShell();
+    expect(opener().disabled).toBe(false);
+    fireEvent.click(opener());
+    expect(nameField().value).toBe('PROG');
+  });
+
+  it('送ると、A: に入れた状態で CP/M モードへ入る（入れたことと、動かし方の帯）', async () => {
+    const { standard, cpm } = await renderShell();
+    act(() => standard.setSource(HELLO_COM));
+    await send();
+    await waitFor(() => expect(pressedMode()).toEqual(['CP/M']));
+    expect(cpm.calls()).toBe(1);
+    expect(cpm.files[0]?.map(({ name }) => name)).toEqual(['PROG.COM']);
+    expect(Array.from(cpm.files[0]?.[0]?.data.subarray(0, 9) ?? [])).toEqual([
+      0x11, 0x09, 0x01, 0x0E, 0x09, 0xCD, 0x05, 0x00, 0xC9,
+    ]);
+    expect(panelTitles()).toEqual(CPM_PANELS);
+    expect(sentNotice()?.textContent).toBe(
+      'A: に PROG.COM を入れました。Run を押して、ターミナルで PROG と打ってください。プログラムの先頭（0x0100）で止まります。閉じる',
+    );
+    expect(sentNotice()?.getAttribute('data-com-sent')).toBe('PROG.COM');
+    expect(driveOrigin('A')).toBe('初期ディスク + PROG.COM');
+    expect(driveOrigin('B')).toBe('空のディスク');
+    const { workbench } = cpm.made[0]!;
+    expect([...workbench.getSnapshot().breakpoints]).toEqual([0x0100]);
+    expect(workbench.getSnapshot()).toMatchObject({ running: false, mode: 'cpm' });
+    expect(workbench.getSnapshot().disks.map(({ dirty }) => dirty)).toEqual([false, false]);
+  });
+
+  it('自動では Run しない。Run して名前を打つと、プログラムの先頭で止まり、続けると動く', async () => {
+    const { standard, cpm } = await renderShell();
+    act(() => standard.setSource(HELLO_COM));
+    await send();
+    await waitFor(() => expect(pressedMode()).toEqual(['CP/M']));
+    const { workbench, clock } = cpm.made[0]!;
+    expect(terminalText()).toBe('');
+    fireEvent.click(screen.getByRole('button', { name: /Run/ }));
+    act(() => clock.frames(SETTLE_FRAMES));
+    act(() => {
+      workbench.typeText('prog\r');
+      clock.frames(SETTLE_FRAMES);
+    });
+    expect(workbench.getSnapshot().stop).toMatchObject({ cause: 'breakpoint', address: 0x0100 });
+    fireEvent.click(screen.getByRole('button', { name: /Run/ }));
+    act(() => clock.frames(SETTLE_FRAMES));
+    expect(terminalText()).toMatch(/SENT FROM THE EDITOR\n\nA>$/);
+  });
+
+  it('標準モードのボードは、「CP/M」のボタンと同じに Reset する。エディタのソースは残り、ボードには載せない', async () => {
+    const { standard, clock } = await renderShell();
+    const program = standard.getSnapshot().program;
+    fireEvent.click(screen.getByRole('button', { name: /Run/ }));
+    act(() => clock.frames(3));
+    expect(standard.getSnapshot().running).toBe(true);
+    act(() => standard.setSource(HELLO_COM));
+    await send();
+    await waitFor(() => expect(pressedMode()).toEqual(['CP/M']));
+    expect(standard.getSnapshot()).toMatchObject({ running: false, totalSteps: 0, source: HELLO_COM, dirty: true });
+    expect(standard.getSnapshot().program).toBe(program);
+    expect(standard.board.history.length).toBe(0);
+    expect(standard.board.memory.peek(0x0100)).not.toBe(0x11);
+  });
+
+  it('知らせの帯は、閉じられる', async () => {
+    const { standard } = await renderShell();
+    act(() => standard.setSource(HELLO_COM));
+    await send();
+    await waitFor(() => expect(sentNotice()).not.toBeNull());
+    fireEvent.click(within(sentNotice()!).getByRole('button', { name: '閉じる' }));
+    expect(sentNotice()).toBeNull();
+    expect(pressedMode()).toEqual(['CP/M']);
+  });
+
+  it('打った名前で入れる。名前は、標準モードへ戻っても覚えている', async () => {
+    const { standard, cpm } = await renderShell();
+    act(() => standard.setSource(HELLO_COM));
+    await send('test1');
+    await waitFor(() => expect(pressedMode()).toEqual(['CP/M']));
+    expect(cpm.files[0]?.map(({ name }) => name)).toEqual(['TEST1.COM']);
+    expect(sentNotice()?.textContent).toContain('A: に TEST1.COM を入れました。');
+    expect(sentNotice()?.textContent).toContain('ターミナルで TEST1 と打ってください。');
+    expect(driveOrigin('A')).toBe('初期ディスク + TEST1.COM');
+    // 入れただけなら、保存していない変更は無いので、確かめずに戻れる。
+    fireEvent.click(modeButton('標準'));
+    expect(switchConfirm()).toBeNull();
+    expect(pressedMode()).toEqual(['標準']);
+    expect(sendForm()).toBeNull();
+    fireEvent.click(opener());
+    expect(nameField().value).toBe('test1');
+  });
+
+  it('直して送り直すと、新しい Workbench に、新しいプログラムが入る', async () => {
+    const { standard, cpm } = await renderShell();
+    act(() => standard.setSource(HELLO_COM));
+    await send();
+    await waitFor(() => expect(pressedMode()).toEqual(['CP/M']));
+    fireEvent.click(modeButton('標準'));
+    act(() => standard.setSource('        ORG  0x0100\n        RET\n'));
+    await send();
+    await waitFor(() => expect(pressedMode()).toEqual(['CP/M']));
+    expect(cpm.calls()).toBe(2);
+    expect(cpm.made[0]?.disposed).toBe(true);
+    expect(Array.from(cpm.files[1]?.[0]?.data ?? [])).toEqual([0xC9]);
+    expect(sentNotice()).not.toBeNull();
+  });
+
+  it('断られたソースでは、標準モードのまま（部品も読まない）', async () => {
+    const { standard, cpm } = await renderShell();
+    act(() => standard.setSource('        RET\n'));
+    await send();
+    expect(pressedMode()).toEqual(['標準']);
+    expect(cpm.calls()).toBe(0);
+    expect(document.querySelector('[data-com-problem]')?.getAttribute('data-com-problem')).toBe('start');
+  });
+
+  it('部品を読んでいる間は「読み込み中」を出し、送るボタンも止める。読めたら切り替える', async () => {
+    const { standard, cpm } = await renderShell({ hold: true });
+    act(() => standard.setSource(HELLO_COM));
+    await send();
+    expect(loadingText()).toBe('CP/M モードを読み込み中…');
+    expect(modeButton('CP/M').disabled).toBe(true);
+    const submit = screen.getByRole('button', { name: 'A: に入れて CP/M モードへ' }) as HTMLButtonElement;
+    expect(submit.disabled).toBe(true);
+    await act(async () => {
+      fireEvent.submit(sendForm()!);
+      await Promise.resolve();
+    });
+    expect(cpm.calls()).toBe(1);
+    await cpm.finish();
+    expect(pressedMode()).toEqual(['CP/M']);
+    expect(sentNotice()).not.toBeNull();
+    expect(cpm.made).toHaveLength(1);
+  });
+
+  it('部品を読めなかったら、標準モードのまま知らせを出す（欄は開いたまま。もう一度送れる）', async () => {
+    const { standard, cpm, reported } = await renderShell({ hold: true });
+    act(() => standard.setSource(HELLO_COM));
+    await send();
+    const failure = new Error('offline');
+    await cpm.fail(failure);
+    expect(pressedMode()).toEqual(['標準']);
+    expect(modeNotice()?.textContent).toContain('CP/M モードの部品を読み込めませんでした');
+    expect(reported).toEqual([failure]);
+    expect(sendForm()).not.toBeNull();
+    const submit = screen.getByRole('button', { name: 'A: に入れて CP/M モードへ' }) as HTMLButtonElement;
+    expect(submit.disabled).toBe(false);
+    await act(async () => {
+      fireEvent.submit(sendForm()!);
+      for (let turn = 0; turn < 6; turn++) {
+        await Promise.resolve();
+      }
+    });
+    expect(cpm.calls()).toBe(2);
+    await cpm.finish();
+    expect(pressedMode()).toEqual(['CP/M']);
+  });
+
+  it('「CP/M」のボタンで入ったときは、何も足さず、帯も出さない', async () => {
+    const { cpm } = await renderShell();
+    await enterCpm();
+    expect(cpm.files).toEqual([undefined]);
+    expect(sentNotice()).toBeNull();
+    expect(driveOrigin('A')).toBe('初期ディスク');
+    expect(cpm.made[0]?.workbench.getSnapshot().breakpoints.size).toBe(0);
+  });
+
+  it('送って入った後、「CP/M」のボタンで入り直すと、帯は出ない（前のプログラムも無い）', async () => {
+    const { standard, cpm } = await renderShell();
+    act(() => standard.setSource(HELLO_COM));
+    await send();
+    await waitFor(() => expect(pressedMode()).toEqual(['CP/M']));
+    fireEvent.click(modeButton('標準'));
+    await enterCpm();
+    expect(cpm.files[1]).toBeUndefined();
+    expect(sentNotice()).toBeNull();
+    expect(driveOrigin('A')).toBe('初期ディスク');
+  });
+
+  it('CP/M モードで始めた（?mode=cpm）ときは、帯を出さない', async () => {
+    await renderShell({ startInCpm: true });
+    expect(pressedMode()).toEqual(['CP/M']);
+    expect(sentNotice()).toBeNull();
+  });
+
+  it('英語の帯', async () => {
+    const { standard } = await renderShell({ lang: 'en' });
+    act(() => standard.setSource(HELLO_COM));
+    await send();
+    await waitFor(() => expect(sentNotice()).not.toBeNull());
+    expect(sentNotice()?.textContent).toBe(
+      'PROG.COM is on A:. Press Run and type PROG in the terminal. Execution stops at the start of the program (0x0100).Dismiss',
+    );
+    expect(driveOrigin('A')).toBe('Initial disk + PROG.COM');
+  });
+
+  it('帯は、急がない知らせ（status）。ヘッダーのすぐ下に置く', async () => {
+    const { standard } = await renderShell();
+    act(() => standard.setSource(HELLO_COM));
+    await send();
+    await waitFor(() => expect(sentNotice()).not.toBeNull());
+    expect(sentNotice()?.getAttribute('role')).toBe('status');
+    expect(sentNotice()?.previousElementSibling?.tagName).toBe('HEADER');
   });
 });

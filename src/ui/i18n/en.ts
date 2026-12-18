@@ -335,6 +335,10 @@ export const en = {
     /** ページにファイルを落としたときの帯の名前（読み上げ）。 */
     dropLabel: 'File drop notice',
     dropNotAccepted: 'Files dropped on the page cannot be opened in CP/M mode. Add files from the Disk panel.',
+    /** 「CP/M へ送る…」で入ったときの帯（docs/architecture.md S3c-3 (c)）。帯の名前（読み上げ）。 */
+    sentLabel: 'Program notice',
+    sent: (fileName: string, command: string) =>
+      `${fileName} is on A:. Press Run and type ${command} in the terminal. Execution stops at the start of the program (0x0100).`,
   },
 
   /** ディスクのパネル（CP/M モード。docs/architecture.md S3b-8 (b)）。 */
@@ -409,10 +413,30 @@ export const en = {
     showHex: 'Show Intel HEX',
     /** HEX を出しているあいだの案内（Assemble と共有を押せない理由でもある）。 */
     hexHint:
-      'Showing Intel HEX. Assemble and Copy URL work only with assembly source (use "Back to editing the source"). Disassembly, address breakpoints, watchpoints, history and the explanation work as usual.',
+      'Showing Intel HEX. Assemble, Copy URL and Send to CP/M work only with assembly source (use "Back to editing the source"). Disassembly, address breakpoints, watchpoints, history and the explanation work as usual.',
     /** エディタを出していて、ボードに Intel HEX が載っているときの案内（行のブレークポイントは使えない。S2c1-12）。 */
     hexOnBoardHint:
       'Intel HEX is on the board. Breakpoints on lines work once you assemble this source / Ctrl+Enter (⌘+Enter on macOS): Assemble',
+    /** 「CP/M へ送る…」（docs/architecture.md S3c-3）。欄を開くボタン。 */
+    sendToCpm: 'Send to CP/M…',
+    com: {
+      /** 欄の名前（読み上げ）。 */
+      formLabel: 'Send to CP/M',
+      nameLabel: 'Program name',
+      submit: 'Put on A: and switch to CP/M mode',
+      cancel: 'Cancel',
+      hint: 'Assembles the source in the editor and puts it on drive A: in CP/M mode as a .COM file. The board in Standard mode is not changed. Start the source with ORG 0x0100.',
+      problems: {
+        badName:
+          'Enter a name of 1 to 8 letters, digits or symbols. Spaces and < > . , ; : = ? * [ ] cannot be used.',
+        builtIn: (names: string) => `${names} are built-in CP/M commands. Choose another name.`,
+        assembleFailed: 'The source has assembly errors. Fix them and send again.',
+        empty: 'The source has no machine code.',
+        start: (address: string) =>
+          `The program starts at 0x${address}. A CP/M program starts at 0x0100 (put ORG 0x0100 at the top of the source).`,
+        tooLarge: (end: string) => `The program reaches 0x${end}. CP/M mode can use up to 0xCFFF.`,
+      },
+    },
   },
 
   /** 逆アセンブルのパネル。 */

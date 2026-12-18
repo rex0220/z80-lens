@@ -61,6 +61,18 @@ export function comImageOf(segments: readonly AssembledSegment[]): ComImageResul
   return { ok: true, bytes };
 }
 
+/** 「CP/M へ送る…」で、A: に入れるプログラム。 */
+export interface ComProgram {
+  /** ターミナルで打つ名前（`PROG`）。 */
+  readonly command: string;
+  /** ディスクでの名前（`PROG.COM`）。 */
+  readonly fileName: string;
+  readonly bytes: Uint8Array;
+}
+
+/** A: に入れて始めたプログラムの名前（CP/M モードの画面の知らせに出す）。 */
+export type SentProgram = Pick<ComProgram, 'command' | 'fileName'>;
+
 /**
  * `comFileNameOf` の結果。
  *

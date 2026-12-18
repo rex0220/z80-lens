@@ -7,6 +7,7 @@ import { browserClock } from './browser-clock';
 import { detectInitialLang } from './browser-lang';
 import { loadCpmKit } from './cpm-kit-loader';
 import { Workbench } from './model/workbench';
+import type { CpmStartFile } from './model/workbench';
 import { openStartupMode } from './url-mode';
 import { openStartup } from './url-share';
 import './theme.css';
@@ -17,8 +18,8 @@ import './theme.css';
 const assembler = createAsm80Adapter();
 const workbench = new Workbench({ clock: browserClock, assembler });
 
-async function loadCpm(): Promise<Workbench> {
-  return new Workbench({ clock: browserClock, assembler, cpm: await loadCpmKit() });
+async function loadCpm(files?: readonly CpmStartFile[]): Promise<Workbench> {
+  return new Workbench({ clock: browserClock, assembler, cpm: await loadCpmKit(), cpmFiles: files });
 }
 
 const container = document.getElementById('root');

@@ -5,11 +5,12 @@ import { LangContext } from './hooks/use-lang';
 import { useLangState } from './hooks/use-lang-state';
 import { useWorkbench } from './hooks/use-workbench';
 import type { Lang } from './i18n';
+import type { SentProgram } from './model/com-image';
 import { isInPast } from './model/history-view';
 import type { Workbench } from './model/workbench';
 import { DeviceRow, MemoryRow } from './panels/BoardRows';
 import { ControlPanel } from './panels/ControlPanel';
-import { CpmDropNotice, CpmEditorNote } from './panels/CpmNotes';
+import { CpmDropNotice, CpmEditorNote, CpmSentNotice } from './panels/CpmNotes';
 import { CpmBandConfirm, CpmSampleSelect } from './panels/CpmSwitch';
 import { DisassemblyPanel } from './panels/DisassemblyPanel';
 import { DiskPanel } from './panels/DiskPanel';
@@ -50,6 +51,11 @@ interface CpmAppProps {
    * 変わったときと同じように扱う。無ければ、この確かめはしない。
    */
   readonly startupHref?: string | undefined;
+  /**
+   * 「CP/M へ送る…」で A: に入れたプログラム（docs/architecture.md S3c-3 (c)）。あれば、ヘッダーの下に、
+   * 入れたことと動かし方の帯を出す（閉じられる）。
+   */
+  readonly sent?: SentProgram | undefined;
 }
 
 /**
@@ -63,12 +69,13 @@ interface CpmAppProps {
  * - ディスクに保存していない変更があるあいだは、標準モードへ戻る前にページの中で確かめ、ページを離れる
  *   （閉じる・読み直す）前にブラウザが確かめる（`beforeunload`）
  */
-export function CpmApp({ workbench, initialLang, onLangChange, onLeave, startupHref }: CpmAppProps) {
+export function CpmApp({ workbench, initialLang, onLangChange, onLeave, startupHref, sent }: CpmAppProps) {
   const snapshot = useWorkbench(workbench);
   const inPast = isInPast(snapshot.history);
   const langState = useLangState(initialLang, onLangChange);
   const [pending, setPending] = useState<PendingSwitch>();
   const [dropNotice, setDropNotice] = useState(false);
+  const [sentNotice, setSentNotice] = useState(sent !== undefined);
   const diskDirty = snapshot.disks.some((drive) => drive.dirty);
   // 「保存していない変更があります」の確かめを出したまま、保存して変更が無くなったら、確かめを閉じる
   // （標準モードへは、切り替えない。サンプルと URL の確かめは、残す）。
@@ -138,6 +145,9 @@ export function CpmApp({ workbench, initialLang, onLangChange, onLeave, startupH
           <ControlPanel workbench={workbench} snapshot={snapshot} />
         </header>
 
+        {sent !== undefined && sentNotice ? (
+          <CpmSentNotice program={sent} onDismiss={() => setSentNotice(false)} />
+        ) : null}
         {dropNotice ? <CpmDropNotice onDismiss={() => setDropNotice(false)} /> : null}
         {pending?.kind === 'code' || pending?.kind === 'leave' ? (
           <CpmBandConfirm

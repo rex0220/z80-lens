@@ -22,6 +22,7 @@ import { LangToggle } from './panels/LangToggle';
 import { RegisterPanel } from './panels/RegisterPanel';
 import { SampleSelect } from './panels/SampleSelect';
 import { ScreenPanel } from './panels/ScreenPanel';
+import type { ComSendControl } from './panels/ComSendForm';
 import { SourcePanel } from './panels/SourcePanel';
 import { UrlConfirm } from './panels/UrlConfirm';
 import { UrlNotice } from './panels/UrlNotice';
@@ -57,6 +58,8 @@ interface AppProps {
   readonly modeControl?: ReactNode;
   /** ヘッダーの下に置く、モードについての知らせの帯。無ければ、置かない。 */
   readonly modeNotice?: ReactNode;
+  /** ソースのパネルの「CP/M へ送る…」のつなぎ（docs/architecture.md S3c-3）。無ければ、ボタンを置かない。 */
+  readonly comSend?: ComSendControl | undefined;
 }
 
 /** 画面全体のレイアウト。画面の言語を持ち、切り替えるとボードの状態はそのままで文だけが変わる。 */
@@ -70,6 +73,7 @@ export function App({
   onLangChange,
   modeControl,
   modeNotice,
+  comSend,
 }: AppProps) {
   const snapshot = useWorkbench(workbench);
   const inPast = isInPast(snapshot.history);
@@ -162,7 +166,7 @@ export function App({
           */}
           <div className="grid gap-3 lg:grid-cols-[minmax(0,1fr)_22rem] xl:grid-cols-[minmax(0,1fr)_39rem] 2xl:grid-cols-[minmax(0,1fr)_22rem_39rem]">
             <div className="min-w-0 xl:col-start-1 xl:row-start-1">
-              <SourcePanel workbench={workbench} snapshot={snapshot} />
+              <SourcePanel workbench={workbench} snapshot={snapshot} comSend={comSend} />
             </div>
             <div className="min-w-0 xl:col-start-1 xl:row-start-2 2xl:col-start-2 2xl:row-start-1">
               <DisassemblyPanel workbench={workbench} snapshot={snapshot} />
