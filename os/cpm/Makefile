@@ -40,8 +40,8 @@ BUILT := build/zlos.ihx build/zlos.noi $(APPS) $(APPS:.ihx=.noi)
 SOURCES := Makefile src/head.s src/os.h src/bdos.c src/bdos_file.c src/ccp.c apps/com_crt0.s apps/cpm.h apps/hello.c apps/copy.c
 
 .PHONY: all clean
-# サンプルの .rel は、型の決まり（%）で作る途中のファイル。make が消さないようにする。
-.SECONDARY: $(APPS:build/%.ihx=obj/app_%.rel)
+# 型の決まり（%）で作る途中のファイル（OS の C の .rel と、サンプルの .rel）を、make が消さないようにする。
+.SECONDARY: $(OS_OBJECTS) $(APPS:build/%.ihx=obj/app_%.rel)
 
 # 検査の値は、最後に作る（どれかの組み立てが止まったら、古い値のまま残る）。
 all: $(BUILT) build/sources.cksum
@@ -57,7 +57,10 @@ obj/%.rel: src/%.c src/os.h Makefile | obj
 
 # リンクは obj/ の下で行い、イメージと記号の一覧だけを build/ に写す。記号の一覧（.noi）も、作るものとして
 # 数える（片方だけが無くなったときも、リンクし直して、両方を写す）。
-build/zlos.ihx build/zlos.noi: $(OS_OBJECTS)
+# 型の決まり（% は、フォルダーの build に合う）にしてある: 型の決まりのターゲットを 2 つ並べると、make は、
+# 1 回のレシピで両方ができるものとして扱う（make -j でも、リンクは 1 回）。型の無い書き方で 2 つ並べると、
+# 別々の 2 つの規則になり、make -j で、同じリンクが 2 つ同時に走る。GNU make 3.81 でも使える書き方。
+%/zlos.ihx %/zlos.noi: $(OS_OBJECTS)
 	$(SDCC) $(LDFLAGS) -o obj/zlos.ihx $(OS_OBJECTS)
 	mkdir -p build
 	cp obj/zlos.ihx build/zlos.ihx

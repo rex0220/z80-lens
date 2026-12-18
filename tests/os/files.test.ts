@@ -2,7 +2,7 @@
 // OS の中の定数がボードとディスクの形に合うこと、ビルド済みのイメージがソースと合うこと。
 
 import { spawnSync } from 'node:child_process';
-import { copyFileSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { chmodSync, copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -189,14 +189,23 @@ describe('os/cpm/Makefile', () => {
   it('記号の一覧（.noi）も、作るものとして数える（片方だけが無くなっても、リンクし直して写す）', () => {
     expect(makeVariable('BUILT')).toBe('build/zlos.ihx build/zlos.noi $(APPS) $(APPS:.ihx=.noi)');
     const lines = MAKEFILE.split('\n');
-    expect(lines).toContain('build/zlos.ihx build/zlos.noi: $(OS_OBJECTS)');
-    expect(lines).toContain('build/%.ihx build/%.noi: obj/com_crt0.rel obj/app_%.rel');
-    // build/ の下のファイルを作る規則は、この 2 つと、検査の値だけ。
-    expect(lines.filter((line) => /^build\/\S.*:/.test(line))).toEqual([
-      'build/zlos.ihx build/zlos.noi: $(OS_OBJECTS)',
+    // build/ の下のファイルを作る規則は、OS（% は、フォルダーの build に合う）、サンプル、検査の値だけ。
+    expect(lines.filter((line) => /^(build|%)\/\S.*:/.test(line))).toEqual([
+      '%/zlos.ihx %/zlos.noi: $(OS_OBJECTS)',
       'build/%.ihx build/%.noi: obj/com_crt0.rel obj/app_%.rel',
       'build/sources.cksum: $(SOURCES) $(BUILT)',
     ]);
+  });
+
+  it('ターゲットを 2 つ並べた規則は、どれも型の決まり（%）（型が無いと、別々の 2 つの規則になり、make -j で 2 回走る）', () => {
+    const rules = MAKEFILE.split('\n').filter((line) => /^[^\t#.][^=]*:/.test(line) && !line.includes(':='));
+    const several = rules.filter((line) => (line.split(':')[0] ?? '').trim().split(/\s+/).length > 1);
+    expect(several).toEqual(['%/zlos.ihx %/zlos.noi: $(OS_OBJECTS)', 'build/%.ihx build/%.noi: obj/com_crt0.rel obj/app_%.rel']);
+    for (const line of several) {
+      for (const target of (line.split(':')[0] ?? '').trim().split(/\s+/)) {
+        expect(target, line).toContain('%');
+      }
+    }
   });
 
   it('ソースは、ヘッダと Makefile が変わっても作り直す', () => {
@@ -211,7 +220,66 @@ describe('os/cpm/Makefile', () => {
 
   it('サンプルの途中のファイル（.rel）を、make が消さない（次の make が、何もせずに済む）', () => {
     const secondary = MAKEFILE.split('\n').filter((line) => line.startsWith('.SECONDARY'));
-    expect(secondary).toEqual(['.SECONDARY: $(APPS:build/%.ihx=obj/app_%.rel)']);
+    expect(secondary).toEqual(['.SECONDARY: $(OS_OBJECTS) $(APPS:build/%.ihx=obj/app_%.rel)']);
+  });
+
+  /**
+   * 一時のフォルダーに Makefile とソースを置き、SDCC と SDAS の代わりに、出力のファイルを作るだけの
+   * シェルのスクリプトを渡して、`make -j8` を走らせる。リンク（`.ihx` を作る呼び出し）は、少し待ってから
+   * 終わる（2 つ同時に走れば、重なる）。`run` は、その回に走ったリンクの出力の名前を返す。
+   */
+  function fakeBuild(): { readonly directory: string; run(): string[]; dispose(): void } {
+    const directory = mkdtempSync(join(tmpdir(), 'z80lens-os-make-'));
+    copyFileSync(join(OS_DIR, 'Makefile'), join(directory, 'Makefile'));
+    cpSync(join(OS_DIR, 'src'), join(directory, 'src'), { recursive: true });
+    cpSync(join(OS_DIR, 'apps'), join(directory, 'apps'), { recursive: true });
+    // SDCC: -o の次が出力。.ihx なら、記号の一覧（.noi）も作り、名前を links.log に足す。
+    writeFileSync(
+      join(directory, 'fake-sdcc'),
+      '#!/bin/sh\nout=""\nprev=""\nfor a in "$@"; do\n  if [ "$prev" = "-o" ]; then out="$a"; fi\n  prev="$a"\ndone\n' +
+        'case "$out" in\n  *.ihx) echo "$out" >> links.log; sleep 0.3; : > "${out%.ihx}.noi" ;;\nesac\n: > "$out"\n',
+    );
+    // SDAS: 2 つ目の引数が出力。
+    writeFileSync(join(directory, 'fake-sdas'), '#!/bin/sh\n: > "$2"\n');
+    chmodSync(join(directory, 'fake-sdcc'), 0o755);
+    chmodSync(join(directory, 'fake-sdas'), 0o755);
+    const log = join(directory, 'links.log');
+    return {
+      directory,
+      run: () => {
+        rmSync(log, { force: true });
+        const result = spawnSync('make', ['-j8', 'SDCC=./fake-sdcc', 'SDAS=./fake-sdas'], { cwd: directory, encoding: 'utf8' });
+        if (result.error !== undefined) {
+          throw result.error;
+        }
+        expect(result.status, result.stderr).toBe(0);
+        return existsSync(log) ? readFileSync(log, 'utf8').split('\n').filter((line) => line !== '').sort() : [];
+      },
+      dispose: () => rmSync(directory, { recursive: true, force: true }),
+    };
+  }
+
+  it('make -j でも、OS とサンプルのリンクは 1 回ずつ。次の make は何もしない。片方だけ無くなれば、リンクし直す', () => {
+    const build = fakeBuild();
+    try {
+      const built = ['copy.ihx', 'copy.noi', 'hello.ihx', 'hello.noi', 'sources.cksum', 'zlos.ihx', 'zlos.noi'];
+      expect(build.run()).toEqual(['obj/copy.ihx', 'obj/hello.ihx', 'obj/zlos.ihx']);
+      expect(readdirSync(join(build.directory, 'build')).sort()).toEqual(built);
+      // 途中のファイル（.rel）を、make が消していない（消すと、リンクし直すたびに、コンパイルからやり直す）。
+      const objects = (): string[] => readdirSync(join(build.directory, 'obj')).filter((name) => name.endsWith('.rel')).sort();
+      const kept = ['app_copy.rel', 'app_hello.rel', 'bdos.rel', 'bdos_file.rel', 'ccp.rel', 'com_crt0.rel', 'head.rel'];
+      expect(objects()).toEqual(kept);
+      expect(build.run()).toEqual([]);
+      expect(objects()).toEqual(kept);
+      for (const name of ['zlos.noi', 'zlos.ihx', 'copy.noi', 'hello.ihx']) {
+        rmSync(join(build.directory, 'build', name));
+        expect(build.run(), name).toEqual([`obj/${name.replace(/\.noi$/, '.ihx')}`]);
+        expect(readdirSync(join(build.directory, 'build')).sort(), name).toEqual(built);
+      }
+      expect(build.run()).toEqual([]);
+    } finally {
+      build.dispose();
+    }
   });
 
   it('検査の値は、ビルド済みのすべてができた後に作る', () => {

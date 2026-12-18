@@ -3,6 +3,7 @@
 // 結果も src/disk で読む: 別々に書いた 2 つが、同じ形として合うことを見る。
 
 import { describe, expect, it } from 'vitest';
+import { runBatch } from '../../src/core';
 import {
   DISK_BLOCK_COUNT,
   DISK_DIRECTORY_BLOCKS,
@@ -1030,9 +1031,10 @@ describe('開いた後に、ホストがディスクを入れ替えた FCB', () 
     machine.line('DIR');
     // B: のファイルを開き、A: が入れ替わった後に、A: を使ってから（A: の世代が進む）、B: の FCB で読む。
     machine.exec(await openThenWait(`${call(17, 'OTHER')}${call(20)}`, { drive: 2 }));
+    expect(machine.peek(generation, 2)).toEqual([1, 2]);
     machine.disk.setMedium(0, second());
     expect(machine.type('k')).toBe('k\r\nA>');
-    expect(machine.peek(generation, 2)).toEqual([2, 1]);
+    expect(machine.peek(generation, 2)).toEqual([3, 2]);
     expect(machine.peek(0x0200, 1)).toEqual([0]);
     // 「探す」が、DMA にディレクトリのレコードを写した後に、B: の X.DAT の 1 レコード目を読んでいる。
     expect(machine.peek(0x0080, 2)).toEqual([10, 0]);
@@ -1077,25 +1079,136 @@ HAND:   DB   0,"${fcbName('X.DAT')}",0,0,0,1
     expect(machine.peek(0x0080, 2)).toEqual([50, 0]);
   });
 
-  it('世代は、入れ替えるたびに進み、255 の次は 1（0 は「付けていない」なので、使わない）', async () => {
+  it('世代は、BDOS が入れ替えを見つけるたびに進む。A: は奇数（255 の次は 1）、B: は偶数（254 の次は 2）。0 は使わない', async () => {
     const generation = symbol(readSymbols(), '_generation');
-    const machine = booted(first(), first());
-    machine.exec(await assembleCom(calls([15], 'X.DAT')));
+    const onA = await assembleCom(calls([15], 'X.DAT'));
+    const onB = await assembleCom(calls([15], 'X.DAT', { drive: 2 }));
+    // B: は、空のディスクのまま（入れ替えの印は、立っていない）。
+    const machine = booted(first());
+    machine.exec(onA);
     expect(machine.peek(generation, 2)).toEqual([1, 0]);
     expect(machine.peek(0x030D, 1)).toEqual([1]);
     machine.disk.setMedium(0, first());
-    machine.exec(await assembleCom(calls([15], 'X.DAT')));
-    expect(machine.peek(generation, 2)).toEqual([2, 0]);
-    expect(machine.peek(0x030D, 1)).toEqual([2]);
-    // B: は、初めて使うときに 1 になる（入れ替えの印が立っていなくても）。
-    machine.exec(await assembleCom(calls([15], 'X.DAT', { drive: 2 })));
-    expect(machine.peek(generation, 2)).toEqual([2, 1]);
-    expect(machine.peek(0x030D, 1)).toEqual([1]);
-    machine.board.memory.load(generation, [255]);
+    machine.exec(onA);
+    expect(machine.peek(generation, 2)).toEqual([3, 0]);
+    expect(machine.peek(0x030D, 1)).toEqual([3]);
+    // 入れ替えていなければ、進まない。
+    machine.exec(onA);
+    expect(machine.peek(generation, 2)).toEqual([3, 0]);
+    // BDOS が見つける前に 2 回入れ替えても、進むのは 1 つ。
+    machine.disk.setMedium(0, second());
     machine.disk.setMedium(0, first());
-    machine.exec(await assembleCom(calls([15], 'X.DAT')));
-    expect(machine.peek(generation, 2)).toEqual([1, 1]);
+    machine.exec(onA);
+    expect(machine.peek(generation, 2)).toEqual([5, 0]);
+    expect(machine.peek(0x030D, 1)).toEqual([5]);
+    // B: は、初めて使うときに 2 になる（入れ替えの印が立っていなくても）。ファイルが無いので、FCB には付かない。
+    machine.exec(onB);
+    expect(machine.peek(0x0200, 1)).toEqual([0xFF]);
+    expect(machine.peek(generation, 2)).toEqual([5, 2]);
+    expect(machine.peek(0x030D, 1)).toEqual([0]);
+    machine.disk.setMedium(1, first());
+    machine.exec(onB);
+    expect(machine.peek(generation, 2)).toEqual([5, 4]);
+    expect(machine.peek(0x030D, 1)).toEqual([4]);
+    // 端: A: は 255 の次が 1、B: は 254 の次が 2。
+    machine.board.memory.load(generation, [255, 254]);
+    machine.disk.setMedium(0, first());
+    machine.disk.setMedium(1, first());
+    machine.exec(onA);
+    expect(machine.peek(generation, 2)).toEqual([1, 254]);
     expect(machine.peek(0x030D, 1)).toEqual([1]);
+    machine.exec(onB);
+    expect(machine.peek(generation, 2)).toEqual([1, 2]);
+    expect(machine.peek(0x030D, 1)).toEqual([2]);
+  });
+
+  it('入れ替えの印が立ったまま初めて使うドライブも、A: は 1、B: は 2 から', async () => {
+    const generation = symbol(readSymbols(), '_generation');
+    const machine = booted(first(), first());
+    machine.exec(await assembleCom(calls([15], 'X.DAT', { drive: 2 })));
+    expect(machine.peek(generation, 2)).toEqual([0, 2]);
+    expect(machine.peek(0x030D, 1)).toEqual([2]);
+    machine.exec(await assembleCom(calls([15], 'X.DAT')));
+    expect(machine.peek(generation, 2)).toEqual([1, 2]);
+    expect(machine.peek(0x030D, 1)).toEqual([1]);
+  });
+
+  it('機能 13 の後の作り直しは、見ていない入れ替えの印を消さない（次の機能が、入れ替えに気づく）', async () => {
+    const symbols = readSymbols();
+    const generation = symbol(symbols, '_generation');
+    const changed = symbol(symbols, '_disk_changed');
+    const acknowledge = symbol(symbols, '_disk_acknowledge');
+    const machine = booted(first());
+    // X.DAT を開き、キーを待ち、機能 13 を呼んでから、Y.DAT を開き、X.DAT の FCB で読むプログラム。
+    machine.exec(await openThenWait(`        LD   C,13\n        CALL BDOS\n${call(15, 'OTHER')}${call(20)}`));
+    expect(machine.peek(generation, 1)).toEqual([1]);
+    // キーを打ち、機能 13 の後の「開く」が、入れ替えの印を読み終えたところ（印は、立っていない）で止める。
+    machine.board.uart.receive([0x6B]);
+    expect(runBatch(machine.board, { maxTStates: 4_000_000, breakpoints: new Set([changed]) }).stopReason).toBe('breakpoint');
+    for (let steps = 0; machine.board.cpu.getState().PC >= changed && machine.board.cpu.getState().PC < acknowledge; steps += 1) {
+      expect(steps).toBeLessThan(8);
+      runBatch(machine.board, { maxSteps: 1 });
+    }
+    expect(machine.board.cpu.getState().A).toBe(0);
+    // ここで、ホストがディスクを入れ替える。続きの「開く」は、新しいディスクのディレクトリを読む。
+    machine.disk.setMedium(0, second());
+    // 印は残っているので、次の「読む」が入れ替えに気づき、前のディスクで開いた FCB を止める。
+    expect(machine.run()).toBe(CHANGED);
+    expect(machine.peek(generation, 1)).toEqual([3]);
+    expect(machine.disk.readMedium(0)).toEqual(second());
+  });
+});
+
+describe('ドライブの欄が 0 の FCB を開いた後に、今のドライブを替える', () => {
+  /** A: は X.DAT だけ（ブロック 2）。 */
+  const onA = (): Uint8Array => buildDisk([{ name: 'X.DAT', data: records(2, 10) }]);
+  /** B: は Y.DAT だけ（同じブロック 2 を、別のファイルが使っている）。 */
+  const onB = (): Uint8Array => buildDisk([{ name: 'Y.DAT', data: records(2, 50) }]);
+  const select = (drive: number): string => `        LD   E,${drive}\n        LD   C,14\n        CALL BDOS\n`;
+  const RESET = '        LD   C,13\n        CALL BDOS\n';
+
+  it.each([
+    ['読む（20）', '', call(20)],
+    ['書く（21）', '', call(21)],
+    ['書いてから、閉じる（16）', call(21), call(16)],
+  ])('A: で開いて、B: を選んでから%s と、文を出してウォームブートする。B: のディスクは変わらない', async (_name, before, after) => {
+    const machine = booted(onA(), onB());
+    machine.board.memory.load(0x0080, new Uint8Array(128).fill(0x4D));
+    machine.exec(await openThenWait(`${select(1)}${after}`, { before }));
+    expect(machine.peek(0x0210, 1)).toEqual([0]);
+    // ウォームブートの後も、今のドライブは B: のまま。
+    expect(machine.type('k')).toBe('k\r\nBdos Err: Disk Changed\r\n\r\nB>');
+    expect(machine.disk.readMedium(1)).toEqual(onB());
+    // その後も動く。B: のファイルは、開いて読める。
+    machine.exec(await assembleCom(reader('Y.DAT')));
+    expect(machine.word(0x0204)).toBe(2);
+  });
+
+  it('B: で開いて、機能 13（今のドライブが A: に戻る）の後に書くと、止まる。A: のディスクは変わらない', async () => {
+    const machine = booted(onB(), onA());
+    machine.exec(await assembleCom(`${select(1)}${call(15)}        LD   (0x0210),A\n${RESET}${call(21)}        LD   (0x0200),A\n        RET\n${fcb('FILE', 'X.DAT')}`));
+    expect(machine.peek(0x0210, 1)).toEqual([0]);
+    expect(machine.output.endsWith('\r\nBdos Err: Disk Changed\r\n\r\nA>')).toBe(true);
+    expect(machine.disk.readMedium(0)).toEqual(onB());
+    expect(machine.disk.readMedium(1)).toEqual(onA());
+  });
+
+  it('使う前に、今のドライブを開いたドライブに戻せば、そのまま使える', async () => {
+    const machine = booted(onA(), onB());
+    // B: を選んで「探す」（B: を使う）、A: に戻して、A: で開いた FCB で読む。
+    machine.exec(await openThenWait(`${select(1)}${call(17, 'OTHER')}        LD   (0x0211),A\n${select(0)}${call(20)}`));
+    expect(machine.type('k')).toBe('k\r\nA>');
+    expect(machine.peek(0x0211, 1)).toEqual([0]);
+    expect(machine.peek(0x0200, 1)).toEqual([0]);
+    expect(machine.peek(0x0080, 2)).toEqual([10, 0]);
+  });
+
+  it('ドライブを書いた FCB（A: = 1、B: = 2）は、今のドライブを替えても、そのまま使える', async () => {
+    const machine = booted(onA(), onB());
+    machine.exec(await openThenWait(`${select(1)}${call(20)}`, { drive: 1 }));
+    expect(machine.type('k')).toBe('k\r\nB>');
+    expect(machine.peek(0x0200, 1)).toEqual([0]);
+    expect(machine.peek(0x0080, 2)).toEqual([10, 0]);
   });
 });
 

@@ -12,13 +12,15 @@
  *   - ドライブごとの、ブロックの割り当てのビット（allocation。ブロック b は、b / 8 バイト目の、上から b % 8 桁目）。
  *     初めてそのドライブを使うときと、ホストがディスクを入れ替えたとき（ステータスの bit7）に、ディレクトリを
  *     読んで作り直す。書いている途中のファイルのブロックは、閉じるまでディレクトリに載らない（CP/M と同じ）。
- *   - ドライブごとの、ディスクの世代（generation）。ホストがディスクを入れ替えるたびに進める。
+ *   - ドライブごとの、ディスクの世代（generation）。ホストがディスクを入れ替えたのを BDOS が見つけるたびに
+ *     進める。A: は奇数、B: は偶数だけを使う（2 つのドライブの世代が、同じ値にならない）。
  *
  * FCB の中の、BDOS が使う 2 バイト（CP/M の S1・S2 の場所。ディレクトリの件には書かない）:
  *   - FCB_STAMP: 開いた・作ったときの、ディスクの世代。読む・書く・閉じるときに、今の世代と違えば
  *     （= 開いた後に、ホストがディスクを入れ替えた）、Bdos Err: Disk Changed を出してウォームブートする
  *     （FCB のブロックの番号は、前のディスクのもの。信じて読み書きすると、新しいディスクの別のファイルを壊す）。
- *     0 の FCB（開かずに、プログラムが自分で作ったもの）は、確かめない。
+ *     ドライブの欄が 0 の FCB を開いた後に、今のドライブを替えて使ったときも、同じ文で止まる（世代が、
+ *     ドライブごとに違う値なので）。0 の FCB（開かずに、プログラムが自分で作ったもの）は、確かめない。
  *   - FCB_STATE: 開いてから書いていなければ FCB_UNWRITTEN。書いていない FCB を閉じても、ディレクトリは
  *     変えない（同じファイルを開いた別の FCB が書いた中身を、古い中身で上書きしないように）。
  *
@@ -35,7 +37,7 @@
 
 u8 dir_buffer[RECORD_SIZE];                    /* ディレクトリのレコード 1 つ */
 u8 allocation[DRIVE_COUNT * ALLOCATION_BYTES]; /* ブロックの割り当てのビット（ドライブごと） */
-u8 generation[DRIVE_COUNT];                    /* ディスクの世代（1〜255。ホストが入れ替えるたびに進み、255 の次は 1） */
+u8 generation[DRIVE_COUNT];                    /* ディスクの世代（0 = まだ使っていない。A: は 1・3…255、B: は 2・4…254） */
 
 static u8 logged[DRIVE_COUNT];     /* 割り当てのビットを作ってあるか */
 static u8 active_drive;            /* 今の機能が使っているドライブ */
@@ -149,6 +151,22 @@ static u8 allocate(void)
     return 0;
 }
 
+/*
+ * ドライブのディスクの世代を、次へ進める。A: は 1・3…255 の次が 1、B: は 2・4…254 の次が 2。
+ * 2 つのドライブの世代が同じ値にならないので、片方のドライブで開いた FCB を、もう片方のドライブで使うと、
+ * check_fcb が止める。0 は使わない（FCB の「付けていない」）。
+ */
+static void advance_generation(u8 drive)
+{
+    u8 next = generation[drive] + 2;
+
+    /* 2 以下になるのは、初めて（0 + 2）と、端を越えたとき（255 + 2 = 1、254 + 2 = 0）: 最初の値から。 */
+    if (next <= 2) {
+        next = drive + 1;
+    }
+    generation[drive] = next;
+}
+
 /* 選んであるドライブのディレクトリを読んで、割り当てのビットを作り直す。 */
 static void login(void)
 {
@@ -157,8 +175,6 @@ static void login(void)
     u8 block;
     const u8 *entry;
 
-    /* 先に印を消す（読んでいる間にまた入れ替わったら、次の機能で、もう一度作り直す）。 */
-    disk_acknowledge();
     dir_loaded = 0;
     dir_dirty = 0;
     bitmap[0] = 0xC0; /* ディレクトリのブロック 0・1 */
@@ -178,9 +194,9 @@ static void login(void)
             }
         }
     }
-    /* 世代は、0 にしない（0 は、FCB の「付けていない」）。 */
+    /* 初めて使うドライブ（入れ替えの印が立っていなくても、世代を付ける）。 */
     if (!generation[active_drive]) {
-        generation[active_drive] = 1;
+        advance_generation(active_drive);
     }
     logged[active_drive] = 1;
 }
@@ -199,8 +215,13 @@ static void use_drive(u8 drive)
     bitmap = drive ? allocation + ALLOCATION_BYTES : allocation;
     disk_select(drive);
     if (disk_changed()) {
-        /* ホストがディスクを入れ替えた: 前のディスクで開いた FCB は、もう使えない。 */
-        ++generation[drive];
+        /*
+         * ホストがディスクを入れ替えた: 前のディスクで開いた FCB は、もう使えない。
+         * 印は、見たときだけ、ディレクトリを読む前に消す（見ていない印を消すと、その入れ替えに気づけない。
+         * 読んでいる間にまた入れ替わったら、印が残り、次の機能で、もう一度作り直す）。
+         */
+        disk_acknowledge();
+        advance_generation(drive);
         logged[drive] = 0;
     }
     if (!logged[drive]) {
@@ -209,8 +230,9 @@ static void use_drive(u8 drive)
 }
 
 /*
- * 読む・書く・閉じる FCB が、今のディスクで開いたものか。開いた後にホストがディスクを入れ替えていたら、
- * 文を出してウォームブート（戻らない）。use_drive の後に呼ぶ。
+ * 読む・書く・閉じる FCB が、今のドライブの、今のディスクで開いたものか。開いた後にホストがディスクを
+ * 入れ替えていたら（または、別のドライブで開いた FCB なら）、文を出してウォームブート（戻らない）。
+ * use_drive の後に呼ぶ。
  */
 static void check_fcb(const u8 *fcb)
 {
