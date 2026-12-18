@@ -212,6 +212,8 @@ describe('ドライブの切り替え', () => {
     const machine = booted();
     machine.board.memory.load(0x0004, [value]);
     expect(machine.type('\x03')).toBe('\r\nA>');
+    // 0x0004 も、A: に直す（今のドライブと合う）。
+    expect(machine.peek(0x0004, 1)).toEqual([0x00]);
   });
 
   it('0x0004 の上の 4 ビット（CP/M のユーザー番号。この OS は使わない）は、見ない', () => {
@@ -392,6 +394,25 @@ BUFFER: DB   10,0
     const machine = booted();
     expect(machine.exec(program)).toBe('\r\nB>');
     expect(machine.peek(0x0200, 4)).toEqual([0x00, 0x01, 0x01, 0x00]);
+  });
+
+  it('B: にいるときに、プログラムが機能 13 を呼んで終わると、A: に戻る（今のドライブと 0x0004 が合う）', async () => {
+    const program = await assembleCom(`
+        LD   C,13
+        CALL BDOS
+        LD   C,25
+        CALL BDOS
+        LD   (0x0200),A
+        LD   A,(0x0004)
+        LD   (0x0201),A
+        RET
+`);
+    const machine = booted();
+    machine.line('b:');
+    expect(machine.peek(0x0004, 1)).toEqual([0x01]);
+    expect(machine.exec(program)).toBe('\r\nA>');
+    expect(machine.peek(0x0200, 2)).toEqual([0x00, 0x00]);
+    expect(machine.peek(0x0004, 1)).toEqual([0x00]);
   });
 
   it('機能 14 で無いドライブを選ぶと、文を出してウォームブート', async () => {

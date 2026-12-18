@@ -280,6 +280,10 @@ describe('REN', () => {
     expect(answer(machine, 'REN NEW.TXT=')).toBe('\r\nNEW.TXT=?\r\nA>');
     expect(answer(machine, 'REN *.DOC=README.TXT')).toBe('\r\n*.DOC=README.TXT?\r\nA>');
     expect(answer(machine, 'REN NEW.DOC=*.TXT')).toBe('\r\nNEW.DOC=*.TXT?\r\nA>');
+    // 拡張子だけの名前（名前の無いファイルは、作らない）。
+    expect(answer(machine, 'REN .TXT=README.TXT')).toBe('\r\n.TXT=README.TXT?\r\nA>');
+    expect(answer(machine, 'REN NEW.TXT=.TXT')).toBe('\r\nNEW.TXT=.TXT?\r\nA>');
+    expect(answer(machine, 'REN B:.X=NOTE.TXT')).toBe('\r\nB:.X=NOTE.TXT?\r\nA>');
     expect(machine.disk.readMedium(0)).toEqual(before);
   });
 
@@ -489,13 +493,39 @@ TEXT:   DB   "far$"
 
   it('TPA にちょうど入る大きさ（52,992 バイト）のプログラムは、読んで呼ぶ。OS は壊れない', async () => {
     const data = new Uint8Array(OS_BASE - TPA).fill(0x00);
-    data[0] = 0xC9;
+    // 呼ばれたことが分かるように、1 文字を出して戻る。
+    data.set(await assembleCom(`
+        LD   E,"!"
+        LD   C,2
+        CALL BDOS
+        RET
+`));
     data[data.length - 1] = 0x77;
     const machine = booted(buildDisk([{ name: 'FULL.COM', data }]));
-    expect(answer(machine, 'FULL')).toBe('\r\n\r\nA>');
+    expect(answer(machine, 'FULL')).toBe('\r\n!\r\nA>');
     expect(machine.peek(OS_BASE - 1, 1)).toEqual([0x77]);
     expect(machine.peek(OS_BASE, 1)).toEqual([0xC3]);
     expect(answer(machine, 'DIR')).toBe('\r\nA: FULL     COM\r\nA>');
+  });
+
+  it('空（0 バイト）の .COM は、呼ばずに Bad load を出す（メモリに残っている、前のプログラムを呼ばない）', async () => {
+    const mark = await assembleCom(`
+        LD   E,"!"
+        LD   C,2
+        CALL BDOS
+        RET
+`);
+    const disk = buildDisk([{ name: 'MARK.COM', data: mark }, { name: 'EMPTY.COM', data: new Uint8Array(0) }]);
+    // 起動してすぐ（TPA は 0）。
+    expect(answer(booted(disk), 'EMPTY')).toBe('\r\nBad load\r\nA>');
+    // 前のプログラムが、TPA に残っているとき。
+    const machine = booted(disk);
+    expect(answer(machine, 'MARK')).toBe('\r\n!\r\nA>');
+    expect(answer(machine, 'EMPTY')).toBe('\r\nBad load\r\nA>');
+    expect(answer(machine, 'EMPTY ARG')).toBe('\r\nBad load\r\nA>');
+    // 読み書きの場所は、既定に戻っている（次のコマンドが、TPA を壊さない）。
+    expect(answer(machine, 'DIR')).toBe('\r\nA: MARK     COM : EMPTY    COM\r\nA>');
+    expect(machine.peek(TPA, mark.length)).toEqual(Array.from(mark));
   });
 
   it('TPA に入らない大きさのプログラムは、呼ばずに Bad load を出す。OS は壊れない', async () => {
@@ -516,6 +546,26 @@ TEXT:   DB   "far$"
     const machine = booted(sampleDisk([{ name: 'DMA.COM', data: program }]));
     machine.line('DMA');
     expect(answer(machine, 'DIR')).toBe('\r\nA: README   TXT : NOTE     TXT : DATA     BIN : DMA      COM\r\nA>');
+    expect(answer(machine, 'TYPE NOTE.TXT')).toBe('\r\nnote\r\nA>');
+  });
+});
+
+describe('ASCII でない文字のある行', () => {
+  it('受けない（先頭の語に ? を付けて答える）。名前の上の桁だけが違うファイルを、同じファイルとして扱わない', () => {
+    const machine = booted(sampleDisk());
+    const before = machine.disk.readMedium(0);
+    // 0xD2 は、'R' の上の桁を立てたもの（BDOS は、名前の上の桁を見ずに比べる）。
+    for (const [command, word] of [
+      ['TYPE \u00D2EADME.TXT', 'TYPE'],
+      ['ERA \u00D2EADME.TXT', 'ERA'],
+      ['REN X.TXT=\u00D2EADME.TXT', 'REN'],
+      ['DIR \u00C1', 'DIR'],
+      ['\u00C4IR', '\u00C4IR'],
+      ['dir \u00FF', 'DIR'],
+    ] as const) {
+      expect(answer(machine, command)).toBe(`\r\n${word}?\r\nA>`);
+    }
+    expect(machine.disk.readMedium(0)).toEqual(before);
     expect(answer(machine, 'TYPE NOTE.TXT')).toBe('\r\nnote\r\nA>');
   });
 });

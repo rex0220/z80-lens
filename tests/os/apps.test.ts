@@ -4,7 +4,7 @@
 import { describe, expect, it } from 'vitest';
 import { DISK_DIRECTORY_ENTRIES, buildDisk, createBlankDisk, diskUsage, listFiles, readFile } from '../../src/disk';
 import { parseIntelHex } from '../../src/loader';
-import { Machine, OS_BASE, TPA, bytesOf, loadCom, readBuilt, readSymbols, symbol } from './machine';
+import { Machine, OS_BASE, TPA, bytesOf, fcbName, loadCom, readBuilt, readSymbols, symbol } from './machine';
 
 const HELLO = loadCom('hello.ihx');
 const COPY = loadCom('copy.ihx');
@@ -212,6 +212,24 @@ describe('COPY', () => {
     },
   );
 
+  it('名前の上の桁だけが違う 2 つも、同じファイルとして断る（BDOS は、上の桁を見ずに比べる）', () => {
+    // CCP は、ASCII でない文字のある行を受けないので、FCB をじかに作って呼ぶ。
+    const data = Uint8Array.from({ length: 129 * 128 }, (_, index) => (index * 5) & 0xFF);
+    const disk = buildDisk([{ name: 'A', data }]);
+    const name = Array.from(bytesOf(fcbName('A')));
+    for (const [first, second] of [
+      [name, [0xC1, ...name.slice(1)]],
+      [[0xC1, ...name.slice(1)], name],
+      [name, [...name.slice(0, 10), 0xA0]],
+    ]) {
+      const machine = booted(disk);
+      machine.board.memory.load(0x005C, [0, ...(first ?? []), 0, 0, 0, 0]);
+      machine.board.memory.load(0x006C, [0, ...(second ?? []), 0, 0, 0, 0]);
+      expect(machine.exec(COPY)).toBe('Same file\r\n\r\nA>');
+      expect(machine.disk.readMedium(0)).toEqual(disk);
+    }
+  });
+
   it('名前が同じでも、ドライブが違えば写す（今のドライブが B: のとき、A: と書いた側が A:）', () => {
     const machine = booted();
     answer(machine, 'B:');
@@ -320,13 +338,15 @@ describe('起動コード（com_crt0.s）', () => {
     expect(DATA_SIZE).toBe(36);
     // CCP が読むのは、128 バイトの単位（終わりは 0x1A の埋め草）。その後ろは、前の中身のまま。
     const loadedEnd = TPA + Math.ceil(COPY.length / 128) * 128;
-    expect(data + DATA_SIZE).toBeGreaterThan(loadedEnd);
     machine.board.memory.load(loadedEnd, new Uint8Array(256).fill(0xAA));
+    // 変数の場所は、呼ぶ前には 0 でない（読んだ埋め草か、前の中身）。
+    const before = (address: number): number => (address < loadedEnd ? 0x1A : 0xAA);
+    const after = Array.from({ length: 4 }, (_, index) => before(data + DATA_SIZE + index));
     // 引数が無いので、COPY は変数に何も書かずに終わる。
     expect(answer(machine, 'COPY')).toBe('\r\nUsage: COPY source destination\r\n\r\nA>');
     expect(machine.peek(data - 1, 1)).toEqual([COPY[COPY.length - 1]]);
     expect(machine.peek(data, DATA_SIZE)).toEqual(new Array<number>(DATA_SIZE).fill(0x00));
-    expect(machine.peek(data + DATA_SIZE, 4)).toEqual([0xAA, 0xAA, 0xAA, 0xAA]);
+    expect(machine.peek(data + DATA_SIZE, 4)).toEqual(after);
   });
 
   it('HELLO には変数が無い（プログラムの後ろの埋め草を、0 にしない）', () => {

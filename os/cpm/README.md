@@ -45,7 +45,7 @@ make clean    # remove intermediate files (obj/); build/ is kept
 
 | Address | Contents |
 | :--- | :--- |
-| `0x0000`–`0x00FF` | Page zero. `0x0000` `JP` warm boot, `0x0003` IOBYTE (always 0), `0x0004` current drive, `0x0005` `JP` BDOS, `0x005C` and `0x006C` default FCBs, `0x0080` default DMA and the command tail |
+| `0x0000`–`0x00FF` | Page zero. `0x0000` `JP` warm boot, `0x0003` IOBYTE (set to 0 at cold boot; the system does not use it), `0x0004` current drive, `0x0005` `JP` BDOS, `0x005C` and `0x006C` default FCBs, `0x0080` default DMA and the command tail |
 | `0x0100`–`0xCFFF` | TPA (52,992 bytes). A `.COM` file is loaded at `0x0100` |
 | `0xD000` | `JP` to the BDOS entry. The address at `0x0006` is `0xD000`, the top of the memory a program may use |
 | `0xD003`– | The BIOS entries (17 `JP` instructions, in the order of CP/M 2.2; the first is the cold boot), then the code and constants of the BIOS, the BDOS and the CCP |
@@ -57,20 +57,20 @@ make clean    # remove intermediate files (obj/); build/ is kept
 
 ## Commands
 
-The prompt is `A>` or `B>`. A line is read with BDOS function 10 and changed to capital letters.
+The prompt is `A>` or `B>`. A line is read with BDOS function 10 and changed to capital letters. A line with a character that is not ASCII (`0x80` or above) is not accepted (its first word is shown again with `?`).
 
 | Command | What it does |
 | :--- | :--- |
 | `DIR [name]` | Lists files. `*` and `?` are wildcards. `No file` if there are none |
 | `TYPE name` | Shows a text file (up to the first `0x1A`). Pressing a key stops it |
 | `ERA name` | Erases files. `*` and `?` are wildcards. `ERA *.*` asks `ALL (Y/N)?` first |
-| `REN new=old` | Renames a file. `File exists` if the new name is taken |
+| `REN new=old` | Renames a file. `File exists` if the new name is taken. A name with an empty name part (`.TXT`) is not accepted |
 | `A:`, `B:` | Changes the current drive |
 | `name [arguments]` | Loads `name.COM` at `0x0100` and calls it. A drive may be written before the name (`B:name`) |
 
 - Before calling a program, the CCP puts the first two arguments at `0x005C` and `0x006C` as FCBs, and the rest of the line at `0x0080` (its length, then the characters).
 - A program ends with `RET`, `JP 0` or BDOS function 0. All three go through the warm boot.
-- A `.COM` file that does not fit in the TPA is not called (`Bad load`). A name that is neither a command nor a `.COM` file is shown again with `?`.
+- A `.COM` file that does not fit in the TPA, and an empty (0-byte) `.COM` file, are not called (`Bad load`). CP/M 2.2 runs the program that is still in memory again for an empty `.COM` file; Z80 Lens DOS does not. A name that is neither a command nor a `.COM` file is shown again with `?`.
 - `SAVE`, `USER` and SUBMIT are not there.
 
 ## BDOS functions
@@ -87,9 +87,9 @@ Call `0x0005` with the function number in `C` and the argument in `DE`. The resu
 | 10 | Read Console Buffer | Reads a line. Backspace and Delete remove a character. CR or LF ends the line. Ctrl+C at the start of a line is a warm boot |
 | 11 | Console Status | `0xFF` if a character is waiting, otherwise `0x00` |
 | 12 | Return Version | `HL` = `0x0022` |
-| 13 | Reset Disk System | Selects A: and sets the DMA to `0x0080` |
+| 13 | Reset Disk System | Selects A: (and sets `0x0004` to 0), sets the DMA to `0x0080`, and forgets what it remembers about the disks |
 | 14 | Select Disk | `E` = 0 (A:) or 1 (B:) |
-| 15, 16 | Open File, Close File | |
+| 15, 16 | Open File, Close File | Closing an FCB that was not written since it was opened leaves the directory as it is |
 | 17, 18 | Search First, Search Next | `?` matches any character. The directory sector is put at the DMA; `A` is 0 to 3, or `0xFF` if there is no more |
 | 19 | Delete File | `?` matches any character |
 | 20, 21 | Read Sequential, Write Sequential | 128 bytes at a time. A result other than 0 is the end of the file, or a full disk |
@@ -99,7 +99,11 @@ Call `0x0005` with the function number in `C` and the argument in `DE`. The resu
 - Any other function number does nothing and returns `A` = `0xFF`.
 - Not there: random access (functions 33 to 36 and 40), user numbers (always 0), file attributes (they are not protected), IOBYTE, the list, punch and reader devices, Ctrl+S and Ctrl+P, and the other line-editing keys.
 - When the Disks panel of Z80 Lens replaces a disk or adds a file, the next file function notices it (bit 7 of the disk status) and reads the directory again.
-- An error that should not happen (the disk device reports an error, or a drive that does not exist is selected) shows `Bdos Err: Bad Sector` or `Bdos Err: Select` and does a warm boot.
+- When a disk is replaced (or a file is added to it) after a file on it was opened, reading, writing or closing with that FCB shows `Bdos Err: Disk Changed` and does a warm boot. The block numbers in the FCB belong to the disk that was there before, so using them would damage other files on the new disk.
+- An error that should not happen (the disk device reports an error, a directory entry has a block number that is not valid, or a drive that does not exist is selected) shows `Bdos Err: Bad Sector` or `Bdos Err: Select` and does a warm boot.
+- Bytes 13 and 14 of an FCB (S1 and S2 in CP/M) belong to the system (the generation of the disk when the file was opened, and a "not written yet" mark). A program must not change them after it opens the file.
+- An FCB belongs to the program. The system keeps no list of open files. Writing with the FCB of a file after that file was deleted or renamed, or calling function 13 while a file is being written and not yet closed and then writing on with its FCB, can damage other files (as in CP/M 2.2).
+- If you write a directory sector directly through the BIOS entries, call function 13 before you use a BDOS file function again (the BDOS remembers a directory sector and the block allocation).
 
 ## Disks
 

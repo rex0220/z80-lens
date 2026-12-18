@@ -71,10 +71,14 @@ void read_line(u8 *buffer)
     con_out(CR);
 }
 
-/* 機能 13: A: を選び、読み書きの番地を既定（0x0080）に戻す。ディスクについて覚えているものを捨てる。 */
+/*
+ * 機能 13: A: を選び（ページ 0 の今のドライブも）、読み書きの番地を既定（0x0080）に戻す。
+ * ディスクについて覚えているものを捨てる。
+ */
 static void reset_system(void)
 {
     current_drive = 0;
+    PAGE0_DRIVE = 0;
     dma = DEFAULT_DMA;
     disk_reset();
 }

@@ -12,6 +12,18 @@
  *   - ドライブごとの、ブロックの割り当てのビット（allocation。ブロック b は、b / 8 バイト目の、上から b % 8 桁目）。
  *     初めてそのドライブを使うときと、ホストがディスクを入れ替えたとき（ステータスの bit7）に、ディレクトリを
  *     読んで作り直す。書いている途中のファイルのブロックは、閉じるまでディレクトリに載らない（CP/M と同じ）。
+ *   - ドライブごとの、ディスクの世代（generation）。ホストがディスクを入れ替えるたびに進める。
+ *
+ * FCB の中の、BDOS が使う 2 バイト（CP/M の S1・S2 の場所。ディレクトリの件には書かない）:
+ *   - FCB_STAMP: 開いた・作ったときの、ディスクの世代。読む・書く・閉じるときに、今の世代と違えば
+ *     （= 開いた後に、ホストがディスクを入れ替えた）、Bdos Err: Disk Changed を出してウォームブートする
+ *     （FCB のブロックの番号は、前のディスクのもの。信じて読み書きすると、新しいディスクの別のファイルを壊す）。
+ *     0 の FCB（開かずに、プログラムが自分で作ったもの）は、確かめない。
+ *   - FCB_STATE: 開いてから書いていなければ FCB_UNWRITTEN。書いていない FCB を閉じても、ディレクトリは
+ *     変えない（同じファイルを開いた別の FCB が書いた中身を、古い中身で上書きしないように）。
+ *
+ * FCB は、プログラムの持ち物。消した・名前を替えたファイルの FCB や、機能 13 の後の閉じていない FCB で
+ * 書くと、ほかのファイルを壊すことがある（CP/M と同じ。プログラムの側の決まり）。
  */
 #include "os.h"
 
@@ -23,13 +35,14 @@
 
 u8 dir_buffer[RECORD_SIZE];                    /* ディレクトリのレコード 1 つ */
 u8 allocation[DRIVE_COUNT * ALLOCATION_BYTES]; /* ブロックの割り当てのビット（ドライブごと） */
+u8 generation[DRIVE_COUNT];                    /* ディスクの世代（1〜255。ホストが入れ替えるたびに進み、255 の次は 1） */
 
-static u8 logged[DRIVE_COUNT]; /* 割り当てのビットを作ってあるか */
-static u8 active_drive;        /* 今の機能が使っているドライブ */
-static u8 *bitmap;             /* そのドライブの、割り当てのビット */
-static u8 dir_loaded;          /* dir_buffer にあるレコード + 1（0 = 無い） */
-static u8 dir_dirty;           /* dir_buffer を書き換えたか */
-static u8 *found;              /* 最後に見つけた件（dir_buffer の中） */
+static u8 logged[DRIVE_COUNT];     /* 割り当てのビットを作ってあるか */
+static u8 active_drive;            /* 今の機能が使っているドライブ */
+static u8 *bitmap;                 /* そのドライブの、割り当てのビット */
+static u8 dir_loaded;              /* dir_buffer にあるレコード + 1（0 = 無い） */
+static u8 dir_dirty;               /* dir_buffer を書き換えたか */
+static u8 *found;                  /* 最後に見つけた件（dir_buffer の中） */
 
 static u8 *search_fcb; /* 機能 17 が受け取った FCB（18 が続きを探す） */
 static u8 search_drive;
@@ -165,6 +178,10 @@ static void login(void)
             }
         }
     }
+    /* 世代は、0 にしない（0 は、FCB の「付けていない」）。 */
+    if (!generation[active_drive]) {
+        generation[active_drive] = 1;
+    }
     logged[active_drive] = 1;
 }
 
@@ -181,8 +198,26 @@ static void use_drive(u8 drive)
     active_drive = drive;
     bitmap = drive ? allocation + ALLOCATION_BYTES : allocation;
     disk_select(drive);
-    if (disk_changed() || !logged[drive]) {
+    if (disk_changed()) {
+        /* ホストがディスクを入れ替えた: 前のディスクで開いた FCB は、もう使えない。 */
+        ++generation[drive];
+        logged[drive] = 0;
+    }
+    if (!logged[drive]) {
         login();
+    }
+}
+
+/*
+ * 読む・書く・閉じる FCB が、今のディスクで開いたものか。開いた後にホストがディスクを入れ替えていたら、
+ * 文を出してウォームブート（戻らない）。use_drive の後に呼ぶ。
+ */
+static void check_fcb(const u8 *fcb)
+{
+    if (fcb[FCB_STAMP] && fcb[FCB_STAMP] != generation[active_drive]) {
+        dir_dirty = 0;
+        print("\r\nBdos Err: Disk Changed\r\n");
+        warm_boot();
     }
 }
 
@@ -253,7 +288,7 @@ static u8 find_free(void)
     return NOT_FOUND;
 }
 
-/* found の件の中身（名前から後ろ）を、FCB に写す。 */
+/* found の件の中身（名前から後ろ）を、FCB に写す。FCB は、今のディスクで開いた・まだ書いていないものになる。 */
 static void load_entry(u8 *fcb)
 {
     u8 slot;
@@ -261,20 +296,31 @@ static void load_entry(u8 *fcb)
     for (slot = FCB_NAME; slot < ENTRY_SIZE; ++slot) {
         fcb[slot] = found[slot];
     }
+    fcb[FCB_STAMP] = generation[active_drive];
+    fcb[FCB_STATE] = FCB_UNWRITTEN;
 }
 
-/* FCB の件の番号・レコードの数・ブロックを、found の件に写す。 */
+/*
+ * FCB のレコードの数・ブロックを、found の件（find で見つけた、同じ名前・同じ番号の件）に写す。
+ * 書いていない FCB なら、何もしない。FCB の中の BDOS が使う 2 バイトは、件に書かない。
+ */
 static void store_entry(const u8 *fcb)
 {
     u8 slot;
 
-    for (slot = FCB_EXTENT; slot < ENTRY_SIZE; ++slot) {
+    if (fcb[FCB_STATE] & FCB_UNWRITTEN) {
+        return;
+    }
+    for (slot = FCB_RECORDS; slot < ENTRY_SIZE; ++slot) {
         found[slot] = fcb[slot];
     }
     dir_dirty = 1;
 }
 
-/* FCB の名前と件の番号で、空の件（レコード 0、ブロック無し）を found に作る。FCB の側も空にする。 */
+/*
+ * FCB の名前と件の番号で、空の件（レコード 0、ブロック無し）を found に作る。FCB の側も空にする
+ * （今のディスクで作った・書いたものになる: 閉じると、件に書く）。
+ */
 static void new_entry(u8 *fcb)
 {
     u8 slot;
@@ -287,6 +333,7 @@ static void new_entry(u8 *fcb)
         found[slot] = fcb[slot];
     }
     dir_dirty = 1;
+    fcb[FCB_STAMP] = generation[active_drive];
 }
 
 /* ---- BDOS の機能 ---- */
@@ -315,12 +362,16 @@ u8 file_open(u8 *fcb)
     return index & 3;
 }
 
-/* 機能 16: 閉じる。FCB の中身を、ディレクトリの件に書く。戻りは 0〜3、件が無ければ 0xFF。 */
+/*
+ * 機能 16: 閉じる。書いた FCB なら、中身をディレクトリの件に書く（書いていなければ、件はそのまま）。
+ * 戻りは 0〜3、件が無ければ 0xFF。
+ */
 u8 file_close(u8 *fcb)
 {
     u8 index;
 
     use_drive(fcb_drive(fcb));
+    check_fcb(fcb);
     index = find(fcb, 0, 0);
     if (index == NOT_FOUND) {
         return FAILED;
@@ -403,6 +454,7 @@ u8 file_read(u8 *fcb)
     u8 block;
 
     use_drive(fcb_drive(fcb));
+    check_fcb(fcb);
     current = fcb[FCB_CURRENT];
     if (current >= RECORDS_PER_EXTENT) {
         /* この件は読み終えた: 次の番号の件へ。 */
@@ -422,6 +474,10 @@ u8 file_read(u8 *fcb)
     if (!block) {
         return 1;
     }
+    if (!is_file_block(block)) {
+        /* 壊れた件: ディレクトリのブロックや、範囲の外を、ファイルとして読まない。 */
+        bad_sector();
+    }
     read_record(block_record(block, current), dma);
     fcb[FCB_CURRENT] = current + 1;
     return 0;
@@ -435,6 +491,7 @@ u8 file_write(u8 *fcb)
     u8 block;
 
     use_drive(fcb_drive(fcb));
+    check_fcb(fcb);
     current = fcb[FCB_CURRENT];
     if (current >= RECORDS_PER_EXTENT) {
         /* この件はいっぱい: ディレクトリに書いて、次の番号の件へ（あれば続きに、無ければ作る）。 */
@@ -464,7 +521,11 @@ u8 file_write(u8 *fcb)
             return 2;
         }
         fcb[slot] = block;
+    } else if (!is_file_block(block)) {
+        /* 壊れた件: ディレクトリのブロックや、範囲の外へ、ファイルとして書かない。 */
+        bad_sector();
     }
+    fcb[FCB_STATE] = 0;
     write_record(block_record(block, current), dma);
     ++current;
     fcb[FCB_CURRENT] = current;

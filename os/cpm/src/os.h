@@ -44,10 +44,13 @@ typedef unsigned int u16;
 #define FCB_DRIVE 0 /* 0 = 今のドライブ、1 = A:、2 = B:（件では、ユーザー番号） */
 #define FCB_NAME 1 /* 名前 8 + 拡張子 3 */
 #define FCB_EXTENT 12
+#define FCB_STAMP 13 /* BDOS が使う: 開いた・作ったときの、ディスクの世代（0 = 付けていない。件には書かない） */
+#define FCB_STATE 14 /* BDOS が使う: FCB_UNWRITTEN = 開いてから、まだ書いていない（件には書かない） */
 #define FCB_RECORDS 15 /* この件のレコードの数 */
 #define FCB_BLOCKS 16 /* ブロックの番号 16 個 */
 #define FCB_CURRENT 32 /* 次に読み書きするレコード（件の中の 0〜127） */
 #define NAME_LENGTH 11
+#define FCB_UNWRITTEN 0x80
 
 /* ---- head.s ---- */
 extern const u8 os_base[]; /* OS の先頭（TPA の上の端） */
@@ -79,6 +82,7 @@ void os_warm(void);
 /* ---- bdos_file.c ---- */
 extern u8 dir_buffer[RECORD_SIZE];
 extern u8 allocation[DRIVE_COUNT * ALLOCATION_BYTES];
+extern u8 generation[DRIVE_COUNT];
 void disk_reset(void);
 u8 file_open(u8 *fcb);
 u8 file_close(u8 *fcb);

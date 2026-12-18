@@ -186,6 +186,19 @@ describe('os/cpm/Makefile', () => {
     expect(MAKEFILE).toContain('\tcp obj/$*.ihx build/$*.ihx\n\tcp obj/$*.noi build/$*.noi\n');
   });
 
+  it('記号の一覧（.noi）も、作るものとして数える（片方だけが無くなっても、リンクし直して写す）', () => {
+    expect(makeVariable('BUILT')).toBe('build/zlos.ihx build/zlos.noi $(APPS) $(APPS:.ihx=.noi)');
+    const lines = MAKEFILE.split('\n');
+    expect(lines).toContain('build/zlos.ihx build/zlos.noi: $(OS_OBJECTS)');
+    expect(lines).toContain('build/%.ihx build/%.noi: obj/com_crt0.rel obj/app_%.rel');
+    // build/ の下のファイルを作る規則は、この 2 つと、検査の値だけ。
+    expect(lines.filter((line) => /^build\/\S.*:/.test(line))).toEqual([
+      'build/zlos.ihx build/zlos.noi: $(OS_OBJECTS)',
+      'build/%.ihx build/%.noi: obj/com_crt0.rel obj/app_%.rel',
+      'build/sources.cksum: $(SOURCES) $(BUILT)',
+    ]);
+  });
+
   it('ソースは、ヘッダと Makefile が変わっても作り直す', () => {
     const rules = MAKEFILE.split('\n').filter((line) => /^obj\/\S+\.rel:/.test(line));
     expect(rules).toEqual([
@@ -202,8 +215,8 @@ describe('os/cpm/Makefile', () => {
   });
 
   it('検査の値は、ビルド済みのすべてができた後に作る', () => {
-    expect(MAKEFILE).toMatch(/^all: build\/zlos\.ihx \$\(APPS\) build\/sources\.cksum$/m);
-    expect(MAKEFILE).toMatch(/^build\/sources\.cksum: \$\(SOURCES\) build\/zlos\.ihx \$\(APPS\)$/m);
+    expect(MAKEFILE).toMatch(/^all: \$\(BUILT\) build\/sources\.cksum$/m);
+    expect(MAKEFILE).toMatch(/^build\/sources\.cksum: \$\(SOURCES\) \$\(BUILT\)$/m);
   });
 
   /**
@@ -457,10 +470,19 @@ describe('README の日英（os/cpm/）', () => {
     expect(japanese.map((row) => [(row[1] ?? '').replaceAll('、', ', '), (row[2] ?? '').replaceAll('、', ', ')])).toEqual(
       rows.map((row) => [row[1], row[2]]),
     );
-    for (const message of ['Bdos Err: Select', 'Bdos Err: Bad Sector']) {
-      expect(`${bdos}${read('src/bdos_file.c')}`).toContain(`\\r\\n${message}\\r\\n`);
+    // BDOS が出す誤りの文は、ソースにあるものがすべて、README（英・日）に書いてある。
+    const messages = [...`${bdos}${read('src/bdos_file.c')}`.matchAll(/"\\r\\n(Bdos Err: [A-Za-z ]+)\\r\\n"/g)].map(([, message]) => message ?? '');
+    expect(messages.sort()).toEqual(['Bdos Err: Bad Sector', 'Bdos Err: Disk Changed', 'Bdos Err: Select']);
+    for (const message of messages) {
       expect(inlineCode(EN)).toContain(message);
+      expect(inlineCode(JA)).toContain(message);
     }
+  });
+
+  it('FCB の中の、システムが使う 2 バイトの場所は、os.h の定数', () => {
+    expect([define('FCB_STAMP'), define('FCB_STATE')]).toEqual([13, 14]);
+    expect(sectionOf(EN, 'BDOS functions')).toContain('Bytes 13 and 14 of an FCB (S1 and S2 in CP/M) belong to the system');
+    expect(sectionOf(JA, 'BDOS の機能')).toContain('FCB の 13・14 バイト目（CP/M の S1・S2）は、システムが使います');
   });
 
   it('ディスクの形の数は、src/disk の定数', () => {
@@ -512,7 +534,7 @@ describe('README の日英（os/cpm/）', () => {
       'sdobjcopy -I ihex -O binary build/mine.ihx MINE.COM',
     ]);
     // build/名前.ihx は、apps/名前.c から作る決まり。
-    expect(MAKEFILE).toContain('build/%.ihx: obj/com_crt0.rel obj/app_%.rel');
+    expect(MAKEFILE).toContain('build/%.ihx build/%.noi: obj/com_crt0.rel obj/app_%.rel');
     expect(MAKEFILE).toContain('obj/app_%.rel: apps/%.c apps/cpm.h Makefile | obj');
     expect(read('apps/cpm.h')).toContain('u8 bdos(u8 function, u16 argument);');
     expect(inlineCode(EN)).toContain('bdos(function, argument)');

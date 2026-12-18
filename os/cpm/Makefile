@@ -32,6 +32,8 @@ APP_BASE := 0x0100
 APP_CFLAGS := -mz80 --opt-code-size -Iapps
 APP_LDFLAGS := -mz80 --no-std-crt0 --nostdlib --code-loc $(APP_BASE) --data-loc 0
 APPS := build/hello.ihx build/copy.ihx
+# build/ に作るもののすべて（イメージと、記号の一覧）。
+BUILT := build/zlos.ihx build/zlos.noi $(APPS) $(APPS:.ihx=.noi)
 
 # ビルド済みが、どのソースから作ったものかを残す（build/sources.cksum。POSIX の cksum の値）。
 # ソースを直して make し忘れると、テスト（tests/os/files.test.ts）が、値の違いで見つける。
@@ -42,7 +44,7 @@ SOURCES := Makefile src/head.s src/os.h src/bdos.c src/bdos_file.c src/ccp.c app
 .SECONDARY: $(APPS:build/%.ihx=obj/app_%.rel)
 
 # 検査の値は、最後に作る（どれかの組み立てが止まったら、古い値のまま残る）。
-all: build/zlos.ihx $(APPS) build/sources.cksum
+all: $(BUILT) build/sources.cksum
 
 obj:
 	mkdir -p obj
@@ -53,8 +55,9 @@ obj/head.rel: src/head.s Makefile | obj
 obj/%.rel: src/%.c src/os.h Makefile | obj
 	$(SDCC) $(CFLAGS) -c $< -o $@
 
-# リンクは obj/ の下で行い、イメージと記号の一覧だけを build/ に写す。
-build/zlos.ihx: $(OS_OBJECTS)
+# リンクは obj/ の下で行い、イメージと記号の一覧だけを build/ に写す。記号の一覧（.noi）も、作るものとして
+# 数える（片方だけが無くなったときも、リンクし直して、両方を写す）。
+build/zlos.ihx build/zlos.noi: $(OS_OBJECTS)
 	$(SDCC) $(LDFLAGS) -o obj/zlos.ihx $(OS_OBJECTS)
 	mkdir -p build
 	cp obj/zlos.ihx build/zlos.ihx
@@ -66,13 +69,13 @@ obj/com_crt0.rel: apps/com_crt0.s Makefile | obj
 obj/app_%.rel: apps/%.c apps/cpm.h Makefile | obj
 	$(SDCC) $(APP_CFLAGS) -c $< -o $@
 
-build/%.ihx: obj/com_crt0.rel obj/app_%.rel
+build/%.ihx build/%.noi: obj/com_crt0.rel obj/app_%.rel
 	$(SDCC) $(APP_LDFLAGS) -o obj/$*.ihx obj/com_crt0.rel obj/app_$*.rel
 	mkdir -p build
 	cp obj/$*.ihx build/$*.ihx
 	cp obj/$*.noi build/$*.noi
 
-build/sources.cksum: $(SOURCES) build/zlos.ihx $(APPS)
+build/sources.cksum: $(SOURCES) $(BUILT)
 	cksum $(SOURCES) > $@
 
 clean:

@@ -274,7 +274,8 @@ static void ren(u8 *text)
         }
         drive = other[FCB_DRIVE];
     }
-    if (is_blank(command_fcb) || is_blank(other) || has_wildcard(command_fcb) || has_wildcard(other)) {
+    /* 名前（拡張子の前）が空の名前は、受けない（`REN .TXT=X.COM` で、名前の無いファイルを作らない）。 */
+    if (command_fcb[FCB_NAME] == ' ' || other[FCB_NAME] == ' ' || has_wildcard(command_fcb) || has_wildcard(other)) {
         unknown(text);
         return;
     }
@@ -330,6 +331,11 @@ static void run(u8 *text, u8 *rest)
         address += RECORD_SIZE;
     }
     bdos(26, (u16)DEFAULT_DMA);
+    if (address == TPA_START) {
+        /* 空のファイル: 何も読んでいない（メモリに残っている、前のプログラムを呼ばない）。 */
+        say("Bad load");
+        return;
+    }
     for (from = rest; *from; ++from) {
         ++count;
         DEFAULT_DMA[count] = *from;
@@ -396,6 +402,7 @@ void ccp(void)
 {
     u8 *text;
     u8 index;
+    u8 high;
 
     for (;;) {
         new_line();
@@ -404,13 +411,23 @@ void ccp(void)
         line[0] = LINE_MAX;
         read_line(line);
         line[2 + line[1]] = 0;
+        high = 0;
         for (index = 2; line[index]; ++index) {
             if (line[index] >= 'a' && line[index] <= 'z') {
                 line[index] -= 0x20;
             }
+            high |= line[index];
         }
         text = skip_spaces(line + 2);
         if (!*text) {
+            continue;
+        }
+        if (high & 0x80) {
+            /*
+             * ASCII でない文字のある行は、受けない（BDOS は、名前の上の桁を見ずに比べる。そのまま名前に
+             * すると、違う名前に見えて、同じファイルを指す）。
+             */
+            unknown(text);
             continue;
         }
         execute(text);

@@ -39,7 +39,7 @@ static u8 drive_of(const u8 *fcb)
     return fcb[FCB_DRIVE] ? fcb[FCB_DRIVE] - 1 : bdos(RETURN_CURRENT_DISK, 0);
 }
 
-/* 2 つの FCB が、同じファイルを指すか。 */
+/* 2 つの FCB が、同じファイルを指すか（BDOS と同じに、名前の上の桁は見ない）。 */
 static u8 same_file(const u8 *left, const u8 *right)
 {
     u8 index;
@@ -48,7 +48,7 @@ static u8 same_file(const u8 *left, const u8 *right)
         return 0;
     }
     for (index = FCB_NAME; index <= FCB_NAME_LENGTH; ++index) {
-        if (left[index] != right[index]) {
+        if ((left[index] ^ right[index]) & 0x7F) {
             return 0;
         }
     }
