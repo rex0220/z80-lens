@@ -361,15 +361,85 @@ describe('イメージを保存する', () => {
     expect(disks()[0]).toMatchObject({ origin: { kind: 'initial' }, dirty: true });
   });
 
-  it('渡している間にイメージを開いたら、開いたディスクのもとと状態は、そのまま', () => {
-    const { disks, workbench } = created();
+  it('渡している間にイメージを開いたら、開いたディスクのもとと状態は、そのまま（知らせも足さない）', () => {
+    const { disks, notified, workbench } = created();
     workbench.addDiskFile(1, 'a.txt', bytesOf('a'));
+    let notifiedInside = -1;
+    let disksInside: ReturnType<typeof disks> | undefined;
     const saved = workbench.saveDiskImage(1, () => {
       expect(workbench.loadDiskImage(1, 'work.dsk', WORK_IMAGE).ok).toBe(true);
+      notifiedInside = notified();
+      disksInside = disks();
     });
     expect(saved?.name).toBe('z80-lens-b.img');
     expect(listFiles(saved?.bytes ?? new Uint8Array(0)).map((file) => file.name)).toEqual(['A.TXT']);
+    // 入れ替えた側が、もう知らせている。保存の側は、知らせを足さない。
+    expect(notified()).toBe(notifiedInside);
+    expect(disks()).toBe(disksInside);
     expect(disks()[1]).toMatchObject({ origin: { kind: 'image', name: 'work.dsk' }, dirty: false });
+    workbench.clearTerminal();
+    expect(disks()).toBe(disksInside);
+    expect(disks()[1]).toMatchObject({ origin: { kind: 'image', name: 'work.dsk' }, dirty: false });
+  });
+
+  it('渡している間に、同じ名前のイメージを開き直しただけなら、開いたディスクは変更なしのまま', () => {
+    const { disks, notified, workbench } = created();
+    workbench.loadDiskImage(0, 'work.dsk', WORK_IMAGE);
+    workbench.addDiskFile(0, 'a.txt', bytesOf('a'));
+    expect(disks()[0]).toMatchObject({ origin: { kind: 'image', name: 'work.dsk' }, dirty: true });
+    let notifiedInside = -1;
+    const saved = workbench.saveDiskImage(0, () => {
+      expect(workbench.loadDiskImage(0, 'work.dsk', WORK_IMAGE).ok).toBe(true);
+      notifiedInside = notified();
+    });
+    // 保存する名前は、開き直したものと同じ。保存したのは、前のディスク（A.TXT がある）。
+    expect(saved?.name).toBe('work.dsk');
+    expect(listFiles(saved?.bytes ?? new Uint8Array(0)).map((file) => file.name)).toContain('A.TXT');
+    expect(listFiles(workbench.readDisk(0)).map((file) => file.name)).not.toContain('A.TXT');
+    expect(notified()).toBe(notifiedInside);
+    expect(disks()[0]).toMatchObject({ origin: { kind: 'image', name: 'work.dsk' }, dirty: false });
+    // ディスクを変えずに、次の知らせを出させても、変更なしのまま（中で、古い版を覚え直していない）。
+    workbench.clearTerminal();
+    expect(disks()[0]).toMatchObject({ origin: { kind: 'image', name: 'work.dsk' }, dirty: false });
+  });
+
+  it.each([
+    ['開いたイメージ（同じ名前で保存する）', true],
+    ['空のディスク（保存すると、もとが変わる）', false],
+  ])('渡している間に、同じドライブをもう一度保存しても、後の保存が残る: %s', (_name, opened) => {
+    const { disks, notified, workbench } = created();
+    if (opened) {
+      workbench.loadDiskImage(1, 'work.dsk', WORK_IMAGE);
+    }
+    const name = opened ? 'work.dsk' : 'z80-lens-b.img';
+    let notifiedInside = -1;
+    const inner: string[][] = [];
+    const outer = workbench.saveDiskImage(1, () => {
+      workbench.addDiskFile(1, 'late.txt', bytesOf('late'));
+      inner.push(listFiles(workbench.saveDiskImage(1)?.bytes ?? new Uint8Array(0)).map((file) => file.name));
+      notifiedInside = notified();
+    });
+    // 外の保存が渡したのは、足す前の中身。中の保存は、足した後の中身。
+    expect(listFiles(outer?.bytes ?? new Uint8Array(0)).map((file) => file.name)).not.toContain('LATE.TXT');
+    expect(inner).toHaveLength(1);
+    expect(inner[0]).toContain('LATE.TXT');
+    // 中の保存が済んでいるので、今のディスクは、変更なし（外の保存が、古い版を覚え直さない。知らせも足さない）。
+    expect(notified()).toBe(notifiedInside);
+    expect(disks()[1]).toMatchObject({ origin: { kind: 'image', name }, dirty: false });
+    workbench.clearTerminal();
+    expect(disks()[1]).toMatchObject({ origin: { kind: 'image', name }, dirty: false });
+    // その後に変えれば、また変更ありになる。
+    workbench.addDiskFile(1, 'more.txt', bytesOf('more'));
+    expect(disks()[1]).toMatchObject({ origin: { kind: 'image', name }, dirty: true });
+  });
+
+  it('渡している間の、変更の無い保存し直しは、外の保存を妨げない', () => {
+    const { disks, workbench } = created();
+    workbench.loadDiskImage(1, 'work.dsk', WORK_IMAGE);
+    workbench.addDiskFile(1, 'a.txt', bytesOf('a'));
+    workbench.saveDiskImage(1, () => {
+      workbench.saveDiskImage(1);
+    });
     workbench.clearTerminal();
     expect(disks()[1]).toMatchObject({ origin: { kind: 'image', name: 'work.dsk' }, dirty: false });
   });

@@ -1022,8 +1022,8 @@ export class Workbench {
    * @param deliver 取り出した名前と中身を、渡す先（ブラウザのダウンロード）。例外を投げたら、何も変えずに、
    *   その例外をそのまま投げる（渡せなかったのに、保存していない変更が無いことにしない）。
    *   保存したことにするのは、取り出したときの中身だけ: 渡している間にこのドライブのディスクが変わったら、
-   *   その分は、保存していない変更として残る。渡している間にディスクが入れ替わったら（もとが変わったら）、
-   *   新しいディスクの状態には触らない。
+   *   その分は、保存していない変更として残る。渡している間に、このドライブのディスクが入れ替わったか、
+   *   このドライブの別の保存が済んだら、その後の状態（もと・保存した版）には触らない。
    * @returns ファイルの名前と中身。履歴の過去の位置を表示中は、何もせずに undefined。
    * @throws 標準モードの場合、`drive` が 0・1 でない場合、`deliver` が例外を投げた場合。
    */
@@ -1031,6 +1031,7 @@ export class Workbench {
     const { disk } = this.cpmOf('saveDiskImage');
     // 中身と、その中身の版は、同じときに取る（`deliver` の後に版を読むと、渡していない変更まで、保存したことになる）。
     const version = disk.mediumVersion(drive);
+    const savedBefore = this.diskSavedVersions[drive];
     const bytes = disk.readMedium(drive);
     const origin = this.diskOrigins[drive];
     if (origin === undefined || !this.board.history.isAtLatest) {
@@ -1038,8 +1039,9 @@ export class Workbench {
     }
     const name = diskImageFileName(origin, drive);
     deliver?.(name, bytes);
-    if (this.diskOrigins[drive] !== origin) {
-      // 渡している間に、別のディスクに入れ替わった: 保存したのは前のディスク。今のディスクの状態は、そのまま。
+    if (this.diskSavedVersions[drive] !== savedBefore) {
+      // 渡している間に、このドライブの「保存した版」が変わった = 別のディスクに入れ替わった（入れると、
+      // 新しい版を覚える）か、別の保存が済んだ。ここで渡したのは、それより前の中身なので、今の状態は、そのまま。
       return { name, bytes };
     }
     // 同じ名前で保存し直したときは、もとのオブジェクトをそのまま使う（写しの `disks` が、変わらない）。
