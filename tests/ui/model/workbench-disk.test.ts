@@ -433,13 +433,35 @@ describe('イメージを保存する', () => {
     expect(disks()[1]).toMatchObject({ origin: { kind: 'image', name }, dirty: true });
   });
 
-  it('渡している間の、変更の無い保存し直しは、外の保存を妨げない', () => {
-    const { disks, workbench } = created();
+  it('渡している間の、変更の無い保存し直し（保存した版は変わらない）は、外の保存を妨げない', () => {
+    const { disks, notified, workbench } = created();
+    workbench.loadDiskImage(1, 'work.dsk', WORK_IMAGE);
+    const before = disks();
+    expect(before[1]).toMatchObject({ origin: { kind: 'image', name: 'work.dsk' }, dirty: false });
+    let notifiedInside = -1;
+    const saved = workbench.saveDiskImage(1, () => {
+      expect(workbench.saveDiskImage(1)?.name).toBe('work.dsk');
+      notifiedInside = notified();
+    });
+    expect(saved?.name).toBe('work.dsk');
+    // 外の保存も、終わりまで進む（知らせを 1 回出す）。ドライブの状態は、同じもの。
+    expect(notified()).toBe(notifiedInside + 1);
+    expect(disks()).toBe(before);
+    workbench.clearTerminal();
+    expect(disks()).toBe(before);
+  });
+
+  it('変更のあるディスクを渡している間に、同じ中身をもう一度保存しても（中の保存が先に済む）、変更なしになる', () => {
+    const { disks, notified, workbench } = created();
     workbench.loadDiskImage(1, 'work.dsk', WORK_IMAGE);
     workbench.addDiskFile(1, 'a.txt', bytesOf('a'));
+    let notifiedInside = -1;
     workbench.saveDiskImage(1, () => {
       workbench.saveDiskImage(1);
+      notifiedInside = notified();
     });
+    // 中の保存で、保存した版が変わっている。外の保存は、知らせを足さない。
+    expect(notified()).toBe(notifiedInside);
     workbench.clearTerminal();
     expect(disks()[1]).toMatchObject({ origin: { kind: 'image', name: 'work.dsk' }, dirty: false });
   });
