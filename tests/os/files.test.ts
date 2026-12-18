@@ -244,19 +244,26 @@ describe('os/cpm/Makefile', () => {
    */
   function fakeBuild(): { readonly directory: string; run(): string[]; dispose(): void } {
     const directory = mkdtempSync(join(tmpdir(), 'z80lens-os-make-'));
-    copyFileSync(join(OS_DIR, 'Makefile'), join(directory, 'Makefile'));
-    cpSync(join(OS_DIR, 'src'), join(directory, 'src'), { recursive: true });
-    cpSync(join(OS_DIR, 'apps'), join(directory, 'apps'), { recursive: true });
-    // SDCC: -o の次が出力。.ihx なら、記号の一覧（.noi）も作り、名前を links.log に足す。
-    writeFileSync(
-      join(directory, 'fake-sdcc'),
-      '#!/bin/sh\nout=""\nprev=""\nfor a in "$@"; do\n  if [ "$prev" = "-o" ]; then out="$a"; fi\n  prev="$a"\ndone\n' +
-        'case "$out" in\n  *.ihx) echo "$out" >> links.log; sleep 0.3; : > "${out%.ihx}.noi" ;;\nesac\n: > "$out"\n',
-    );
-    // SDAS: 2 つ目の引数が出力。
-    writeFileSync(join(directory, 'fake-sdas'), '#!/bin/sh\n: > "$2"\n');
-    chmodSync(join(directory, 'fake-sdcc'), 0o755);
-    chmodSync(join(directory, 'fake-sdas'), 0o755);
+    const dispose = (): void => rmSync(directory, { recursive: true, force: true });
+    try {
+      copyFileSync(join(OS_DIR, 'Makefile'), join(directory, 'Makefile'));
+      cpSync(join(OS_DIR, 'src'), join(directory, 'src'), { recursive: true });
+      cpSync(join(OS_DIR, 'apps'), join(directory, 'apps'), { recursive: true });
+      // SDCC: -o の次が出力。.ihx なら、記号の一覧（.noi）も作り、名前を links.log に足す。
+      writeFileSync(
+        join(directory, 'fake-sdcc'),
+        '#!/bin/sh\nout=""\nprev=""\nfor a in "$@"; do\n  if [ "$prev" = "-o" ]; then out="$a"; fi\n  prev="$a"\ndone\n' +
+          'case "$out" in\n  *.ihx) echo "$out" >> links.log; sleep 0.3; : > "${out%.ihx}.noi" ;;\nesac\n: > "$out"\n',
+      );
+      // SDAS: 2 つ目の引数が出力。
+      writeFileSync(join(directory, 'fake-sdas'), '#!/bin/sh\n: > "$2"\n');
+      chmodSync(join(directory, 'fake-sdcc'), 0o755);
+      chmodSync(join(directory, 'fake-sdas'), 0o755);
+    } catch (error) {
+      // 用意の途中で止まったときも、一時のフォルダーを残さない（呼んだ側の finally には、まだ届かない）。
+      dispose();
+      throw error;
+    }
     const log = join(directory, 'links.log');
     return {
       directory,
@@ -270,7 +277,7 @@ describe('os/cpm/Makefile', () => {
         expect(result.status, result.stderr).toBe(0);
         return existsSync(log) ? readFileSync(log, 'utf8').split('\n').filter((line) => line !== '').sort() : [];
       },
-      dispose: () => rmSync(directory, { recursive: true, force: true }),
+      dispose,
     };
   }
 

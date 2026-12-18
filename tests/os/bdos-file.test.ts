@@ -3,7 +3,7 @@
 // 結果も src/disk で読む: 別々に書いた 2 つが、同じ形として合うことを見る。
 
 import { describe, expect, it } from 'vitest';
-import { runBatch } from '../../src/core';
+import { DISK_STATUS_CHANGED, runBatch } from '../../src/core';
 import {
   DISK_BLOCK_COUNT,
   DISK_DIRECTORY_BLOCKS,
@@ -1155,6 +1155,39 @@ HAND:   DB   0,"${fcbName('X.DAT')}",0,0,0,1
     // 印は残っているので、次の「読む」が入れ替えに気づき、前のディスクで開いた FCB を止める。
     expect(machine.run()).toBe(CHANGED);
     expect(machine.peek(generation, 1)).toEqual([3]);
+    expect(machine.disk.readMedium(0)).toEqual(second());
+  });
+});
+
+describe('「入れ替わった」の印を消すとき', () => {
+  const first = (): Uint8Array => buildDisk([{ name: 'X.DAT', data: records(2, 10) }]);
+  const second = (): Uint8Array => buildDisk([{ name: 'Y.DAT', data: records(2, 50) }]);
+
+  it('ディレクトリを読む前に消す（作り直している間にまた入れ替わったら、次の機能が気づく）', async () => {
+    const symbols = readSymbols();
+    const generation = symbol(symbols, '_generation');
+    const diskRead = symbol(symbols, '_disk_read');
+    const changedNow = (machine: Machine): number => machine.disk.getState().status & DISK_STATUS_CHANGED;
+    const machine = booted(first());
+    // X.DAT を開き、キーを待ち、Y.DAT を開いてから、その Y.DAT の FCB で読むプログラム。
+    machine.exec(await openThenWait(`${call(15, 'OTHER')}        LD   (0x0211),A\n${call(20, 'OTHER')}`));
+    expect(machine.peek(generation, 1)).toEqual([1]);
+    expect(changedNow(machine)).toBe(0);
+    // 入れ替える（印が立つ）。キーを打ち、次の「開く」が、ディレクトリの最初のセクタを読むところで止める。
+    machine.disk.setMedium(0, second());
+    expect(changedNow(machine)).toBe(DISK_STATUS_CHANGED);
+    machine.board.uart.receive([0x6B]);
+    expect(runBatch(machine.board, { maxTStates: 4_000_000, breakpoints: new Set([diskRead]) }).stopReason).toBe('breakpoint');
+    // 読む前に、印は消してあり、世代は進んでいる。
+    expect(changedNow(machine)).toBe(0);
+    expect(machine.peek(generation, 1)).toEqual([3]);
+    // ここで、もう一度入れ替える。印は残り、続きの「開く」は、新しいディスクの Y.DAT を開く（世代 3 が付く）。
+    machine.disk.setMedium(0, second());
+    // 次の「読む」が、2 回目の入れ替えに気づいて、作り直しの途中で開いた FCB を止める。
+    expect(machine.run()).toBe(CHANGED);
+    expect(machine.peek(0x0211, 1)).toEqual([0]);
+    expect(machine.peek(generation, 1)).toEqual([5]);
+    expect(changedNow(machine)).toBe(0);
     expect(machine.disk.readMedium(0)).toEqual(second());
   });
 });
