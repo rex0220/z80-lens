@@ -690,6 +690,48 @@ describe('revealLine', () => {
   });
 });
 
+describe('画面の上に残る帯と、行を見せる動き（docs/architecture.md SU1-3）', () => {
+  /** エディタの枠の位置を偽り、ページのスクロールの余白を入れて、CodeMirror に伝える余白を読む。 */
+  function margins(padding: string | undefined, top: number, height = 528) {
+    const { editor } = create();
+    const root = document.documentElement;
+    if (padding === undefined) {
+      root.style.removeProperty('scroll-padding-top');
+    } else {
+      root.style.setProperty('scroll-padding-top', padding);
+    }
+    editor.view.dom.getBoundingClientRect = () =>
+      ({ x: 0, y: top, top, left: 0, right: 800, bottom: top + height, width: 800, height, toJSON: () => ({}) }) as DOMRect;
+    try {
+      const providers = editor.view.state.facet(EditorView.scrollMargins);
+      expect(providers).toHaveLength(1);
+      return providers[0]!(editor.view);
+    } finally {
+      root.style.removeProperty('scroll-padding-top');
+    }
+  }
+
+  it('帯がエディタの上を覆っていれば、覆っている高さを、上の余白として伝える', () => {
+    expect(margins('94px', -250)).toEqual({ top: 344 });
+    expect(margins('94px', 0)).toEqual({ top: 94 });
+    expect(margins('173px', 100)).toEqual({ top: 73 });
+  });
+
+  it('エディタがすっかり上へ出ていても、余白は枠の高さまで', () => {
+    expect(margins('94px', -1000)).toEqual({ top: 528 });
+  });
+
+  it('帯がエディタを覆っていなければ、何も伝えない（今までの動きのまま）', () => {
+    expect(margins('94px', 444)).toBeNull();
+    expect(margins('94px', 94)).toBeNull();
+  });
+
+  it('ページにスクロールの余白が無ければ、何も伝えない', () => {
+    expect(margins(undefined, -250)).toBeNull();
+    expect(margins('0px', -250)).toBeNull();
+  });
+});
+
 describe('キー操作', () => {
   it('F9 は、カーソルのある行でブレークポイントを切り替える', () => {
     const { editor, toggles } = create();
