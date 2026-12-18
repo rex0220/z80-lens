@@ -288,6 +288,70 @@ describe('イメージを保存する', () => {
     expect(disks()[0]).toBe(before[0]);
   });
 
+  it('渡す先（deliver）には、名前と今の中身を渡す。渡してから、保存していない変更を無いものとする', () => {
+    const { disks, workbench } = created();
+    workbench.addDiskFile(1, 'note.txt', bytesOf('hello'));
+    const seen: { name: string; files: string[]; dirty: boolean | undefined; kind: string | undefined }[] = [];
+    const saved = workbench.saveDiskImage(1, (name, bytes) => {
+      // 渡している最中は、まだ変更あり・もとは空のディスク。
+      seen.push({
+        name,
+        files: listFiles(bytes).map((file) => file.name),
+        dirty: disks()[1]?.dirty,
+        kind: disks()[1]?.origin.kind,
+      });
+    });
+    expect(seen).toEqual([{ name: 'z80-lens-b.img', files: ['NOTE.TXT'], dirty: true, kind: 'blank' }]);
+    expect(saved?.name).toBe('z80-lens-b.img');
+    expect(disks()[1]).toMatchObject({ origin: { kind: 'image', name: 'z80-lens-b.img' }, dirty: false });
+  });
+
+  it('渡す先が例外を投げたら、何も変えずに、その例外を投げる（知らせも出さない）', () => {
+    const { disks, notified, workbench } = created();
+    workbench.addDiskFile(0, 'note.txt', bytesOf('hello'));
+    const before = disks();
+    const notifiedBefore = notified();
+    const failure = new Error('blocked');
+    expect(() =>
+      workbench.saveDiskImage(0, () => {
+        throw failure;
+      }),
+    ).toThrow(failure);
+    expect(disks()).toBe(before);
+    expect(disks()[0]).toMatchObject({ origin: { kind: 'initial' }, dirty: true });
+    expect(notified()).toBe(notifiedBefore);
+    // 次の知らせの後も、もとは初期ディスクのまま（中で、先に書き換えていない）。
+    workbench.addDiskFile(0, 'more.txt', bytesOf('more'));
+    expect(disks()[0]).toMatchObject({ origin: { kind: 'initial' }, dirty: true });
+    // 次に渡せたら、保存になる。
+    expect(workbench.saveDiskImage(0, () => undefined)?.name).toBe('z80-lens-a.img');
+    expect(disks()[0]).toMatchObject({ origin: { kind: 'image', name: 'z80-lens-a.img' }, dirty: false });
+  });
+
+  it('過去の位置では、渡す先を呼ばない', () => {
+    const context = inPast();
+    let calls = 0;
+    expect(
+      context.workbench.saveDiskImage(0, () => {
+        calls += 1;
+      }),
+    ).toBeUndefined();
+    expect(calls).toBe(0);
+  });
+
+  it('変更の無いディスクを、同じ名前で保存し直しても、ドライブの状態は同じもの（描き直させない）', () => {
+    const { disks, workbench } = created();
+    workbench.saveDiskImage(1);
+    const before = disks();
+    expect(workbench.saveDiskImage(1)?.name).toBe('z80-lens-b.img');
+    expect(disks()).toBe(before);
+    // 開いたイメージも、同じ。
+    workbench.loadDiskImage(0, 'work.dsk', WORK_IMAGE);
+    const opened = disks();
+    expect(workbench.saveDiskImage(0)?.name).toBe('work.dsk');
+    expect(disks()).toBe(opened);
+  });
+
   it('保存した後に変えたら、また保存していない変更になる', () => {
     const { disks, workbench } = created();
     workbench.saveDiskImage(1);

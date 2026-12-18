@@ -35,6 +35,10 @@ export const DOWNLOAD_URL_LIFETIME_MS = 10_000;
 /**
  * `bytes` を、`name` の名前のファイルとして保存する（ブラウザのダウンロード）。見えないリンクを作って押し、
  * すぐに外す。保存する場所と、同じ名前のファイルがあるときの扱いは、ブラウザが決める。
+ *
+ * 戻ったときに分かるのは、ブラウザに渡せたことだけ（利用者が保存を取りやめたかは、分からない）。
+ *
+ * @throws ブラウザに渡せなかった場合（URL を作れない・リンクを押せない）。
  */
 export function downloadBytes(name: string, bytes: Uint8Array, browser: DownloadBrowser = window): void {
   // 写しを渡す（`bytes` が、後から書き換えられても、保存する中身は変わらない）。
@@ -43,8 +47,12 @@ export function downloadBytes(name: string, bytes: Uint8Array, browser: Download
   link.href = url;
   link.download = name;
   link.hidden = true;
-  browser.document.body.append(link);
-  link.click();
-  link.remove();
-  browser.setTimeout(() => browser.URL.revokeObjectURL(url), DOWNLOAD_URL_LIFETIME_MS);
+  try {
+    browser.document.body.append(link);
+    link.click();
+  } finally {
+    // 始められなかった（例外）ときも、リンクと URL を残さない。
+    link.remove();
+    browser.setTimeout(() => browser.URL.revokeObjectURL(url), DOWNLOAD_URL_LIFETIME_MS);
+  }
 }

@@ -81,13 +81,13 @@ function brokenFile(name: string, size = 1): FakeFile {
 }
 
 /** `finish` を呼ぶまで、読み終わらないファイル。 */
-function slowFile(name: string, bytes: Uint8Array) {
+function slowFile(name: string, bytes: Uint8Array, size = bytes.length) {
   let finishRead: (buffer: ArrayBuffer) => void = () => undefined;
   let failRead: (error: unknown) => void = () => undefined;
   let reads = 0;
   const file: FakeFile = {
     name,
-    size: bytes.length,
+    size,
     arrayBuffer: () => {
       reads += 1;
       return new Promise<ArrayBuffer>((resolve, reject) => {
@@ -121,25 +121,39 @@ interface Saved {
   readonly bytes: Uint8Array;
 }
 
-function Harness({ workbench, saved }: { readonly workbench: Workbench; readonly saved: Saved[] }) {
+interface PanelOptions {
+  /** イメージを渡す先（無ければ、`saved` に記録する）。 */
+  readonly download?: (name: string, bytes: Uint8Array) => void;
+  /** 渡せなかった理由を渡す先（無ければ、パネルの既定）。 */
+  readonly report?: (error: unknown) => void;
+}
+
+interface HarnessProps {
+  readonly workbench: Workbench;
+  readonly saved: Saved[];
+  readonly options: PanelOptions;
+}
+
+function Harness({ workbench, saved, options }: HarnessProps) {
   const snapshot = useWorkbench(workbench);
   return (
     <DiskPanel
       workbench={workbench}
       disks={snapshot.disks}
       inPast={isInPast(snapshot.history)}
-      download={(name, bytes) => saved.push({ name, bytes })}
+      download={options.download ?? ((name, bytes) => saved.push({ name, bytes }))}
+      report={options.report}
     />
   );
 }
 
-function renderPanel(lang: Lang = 'ja') {
+function renderPanel(lang: Lang = 'ja', options: PanelOptions = {}) {
   const clock = new FakeClock();
   const workbench = new Workbench({ clock, assembler: createAsm80Adapter(), cpm: KIT });
   const saved: Saved[] = [];
   const { unmount } = render(
     <StrictMode>
-      <Harness workbench={workbench} saved={saved} />
+      <Harness workbench={workbench} saved={saved} options={options} />
     </StrictMode>,
     { wrapper: langWrapper(lang) },
   );
@@ -301,7 +315,9 @@ describe('ドライブの表示', () => {
     expect(buttonNames('A')).toEqual(['イメージを開く…', 'イメージを保存', 'ファイルを入れる…', '空のディスクにする', '初期ディスクに戻す']);
     expect(buttonNames('B')).toEqual(['イメージを開く…', 'イメージを保存', 'ファイルを入れる…', '空のディスクにする']);
     expect(button('A', 'イメージを開く…').title).toBe('ディスクのイメージ（.img / .dsk。256,256 バイト）を、このドライブに入れます。');
-    expect(button('A', 'イメージを保存').title).toBe('今の中身を、ディスクのイメージ（.img）として保存します。');
+    expect(button('A', 'イメージを保存').title).toBe(
+      '今の中身を、ディスクのイメージとしてダウンロードします。ダウンロードを始めたところで「変更あり」は消えます。ダウンロードを取りやめたときは、もう一度保存してください。',
+    );
     expect(button('A', 'ファイルを入れる…').title).toBe(
       'ファイルを 1 つ、このディスクに書きます（名前は、8 文字 + 3 文字の大文字になります）。',
     );
@@ -352,6 +368,9 @@ describe('ドライブの表示', () => {
     expect(summary('B')).toBe('0 files, 241 KB free');
     expect(within(card('A')).getAllByRole('columnheader').map((cell) => cell.textContent)).toEqual(['File', 'Bytes']);
     expect(buttonNames('A')).toEqual(['Open image…', 'Save image', 'Add file…', 'Make blank', 'Restore initial disk']);
+    expect(button('A', 'Save image').title).toBe(
+      'Download the current contents as a disk image. "Modified" is cleared as soon as the download starts; if you cancel the download, save again.',
+    );
     await choose('B', 'file', fileOf('note.txt', bytesOf('hello')));
     expect(message('B')?.text).toBe('Added NOTE.TXT.');
     expect(dirtyBadge('B')?.textContent).toBe('Modified');
@@ -751,7 +770,7 @@ describe('イメージを保存する', () => {
     expect(saved[0]?.name).toBe('z80-lens-a.img');
     expect(saved[0]?.bytes).toHaveLength(DISK_IMAGE_SIZE);
     expect(listFiles(saved[0]!.bytes).map(({ name }) => name)).toEqual(['COPY.COM', 'HELLO.COM', 'MINE.TXT', 'README.TXT']);
-    expect(message('A')).toEqual({ kind: 'done', role: 'status', text: '「z80-lens-a.img」として保存しました。' });
+    expect(message('A')).toEqual({ kind: 'done', role: 'status', text: '「z80-lens-a.img」のダウンロードを始めました。' });
     expect(dirtyBadge('A')).toBeNull();
     expect(origin('A')).toEqual({ kind: 'image', text: 'z80-lens-a.img' });
     expect(message('B')).toBeUndefined();
@@ -764,7 +783,100 @@ describe('イメージを保存する', () => {
     fireEvent.click(button('B', 'イメージを保存'));
     expect(saved.map(({ name }) => name)).toEqual(['z80-lens-b.img', 'work.dsk']);
     expect(Array.from(saved[1]!.bytes)).toEqual(Array.from(WORK_IMAGE));
-    expect(message('B')?.text).toBe('「work.dsk」として保存しました。');
+    expect(message('B')?.text).toBe('「work.dsk」のダウンロードを始めました。');
+  });
+
+  it('英語の文', () => {
+    renderPanel('en');
+    fireEvent.click(button('B', 'Save image'));
+    expect(message('B')?.text).toBe('Started downloading "z80-lens-b.img".');
+  });
+});
+
+describe('イメージを、ブラウザに渡せなかったとき', () => {
+  const SAVE_FAILED = 'ダウンロードを始められませんでした。ディスクと、保存していない変更は、そのままです。';
+
+  it('「変更あり」も、ディスクのもとも、そのまま。誤りを出して、理由を渡す', () => {
+    const failure = new Error('blocked');
+    const reported: unknown[] = [];
+    const { names, saved, workbench } = renderPanel('ja', {
+      download: () => {
+        throw failure;
+      },
+      report: (error) => reported.push(error),
+    });
+    makeDirty(workbench);
+    const before = workbench.getSnapshot().disks;
+    fireEvent.click(button('B', 'イメージを保存'));
+    expect(message('B')).toEqual({ kind: 'error', role: 'alert', text: SAVE_FAILED });
+    expect(reported).toEqual([failure]);
+    expect(workbench.getSnapshot().disks).toBe(before);
+    expect(dirtyBadge('B')?.textContent).toBe('変更あり');
+    expect(origin('B')).toEqual({ kind: 'blank', text: '空のディスク' });
+    expect(names(1)).toEqual(['MINE.TXT']);
+    expect(saved).toEqual([]);
+    expect(message('A')).toBeUndefined();
+  });
+
+  it('入れ替える前の確かめは、そのまま働く（変更は、まだ保存していない）', () => {
+    const { names, workbench } = renderPanel('ja', {
+      download: () => {
+        throw new Error('blocked');
+      },
+      report: () => undefined,
+    });
+    makeDirty(workbench);
+    fireEvent.click(button('B', 'イメージを保存'));
+    fireEvent.click(button('B', '空のディスクにする'));
+    expect(confirm('B')).not.toBeNull();
+    expect(names(1)).toEqual(['MINE.TXT']);
+  });
+
+  it('もう一度押して渡せたら、保存になる', () => {
+    let blocked = true;
+    const delivered: string[] = [];
+    const { workbench } = renderPanel('ja', {
+      download: (name) => {
+        if (blocked) {
+          throw new Error('blocked');
+        }
+        delivered.push(name);
+      },
+      report: () => undefined,
+    });
+    makeDirty(workbench);
+    fireEvent.click(button('B', 'イメージを保存'));
+    expect(message('B')?.kind).toBe('error');
+    blocked = false;
+    fireEvent.click(button('B', 'イメージを保存'));
+    expect(delivered).toEqual(['z80-lens-b.img']);
+    expect(message('B')).toEqual({ kind: 'done', role: 'status', text: '「z80-lens-b.img」のダウンロードを始めました。' });
+    expect(dirtyBadge('B')).toBeNull();
+    expect(origin('B')).toEqual({ kind: 'image', text: 'z80-lens-b.img' });
+  });
+
+  it('理由の渡し先を決めなければ、コンソールに出す', () => {
+    const failure = new Error('blocked');
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    renderPanel('ja', {
+      download: () => {
+        throw failure;
+      },
+    });
+    fireEvent.click(button('A', 'イメージを保存'));
+    expect(logged.mock.calls).toEqual([[failure]]);
+    expect(message('A')?.text).toBe(SAVE_FAILED);
+  });
+
+  it('英語の文', () => {
+    renderPanel('en', {
+      download: () => {
+        throw new Error('blocked');
+      },
+      report: () => undefined,
+    });
+    fireEvent.click(button('A', 'Save image'));
+    expect(message('A')?.text).toBe('Could not start the download. The disk and its unsaved changes are unchanged.');
   });
 });
 
@@ -823,6 +935,99 @@ describe('履歴の過去の位置', () => {
     expect(confirm('B')).toBeNull();
     expect(message('B')?.text).toBe('履歴の過去の位置では、ディスクの操作はできません。最新の位置へ戻ってから操作してください。');
   });
+
+  it.each([
+    ['イメージ', 'image', () => slowFile('work.img', WORK_IMAGE)],
+    ['ファイル', 'file', () => slowFile('note.txt', bytesOf('a'))],
+  ] as const)('%sを読んでいるあいだに過去の位置へ行って、最新の位置へ戻っても、入れずに知らせる', async (_, kind, make) => {
+    const { names, workbench } = renderPanel();
+    const slow = make();
+    await choose('B', kind, slow.file);
+    goToPast(workbench);
+    act(() => workbench.goToLatest());
+    expect(workbench.board.history.isAtLatest).toBe(true);
+    await slow.finish();
+    expect(names(1)).toEqual([]);
+    expect(origin('B').kind).toBe('blank');
+    expect(message('B')).toEqual({ kind: 'error', role: 'alert', text: '履歴の過去の位置では、ディスクの操作はできません。最新の位置へ戻ってから操作してください。' });
+  });
+
+  it('描き直しをはさまずに、過去の位置へ行って戻っても、入れない', async () => {
+    const { names, workbench } = renderPanel();
+    const slow = slowFile('work.img', WORK_IMAGE);
+    await choose('B', 'image', slow.file);
+    act(() => {
+      workbench.step();
+      workbench.step();
+      workbench.stepBack();
+      workbench.goToLatest();
+    });
+    expect(workbench.board.history.isAtLatest).toBe(true);
+    await slow.finish();
+    expect(names(1)).toEqual([]);
+    expect(message('B')?.text).toBe('履歴の過去の位置では、ディスクの操作はできません。最新の位置へ戻ってから操作してください。');
+  });
+
+  it('過去の位置で読み始めたファイルは、読み終わる前に最新の位置へ戻っても、入れない', async () => {
+    const { names, workbench } = renderPanel();
+    goToPast(workbench);
+    // ボタンは止まっているが、ファイルを選ぶ窓を開いた後で、過去の位置になることはある。
+    const slow = slowFile('work.img', WORK_IMAGE);
+    await choose('B', 'image', slow.file);
+    act(() => workbench.goToLatest());
+    await slow.finish();
+    expect(names(1)).toEqual([]);
+    expect(message('B')?.text).toBe('履歴の過去の位置では、ディスクの操作はできません。最新の位置へ戻ってから操作してください。');
+  });
+
+  it('読み始める前に過去の位置へ行って戻ったのなら、入れる（読んでいるあいだだけを見る）', async () => {
+    const { names, workbench } = renderPanel();
+    goToPast(workbench);
+    act(() => workbench.goToLatest());
+    const slow = slowFile('work.img', WORK_IMAGE);
+    await choose('B', 'image', slow.file);
+    await slow.finish();
+    expect(names(1)).toEqual(['NOTE.TXT']);
+    expect(message('B')?.text).toBe('「work.img」を入れました。');
+  });
+
+  it('読み終わった後に過去の位置へ動いても、次の読み込みには響かない', async () => {
+    const { names, workbench } = renderPanel();
+    const first = slowFile('first.txt', bytesOf('1'));
+    await choose('B', 'file', first.file);
+    await first.finish();
+    goToPast(workbench);
+    act(() => workbench.goToLatest());
+    const second = slowFile('second.txt', bytesOf('2'));
+    await choose('B', 'file', second.file);
+    await second.finish();
+    expect(names(1)).toEqual(['FIRST.TXT', 'SECOND.TXT']);
+    expect(message('B')?.text).toBe('SECOND.TXT を入れました。');
+  });
+
+  it('イメージを確かめているあいだに過去の位置へ動いたら、「入れ替える」を押しても、読み始めない', async () => {
+    const { names, workbench } = renderPanel();
+    makeDirty(workbench);
+    const file = fileOf('work.img', WORK_IMAGE);
+    await choose('B', 'image', file);
+    goToPast(workbench);
+    await act(async () => {
+      fireEvent.click(within(confirm('B')!).getByRole('button', { name: '入れ替える' }));
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(file.reads()).toBe(0);
+    expect(names(1)).toEqual(['MINE.TXT']);
+    expect(confirm('B')).toBeNull();
+    expect(message('B')).toEqual({ kind: 'error', role: 'alert', text: '履歴の過去の位置では、ディスクの操作はできません。最新の位置へ戻ってから操作してください。' });
+    // 最新の位置へ戻っても、読み始めない（もう一度、選び直す）。
+    act(() => workbench.goToLatest());
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(file.reads()).toBe(0);
+    expect(names(1)).toEqual(['MINE.TXT']);
+  });
 });
 
 describe('読んでいる途中のファイル', () => {
@@ -860,7 +1065,7 @@ describe('読んでいる途中のファイル', () => {
 
   it.each([
     ['空のディスクにする', '空のディスクにしました。'],
-    ['イメージを保存', '「z80-lens-b.img」として保存しました。'],
+    ['イメージを保存', '「z80-lens-b.img」のダウンロードを始めました。'],
   ])('読み終わる前に「%s」を押したら、ファイルは入れない', async (name, text) => {
     const { names } = renderPanel();
     const slow = slowFile('first.txt', bytesOf('1'));
@@ -894,6 +1099,55 @@ describe('読んでいる途中のファイル', () => {
     expect(message('B')?.text).toBe('FIRST.TXT を入れました。');
   });
 
+  /**
+   * Workbench の知らせを聞いている数を、数える。`reading` は、画面そのものの分を除いた数（読んでいる
+   * ファイルの数になる）。`total` は、画面の分も入れた数。
+   */
+  function countListeners(workbench: Workbench): { reading(): number; total(): number } {
+    const subscribe = workbench.subscribe;
+    let active = 0;
+    vi.spyOn(workbench, 'subscribe').mockImplementation((listener) => {
+      active += 1;
+      const stop = subscribe(listener);
+      return () => {
+        active -= 1;
+        stop();
+      };
+    });
+    // 画面は、描き直しのときに聞き直す。先に描き直させて、その分を数に入れておく。
+    act(() => workbench.clearTerminal());
+    const screenListeners = active;
+    expect(screenListeners).toBe(1);
+    return { reading: () => active - screenListeners, total: () => active };
+  }
+
+  it.each(['finish', 'fail'] as const)('読んでいるあいだだけ、Workbench の知らせを聞く（%s で、聞くのをやめる）', async (end) => {
+    const { workbench } = renderPanel();
+    const listeners = countListeners(workbench);
+    const slow = slowFile('first.txt', bytesOf('1'));
+    await choose('B', 'file', slow.file);
+    expect(listeners.reading()).toBe(1);
+    await slow[end]();
+    expect(listeners.reading()).toBe(0);
+  });
+
+  it('捨てた読み込みも、読み終わったら、聞くのをやめる（外した後でも）', async () => {
+    const { unmount, workbench } = renderPanel();
+    const listeners = countListeners(workbench);
+    const first = slowFile('first.txt', bytesOf('1'));
+    const second = slowFile('work.img', WORK_IMAGE);
+    await choose('B', 'file', first.file);
+    await choose('B', 'image', second.file);
+    expect(listeners.reading()).toBe(2);
+    await first.finish();
+    expect(listeners.reading()).toBe(1);
+    // 外すと、画面は聞くのをやめる。読んでいるファイルの分は、読み終わるまで残る。
+    unmount();
+    expect(listeners.total()).toBe(1);
+    await second.fail();
+    expect(listeners.total()).toBe(0);
+  });
+
   it.each(['finish', 'fail'] as const)('パネルを外した後に読み終わっても（%s）、何もしない', async (end) => {
     const { names, unmount, workbench } = renderPanel();
     const slow = slowFile('first.txt', bytesOf('1'));
@@ -903,6 +1157,149 @@ describe('読んでいる途中のファイル', () => {
     await slow[end]();
     expect(names(1)).toEqual([]);
     expect(workbench.getSnapshot().disks).toBe(before);
+  });
+});
+
+describe('イメージを読んでいるあいだに、ディスクが変わったとき', () => {
+  it('OS が書いたら、入れる前に確かめる。「やめる」で、ディスクも変更も、そのまま', async () => {
+    const { clock, command, names, workbench } = renderPanel();
+    act(() => {
+      workbench.run();
+      clock.frames(SETTLE_FRAMES);
+    });
+    const slow = slowFile('work.img', WORK_IMAGE);
+    await choose('A', 'image', slow.file);
+    expect(confirm('A')).toBeNull();
+    command('ERA README.TXT');
+    expect(dirtyBadge('A')).not.toBeNull();
+    await slow.finish();
+    // 黙って入れ替えない。
+    expect(names(0)).toEqual(['COPY.COM', 'HELLO.COM']);
+    expect(origin('A').kind).toBe('initial');
+    expect(message('A')).toBeUndefined();
+    const dialog = confirm('A')!;
+    expect(dialog.getAttribute('aria-label')).toBe('A: のディスクを入れ替える前の確認');
+    expect(dialog.textContent).toContain('A: の保存していない変更は失われます。');
+
+    fireEvent.click(within(dialog).getByRole('button', { name: 'やめる' }));
+    expect(confirm('A')).toBeNull();
+    expect(names(0)).toEqual(['COPY.COM', 'HELLO.COM']);
+    expect(dirtyBadge('A')).not.toBeNull();
+    expect(message('A')).toBeUndefined();
+    expect(slow.file.reads()).toBe(1);
+  });
+
+  it('ファイルを入れたときも、確かめる。「入れ替える」で、読み直さずに入れる', async () => {
+    const { names, workbench } = renderPanel();
+    const slow = slowFile('work.img', WORK_IMAGE);
+    await choose('B', 'image', slow.file);
+    makeDirty(workbench);
+    await slow.finish();
+    expect(names(1)).toEqual(['MINE.TXT']);
+    // 確かめているあいだに、また変わっても、押せば入れ替える。
+    act(() => {
+      expect(workbench.addDiskFile(1, 'more.txt', bytesOf('more'))).toMatchObject({ ok: true });
+    });
+    await act(async () => {
+      fireEvent.click(within(confirm('B')!).getByRole('button', { name: '入れ替える' }));
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(slow.file.reads()).toBe(1);
+    expect(names(1)).toEqual(['NOTE.TXT']);
+    expect(Array.from(workbench.readDisk(1))).toEqual(Array.from(WORK_IMAGE));
+    expect(message('B')).toEqual({ kind: 'done', role: 'status', text: '「work.img」を入れました。' });
+    expect(origin('B')).toEqual({ kind: 'image', text: 'work.img' });
+    expect(dirtyBadge('B')).toBeNull();
+    expect(confirm('B')).toBeNull();
+  });
+
+  it('先に確かめてある読み込みは、読んでいるあいだに変更が増えても、もう確かめない', async () => {
+    const { names, workbench } = renderPanel();
+    makeDirty(workbench);
+    const slow = slowFile('work.img', WORK_IMAGE);
+    await choose('B', 'image', slow.file);
+    expect(slow.file.reads()).toBe(0);
+    await act(async () => {
+      fireEvent.click(within(confirm('B')!).getByRole('button', { name: '入れ替える' }));
+      await Promise.resolve();
+    });
+    expect(slow.file.reads()).toBe(1);
+    act(() => {
+      expect(workbench.addDiskFile(1, 'more.txt', bytesOf('more'))).toMatchObject({ ok: true });
+    });
+    await slow.finish();
+    expect(confirm('B')).toBeNull();
+    expect(names(1)).toEqual(['NOTE.TXT']);
+    expect(message('B')?.text).toBe('「work.img」を入れました。');
+  });
+
+  it('もう片方のドライブが変わっただけなら、確かめずに入れる', async () => {
+    const { names, workbench } = renderPanel();
+    const slow = slowFile('work.img', WORK_IMAGE);
+    await choose('B', 'image', slow.file);
+    makeDirty(workbench, 0);
+    await slow.finish();
+    expect(confirm('B')).toBeNull();
+    expect(names(1)).toEqual(['NOTE.TXT']);
+    expect(names(0)).toContain('MINE.TXT');
+  });
+
+  it('読んでいるあいだに変わって、保存し直してあれば、確かめずに入れる', async () => {
+    const { names, workbench } = renderPanel();
+    const slow = slowFile('work.img', WORK_IMAGE);
+    await choose('B', 'image', slow.file);
+    act(() => {
+      expect(workbench.addDiskFile(1, 'mine.txt', bytesOf('mine'))).toMatchObject({ ok: true });
+      workbench.saveDiskImage(1);
+    });
+    await slow.finish();
+    expect(confirm('B')).toBeNull();
+    expect(names(1)).toEqual(['NOTE.TXT']);
+  });
+
+  it('確かめているあいだに過去の位置へ動いたら、「入れ替える」を押しても、入れない', async () => {
+    const { names, workbench } = renderPanel();
+    const slow = slowFile('work.img', WORK_IMAGE);
+    await choose('B', 'image', slow.file);
+    makeDirty(workbench);
+    await slow.finish();
+    goToPast(workbench);
+    fireEvent.click(within(confirm('B')!).getByRole('button', { name: '入れ替える' }));
+    expect(names(1)).toEqual(['MINE.TXT']);
+    expect(confirm('B')).toBeNull();
+    expect(message('B')?.kind).toBe('error');
+    expect(dirtyBadge('B')).not.toBeNull();
+  });
+
+  it('確かめの後で入れられなかったら（大きさが違う）、誤りを出して、ディスクはそのまま', async () => {
+    const { names, workbench } = renderPanel();
+    // 名乗る大きさは合っているが、読んだ中身が短い。
+    const slow = slowFile('short.img', WORK_IMAGE.subarray(0, 100), DISK_IMAGE_SIZE);
+    await choose('B', 'image', slow.file);
+    makeDirty(workbench);
+    await slow.finish();
+    fireEvent.click(within(confirm('B')!).getByRole('button', { name: '入れ替える' }));
+    expect(names(1)).toEqual(['MINE.TXT']);
+    expect(dirtyBadge('B')).not.toBeNull();
+    expect(message('B')).toEqual({
+      kind: 'error',
+      role: 'alert',
+      text: '「short.img」は、ディスクのイメージとして開けません（100 バイト。開けるのは 256,256 バイトのイメージだけです）。ディスクはそのままです。',
+    });
+  });
+
+  it('確かめているあいだに、ほかの操作を始めたら、読んだイメージは捨てる', async () => {
+    const { names, workbench } = renderPanel();
+    const slow = slowFile('work.img', WORK_IMAGE);
+    await choose('B', 'image', slow.file);
+    makeDirty(workbench);
+    await slow.finish();
+    expect(confirm('B')).not.toBeNull();
+    await choose('B', 'file', fileOf('other.txt', bytesOf('o')));
+    expect(confirm('B')).toBeNull();
+    expect(names(1)).toEqual(['MINE.TXT', 'OTHER.TXT']);
+    expect(message('B')?.text).toBe('OTHER.TXT を入れました。');
   });
 });
 
@@ -1002,7 +1399,7 @@ describe('CP/M モードの画面のディスクのパネル', () => {
     expect(revoked).not.toHaveBeenCalled();
     vi.advanceTimersByTime(DOWNLOAD_URL_LIFETIME_MS);
     expect(revoked).toHaveBeenCalledWith('blob:fake/1');
-    expect(message('A')?.text).toBe('「z80-lens-a.img」として保存しました。');
+    expect(message('A')?.text).toBe('「z80-lens-a.img」のダウンロードを始めました。');
   });
 });
 
@@ -1075,6 +1472,45 @@ describe('ディスクに保存していない変更があるまま、標準モ�
     expect(leaves).toEqual([{ kind: 'plain' }]);
   });
 
+  it('確かめているあいだに保存して、変更が無くなったら、確かめを閉じる（標準モードへは戻らない）', () => {
+    vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:fake/1');
+    vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => undefined);
+    vi.useFakeTimers();
+    const { leaves, workbench } = renderApp();
+    makeDirty(workbench);
+    makeDirty(workbench, 0);
+    fireEvent.click(standardButton());
+    expect(switchConfirm()).not.toBeNull();
+    // 片方を保存しても、もう片方に変更があるあいだは、出したまま。
+    fireEvent.click(button('B', 'イメージを保存'));
+    expect(switchConfirm()?.querySelector('span')?.textContent).toBe(
+      'ディスクに保存していない変更があります。標準モードへ戻ると、失われます。',
+    );
+    expect(tryUnload().prevented).toBe(true);
+    fireEvent.click(button('A', 'イメージを保存'));
+    expect(switchConfirm()).toBeNull();
+    expect(screen.queryAllByRole('alertdialog')).toEqual([]);
+    expect(leaves).toEqual([]);
+    expect(tryUnload()).toEqual({ prevented: false, values: [] });
+    // 後からまた変わっても、閉じた確かめは出直さない。押せば、また確かめる。
+    makeDirty(workbench, 0);
+    expect(switchConfirm()).toBeNull();
+    fireEvent.click(standardButton());
+    expect(switchConfirm()).not.toBeNull();
+    expect(leaves).toEqual([]);
+  });
+
+  it('確かめているあいだに、入れ替えて変更が無くなったときも、閉じる', () => {
+    const { leaves, workbench } = renderApp();
+    makeDirty(workbench);
+    fireEvent.click(noteBackButton());
+    expect(switchConfirm()).not.toBeNull();
+    fireEvent.click(button('B', '空のディスクにする'));
+    fireEvent.click(within(confirm('B')!).getByRole('button', { name: '入れ替える' }));
+    expect(switchConfirm()).toBeNull();
+    expect(leaves).toEqual([]);
+  });
+
   it('英語の表示', () => {
     const { workbench } = renderApp('en');
     makeDirty(workbench);
@@ -1112,6 +1548,35 @@ describe('サンプル・URL のソースを開く前の確かめに、ディス
     fireEvent.change(sampleSelect(), { target: { value: LED.id } });
     makeDirty(workbench);
     expect(switchConfirm()?.textContent).toContain('ディスクの保存していない変更は失われます。');
+  });
+
+  it('サンプル: 確かめているあいだに保存したら、足した文だけが消える（確かめは残る）', () => {
+    vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:fake/1');
+    vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => undefined);
+    vi.useFakeTimers();
+    const { leaves, workbench } = renderApp();
+    makeDirty(workbench);
+    fireEvent.change(sampleSelect(), { target: { value: LED.id } });
+    fireEvent.click(button('B', 'イメージを保存'));
+    expect(switchConfirm()?.querySelector('span')?.textContent).toBe(
+      `標準モードへ切り替えて、「${LED.title.ja}」を開きますか。`,
+    );
+    expect(leaves).toEqual([]);
+  });
+
+  it('URL のソース: 確かめているあいだに保存したら、足した文だけが消える（確かめは残る）', async () => {
+    vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:fake/1');
+    vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => undefined);
+    const hash = `#code=${await encodeSharedSource('        HALT\n')}`;
+    vi.useFakeTimers();
+    const { leaves, workbench } = renderApp();
+    makeDirty(workbench);
+    changeHash(hash);
+    fireEvent.click(button('B', 'イメージを保存'));
+    expect(switchConfirm()?.querySelector('span')?.textContent).toBe(
+      'URL のソースが届きました。標準モードへ切り替えて開きますか。',
+    );
+    expect(leaves).toEqual([]);
   });
 
   it('URL のソース: 変更が無ければ、足さない', async () => {

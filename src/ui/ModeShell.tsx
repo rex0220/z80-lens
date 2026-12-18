@@ -55,7 +55,8 @@ interface ModeShellProps {
  *
  * - **標準モードの Workbench は、ずっと残す。** CP/M モードへ入るときに、実行を止めて Reset する（履歴は消える）。
  *   エディタのソース・ブレークポイント・メモリは残るので、戻ったときに、書きかけのソースが消えない
- * - CP/M モードの Workbench は、入るたびに `loadCpm` で新しく作り、出るときに捨てる（ディスクの変更は消える）
+ * - CP/M モードの Workbench は、入るたびに `loadCpm` で新しく作り、出るとき（と、この部品を外すとき）に捨てる
+ *   （ディスクの変更は消える）。`initialCpm` も、ここが捨てる
  * - 部品を読んでいる間は「読み込み中」を出し、読めたら切り替える。読めなければ、標準モードのまま知らせを出す
  * - 言語は、ここで今の値を覚え、作り直した画面に渡す
  *
@@ -87,6 +88,15 @@ export function ModeShell({
     mounted.current = true;
     return () => {
       mounted.current = false;
+      // 外すときに出していた CP/M モードの Workbench も、捨てる（連続実行のフレームの予約を残さない）。
+      // 開発のときの StrictMode は、後始末のすぐ後に、もう一度つなぐ。本当に外れたときだけ捨てるように、
+      // 今の処理が終わってから確かめる。
+      queueMicrotask(() => {
+        const shown = current.current;
+        if (!mounted.current && shown.mode === 'cpm') {
+          shown.workbench.dispose();
+        }
+      });
     };
   }, []);
 

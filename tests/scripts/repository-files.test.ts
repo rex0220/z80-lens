@@ -142,6 +142,9 @@ describe('README の CP/M モード（docs/architecture.md S3b-11 のステッ�
     for (const name of names) {
       expect(inlineCode(cpmSection(text))).toContain(name);
     }
+    // 部品に無いファイルを、初期ディスクにあるものとして書いていない（ファイルの名前だけを `...` で書いたもの）。
+    const written = inlineCode(cpmSection(text)).filter((code) => /^[A-Z0-9]{1,8}\.[A-Z0-9]{1,3}$/.test(code));
+    expect([...new Set(written)].sort()).toEqual(names);
   });
 
   it('ディスクのイメージの大きさは、src/disk の定数', () => {

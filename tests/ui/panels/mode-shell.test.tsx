@@ -1,12 +1,13 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { StrictMode } from 'react';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createAsm80Adapter } from '../../../src/assembler';
 import { CPM_PARTS } from '../../../src/roms/cpm';
 import { PRESET_PROGRAMS } from '../../../src/roms/presets';
 import { encodeSharedSource } from '../../../src/share';
 import { ModeShell } from '../../../src/ui/ModeShell';
 import type { StandardStartup } from '../../../src/ui/ModeShell';
+import { MESSAGES } from '../../../src/ui/i18n';
 import type { Lang } from '../../../src/ui/i18n';
 import { buildCpmKit } from '../../../src/ui/model/cpm-kit';
 import { Workbench } from '../../../src/ui/model/workbench';
@@ -38,6 +39,7 @@ const SETTLE_FRAMES = 60;
 
 afterEach(() => {
   cleanup();
+  vi.restoreAllMocks();
   localStorage.clear();
   document.documentElement.lang = '';
   window.history.replaceState(null, '', '/');
@@ -47,6 +49,8 @@ interface Made {
   readonly workbench: Workbench;
   readonly clock: FakeClock;
   disposed: boolean;
+  /** `dispose` が呼ばれた回数。 */
+  disposals: number;
 }
 
 interface Loader {
@@ -69,10 +73,11 @@ function loader(hold = false): Loader {
   const create = (): Workbench => {
     const clock = new FakeClock();
     const workbench = new Workbench({ clock, assembler: createAsm80Adapter(), cpm: KIT });
-    const entry: Made = { workbench, clock, disposed: false };
+    const entry: Made = { workbench, clock, disposed: false, disposals: 0 };
     const dispose = workbench.dispose.bind(workbench);
     workbench.dispose = () => {
       entry.disposed = true;
+      entry.disposals += 1;
       dispose();
     };
     made.push(entry);
@@ -241,6 +246,14 @@ describe('始めの画面', () => {
     expect(modeButton('標準').title).toContain('ROM');
     expect(modeButton('CP/M').title).toContain('CP/M モード');
     expect(modeButton('CP/M').title).toContain('Z80 Lens DOS');
+    // OS は、ディスクからではなく、メモリに置いて始める。「ディスクから動く」とは言わない。
+    expect(modeButton('CP/M').title).toBe('CP/M モード（64 KB すべてが RAM。Z80 Lens DOS と、2 台の仮想ディスクドライブ）');
+  });
+
+  it('ツールチップの英語', async () => {
+    await renderShell({ lang: 'en' });
+    expect(modeButton('Standard').title).toBe('Standard mode (16 KB ROM and 48 KB RAM, with the editor and the samples)');
+    expect(modeButton('CP/M').title).toBe('CP/M mode (all 64 KB is RAM; Z80 Lens DOS with two virtual disk drives)');
   });
 
   it('図の番地の範囲は、標準モードのもの（ROM と RAM）', async () => {
@@ -445,6 +458,106 @@ describe('部品を読めなかったとき', () => {
     const failure = new Error('offline');
     await cpm.fail(failure);
     expect(reported).toEqual([failure]);
+  });
+});
+
+/** 今の処理の後に回した仕事（外した後の後始末）を、終わらせる。 */
+async function settleMicrotasks(): Promise<void> {
+  await act(async () => {
+    await Promise.resolve();
+    await Promise.resolve();
+  });
+}
+
+describe('画面を外すとき', () => {
+  it('CP/M モードを出していたら、その Workbench を捨てる（連続実行のフレームの予約を残さない）', async () => {
+    const { cpm, standard, unmount } = await renderShell();
+    const standardDisposed = vi.spyOn(standard, 'dispose');
+    await enterCpm();
+    const made = cpm.made[0]!;
+    fireEvent.click(screen.getByRole('button', { name: /Run/ }));
+    expect(made.clock.pendingCount).toBe(1);
+    expect(made.disposals).toBe(0);
+    unmount();
+    await settleMicrotasks();
+    expect(made.disposals).toBe(1);
+    expect(made.clock.pendingCount).toBe(0);
+    // 標準モードの Workbench は、ここでは捨てない（作った側が持つ）。
+    expect(standardDisposed).not.toHaveBeenCalled();
+  });
+
+  it('CP/M モードで始めた（initialCpm）ときも、捨てる。開発のときのつなぎ直し（StrictMode）では、捨てない', async () => {
+    const { cpm, unmount } = await renderShell({ startInCpm: true });
+    await settleMicrotasks();
+    const made = cpm.made[0]!;
+    expect(pressedMode()).toEqual(['CP/M']);
+    expect(made.disposals).toBe(0);
+    // つなぎ直した後も、動く。
+    fireEvent.click(screen.getByRole('button', { name: /Run/ }));
+    act(() => made.clock.frames(SETTLE_FRAMES));
+    expect(terminalText()).toContain('A>');
+    expect(made.clock.pendingCount).toBe(1);
+    unmount();
+    await settleMicrotasks();
+    expect(made.disposals).toBe(1);
+    expect(made.clock.pendingCount).toBe(0);
+  });
+
+  it('標準モードを出していたら、何も捨てない', async () => {
+    const { cpm, standard, unmount } = await renderShell();
+    const standardDisposed = vi.spyOn(standard, 'dispose');
+    unmount();
+    await settleMicrotasks();
+    expect(cpm.made).toEqual([]);
+    expect(standardDisposed).not.toHaveBeenCalled();
+  });
+
+  it('標準モードへ戻った後に外しても、二度は捨てない', async () => {
+    const { cpm, unmount } = await renderShell();
+    await enterCpm();
+    fireEvent.click(modeButton('標準'));
+    expect(cpm.made[0]!.disposals).toBe(1);
+    unmount();
+    await settleMicrotasks();
+    expect(cpm.made[0]!.disposals).toBe(1);
+  });
+});
+
+describe('CP/M モードの履歴の検索', () => {
+  it.each(['ja', 'en'] as const)('「ソースの行」では探せない。理由は、CP/M モードのもの（%s）', async (lang) => {
+    const t = MESSAGES[lang];
+    const { cpm } = await renderShell({ lang });
+    await enterCpm();
+    const { workbench } = cpm.made[0]!;
+    act(() => {
+      workbench.step();
+      workbench.step();
+      workbench.step();
+    });
+    const controls = document.querySelector<HTMLElement>('[data-history="controls"]');
+    if (controls === null) {
+      throw new Error('no history controls');
+    }
+    fireEvent.click(within(controls).getByRole('button', { name: t.historySearch.toggle }));
+    const form = screen.getByRole('form', { name: t.historySearch.formLabel });
+    fireEvent.change(within(form).getByRole('combobox', { name: t.historySearch.kind }), { target: { value: 'line' } });
+
+    const line = within(form).getByRole<HTMLInputElement>('textbox', { name: t.historySearch.line });
+    const backward = within(form).getByRole<HTMLButtonElement>('button', { name: t.historySearch.backward });
+    const forward = within(form).getByRole<HTMLButtonElement>('button', { name: t.historySearch.forward });
+    const reason = within(form).getByText(t.historySearch.draftErrors.lineNoSource);
+    expect([line.disabled, backward.disabled, forward.disabled]).toEqual([true, true, true]);
+    for (const element of [line, backward, forward]) {
+      expect(element.getAttribute('aria-describedby')).toBe(reason.id);
+    }
+    // エディタも Assemble も Intel HEX の読み込みも無いモードで、その言葉を出さない。
+    expect(reason.textContent).toContain('CP/M');
+    expect(form.textContent).not.toMatch(/Assemble|Intel HEX/);
+
+    // PC の番地では、探せる（OS の入口 0xD003 から始まる）。
+    fireEvent.change(within(form).getByRole('combobox', { name: t.historySearch.kind }), { target: { value: 'pc' } });
+    expect(within(form).queryByText(t.historySearch.draftErrors.lineNoSource)).toBeNull();
+    expect(within(form).getByRole<HTMLButtonElement>('button', { name: t.historySearch.backward }).disabled).toBe(false);
   });
 });
 

@@ -150,6 +150,36 @@ describe('parseSearchDraft: PC（ソースの行）', () => {
       query: { kind: 'pc', address: 0x0100 },
     });
   });
+
+  it('ソースの無いモード（CP/M モード）では、行では探せない（番号の誤りを先に。HEX・dirty より先に出す）', async () => {
+    const sourceMap = await sourceMapOf(SOURCE);
+    const sources: readonly SearchSource[] = [
+      { sourceMap: undefined, dirty: false, hex: false, noSource: true },
+      { sourceMap: undefined, dirty: true, hex: false, noSource: true },
+      // 型の上では起きないが、HEX や対応があっても、ソースの無いモードを先に見る。
+      { sourceMap: undefined, dirty: false, hex: true, noSource: true },
+      { sourceMap, dirty: false, hex: false, noSource: true },
+    ];
+    for (const source of sources) {
+      expect(parseSearchDraft(draft({ kind: 'line', line: '2' }), source)).toEqual({ ok: false, error: 'lineNoSource' });
+      expect(parseSearchDraft(draft({ kind: 'line', line: '0' }), source)).toEqual({ ok: false, error: 'line' });
+    }
+    expect(parseSearchDraft(draft({ kind: 'pc', address: 'D003' }), sources[0] ?? NO_SOURCE)).toEqual({
+      ok: true,
+      query: { kind: 'pc', address: 0xD003 },
+    });
+    // ソースのあるモード（false・省いたとき）は、今までどおり。
+    for (const noSource of [false, undefined]) {
+      expect(parseSearchDraft(draft({ kind: 'line', line: '2' }), { sourceMap, dirty: false, hex: false, noSource })).toEqual({
+        ok: true,
+        query: { kind: 'pc', address: 0x0000 },
+      });
+      expect(parseSearchDraft(draft({ kind: 'line', line: '2' }), { sourceMap: undefined, dirty: false, hex: true, noSource })).toEqual({
+        ok: false,
+        error: 'lineHex',
+      });
+    }
+  });
 });
 
 describe('searchKindBlocked', () => {
@@ -157,6 +187,15 @@ describe('searchKindBlocked', () => {
     for (const kind of SEARCH_KINDS) {
       expect(searchKindBlocked(kind, true)).toBe(kind === 'line' ? 'lineHex' : undefined);
       expect(searchKindBlocked(kind, false)).toBeUndefined();
+      expect(searchKindBlocked(kind, true, false)).toBe(kind === 'line' ? 'lineHex' : undefined);
+      expect(searchKindBlocked(kind, false, false)).toBeUndefined();
+    }
+  });
+
+  it('ソースの無いモード（CP/M モード）でも、ソースの行だけを止める。理由は、HEX より先', () => {
+    for (const kind of SEARCH_KINDS) {
+      expect(searchKindBlocked(kind, false, true)).toBe(kind === 'line' ? 'lineNoSource' : undefined);
+      expect(searchKindBlocked(kind, true, true)).toBe(kind === 'line' ? 'lineNoSource' : undefined);
     }
   });
 });
@@ -241,7 +280,7 @@ describe('選択肢', () => {
 describe('describeSearchDraftError', () => {
   it('番地と行は検索の文、範囲とポートは Watchpoint と同じ文（日英）', () => {
     for (const messages of [ja, en]) {
-      for (const error of ['address', 'line', 'lineHex', 'lineDirty', 'lineNoCode'] as const) {
+      for (const error of ['address', 'line', 'lineHex', 'lineDirty', 'lineNoSource', 'lineNoCode'] as const) {
         expect(describeSearchDraftError(error, messages)).toBe(messages.historySearch.draftErrors[error]);
       }
       for (const error of ['start', 'end', 'order', 'port'] as const) {
@@ -257,6 +296,13 @@ describe('describeSearchDraftError', () => {
     );
     expect(describeSearchDraftError('lineHex', en)).toBe(
       'Intel HEX is loaded, so you cannot search by source line (search by PC address instead).',
+    );
+    // CP/M モードには、エディタも Assemble も Intel HEX の読み込みも無い。その言葉を出さない。
+    expect(describeSearchDraftError('lineNoSource', ja)).toBe(
+      'CP/M モードにはソースが無いので、ソースの行では探せません（PC の番地で探せます）。',
+    );
+    expect(describeSearchDraftError('lineNoSource', en)).toBe(
+      'CP/M mode has no source, so you cannot search by source line (search by PC address instead).',
     );
   });
 });

@@ -138,6 +138,8 @@ export const en = {
       lineNoCode: 'That line has no instruction.',
       /** Intel HEX が載っている（行と番地の対応が無い。docs/architecture.md S2c1-4 (d)）。 */
       lineHex: 'Intel HEX is loaded, so you cannot search by source line (search by PC address instead).',
+      /** ソースの無いモード（CP/M モード）。 */
+      lineNoSource: 'CP/M mode has no source, so you cannot search by source line (search by PC address instead).',
     },
   },
 
@@ -304,7 +306,7 @@ export const en = {
     /** 切り替えのボタンのツールチップ。 */
     titles: {
       standard: 'Standard mode (16 KB ROM and 48 KB RAM, with the editor and the samples)',
-      cpm: 'CP/M mode (all 64 KB is RAM; Z80 Lens DOS runs from virtual disks)',
+      cpm: 'CP/M mode (all 64 KB is RAM; Z80 Lens DOS with two virtual disk drives)',
     },
     loading: 'Loading CP/M mode…',
     noticeLabel: 'Mode notice',
@@ -353,7 +355,8 @@ export const en = {
     openImage: 'Open image…',
     openImageTitle: 'Insert a disk image (.img / .dsk, 256,256 bytes) into this drive.',
     saveImage: 'Save image',
-    saveImageTitle: 'Save the current contents as a disk image (.img).',
+    saveImageTitle:
+      'Download the current contents as a disk image. "Modified" is cleared as soon as the download starts; if you cancel the download, save again.',
     addFile: 'Add file…',
     addFileTitle: 'Write one file to this disk (the name becomes an 8.3 name in capital letters).',
     makeBlank: 'Make blank',
@@ -366,7 +369,8 @@ export const en = {
     /** 操作の結果。 */
     messages: {
       opened: (name: string) => `Inserted "${name}".`,
-      saved: (name: string) => `Saved as "${name}".`,
+      /** ブラウザに渡したところまで（保存できたかは、分からない）。 */
+      saved: (name: string) => `Started downloading "${name}".`,
       added: (name: string) => `Added ${name}.`,
       replaced: (name: string) => `Replaced ${name}.`,
       resetInitial: 'Restored the initial disk.',
@@ -378,6 +382,8 @@ export const en = {
       diskFull: (name: string) => `"${name}" does not fit (not enough free space on the disk). The disk is unchanged.`,
       directoryFull: (name: string) => `"${name}" does not fit (the directory is full). The disk is unchanged.`,
       readFailed: (name: string) => `Could not read "${name}". The disk is unchanged.`,
+      /** ブラウザに渡せなかった（「変更あり」は、そのまま）。 */
+      saveFailed: 'Could not start the download. The disk and its unsaved changes are unchanged.',
       inPast: 'Disk operations are not available at a past history position. Go back to the latest position first.',
     },
   },

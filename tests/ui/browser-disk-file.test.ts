@@ -31,7 +31,8 @@ interface FakeLink {
   remove(): void;
 }
 
-function fakeBrowser() {
+/** `failAt` を渡すと、その手順で例外を投げる（ブラウザが、ダウンロードを始めさせないとき）。 */
+function fakeBrowser(failAt?: 'append' | 'click', failure: unknown = new Error('blocked')) {
   const log: string[] = [];
   const blobs: Blob[] = [];
   const links: FakeLink[] = [];
@@ -45,7 +46,12 @@ function fakeBrowser() {
           href: '',
           download: '',
           hidden: false,
-          click: () => log.push(`click ${link.download} ${link.href} hidden=${String(link.hidden)}`),
+          click: () => {
+            log.push(`click ${link.download} ${link.href} hidden=${String(link.hidden)}`);
+            if (failAt === 'click') {
+              throw failure;
+            }
+          },
           remove: () => log.push('remove'),
         };
         links.push(link);
@@ -55,6 +61,9 @@ function fakeBrowser() {
         append: (node) => {
           expect(node).toBe(links.at(-1));
           log.push('append');
+          if (failAt === 'append') {
+            throw failure;
+          }
         },
       },
     },
@@ -117,5 +126,36 @@ describe('downloadBytes', () => {
     timers[1]?.handler();
     timers[0]?.handler();
     expect(revoked).toEqual(['blob:fake/2', 'blob:fake/1']);
+  });
+
+  it.each([
+    ['click', ['create a', 'append', 'click a.img blob:fake/1 hidden=true', 'remove']],
+    ['append', ['create a', 'append', 'remove']],
+  ] as const)('ブラウザに渡せなければ（%s で例外）、その例外を投げる。リンクは外し、URL も捨てる', (failAt, steps) => {
+    const failure = new Error('blocked');
+    const { browser, log, revoked, timers } = fakeBrowser(failAt, failure);
+    expect(() => downloadBytes('a.img', Uint8Array.of(1), browser)).toThrow(failure);
+    expect(log).toEqual(steps);
+    expect(timers.map(({ timeout }) => timeout)).toEqual([DOWNLOAD_URL_LIFETIME_MS]);
+    expect(revoked).toEqual([]);
+    timers[0]?.handler();
+    expect(revoked).toEqual(['blob:fake/1']);
+  });
+
+  it('URL を作れなければ、その例外を投げて、リンクを作らない', () => {
+    const failure = new Error('no blob');
+    const { browser, log, timers } = fakeBrowser();
+    const broken = {
+      ...browser,
+      URL: {
+        ...browser.URL,
+        createObjectURL: () => {
+          throw failure;
+        },
+      },
+    };
+    expect(() => downloadBytes('a.img', Uint8Array.of(1), broken)).toThrow(failure);
+    expect(log).toEqual([]);
+    expect(timers).toEqual([]);
   });
 });

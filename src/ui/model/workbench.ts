@@ -1019,10 +1019,12 @@ export class Workbench {
    * ドライブ `drive` のディスクの今の中身を、保存するイメージとして取り出す。取り出したら、保存していない
    * 変更は無いものとし、ディスクのもとを、保存したファイルにする。
    *
+   * @param deliver 取り出した名前と中身を、渡す先（ブラウザのダウンロード）。例外を投げたら、何も変えずに、
+   *   その例外をそのまま投げる（渡せなかったのに、保存していない変更が無いことにしない）。
    * @returns ファイルの名前と中身。履歴の過去の位置を表示中は、何もせずに undefined。
-   * @throws 標準モードの場合、`drive` が 0・1 でない場合。
+   * @throws 標準モードの場合、`drive` が 0・1 でない場合、`deliver` が例外を投げた場合。
    */
-  saveDiskImage(drive: number): SavedDiskImage | undefined {
+  saveDiskImage(drive: number, deliver?: (name: string, bytes: Uint8Array) => void): SavedDiskImage | undefined {
     const { disk } = this.cpmOf('saveDiskImage');
     const bytes = disk.readMedium(drive);
     const origin = this.diskOrigins[drive];
@@ -1030,7 +1032,11 @@ export class Workbench {
       return undefined;
     }
     const name = diskImageFileName(origin, drive);
-    this.diskOrigins[drive] = { kind: 'image', name };
+    deliver?.(name, bytes);
+    // 同じ名前で保存し直したときは、もとのオブジェクトをそのまま使う（写しの `disks` が、変わらない）。
+    if (origin.kind !== 'image' || origin.name !== name) {
+      this.diskOrigins[drive] = { kind: 'image', name };
+    }
     this.diskSavedVersions[drive] = disk.mediumVersion(drive);
     this.publish();
     return { name, bytes };

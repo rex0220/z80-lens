@@ -94,6 +94,7 @@ export const ja: Messages = {
       lineDirty: 'ソースを書き換えた後は、行では探せません。Assemble してから探してください。',
       lineNoCode: 'その行には命令がありません。',
       lineHex: 'Intel HEX を載せているので、ソースの行では探せません（PC の番地で探せます）。',
+      lineNoSource: 'CP/M モードにはソースが無いので、ソースの行では探せません（PC の番地で探せます）。',
     },
   },
 
@@ -222,7 +223,7 @@ export const ja: Messages = {
     standard: '標準',
     titles: {
       standard: '標準モード（ROM 16 KB と RAM 48 KB。エディタとサンプルを使えます）',
-      cpm: 'CP/M モード（64 KB すべてが RAM。仮想ディスクから Z80 Lens DOS が動きます）',
+      cpm: 'CP/M モード（64 KB すべてが RAM。Z80 Lens DOS と、2 台の仮想ディスクドライブ）',
     },
     loading: 'CP/M モードを読み込み中…',
     noticeLabel: 'モードについての知らせ',
@@ -264,7 +265,8 @@ export const ja: Messages = {
     openImage: 'イメージを開く…',
     openImageTitle: 'ディスクのイメージ（.img / .dsk。256,256 バイト）を、このドライブに入れます。',
     saveImage: 'イメージを保存',
-    saveImageTitle: '今の中身を、ディスクのイメージ（.img）として保存します。',
+    saveImageTitle:
+      '今の中身を、ディスクのイメージとしてダウンロードします。ダウンロードを始めたところで「変更あり」は消えます。ダウンロードを取りやめたときは、もう一度保存してください。',
     addFile: 'ファイルを入れる…',
     addFileTitle: 'ファイルを 1 つ、このディスクに書きます（名前は、8 文字 + 3 文字の大文字になります）。',
     makeBlank: '空のディスクにする',
@@ -275,7 +277,7 @@ export const ja: Messages = {
     cancel: 'やめる',
     messages: {
       opened: (name) => `「${name}」を入れました。`,
-      saved: (name) => `「${name}」として保存しました。`,
+      saved: (name) => `「${name}」のダウンロードを始めました。`,
       added: (name) => `${name} を入れました。`,
       replaced: (name) => `${name} を置き換えました。`,
       resetInitial: '初期ディスクに戻しました。',
@@ -287,6 +289,7 @@ export const ja: Messages = {
       diskFull: (name) => `「${name}」は入りません（ディスクの空きが足りません）。ディスクはそのままです。`,
       directoryFull: (name) => `「${name}」は入りません（ディレクトリがいっぱいです）。ディスクはそのままです。`,
       readFailed: (name) => `「${name}」を読めませんでした。ディスクはそのままです。`,
+      saveFailed: 'ダウンロードを始められませんでした。ディスクと、保存していない変更は、そのままです。',
       inPast: '履歴の過去の位置では、ディスクの操作はできません。最新の位置へ戻ってから操作してください。',
     },
   },

@@ -70,6 +70,11 @@ export function CpmApp({ workbench, initialLang, onLangChange, onLeave, startupH
   const [pending, setPending] = useState<PendingSwitch>();
   const [dropNotice, setDropNotice] = useState(false);
   const diskDirty = snapshot.disks.some((drive) => drive.dirty);
+  // 「保存していない変更があります」の確かめを出したまま、保存して変更が無くなったら、確かめを閉じる
+  // （標準モードへは、切り替えない。サンプルと URL の確かめは、残す）。
+  if (pending?.kind === 'leave' && !diskDirty) {
+    setPending(undefined);
+  }
 
   // 保存していない変更があるあいだだけ、ページを離れる前に、ブラウザに確かめさせる。
   useEffect(() => {

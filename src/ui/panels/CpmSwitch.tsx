@@ -61,7 +61,7 @@ interface CpmBandConfirmProps {
    * いない変更があるまま、標準モードへ戻ろうとした。
    */
   readonly kind: 'code' | 'leave';
-  /** ディスクに、保存していない変更があるか（`leave` は、いつもある）。 */
+  /** ディスクに、保存していない変更があるか（`leave` は、あるあいだだけ出す。無くなったら、CpmApp が閉じる）。 */
   readonly diskDirty: boolean;
   readonly onOpen: () => void;
   readonly onCancel: () => void;

@@ -77,6 +77,7 @@ export interface SearchDraft {
  * - `'line'`: 行の番号が読めない（1 以上の整数でない）
  * - `'lineDirty'`: ソースを書き換えてアセンブルしていない（何も載っていない）ので、行と番地が対応しない
  * - `'lineHex'`: Intel HEX が載っているので、行と番地の対応が無い（docs/architecture.md S2c1-4 (d)）
+ * - `'lineNoSource'`: ソースの無いモード（CP/M モード）なので、行と番地の対応が無い
  * - `'lineNoCode'`: その行に命令が無い（コメント・`EQU`・`DB`・ソースの外など）
  * - `'start'` / `'end'` / `'order'` / `'port'`: Watchpoint の欄と同じ
  */
@@ -85,6 +86,7 @@ export type SearchDraftError =
   | 'line'
   | 'lineDirty'
   | 'lineHex'
+  | 'lineNoSource'
   | 'lineNoCode'
   | 'start'
   | 'end'
@@ -105,6 +107,7 @@ export function describeSearchDraftError(
     case 'line':
     case 'lineDirty':
     case 'lineHex':
+    case 'lineNoSource':
     case 'lineNoCode':
       return t.historySearch.draftErrors[error];
     case 'start':
@@ -123,14 +126,21 @@ export interface SearchSource {
   readonly dirty: boolean;
   /** Intel HEX が載っている（行と番地の対応が無い）。 */
   readonly hex: boolean;
+  /** ソースの無いモード（CP/M モード。エディタも Assemble も無い）。省けば、ソースのあるモード。 */
+  readonly noSource?: boolean | undefined;
 }
 
 /**
- * 条件の種類そのもので探せない理由（探せるなら undefined）。Intel HEX が載っているあいだは、
- * 「ソースの行」で探せない（docs/architecture.md S2c1-4 (d)）。
+ * 条件の種類そのもので探せない理由（探せるなら undefined）。ソースの無いモード（CP/M モード）と、
+ * Intel HEX が載っているあいだ（docs/architecture.md S2c1-4 (d)）は、「ソースの行」で探せない。
+ *
+ * @param noSource ソースの無いモード（CP/M モード）か。こちらの理由を先に出す（Assemble も Intel HEX も無い）。
  */
-export function searchKindBlocked(kind: SearchKind, hex: boolean): SearchDraftError | undefined {
-  return kind === 'line' && hex ? 'lineHex' : undefined;
+export function searchKindBlocked(kind: SearchKind, hex: boolean, noSource = false): SearchDraftError | undefined {
+  if (kind !== 'line') {
+    return undefined;
+  }
+  return noSource ? 'lineNoSource' : hex ? 'lineHex' : undefined;
 }
 
 /** 行の番号の書き方（10 進。7 桁まで）。 */
@@ -150,6 +160,10 @@ export function parseSearchDraft(draft: SearchDraft, source: SearchSource): Sear
       const line = LINE_PATTERN.test(text) ? Number(text) : 0;
       if (line < 1) {
         return { ok: false, error: 'line' };
+      }
+      // ソースの無いモードでは、「Assemble してから」と案内しない（エディタも Assemble も無い）。
+      if (source.noSource === true) {
+        return { ok: false, error: 'lineNoSource' };
       }
       // Intel HEX には、行と番地の対応が無い（エディタを出していても、こちらの理由を先に出す）。
       if (source.hex) {

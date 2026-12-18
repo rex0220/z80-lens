@@ -8,6 +8,7 @@ import type { DiskMessage } from '../model/disk-text';
 import { DISK_IMAGE_ACCEPT, buildDiskView, checkHostFile, checkImageFile, driveLetter } from '../model/disk-view';
 import type { DiskDriveSnapshot } from '../model/disk-view';
 import { formatCount } from '../model/format';
+import { isInPast } from '../model/history-view';
 import type { DiskResetKind, Workbench } from '../model/workbench';
 import { Panel } from './Panel';
 
@@ -18,8 +19,10 @@ interface DiskPanelProps {
   readonly disks: readonly DiskDriveSnapshot[];
   /** 履歴の過去の位置を表示しているか（操作は受けない）。 */
   readonly inPast: boolean;
-  /** イメージを保存する（ブラウザのダウンロード）。テストでは偽物を渡す。 */
+  /** イメージを保存する（ブラウザのダウンロード）。渡せなければ、例外を投げる。テストでは偽物を渡す。 */
   readonly download?: ((name: string, bytes: Uint8Array) => void) | undefined;
+  /** イメージをブラウザに渡せなかった理由を渡す先。 */
+  readonly report?: ((error: unknown) => void) | undefined;
 }
 
 /**
@@ -28,7 +31,7 @@ interface DiskPanelProps {
  *
  * ディスクの中身は巻き戻らない。履歴の過去の位置では、今の中身を出したまま、操作のボタンを止める。
  */
-export function DiskPanel({ workbench, disks, inPast, download = downloadBytes }: DiskPanelProps) {
+export function DiskPanel({ workbench, disks, inPast, download = downloadBytes, report = console.error }: DiskPanelProps) {
   const t = useMessages();
   return (
     <Panel title={t.disk.title} aside={<span className="text-xs text-muted">{t.disk.location}</span>}>
@@ -46,6 +49,7 @@ export function DiskPanel({ workbench, disks, inPast, download = downloadBytes }
             state={state}
             inPast={inPast}
             download={download}
+            report={report}
           />
         ))}
       </div>
@@ -53,8 +57,13 @@ export function DiskPanel({ workbench, disks, inPast, download = downloadBytes }
   );
 }
 
-/** ディスクを入れ替える前に、確かめているもの（保存していない変更があるとき）。 */
-type PendingReplace = { readonly kind: 'image'; readonly file: BinaryFile } | { readonly kind: DiskResetKind };
+/**
+ * ディスクを入れ替える前に、確かめているもの（保存していない変更があるとき）。イメージの `bytes` は、
+ * もう読み終えた中身（読んでいる間に変更ができて、入れる前に確かめるとき）。
+ */
+type PendingReplace =
+  | { readonly kind: 'image'; readonly file: BinaryFile; readonly bytes?: Uint8Array | undefined }
+  | { readonly kind: DiskResetKind };
 
 interface DriveCardProps {
   readonly workbench: Workbench;
@@ -62,13 +71,14 @@ interface DriveCardProps {
   readonly state: DiskDriveSnapshot;
   readonly inPast: boolean;
   readonly download: (name: string, bytes: Uint8Array) => void;
+  readonly report: (error: unknown) => void;
 }
 
 const BUTTON_CLASS =
   'rounded border border-line px-2 py-1 text-sm text-ink enabled:hover:bg-raised disabled:cursor-not-allowed disabled:text-faint';
 
 /** ドライブ 1 つ。 */
-function DriveCard({ workbench, drive, state, inPast, download }: DriveCardProps) {
+function DriveCard({ workbench, drive, state, inPast, download, report }: DriveCardProps) {
   const t = useMessages();
   const letter = driveLetter(drive);
   const { origin, version, dirty } = state;
@@ -94,16 +104,27 @@ function DriveCard({ workbench, drive, state, inPast, download }: DriveCardProps
     return reading.current;
   };
 
-  /** ファイルを読んでから、`apply` する。読めなければ、誤りを出す。 */
-  const readThen = (file: BinaryFile, apply: (bytes: Uint8Array) => DiskMessage): void => {
+  /**
+   * ファイルを読んでから、`apply` して、結果を出す（undefined なら、出している結果を消す）。読めなければ、誤りを出す。
+   *
+   * 読んでいる間に、履歴の過去の位置を通ったら、入れずに知らせる（読み終わったときに、最新の位置へ戻って
+   * いても）。描き直しを待たずに分かるように、読んでいる間は、Workbench の知らせをじかに聞く。
+   */
+  const readThen = (file: BinaryFile, apply: (bytes: Uint8Array) => DiskMessage | undefined): void => {
     const id = begin();
+    let visitedPast = isInPast(workbench.getSnapshot().history);
+    const stopWatching = workbench.subscribe(() => {
+      visitedPast ||= isInPast(workbench.getSnapshot().history);
+    });
     void readBytes(file).then(
       (bytes) => {
+        stopWatching();
         if (id === reading.current) {
-          setMessage(apply(bytes));
+          setMessage(visitedPast ? { kind: 'error', error: 'in-past' } : apply(bytes));
         }
       },
       () => {
+        stopWatching();
         if (id === reading.current) {
           setMessage({ kind: 'error', error: 'read-failed', name: file.name });
         }
@@ -111,15 +132,28 @@ function DriveCard({ workbench, drive, state, inPast, download }: DriveCardProps
     );
   };
 
-  const openImage = (file: BinaryFile): void => {
+  /** 読み終えたイメージを、ドライブに入れる。 */
+  const insertImage = (file: BinaryFile, bytes: Uint8Array): DiskMessage => {
+    const result = workbench.loadDiskImage(drive, file.name, bytes);
+    if (result.ok) {
+      return { kind: 'opened', name: file.name };
+    }
+    return result.error === 'size'
+      ? { kind: 'error', error: 'size', name: file.name, expected: result.expected, actual: result.actual }
+      : { kind: 'error', error: result.error };
+  };
+
+  /**
+   * イメージを読んで、ドライブに入れる。`confirmed`（保存していない変更を捨てることを、確かめてある）で
+   * なければ、読んでいる間に変更ができていたら（OS が書いた・ファイルを入れた）、入れる前に確かめる。
+   */
+  const openImage = (file: BinaryFile, confirmed: boolean): void => {
     readThen(file, (bytes) => {
-      const result = workbench.loadDiskImage(drive, file.name, bytes);
-      if (result.ok) {
-        return { kind: 'opened', name: file.name };
+      if (!confirmed && workbench.getSnapshot().disks[drive]?.dirty === true) {
+        setPending({ kind: 'image', file, bytes });
+        return undefined;
       }
-      return result.error === 'size'
-        ? { kind: 'error', error: 'size', name: file.name, expected: result.expected, actual: result.actual }
-        : { kind: 'error', error: result.error };
+      return insertImage(file, bytes);
     });
   };
 
@@ -135,7 +169,7 @@ function DriveCard({ workbench, drive, state, inPast, download }: DriveCardProps
       setMessage(undefined);
       setPending(next);
     } else if (next.kind === 'image') {
-      openImage(next.file);
+      openImage(next.file, false);
     } else {
       reset(next.kind);
     }
@@ -177,23 +211,31 @@ function DriveCard({ workbench, drive, state, inPast, download }: DriveCardProps
 
   const save = (): void => {
     begin();
-    const saved = workbench.saveDiskImage(drive);
-    if (saved === undefined) {
-      setMessage({ kind: 'error', error: 'in-past' });
-      return;
+    try {
+      // ブラウザに渡せてから、「変更あり」を消す（渡せなければ、Workbench は何も変えない）。
+      const saved = workbench.saveDiskImage(drive, download);
+      setMessage(saved === undefined ? { kind: 'error', error: 'in-past' } : { kind: 'saved', name: saved.name });
+    } catch (error) {
+      report(error);
+      setMessage({ kind: 'error', error: 'save-failed' });
     }
-    download(saved.name, saved.bytes);
-    setMessage({ kind: 'saved', name: saved.name });
   };
 
   const confirmPending = (): void => {
     if (pending === undefined) {
       return;
     }
-    if (pending.kind === 'image') {
-      openImage(pending.file);
-    } else {
+    if (inPast) {
+      // 確かめを出した後で、過去の位置へ動いた: ファイルを読み始めない。
+      begin();
+      setMessage({ kind: 'error', error: 'in-past' });
+    } else if (pending.kind !== 'image') {
       reset(pending.kind);
+    } else if (pending.bytes === undefined) {
+      openImage(pending.file, true);
+    } else {
+      begin();
+      setMessage(insertImage(pending.file, pending.bytes));
     }
   };
 

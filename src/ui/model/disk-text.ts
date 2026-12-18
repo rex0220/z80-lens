@@ -12,7 +12,7 @@ import { formatCount } from './format';
 export type DiskMessage =
   /** イメージを開いて、入れた。 */
   | { readonly kind: 'opened'; readonly name: string }
-  /** イメージを保存した（ブラウザに渡した）。 */
+  /** イメージをブラウザに渡した（ダウンロードが始まった。保存できたかは、分からない）。 */
   | { readonly kind: 'saved'; readonly name: string }
   /** ファイルを入れた（`name` は、ディスクでの名前）。 */
   | { readonly kind: 'added'; readonly name: string; readonly replaced: boolean }
@@ -23,7 +23,9 @@ export type DiskMessage =
   /** ファイルを入れられない・読めない（`name` は、ホストのファイルの名前）。 */
   | { readonly kind: 'error'; readonly error: WriteFileError | 'read-failed'; readonly name: string }
   /** 過去の位置を表示中なので、受けなかった。 */
-  | { readonly kind: 'error'; readonly error: 'in-past' };
+  | { readonly kind: 'error'; readonly error: 'in-past' }
+  /** イメージをブラウザに渡せなかった（保存していない変更は、そのまま）。 */
+  | { readonly kind: 'error'; readonly error: 'save-failed' };
 
 /** 誤り（何も変えなかった）の知らせか。 */
 export function isDiskError(message: DiskMessage): boolean {
@@ -55,6 +57,8 @@ export function describeDiskMessage(message: DiskMessage, t: Messages['disk']['m
           return t.readFailed(message.name);
         case 'in-past':
           return t.inPast;
+        case 'save-failed':
+          return t.saveFailed;
       }
   }
 }

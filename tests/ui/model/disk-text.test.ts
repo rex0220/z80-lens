@@ -10,7 +10,12 @@ const en = MESSAGES.en.disk.messages;
 
 const CASES: readonly (readonly [DiskMessage, string, string, boolean])[] = [
   [{ kind: 'opened', name: 'work.img' }, '「work.img」を入れました。', 'Inserted "work.img".', false],
-  [{ kind: 'saved', name: 'z80-lens-a.img' }, '「z80-lens-a.img」として保存しました。', 'Saved as "z80-lens-a.img".', false],
+  [
+    { kind: 'saved', name: 'z80-lens-a.img' },
+    '「z80-lens-a.img」のダウンロードを始めました。',
+    'Started downloading "z80-lens-a.img".',
+    false,
+  ],
   [{ kind: 'added', name: 'HELLO.COM', replaced: false }, 'HELLO.COM を入れました。', 'Added HELLO.COM.', false],
   [{ kind: 'added', name: 'HELLO.COM', replaced: true }, 'HELLO.COM を置き換えました。', 'Replaced HELLO.COM.', false],
   [{ kind: 'reset', to: 'initial' }, '初期ディスクに戻しました。', 'Restored the initial disk.', false],
@@ -43,6 +48,12 @@ const CASES: readonly (readonly [DiskMessage, string, string, boolean])[] = [
     { kind: 'error', error: 'read-failed', name: 'a.txt' },
     '「a.txt」を読めませんでした。ディスクはそのままです。',
     'Could not read "a.txt". The disk is unchanged.',
+    true,
+  ],
+  [
+    { kind: 'error', error: 'save-failed' },
+    'ダウンロードを始められませんでした。ディスクと、保存していない変更は、そのままです。',
+    'Could not start the download. The disk and its unsaved changes are unchanged.',
     true,
   ],
   [

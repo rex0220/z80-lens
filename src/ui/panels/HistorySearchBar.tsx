@@ -81,6 +81,7 @@ const INVALID_FIELDS: Readonly<Record<SearchDraftError, readonly (keyof SearchDr
   line: ['line'],
   lineDirty: ['line'],
   lineHex: ['line'],
+  lineNoSource: ['line'],
   lineNoCode: ['line'],
   start: ['start'],
   end: ['end'],
@@ -112,8 +113,10 @@ export function HistorySearchBar({ workbench, snapshot, open, id }: HistorySearc
   const errorId = `${baseId}-error`;
   const backwardReasonId = `${baseId}-backward`;
   const forwardReasonId = `${baseId}-forward`;
-  // 条件の種類そのもので探せない（Intel HEX のときの「ソースの行」）なら、その理由をボタンの理由にする。
-  const blocked = searchKindBlocked(draft.kind, snapshot.program?.kind === 'hex');
+  // ソースの無いモード（CP/M モード）。
+  const noSource = snapshot.mode === 'cpm';
+  // 条件の種類そのもので探せない（CP/M モード・Intel HEX のときの「ソースの行」）なら、その理由をボタンの理由にする。
+  const blocked = searchKindBlocked(draft.kind, snapshot.program?.kind === 'hex', noSource);
   const controls = buildSearchControls(
     snapshot.history,
     snapshot.running,
@@ -142,6 +145,7 @@ export function HistorySearchBar({ workbench, snapshot, open, id }: HistorySearc
       sourceMap: programSourceMap(snapshot.program),
       dirty: snapshot.dirty,
       hex: snapshot.program?.kind === 'hex',
+      noSource,
     });
     if (!parsed.ok) {
       setFailure({ error: parsed.error, program: snapshot.program, dirty: snapshot.dirty });

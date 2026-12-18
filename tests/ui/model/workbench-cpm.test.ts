@@ -227,7 +227,28 @@ describe('解説と図は、ボードの形から出す', () => {
     workbench.step();
     const { lastStep, cpu, running, speedId, mode } = workbench.getSnapshot();
     const band = buildExplainBand({ lastStep, cpu, running, speedId, mode }, t);
-    expect(band.kind).toBe('explained');
+    if (band.kind !== 'explained') {
+      throw new Error('The step was not explained');
+    }
+    // 命令を取り出す流れのもとは、0xD003 からの 3 バイトで、どれも RAM。
+    const fetched = band.explanation.flows.filter(({ role }) => role === 'fetch').map(({ from }) => from);
+    expect(fetched[0]).toEqual({ kind: 'memory', address: 0xD003, area: 'ram' });
+    expect(fetched).toEqual([0xD003, 0xD004, 0xD005].map((address) => ({ kind: 'memory', address, area: 'ram' })));
+    // メモリの場所は、どれも RAM（ROM は無い）。
+    const areas = band.explanation.flows.flatMap(({ from, to }) =>
+      [from, to].flatMap((node) => (node.kind === 'memory' ? [node.area] : [])),
+    );
+    expect(areas).not.toContain('rom');
+    // 標準モードでも、0xD003 は RAM。
+    const standard = buildExplainBand({ lastStep, cpu, running, speedId }, t);
+    if (standard.kind !== 'explained') {
+      throw new Error('The step was not explained');
+    }
+    expect(standard.explanation.flows.find(({ role }) => role === 'fetch')?.from).toEqual({
+      kind: 'memory',
+      address: 0xD003,
+      area: 'ram',
+    });
   });
 
   /**
