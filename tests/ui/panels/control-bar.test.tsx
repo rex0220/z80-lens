@@ -234,6 +234,24 @@ describe.each(MODES)('操作の帯の骨組み（%s）', (mode) => {
     }
   });
 
+  it('実行の行と履歴の行は、横に並んで、幅が足りなければ折り返す。流れる部分は、縦に並ぶ', async () => {
+    await renderMode(mode);
+    // 実行の行: 横に並べ、折り返し、縦の真ん中でそろえ、あいだを空ける（狭い画面では、3〜4 行に折り返す）。
+    expect(classes(part('run'))).toEqual(expect.arrayContaining(['flex', 'flex-wrap', 'items-center', 'gap-2']));
+    // 履歴の行: 同じく、横に並べて折り返す。あいだは、横と縦で別。
+    expect(classes(historyRow())).toEqual(
+      expect.arrayContaining(['flex', 'flex-wrap', 'items-center', 'gap-x-3', 'gap-y-2']),
+    );
+    // 行には、折り返さない指定も、縦に並べる指定も無い（幅ごとの指定も含めて）。
+    for (const row of [part('run'), historyRow()]) {
+      expect(classes(row).filter((name) => /(^|:)flex-(nowrap|col|row-reverse|col-reverse|wrap-reverse)$/.test(name))).toEqual([]);
+      expect(classes(row).filter((name) => /(^|:)(hidden|block|grid|inline|contents)$/.test(name))).toEqual([]);
+    }
+    // 流れる部分: 「検索」の開閉・検索の欄・Watchpoint・状態の行を、縦に並べて、あいだを空ける。
+    expect(classes(part('rest'))).toEqual(expect.arrayContaining(['flex', 'flex-col', 'gap-3']));
+    expect(classes(part('rest')).filter((name) => /(^|:)(hidden|contents)$/.test(name))).toEqual([]);
+  });
+
   it('ヘッダーの 3 つの部分は、すき間なしでつながり、知らせの帯と main のあいだには、すき間がある', async () => {
     await renderMode(mode);
     const container = document.querySelector('header')?.parentElement;
