@@ -8,6 +8,7 @@
  *   TYPE 名前         ファイルの中身を出す（0x1A まで。キーを押すと止まる）
  *   ERA 名前          消す（* と ? を使える。*.* のときは確かめる）
  *   REN 新=今         名前を替える
+ *   HELP              ここのコマンドの一覧を出す（ディスクは使わない）
  *   ほか              名前.COM を 0x0100 に読んで、呼ぶ
  *
  * 改行の決まり: プロンプトは、改行してから出す。コマンドは、何かを出すときに、先に改行する
@@ -25,6 +26,20 @@ static u8 line[LINE_MAX + 3];
 static u8 command_fcb[36];
 
 static const char NO_FILE[] = "No file";
+
+/*
+ * HELP の答え。コマンドを足したら、ここと、初期ディスクの disk/README.TXT の「Commands」の所
+ * （同じ文。tests/os/ccp.test.ts が比べる）にも足す。
+ */
+static const char HELP_TEXT[] =
+    "Commands\r\n"
+    "  DIR [name]       list files (* and ? are wildcards)\r\n"
+    "  TYPE name        show a text file\r\n"
+    "  ERA name         erase files\r\n"
+    "  REN new=old      rename a file\r\n"
+    "  A:  B:           change the drive\r\n"
+    "  name [args]      run name.COM (try DIR *.COM)\r\n"
+    "  HELP             show this list";
 
 /* 名前の区切りになる文字か（行の終わりの 0 と、空白も）。 */
 static u8 is_delimiter(u8 character)
@@ -392,6 +407,11 @@ static void execute(u8 *text)
         }
         if (is_command("REN     ")) {
             ren(rest);
+            return;
+        }
+        if (is_command("HELP    ")) {
+            /* 後ろに何を書いても、同じ一覧を出す。 */
+            say(HELP_TEXT);
             return;
         }
     }

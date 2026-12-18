@@ -2,6 +2,7 @@
 // ディスクは、src/disk（TypeScript）で作って入れる。OS（C）が同じ形として読めること・書いた結果を
 // src/disk が読めることも、ここで見る。
 
+import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { buildDisk, checkDiskImage, createBlankDisk, diskUsage, listFiles, readFile, recordOffset } from '../../src/disk';
 import { Machine, OS_BASE, OS_DATA, TPA, assembleCom, bytesOf } from './machine';
@@ -299,6 +300,82 @@ describe('REN', () => {
     // B: の File exists は、B: を見る（A: に同じ名前があっても、関係ない）。
     expect(answer(machine, 'REN B:NOTE.TXT=B:THREE.TXT')).toBe('\r\nA>');
     expect(names(machine.disk.readMedium(0))).toEqual(['DATA.BIN', 'NOTE.TXT', 'README.TXT']);
+  });
+});
+
+describe('HELP', () => {
+  const HELP = [
+    'Commands',
+    '  DIR [name]       list files (* and ? are wildcards)',
+    '  TYPE name        show a text file',
+    '  ERA name         erase files',
+    '  REN new=old      rename a file',
+    '  A:  B:           change the drive',
+    '  name [args]      run name.COM (try DIR *.COM)',
+    '  HELP             show this list',
+  ];
+  const HELLO = `
+        LD   DE,TEXT
+        LD   C,9
+        CALL BDOS
+        RET
+TEXT:   DB   "Hello from COM$"
+`;
+
+  it('組み込みのコマンドの一覧を出す（改行してから。終わりは、プロンプトの前の改行だけ）', () => {
+    const machine = booted(sampleDisk());
+    expect(answer(machine, 'HELP')).toBe(`\r\n${HELP.join('\r\n')}\r\nA>`);
+  });
+
+  it('小文字でも、後ろに何を書いても、B: でも、同じ一覧', () => {
+    const machine = booted(sampleDisk());
+    const text = `\r\n${HELP.join('\r\n')}\r\n`;
+    expect(answer(machine, 'help')).toBe(`${text}A>`);
+    expect(answer(machine, 'HELP DIR')).toBe(`${text}A>`);
+    expect(answer(machine, '  HELP  *.* =x')).toBe(`${text}A>`);
+    expect(answer(machine, 'B:')).toBe('\r\nB>');
+    expect(answer(machine, 'HELP')).toBe(`${text}B>`);
+  });
+
+  it('どの行も、ターミナルの幅（80 桁）に収まる', () => {
+    expect(HELP.filter((line) => line.length >= 80)).toEqual([]);
+  });
+
+  it('ディスクを使わない（ディスクの中身も、入れ替えの印も、そのまま）', () => {
+    const machine = booted(sampleDisk());
+    // ホストが A: を、形の無い中身（全部 0x00）に入れ替える: ディスクを読むコマンドなら、ここで印を消す。
+    machine.disk.setMedium(0, new Uint8Array(createBlankDisk().length));
+    const status = machine.disk.getState().status;
+    expect(answer(machine, 'HELP')).toBe(`\r\n${HELP.join('\r\n')}\r\nA>`);
+    expect(machine.disk.getState().status).toBe(status);
+    expect(machine.disk.readMedium(0).every((byte) => byte === 0)).toBe(true);
+  });
+
+  it('HELP.COM があっても、HELP は一覧を出す。ドライブを付けると、ファイルを呼ぶ。拡張子を付けると、? で答える', async () => {
+    const machine = booted(sampleDisk([{ name: 'HELP.COM', data: await assembleCom(HELLO) }]));
+    expect(answer(machine, 'HELP')).toBe(`\r\n${HELP.join('\r\n')}\r\nA>`);
+    expect(answer(machine, 'A:HELP')).toBe('\r\nHello from COM\r\nA>');
+    expect(answer(machine, 'HELP.X')).toBe('\r\nHELP.X?\r\nA>');
+    expect(answer(machine, 'HELPX')).toBe('\r\nHELPX?\r\nA>');
+    expect(answer(machine, 'HEL')).toBe('\r\nHEL?\r\nA>');
+  });
+
+  it('一覧にある名前は、どれも組み込み（.COM の無いディスクで、? で答えない）。一覧に無い名前は、? で答える', () => {
+    const listed = HELP.flatMap((line) => /^ {2}([A-Z]+) /.exec(line)?.[1] ?? []);
+    expect(listed).toEqual(['DIR', 'TYPE', 'ERA', 'REN', 'HELP']);
+    const machine = booted(sampleDisk());
+    for (const name of listed) {
+      // 引数の無い TYPE・ERA・REN は、「?」だけで答える（名前に ? を付けた答えには、ならない）。
+      expect(answer(machine, name)).not.toBe(`\r\n${name}?\r\nA>`);
+    }
+    for (const name of ['SAVE', 'USER', 'STAT', 'PIP', '?']) {
+      expect(answer(machine, name)).toBe(`\r\n${name}?\r\nA>`);
+    }
+  });
+
+  it('初期ディスクの README.TXT の「Commands」は、HELP の一覧と同じ文', () => {
+    const readme = readFileSync(new URL('../../os/cpm/disk/README.TXT', import.meta.url), 'utf8');
+    expect(readme).toContain(`\n${HELP.join('\n')}\n\n`);
   });
 });
 

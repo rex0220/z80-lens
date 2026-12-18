@@ -5,7 +5,7 @@ import { describe, expect, it } from 'vitest';
 import { parseIntelHex } from '../../src/loader';
 import { Machine, OS_BASE, OS_DATA, OS_ENTRY, assembleCom, loadOsImage, readBuilt, readSymbols, symbol } from './machine';
 
-const BANNER = '\r\nZ80 Lens DOS (CP/M 2.2 compatible subset)  51K TPA\r\n';
+const BANNER = '\r\nZ80 Lens DOS (CP/M 2.2 compatible subset)  51K TPA\r\nType HELP for a list of commands.\r\n';
 
 /** 起動して、最初のプロンプトまで進めたもの。 */
 function booted(fill = 0x00): Machine {

@@ -65,9 +65,11 @@ The prompt is `A>` or `B>`. A line is read with BDOS function 10 and changed to 
 | `TYPE name` | Shows a text file (up to the first `0x1A`). Pressing a key stops it |
 | `ERA name` | Erases files. `*` and `?` are wildcards. `ERA *.*` asks `ALL (Y/N)?` first |
 | `REN new=old` | Renames a file. `File exists` if the new name is taken. A name with an empty name part (`.TXT`) is not accepted |
+| `HELP` | Shows the list of these commands. It does not use the disk, and anything written after it is ignored. With a drive before the name (`A:HELP`), a `HELP.COM` file is called instead |
 | `A:`, `B:` | Changes the current drive |
 | `name [arguments]` | Loads `name.COM` at `0x0100` and calls it. A drive may be written before the name (`B:name`) |
 
+- At the cold boot, after its name and the size of the TPA, the system shows `Type HELP for a list of commands.`
 - Before calling a program, the CCP puts the first two arguments at `0x005C` and `0x006C` as FCBs, and the rest of the line at `0x0080` (its length, then the characters).
 - A program ends with `RET`, `JP 0` or BDOS function 0. All three go through the warm boot.
 - A `.COM` file that does not fit in the TPA, and an empty (0-byte) `.COM` file, are not called (`Bad load`). CP/M 2.2 runs the program that is still in memory again for an empty `.COM` file; Z80 Lens DOS does not. A name that is neither a command nor a `.COM` file is shown again with `?`.

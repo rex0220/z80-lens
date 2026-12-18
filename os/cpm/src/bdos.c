@@ -8,6 +8,8 @@
 #include "os.h"
 
 #define BANNER "\r\nZ80 Lens DOS (CP/M 2.2 compatible subset)  51K TPA\r\n"
+/* 挨拶の次の行: 組み込みのコマンドの一覧（CCP の HELP）への道しるべ。 */
+#define HINT "Type HELP for a list of commands.\r\n"
 
 /* BDOS が返す版の番号（CP/M 2.2）。 */
 #define VERSION 0x0022
@@ -172,6 +174,7 @@ u16 bdos(u8 function, u16 argument)
 void os_cold(void)
 {
     print(BANNER);
+    print(HINT);
 }
 
 /* ウォームブート: ディスクを選び直す。今のドライブは、ページ 0 に残っているものを使う。 */

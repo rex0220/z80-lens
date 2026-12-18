@@ -102,9 +102,14 @@ describe('作ったとき', () => {
 });
 
 describe('動かす', () => {
-  it('Run すると、挨拶とプロンプトを出して、入力を待つ', () => {
+  it('Run すると、挨拶（HELP への道しるべも）とプロンプトを出して、入力を待つ', () => {
     const { workbench, tail } = started();
-    expect(tail(3)).toEqual(['Z80 Lens DOS (CP/M 2.2 compatible subset)  51K TPA', '', 'A>']);
+    expect(tail(4)).toEqual([
+      'Z80 Lens DOS (CP/M 2.2 compatible subset)  51K TPA',
+      'Type HELP for a list of commands.',
+      '',
+      'A>',
+    ]);
     expect(workbench.getSnapshot().running).toBe(true);
   });
 
@@ -181,7 +186,12 @@ describe('Reset', () => {
     // 最高速なので、1 フレームで足りる（偽の時計では、1 フレームに 200 万命令まで進む）。
     workbench.run();
     clock.frames(2);
-    expect(tail(3)).toEqual(['Z80 Lens DOS (CP/M 2.2 compatible subset)  51K TPA', '', 'A>']);
+    expect(tail(4)).toEqual([
+      'Z80 Lens DOS (CP/M 2.2 compatible subset)  51K TPA',
+      'Type HELP for a list of commands.',
+      '',
+      'A>',
+    ]);
     workbench.typeText('DIR B:\r');
     clock.frames(1);
     expect(tail(2)).toEqual(['B: R        TXT', 'A>']);

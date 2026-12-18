@@ -465,17 +465,30 @@ describe('ビルド済みのイメージとソース', () => {
     expect(text).toContain(`\r\n${banner}\r\n`);
   });
 
+  it('挨拶の次の行（HELP への道しるべ）は、bdos.c の文と同じで、コールドブートで挨拶に続けて出す', () => {
+    const source = read('src/bdos.c');
+    const hint = /#define HINT "([^"\\]*)\\r\\n"/.exec(source)?.[1];
+    expect(hint).toBe('Type HELP for a list of commands.');
+    expect(/void os_cold\(void\)\n\{\n((?: {4}.*\n)*)\}/.exec(source)?.[1]).toBe('    print(BANNER);\n    print(HINT);\n');
+    // 道しるべが言うコマンドが、CCP にある。
+    expect(read('src/ccp.c')).toContain('is_command("HELP    ")');
+  });
+
   it('ソースの中の文字列（C の "..."）は、どれもイメージの中にある（ビルドし直していないソースを見つける）', () => {
     const strings: string[] = [];
     for (const name of SOURCES.filter((source) => source.endsWith('.c'))) {
+      // 行を分けて並べた文字列（"..." の次の行に "..."）は、C では 1 つの文字列: つないでから見る。
       const code = read(`src/${name}`)
         .replace(/\/\*[\s\S]*?\*\//g, '')
-        .replace(/^#include .*$/gm, '');
+        .replace(/^#include .*$/gm, '')
+        .replace(/"\n\s*"/g, '');
       for (const match of code.matchAll(/"((?:[^"\\]|\\.)*)"/g)) {
         strings.push((match[1] ?? '').replace(/\\r/g, '\r').replace(/\\n/g, '\n'));
       }
     }
     expect(strings.length).toBeGreaterThan(1);
+    // HELP の一覧は、つないだ 1 つの文字列として入っている。
+    expect(strings.filter((value) => value.startsWith('Commands\r\n') && value.endsWith('show this list'))).toHaveLength(1);
     for (const value of strings) {
       expect(value).not.toMatch(/\\/);
       expect(text, JSON.stringify(value)).toContain(`${value}\0`);
@@ -558,10 +571,15 @@ describe('README の日英（os/cpm/）', () => {
   it('コマンドの表は、CCP の組み込みのコマンド。書いた文は、CCP が出す文', () => {
     const ccp = read('src/ccp.c');
     const builtIn = [...ccp.matchAll(/is_command\("([A-Z]+) *"\)/g)].map(([, name]) => name ?? '');
-    expect(builtIn).toEqual(['DIR', 'TYPE', 'ERA', 'REN']);
+    expect(builtIn).toEqual(['DIR', 'TYPE', 'ERA', 'REN', 'HELP']);
     const cells = firstCells(sectionOf(EN, 'Commands'));
-    expect(cells.slice(0, 4).map((cell) => /^`([A-Z]+) /.exec(cell)?.[1])).toEqual(builtIn);
-    expect(cells.slice(4)).toEqual(['`A:`, `B:`', '`name [arguments]`']);
+    expect(cells.slice(0, builtIn.length).map((cell) => /^`([A-Z]+)[ `]/.exec(cell)?.[1])).toEqual(builtIn);
+    expect(cells.slice(builtIn.length)).toEqual(['`A:`, `B:`', '`name [arguments]`']);
+    // 日本語の表も、同じコマンド（1 列目は、同じ書き方）。
+    expect(firstCells(sectionOf(JA, 'コマンド')).map((cell) => cell.replace('`A:`、`B:`', '`A:`, `B:`'))).toEqual(cells);
+    // 起動のときの道しるべ（bdos.c の HINT）を、どちらの README にも書いてある。
+    expect(inlineCode(sectionOf(EN, 'Commands'))).toContain('Type HELP for a list of commands.');
+    expect(inlineCode(sectionOf(JA, 'コマンド'))).toContain('Type HELP for a list of commands.');
     for (const message of ['No file', 'ALL (Y/N)?', 'File exists', 'Bad load']) {
       expect(ccp).toContain(`"${message}"`);
       expect(inlineCode(EN)).toContain(message);

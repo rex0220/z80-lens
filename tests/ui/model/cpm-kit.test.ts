@@ -10,7 +10,7 @@ import { Machine, OS_BASE, OS_ENTRY, TPA, loadCom, loadOsImage, readBuilt } from
 // CP/M モードの部品の組み立て（src/ui/model/cpm-kit.ts。docs/architecture.md S3b-7）と、読み込みの入口
 // （src/ui/cpm-kit-loader.ts）。組み立てたもので、OS が起動して、初期ディスクのプログラムが動くことまで見る。
 
-const BANNER = '\r\nZ80 Lens DOS (CP/M 2.2 compatible subset)  51K TPA\r\n';
+const BANNER = '\r\nZ80 Lens DOS (CP/M 2.2 compatible subset)  51K TPA\r\nType HELP for a list of commands.\r\n';
 
 /** レコードの大きさに、`0x1A` で埋めたもの（ディスクから読んだファイルの形）。 */
 function padded(bytes: Uint8Array): Uint8Array {

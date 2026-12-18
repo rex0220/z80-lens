@@ -8,7 +8,8 @@ Commands
   ERA name         erase files
   REN new=old      rename a file
   A:  B:           change the drive
-  name [args]      run name.COM
+  name [args]      run name.COM (try DIR *.COM)
+  HELP             show this list
 
 Programs on this disk
   HELLO [text]     a tiny C program
