@@ -1,3 +1,4 @@
+import { useEffect, useId, useRef } from 'react';
 import { PRESET_PROGRAMS } from '../../roms/presets';
 import { useLang, useMessages } from '../hooks/use-lang';
 
@@ -63,6 +64,12 @@ interface CpmBandConfirmProps {
   readonly kind: 'code' | 'leave';
   /** ディスクに、保存していない変更があるか（`leave` は、あるあいだだけ出す。無くなったら、CpmApp が閉じる）。 */
   readonly diskDirty: boolean;
+  /**
+   * 利用者が押して出した帯の、押した回の番号（docs/architecture.md S3c-6）。渡すと、出たときと、番号が
+   * 変わったとき（出ているあいだに、もう一度押した）に、「やめる」へフォーカスを移す。届いた URL のソースの
+   * 帯では渡さない（ターミナルに打っている途中に、フォーカスを取らない）。
+   */
+  readonly focusRequest?: number | undefined;
   readonly onOpen: () => void;
   readonly onCancel: () => void;
 }
@@ -72,28 +79,21 @@ interface CpmBandConfirmProps {
  *
  * - `code`: 「切り替えて開く」で、標準モードの画面がソースをほどいて、エディタに入れる（アセンブルはしない）
  * - `leave`: 「標準モードへ戻る」で、ディスクの変更を捨てて戻る
+ *
+ * 2 つの種類は、同じ部品を同じ場所に描く（種類が替わっても、ボタンは同じ要素のまま。フォーカスを失わない）。
  */
-export function CpmBandConfirm({ kind, diskDirty, onOpen, onCancel }: CpmBandConfirmProps) {
+export function CpmBandConfirm({ kind, diskDirty, focusRequest, onOpen, onCancel }: CpmBandConfirmProps) {
   const t = useMessages();
   return (
     <div className="flex flex-wrap items-center rounded-lg border border-changed/60 bg-panel px-4 py-2">
-      {kind === 'code' ? (
-        <SwitchConfirm
-          text={t.mode.switchForCode}
-          diskDirty={diskDirty}
-          openLabel={t.mode.switchAndOpen}
-          onOpen={onOpen}
-          onCancel={onCancel}
-        />
-      ) : (
-        <SwitchConfirm
-          text={t.mode.leaveDirty}
-          diskDirty={false}
-          openLabel={t.mode.backToStandard}
-          onOpen={onOpen}
-          onCancel={onCancel}
-        />
-      )}
+      <SwitchConfirm
+        text={kind === 'code' ? t.mode.switchForCode : t.mode.leaveDirty}
+        diskDirty={kind === 'code' && diskDirty}
+        openLabel={kind === 'code' ? t.mode.switchAndOpen : t.mode.backToStandard}
+        focusRequest={focusRequest}
+        onOpen={onOpen}
+        onCancel={onCancel}
+      />
     </div>
   );
 }
@@ -104,16 +104,42 @@ interface SwitchConfirmProps {
   readonly diskDirty: boolean;
   /** 進めるボタンの表示。 */
   readonly openLabel: string;
+  /** 「やめる」へフォーカスを移す合図（`CpmBandConfirmProps.focusRequest`）。 */
+  readonly focusRequest?: number | undefined;
   readonly onOpen: () => void;
   readonly onCancel: () => void;
 }
 
-/** 標準モードへ切り替える前の確認（文と、進めるボタン・「やめる」）。 */
-function SwitchConfirm({ text, diskDirty, openLabel, onOpen, onCancel }: SwitchConfirmProps) {
+/**
+ * 標準モードへ切り替える前の確認（文と、進めるボタン・「やめる」）。文は、確認の説明としてつなぐ
+ * （`aria-describedby`）。確認の中にフォーカスがあるあいだは、Esc でやめる。
+ */
+function SwitchConfirm({ text, diskDirty, openLabel, focusRequest, onOpen, onCancel }: SwitchConfirmProps) {
   const t = useMessages();
+  const textId = useId();
+  const cancelButton = useRef<HTMLButtonElement>(null);
+  // 消えるものがある操作なので、Enter でそのまま進まないほう（「やめる」）へ移す。
+  useEffect(() => {
+    if (focusRequest !== undefined) {
+      cancelButton.current?.focus();
+    }
+  }, [focusRequest]);
   return (
-    <div role="alertdialog" aria-label={t.mode.confirmLabel} className="flex flex-wrap items-center gap-2 text-sm">
-      <span className="text-changed">{diskDirty ? t.mode.withDiskLoss(text) : text}</span>
+    <div
+      role="alertdialog"
+      aria-label={t.mode.confirmLabel}
+      aria-describedby={textId}
+      onKeyDown={(event) => {
+        if (event.key === 'Escape') {
+          event.preventDefault();
+          onCancel();
+        }
+      }}
+      className="flex flex-wrap items-center gap-2 text-sm"
+    >
+      <span id={textId} className="text-changed">
+        {diskDirty ? t.mode.withDiskLoss(text) : text}
+      </span>
       <button
         type="button"
         onClick={onOpen}
@@ -121,7 +147,12 @@ function SwitchConfirm({ text, diskDirty, openLabel, onOpen, onCancel }: SwitchC
       >
         {openLabel}
       </button>
-      <button type="button" onClick={onCancel} className="rounded border border-line px-2 py-1 text-ink hover:bg-raised">
+      <button
+        type="button"
+        ref={cancelButton}
+        onClick={onCancel}
+        className="rounded border border-line px-2 py-1 text-ink hover:bg-raised"
+      >
         {t.mode.cancel}
       </button>
     </div>

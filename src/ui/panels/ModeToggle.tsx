@@ -12,8 +12,8 @@ interface ModeToggleProps {
   readonly mode: BoardMode;
   /** CP/M モードの部品を読んでいる間（「読み込み中」を出し、選べなくする）。 */
   readonly loading?: boolean | undefined;
-  /** 今のモードでないほうを選んだときに呼ぶ。 */
-  readonly onSelect: (mode: BoardMode) => void;
+  /** 今のモードでないほうを選んだときに呼ぶ。`opener` は、押したボタン（確かめをやめたときに、フォーカスを戻す先）。 */
+  readonly onSelect: (mode: BoardMode, opener: HTMLButtonElement) => void;
 }
 
 /**
@@ -45,9 +45,9 @@ export function ModeToggle({ mode, loading = false, onSelect }: ModeToggleProps)
               title={t.mode.titles[value]}
               aria-pressed={selected}
               disabled={loading}
-              onClick={() => {
+              onClick={(event) => {
                 if (!selected) {
-                  onSelect(value);
+                  onSelect(value, event.currentTarget);
                 }
               }}
               className={`px-2.5 py-1 disabled:cursor-not-allowed ${divider} ${tone}`}

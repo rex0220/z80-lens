@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { listenForFileDrop } from './browser-file';
 import { useCodeArrival } from './hooks/use-code-arrival';
 import { LangContext } from './hooks/use-lang';
@@ -33,9 +33,13 @@ export type LeaveCpmRequest =
 
 /**
  * 標準モードへ切り替える前に、確かめているもの。一度に 1 つだけ出す。`leave` は、ディスクに保存していない
- * 変更があるまま、何も開かずに戻ろうとしたとき。
+ * 変更があるまま、何も開かずに戻ろうとしたとき（`request` は、押した回の番号。押すたびに、帯の「やめる」へ
+ * フォーカスを移す。docs/architecture.md S3c-6）。
  */
-type PendingSwitch = { readonly kind: 'code' | 'leave' } | { readonly kind: 'sample'; readonly id: string };
+type PendingSwitch =
+  | { readonly kind: 'code' }
+  | { readonly kind: 'leave'; readonly request: number }
+  | { readonly kind: 'sample'; readonly id: string };
 
 interface CpmAppProps {
   /** CP/M モードの Workbench（`WorkbenchOptions.cpm` を渡して作ったもの）。 */
@@ -97,10 +101,19 @@ export function CpmApp({ workbench, initialLang, onLangChange, onLeave, startupH
     return () => window.removeEventListener('beforeunload', onBeforeUnload);
   }, [diskDirty]);
 
-  /** 何も開かずに、標準モードへ戻る。ディスクに保存していない変更があれば、先に確かめる。 */
-  const leave = (): void => {
+  // 「戻る前の確かめ」を出したボタン（やめたときに、フォーカスを戻す先）と、押した回の番号。
+  const leaveOpener = useRef<HTMLElement | null>(null);
+  const leaveRequests = useRef(0);
+
+  /**
+   * 何も開かずに、標準モードへ戻る。ディスクに保存していない変更があれば、先に確かめる（帯の「やめる」へ
+   * フォーカスを移す）。`opener` は、押したボタン。
+   */
+  const leave = (opener: HTMLElement): void => {
     if (diskDirty) {
-      setPending({ kind: 'leave' });
+      leaveOpener.current = opener;
+      leaveRequests.current += 1;
+      setPending({ kind: 'leave', request: leaveRequests.current });
     } else {
       onLeave({ kind: 'plain' });
     }
@@ -138,7 +151,7 @@ export function CpmApp({ workbench, initialLang, onLangChange, onLeave, startupH
                 onOpen={(id) => onLeave({ kind: 'sample', id })}
                 diskDirty={diskDirty}
               />
-              <ModeToggle mode="cpm" onSelect={leave} />
+              <ModeToggle mode="cpm" onSelect={(_mode, opener) => leave(opener)} />
               <LangToggle />
             </div>
           </div>
@@ -153,8 +166,15 @@ export function CpmApp({ workbench, initialLang, onLangChange, onLeave, startupH
           <CpmBandConfirm
             kind={pending.kind}
             diskDirty={diskDirty}
+            focusRequest={pending.kind === 'leave' ? pending.request : undefined}
             onOpen={() => onLeave({ kind: pending.kind === 'code' ? 'code' : 'plain' })}
-            onCancel={() => setPending(undefined)}
+            onCancel={() => {
+              setPending(undefined);
+              // 利用者が押して出した帯をやめたら、押したボタンへフォーカスを戻す。
+              if (pending.kind === 'leave') {
+                leaveOpener.current?.focus();
+              }
+            }}
           />
         ) : null}
 

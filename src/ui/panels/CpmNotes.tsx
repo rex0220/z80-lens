@@ -4,8 +4,8 @@ import type { SentProgram } from '../model/com-image';
 // CP/M モードの画面で、標準モードだけの機能の代わりに出す案内（docs/architecture.md S3b-8 (b)）。
 
 interface CpmEditorNoteProps {
-  /** 「標準モードへ戻る」を押したときに呼ぶ。 */
-  readonly onBack: () => void;
+  /** 「標準モードへ戻る」を押したときに呼ぶ。`opener` は、押したボタン（確かめをやめたときに、フォーカスを戻す先）。 */
+  readonly onBack: (opener: HTMLButtonElement) => void;
 }
 
 /**
@@ -20,7 +20,11 @@ export function CpmEditorNote({ onBack }: CpmEditorNoteProps) {
       className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 rounded-lg border border-line bg-panel px-4 py-2 text-sm"
     >
       <p className="m-0 min-w-0 text-muted">{t.mode.noEditor}</p>
-      <button type="button" onClick={onBack} className="rounded border border-line px-3 py-1 text-sm text-ink hover:bg-raised">
+      <button
+        type="button"
+        onClick={(event) => onBack(event.currentTarget)}
+        className="rounded border border-line px-3 py-1 text-sm text-ink hover:bg-raised"
+      >
         {t.mode.backToStandard}
       </button>
     </section>
