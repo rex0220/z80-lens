@@ -325,10 +325,61 @@ export const en = {
     switchForSample: (title: string) => `Switch to Standard mode and open "${title}"?`,
     switchForCode: 'A source arrived in the URL. Switch to Standard mode and open it?',
     switchAndOpen: 'Switch and open',
+    /** 切り替える前の確かめの文の後ろに足す（ディスクに保存していない変更があるとき）。 */
+    withDiskLoss: (text: string) => `${text} Unsaved disk changes will be lost.`,
+    /** 何も開かずに戻ろうとしたときの確かめ（ディスクに保存していない変更があるとき）。 */
+    leaveDirty: 'The disks have unsaved changes. They will be lost if you go back to Standard mode.',
     cancel: 'Cancel',
     /** ページにファイルを落としたときの帯の名前（読み上げ）。 */
     dropLabel: 'File drop notice',
     dropNotAccepted: 'Files dropped on the page cannot be opened in CP/M mode. Add files from the Disk panel.',
+  },
+
+  /** ディスクのパネル（CP/M モード。docs/architecture.md S3b-8 (b)）。 */
+  disk: {
+    title: 'Disks',
+    location: 'Ports 0x30–0x34',
+    /** 履歴の過去の位置で出す注意。 */
+    pastNotice:
+      'Disk contents do not rewind (the current contents are shown). Disk operations are not available at a past history position.',
+    drive: (letter: string) => `Drive ${letter}:`,
+    /** 入っているディスクのもと。開いたイメージは、ファイルの名前を出す。 */
+    origins: { initial: 'Initial disk', blank: 'Blank disk' },
+    dirty: 'Modified',
+    dirtyTitle: 'The contents changed after the disk was inserted (or saved). Use "Save image" to keep them.',
+    columns: { name: 'File', size: 'Bytes' },
+    noFiles: 'No files',
+    summary: (files: string, freeKb: string) => `${files} files, ${freeKb} KB free`,
+    openImage: 'Open image…',
+    openImageTitle: 'Insert a disk image (.img / .dsk, 256,256 bytes) into this drive.',
+    saveImage: 'Save image',
+    saveImageTitle: 'Save the current contents as a disk image (.img).',
+    addFile: 'Add file…',
+    addFileTitle: 'Write one file to this disk (the name becomes an 8.3 name in capital letters).',
+    makeBlank: 'Make blank',
+    restoreInitial: 'Restore initial disk',
+    /** 入れ替える前に確かめる部品の名前（読み上げ）。 */
+    confirmLabel: (letter: string) => `Confirm replacing the disk in ${letter}:`,
+    willLose: (letter: string) => `Unsaved changes on ${letter}: will be lost.`,
+    replace: 'Replace',
+    cancel: 'Cancel',
+    /** 操作の結果。 */
+    messages: {
+      opened: (name: string) => `Inserted "${name}".`,
+      saved: (name: string) => `Saved as "${name}".`,
+      added: (name: string) => `Added ${name}.`,
+      replaced: (name: string) => `Replaced ${name}.`,
+      resetInitial: 'Restored the initial disk.',
+      resetBlank: 'Made the disk blank.',
+      size: (name: string, expected: string, actual: string) =>
+        `"${name}" cannot be opened as a disk image (${actual} bytes; only ${expected}-byte images can be opened). The disk is unchanged.`,
+      badName: (name: string) =>
+        `"${name}" cannot be added. Use up to 8 characters for the name and 3 for the extension, in ASCII letters, digits and symbols, without spaces or < > . , ; : = ? * [ ]. The disk is unchanged.`,
+      diskFull: (name: string) => `"${name}" does not fit (not enough free space on the disk). The disk is unchanged.`,
+      directoryFull: (name: string) => `"${name}" does not fit (the directory is full). The disk is unchanged.`,
+      readFailed: (name: string) => `Could not read "${name}". The disk is unchanged.`,
+      inPast: 'Disk operations are not available at a past history position. Go back to the latest position first.',
+    },
   },
 
   /** ソースのパネル。Assemble のボタンは英語のまま。 */

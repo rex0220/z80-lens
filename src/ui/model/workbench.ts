@@ -8,11 +8,29 @@
 
 import type { AssembleError, AssembledProgram, AssemblerAdapter } from '../../assembler';
 import { Board, KEY_COUNT, WatchSet, runBatch } from '../../core';
-import type { BoardMode, CpuState, HistoryQuery, InterruptKind, StepResult, WatchHit, WatchTarget } from '../../core';
+import type {
+  BoardMode,
+  CpuState,
+  DiskController,
+  HistoryQuery,
+  InterruptKind,
+  StepResult,
+  WatchHit,
+  WatchTarget,
+} from '../../core';
 import { parseIntelHex } from '../../loader';
 import type { IntelHexError, IntelHexProgram } from '../../loader';
 import { breakpointAddressOfLine, breakpointsOnLine, clampErrorLines } from './code-view';
+import { checkDiskImage, createBlankDisk, writeFile } from '../../disk';
 import type { CpmKit } from './cpm-kit';
+import { diskImageFileName } from './disk-view';
+import type {
+  AddDiskFileResult,
+  DiskDriveSnapshot,
+  DiskOrigin,
+  LoadDiskImageResult,
+  SavedDiskImage,
+} from './disk-view';
 import { readDevices } from './device-view';
 import type { DeviceSnapshot } from './device-view';
 import type { HistorySearchResult, SearchDirection } from './history-search';
@@ -175,6 +193,12 @@ export interface WorkbenchSnapshot {
   /** ターミナルの画面。内容が変わっていなければ、前のスナップショットと同じオブジェクトになる。 */
   readonly terminal: TerminalScreen;
   readonly terminalSettings: TerminalSettings;
+  /**
+   * ドライブ（A:・B:）ごとの、ディスクの状態（docs/architecture.md S3b-8 (a)）。標準モードでは空。
+   * 変わっていなければ、前のスナップショットと同じオブジェクトになる（並びも、中のドライブも）。
+   * ディスクの中身は巻き戻らないので、履歴の過去の位置でも、今の状態。
+   */
+  readonly disks: readonly DiskDriveSnapshot[];
 }
 
 /** `typeText` の結果。 */
@@ -227,6 +251,15 @@ export const CPM_SPEED_ID = '4mhz';
 /** ディスクのドライブの番号。 */
 const DRIVE_A = 0;
 
+/** ドライブに入れ直せるディスク（`Workbench.resetDisk`）。 */
+export type DiskResetKind = 'initial' | 'blank';
+
+/** 始めのディスクのもと（A: は初期ディスク、B: は空のディスク）。 */
+const INITIAL_ORIGINS: readonly DiskOrigin[] = Object.freeze([
+  Object.freeze({ kind: 'initial' }),
+  Object.freeze({ kind: 'blank' }),
+]);
+
 export class Workbench {
   /**
    * 仮想ワンボードマイコン。メモリダンプなど、スナップショットに入れない大きなデータは
@@ -268,11 +301,16 @@ export class Workbench {
   private readonly terminal = new TerminalBuffer();
   private terminalSettings: TerminalSettings = DEFAULT_TERMINAL_SETTINGS;
   private devices: DeviceSnapshot;
+  /** ドライブごとの、ディスクのもと（CP/M モードだけ）。 */
+  private readonly diskOrigins: DiskOrigin[] = [];
+  /** ドライブごとの、入れたとき・保存したときの版の番号（これと今の番号が違えば、保存していない変更がある）。 */
+  private readonly diskSavedVersions: number[] = [];
+  private disks: readonly DiskDriveSnapshot[] = NO_DISKS;
   private snapshot: WorkbenchSnapshot;
 
   /**
-   * 標準モードでは、空のボードを作る。CP/M モード（`options.cpm`）では、OS を置き、A: に初期ディスク・
-   * B: に空のディスクを入れて、コールドブートの入口から始める。速度は 4 MHz。
+   * 標準モードでは、空のボードを作る。CP/M モード（`options.cpm`）では、OS を置き、A: に初期ディスクを
+   * 入れて（B: は空のディスク）、コールドブートの入口から始める。速度は 4 MHz。
    */
   constructor(options: WorkbenchOptions) {
     this.assembler = options.assembler;
@@ -286,15 +324,17 @@ export class Workbench {
       speedSettingOf(this.speedId),
     );
     if (this.cpm !== undefined) {
-      const { disk } = this.board;
-      if (disk === undefined) {
-        throw new Error('The CP/M board has no disk');
-      }
+      const { disk } = this.cpmOf('constructor');
       // B: は、デバイスの始めのまま（空のディスク。全部 0xE5）。
       disk.setMedium(DRIVE_A, this.cpm.createInitialDisk());
       this.board.loadProgram(this.cpm.os);
+      for (const [drive, origin] of INITIAL_ORIGINS.entries()) {
+        this.diskOrigins[drive] = origin;
+        this.diskSavedVersions[drive] = disk.mediumVersion(drive);
+      }
     }
     this.devices = readDevices(this.board);
+    this.disks = this.readDisks(this.disks);
     this.history = this.readHistory(undefined);
     this.snapshot = this.createSnapshot();
   }
@@ -902,6 +942,100 @@ export class Workbench {
     this.publish();
   }
 
+  // -------------------------------------------------------------------------
+  // ディスク（CP/M モードだけ。docs/architecture.md S3b-8 (a)）
+  // -------------------------------------------------------------------------
+
+  /**
+   * ドライブ `drive`（0 = A:、1 = B:）のディスクの中身の写し（256,256 バイト）。いつも今の中身
+   * （ディスクの中身は巻き戻らない。履歴の過去の位置でも同じ）。パネルは、版の番号が変わったときに読む。
+   *
+   * @throws 標準モードの場合、`drive` が 0・1 でない場合。
+   */
+  readDisk(drive: number): Uint8Array {
+    return this.cpmOf('readDisk').disk.readMedium(drive);
+  }
+
+  /**
+   * ドライブ `drive` のディスクを、イメージ `bytes`（ファイルの名前は `name`）に入れ替える。連続実行中でも
+   * 受ける（OS は、次にディスクを使うときに、入れ替わったことに気づく）。
+   *
+   * 履歴の過去の位置を表示中は、何もしない（`in-past`）。大きさが違えば、何も変えずに `size`。
+   *
+   * @throws 標準モードの場合、`drive` が 0・1 でない場合。
+   */
+  loadDiskImage(drive: number, name: string, bytes: Uint8Array): LoadDiskImageResult {
+    const { disk } = this.cpmOf('loadDiskImage');
+    if (!this.board.history.isAtLatest) {
+      return { ok: false, error: 'in-past' };
+    }
+    const problem = checkDiskImage(bytes);
+    if (problem !== undefined) {
+      return { ok: false, error: 'size', expected: problem.expected, actual: problem.actual };
+    }
+    this.insertDisk(disk, drive, bytes, { kind: 'image', name });
+    return { ok: true };
+  }
+
+  /**
+   * ドライブ `drive` のディスクを、初期ディスク（`initial`）か、空のディスク（`blank`）に入れ替える。
+   *
+   * @returns 入れ替えたか。履歴の過去の位置を表示中は、何もせずに false。
+   * @throws 標準モードの場合、`drive` が 0・1 でない場合。
+   */
+  resetDisk(drive: number, kind: DiskResetKind): boolean {
+    const { disk, kit } = this.cpmOf('resetDisk');
+    if (!this.board.history.isAtLatest) {
+      return false;
+    }
+    this.insertDisk(disk, drive, kind === 'initial' ? kit.createInitialDisk() : createBlankDisk(), { kind });
+    return true;
+  }
+
+  /**
+   * ドライブ `drive` のディスクに、ファイルを入れる（名前は、8 文字 + 3 文字の大文字にする）。同じ名前の
+   * ファイルがあれば、置き換える。入らない（名前が使えない・いっぱい）ときは、何も変えない。
+   * ディスクのもとは変わらず、保存していない変更になる。
+   *
+   * 履歴の過去の位置を表示中は、何もしない（`in-past`）。
+   *
+   * @throws 標準モードの場合、`drive` が 0・1 でない場合。
+   */
+  addDiskFile(drive: number, name: string, data: Uint8Array): AddDiskFileResult {
+    const { disk } = this.cpmOf('addDiskFile');
+    if (!this.board.history.isAtLatest) {
+      return { ok: false, error: 'in-past' };
+    }
+    const result = writeFile(disk.readMedium(drive), name, data);
+    if (!result.ok) {
+      return result;
+    }
+    disk.setMedium(drive, result.image);
+    this.publish();
+    return { ok: true, name: result.name, replaced: result.replaced };
+  }
+
+  /**
+   * ドライブ `drive` のディスクの今の中身を、保存するイメージとして取り出す。取り出したら、保存していない
+   * 変更は無いものとし、ディスクのもとを、保存したファイルにする。
+   *
+   * @returns ファイルの名前と中身。履歴の過去の位置を表示中は、何もせずに undefined。
+   * @throws 標準モードの場合、`drive` が 0・1 でない場合。
+   */
+  saveDiskImage(drive: number): SavedDiskImage | undefined {
+    const { disk } = this.cpmOf('saveDiskImage');
+    const bytes = disk.readMedium(drive);
+    const origin = this.diskOrigins[drive];
+    if (origin === undefined || !this.board.history.isAtLatest) {
+      return undefined;
+    }
+    const name = diskImageFileName(origin, drive);
+    this.diskOrigins[drive] = { kind: 'image', name };
+    this.diskSavedVersions[drive] = disk.mediumVersion(drive);
+    this.publish();
+    return { name, bytes };
+  }
+
   /** ターミナルの画面を消す。UART の受信バッファなど、ボードの側は変えない。 */
   clearTerminal(): void {
     this.terminal.clear();
@@ -926,6 +1060,45 @@ export class Workbench {
     if (this.cpm !== undefined) {
       throw new Error(`Workbench.${operation} is not available in CP/M mode`);
     }
+  }
+
+  /**
+   * ディスクのデバイスと、CP/M モードの部品。ディスクの操作は、CP/M モードだけ（標準モードの画面は、
+   * これらを呼ばない。呼んだら、作りの誤り）。
+   */
+  private cpmOf(operation: string): { readonly disk: DiskController; readonly kit: CpmKit } {
+    const { disk } = this.board;
+    if (this.cpm === undefined || disk === undefined) {
+      throw new Error(`Workbench.${operation} is only available in CP/M mode`);
+    }
+    return { disk, kit: this.cpm };
+  }
+
+  /** ドライブ `drive` に、`bytes` のディスクを入れる（もとを覚え、保存していない変更は無いものとする）。 */
+  private insertDisk(disk: DiskController, drive: number, bytes: Uint8Array, origin: DiskOrigin): void {
+    disk.setMedium(drive, bytes);
+    this.diskOrigins[drive] = origin;
+    this.diskSavedVersions[drive] = disk.mediumVersion(drive);
+    this.publish();
+  }
+
+  /** ドライブごとのディスクの状態。変わっていないものは、`previous` のオブジェクトをそのまま使う。 */
+  private readDisks(previous: readonly DiskDriveSnapshot[]): readonly DiskDriveSnapshot[] {
+    const { disk } = this.board;
+    if (disk === undefined) {
+      return NO_DISKS;
+    }
+    const next = this.diskOrigins.map((origin, drive) => {
+      const version = disk.mediumVersion(drive);
+      const dirty = version !== this.diskSavedVersions[drive];
+      const before = previous[drive];
+      return before !== undefined && before.origin === origin && before.version === version && before.dirty === dirty
+        ? before
+        : Object.freeze({ origin, version, dirty });
+    });
+    return next.length === previous.length && next.every((drive, index) => drive === previous[index])
+      ? previous
+      : Object.freeze(next);
   }
 
   /** スケジューラから呼ばれる: 言われた量だけボードを進める。画面には知らせない。 */
@@ -1077,6 +1250,7 @@ export class Workbench {
       devices: this.devices,
       terminal: this.terminal.screen,
       terminalSettings: this.terminalSettings,
+      disks: this.disks,
     });
   }
 
@@ -1115,6 +1289,7 @@ export class Workbench {
     this.collectUartOutput();
     this.devices = readDevices(this.board, this.devices);
     this.history = this.readHistory(this.history);
+    this.disks = this.readDisks(this.disks);
     this.snapshot = this.createSnapshot();
     // 呼び出しの途中で購読が増減しても影響しないよう、写しをまわす。
     for (const listener of Array.from(this.listeners)) {
@@ -1125,6 +1300,7 @@ export class Workbench {
 
 const NO_ERRORS: readonly AssembleError[] = Object.freeze([]);
 const NO_WATCHPOINTS: readonly Watchpoint[] = Object.freeze([]);
+const NO_DISKS: readonly DiskDriveSnapshot[] = Object.freeze([]);
 const NO_BYTES: readonly number[] = Object.freeze([]);
 
 /** 条件の写し（作った後は変わらない）。 */

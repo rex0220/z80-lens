@@ -1,0 +1,431 @@
+import { describe, expect, it } from 'vitest';
+import { createAsm80Adapter } from '../../../src/assembler';
+import { DISK_FILE_CAPACITY, DISK_IMAGE_SIZE, buildDisk, createBlankDisk, listFiles, readFile } from '../../../src/disk';
+import { CPM_PARTS } from '../../../src/roms/cpm';
+import { buildCpmKit } from '../../../src/ui/model/cpm-kit';
+import { Workbench } from '../../../src/ui/model/workbench';
+import { FakeClock } from '../../helpers/fake-clock';
+
+// CP/M モードの Workbench の、ディスクの操作（docs/architecture.md S3b-8 (a)）。本物のボード・本物の OS・偽の時計。
+
+const KIT = buildCpmKit(CPM_PARTS);
+
+/** コマンドが終わるまで待つフレームの数（4 MHz で 1 秒ほど）。 */
+const SETTLE_FRAMES = 60;
+
+function bytesOf(text: string): Uint8Array {
+  return Uint8Array.from(text, (character) => character.charCodeAt(0));
+}
+
+function created() {
+  const clock = new FakeClock();
+  const workbench = new Workbench({ clock, assembler: createAsm80Adapter(), cpm: KIT });
+  let notified = 0;
+  workbench.subscribe(() => {
+    notified += 1;
+  });
+  return {
+    clock,
+    workbench,
+    disks: () => workbench.getSnapshot().disks,
+    names: (drive: number) => listFiles(workbench.readDisk(drive)).map(({ name }) => name),
+    notified: () => notified,
+    /** コマンドを打って、終わるまで進める。 */
+    command: (line: string) => {
+      workbench.typeText(`${line}\r`);
+      clock.frames(SETTLE_FRAMES);
+    },
+    tail: (count: number) => workbench.getSnapshot().terminal.lines.slice(-count),
+  };
+}
+
+/** Run して、プロンプトが出るまで進める。 */
+function started() {
+  const context = created();
+  context.workbench.run();
+  context.clock.frames(SETTLE_FRAMES);
+  return context;
+}
+
+/** 過去の位置を表示している状態にする（2 命令進めて、1 つ戻る）。 */
+function inPast() {
+  const context = created();
+  context.workbench.step();
+  context.workbench.step();
+  context.workbench.stepBack();
+  expect(context.workbench.board.history.isAtLatest).toBe(false);
+  return context;
+}
+
+/** ファイルを 1 つ入れた、256,256 バイトのイメージ。 */
+const WORK_IMAGE = buildDisk([{ name: 'NOTE.TXT', data: bytesOf('hello\r\n') }]);
+
+describe('写しの中のディスクの状態', () => {
+  it('始めは、A: が初期ディスク、B: が空のディスク。保存していない変更は無い', () => {
+    const { disks, workbench } = created();
+    expect(disks()).toEqual([
+      { origin: { kind: 'initial' }, version: workbench.board.disk?.mediumVersion(0), dirty: false },
+      { origin: { kind: 'blank' }, version: workbench.board.disk?.mediumVersion(1), dirty: false },
+    ]);
+    expect(Object.isFrozen(disks())).toBe(true);
+    expect(Object.isFrozen(disks()[0])).toBe(true);
+  });
+
+  it('標準モードでは空', () => {
+    const standard = new Workbench({ clock: new FakeClock(), assembler: createAsm80Adapter() });
+    expect(standard.getSnapshot().disks).toEqual([]);
+    standard.step();
+    expect(standard.getSnapshot().disks).toEqual([]);
+  });
+
+  it('変わっていなければ、前の写しと同じオブジェクト（並びも、中のドライブも）', () => {
+    const { disks, workbench } = created();
+    const before = disks();
+    workbench.step();
+    workbench.setSpeed('max');
+    expect(disks()).toBe(before);
+  });
+
+  it('片方のドライブだけが変わったら、もう片方は同じオブジェクト', () => {
+    const { disks, workbench } = created();
+    const before = disks();
+    expect(workbench.resetDisk(1, 'blank')).toBe(true);
+    expect(disks()).not.toBe(before);
+    expect(disks()[0]).toBe(before[0]);
+    expect(disks()[1]).not.toBe(before[1]);
+    expect(disks()[1]?.version).toBe((before[1]?.version ?? 0) + 1);
+  });
+});
+
+describe('イメージを開く', () => {
+  it('ドライブに入れて、もとをファイルの名前にする（保存していない変更は無い）。画面に知らせる', () => {
+    const { disks, names, notified, workbench } = created();
+    const before = notified();
+    expect(workbench.loadDiskImage(1, 'work.img', WORK_IMAGE)).toEqual({ ok: true });
+    expect(names(1)).toEqual(['NOTE.TXT']);
+    expect(disks()[1]).toMatchObject({ origin: { kind: 'image', name: 'work.img' }, dirty: false });
+    expect(disks()[0]).toMatchObject({ origin: { kind: 'initial' }, dirty: false });
+    expect(notified()).toBe(before + 1);
+  });
+
+  it('A: にも入れられる', () => {
+    const { disks, names, workbench } = created();
+    expect(workbench.loadDiskImage(0, 'work.dsk', WORK_IMAGE)).toEqual({ ok: true });
+    expect(names(0)).toEqual(['NOTE.TXT']);
+    expect(disks()[0]?.origin).toEqual({ kind: 'image', name: 'work.dsk' });
+  });
+
+  it('渡したバイト列の写しを持つ（後から書き換えても、ディスクは変わらない）', () => {
+    const { workbench } = created();
+    const image = WORK_IMAGE.slice();
+    workbench.loadDiskImage(1, 'work.img', image);
+    image.fill(0x00);
+    expect(Array.from(workbench.readDisk(1))).toEqual(Array.from(WORK_IMAGE));
+  });
+
+  it.each([0, DISK_IMAGE_SIZE - 1, DISK_IMAGE_SIZE + 1])('%i バイトは入れない（何も変えない・知らせない）', (size) => {
+    const { disks, names, notified, workbench } = created();
+    const before = disks();
+    const count = notified();
+    expect(workbench.loadDiskImage(0, 'bad.img', new Uint8Array(size))).toEqual({
+      ok: false,
+      error: 'size',
+      expected: DISK_IMAGE_SIZE,
+      actual: size,
+    });
+    expect(disks()).toBe(before);
+    expect(names(0)).toEqual(['COPY.COM', 'HELLO.COM', 'README.TXT']);
+    expect(notified()).toBe(count);
+  });
+
+  it('動いている OS は、次にディスクを使うときに、入れ替わったディスクを読む', () => {
+    const { command, tail, workbench } = started();
+    command('DIR B:');
+    expect(tail(2)).toEqual(['No file', 'A>']);
+    expect(workbench.loadDiskImage(1, 'work.img', WORK_IMAGE)).toEqual({ ok: true });
+    command('DIR B:');
+    expect(tail(2)).toEqual(['B: NOTE     TXT', 'A>']);
+    command('TYPE B:NOTE.TXT');
+    expect(tail(3)).toEqual(['hello', '', 'A>']);
+  });
+});
+
+describe('初期ディスク・空のディスクにする', () => {
+  it('空のディスクにする', () => {
+    const { disks, names, workbench } = created();
+    expect(workbench.resetDisk(0, 'blank')).toBe(true);
+    expect(names(0)).toEqual([]);
+    expect(Array.from(workbench.readDisk(0))).toEqual(Array.from(createBlankDisk()));
+    expect(disks()[0]).toMatchObject({ origin: { kind: 'blank' }, dirty: false });
+  });
+
+  it('初期ディスクに戻す（変えた後でも、始めと同じ中身）', () => {
+    const { disks, names, workbench } = created();
+    workbench.addDiskFile(0, 'x.txt', bytesOf('x'));
+    workbench.resetDisk(0, 'blank');
+    expect(workbench.resetDisk(0, 'initial')).toBe(true);
+    expect(names(0)).toEqual(['COPY.COM', 'HELLO.COM', 'README.TXT']);
+    expect(Array.from(workbench.readDisk(0))).toEqual(Array.from(KIT.createInitialDisk()));
+    expect(disks()[0]).toMatchObject({ origin: { kind: 'initial' }, dirty: false });
+  });
+
+  it('B: も、初期ディスクにできる', () => {
+    const { disks, names, workbench } = created();
+    expect(workbench.resetDisk(1, 'initial')).toBe(true);
+    expect(names(1)).toEqual(['COPY.COM', 'HELLO.COM', 'README.TXT']);
+    expect(disks()[1]?.origin).toEqual({ kind: 'initial' });
+  });
+});
+
+describe('ファイルを入れる', () => {
+  it('名前を大文字にして書く。ディスクのもとは変わらず、保存していない変更になる。画面に知らせる', () => {
+    const { disks, names, notified, workbench } = created();
+    const before = notified();
+    expect(workbench.addDiskFile(1, 'note.txt', bytesOf('hello'))).toEqual({ ok: true, name: 'NOTE.TXT', replaced: false });
+    expect(names(1)).toEqual(['NOTE.TXT']);
+    expect(Array.from(readFile(workbench.readDisk(1), 'NOTE.TXT') ?? []).slice(0, 6)).toEqual([...bytesOf('hello'), 0x1A]);
+    expect(disks()[1]).toMatchObject({ origin: { kind: 'blank' }, dirty: true });
+    expect(disks()[0]).toMatchObject({ dirty: false });
+    expect(notified()).toBe(before + 1);
+  });
+
+  it('すでに変更があるディスクにまた入れると、版の番号が進む（新しいオブジェクト）', () => {
+    const { disks, workbench } = created();
+    workbench.addDiskFile(1, 'a.txt', bytesOf('a'));
+    const before = disks();
+    workbench.addDiskFile(1, 'b.txt', bytesOf('b'));
+    expect(disks()[1]).not.toBe(before[1]);
+    expect(disks()[1]).toEqual({ origin: { kind: 'blank' }, version: (before[1]?.version ?? 0) + 1, dirty: true });
+    expect(disks()[0]).toBe(before[0]);
+  });
+
+  it('同じ名前のファイルがあれば、置き換える', () => {
+    const { names, workbench } = created();
+    expect(workbench.addDiskFile(0, 'README.TXT', bytesOf('new'))).toEqual({ ok: true, name: 'README.TXT', replaced: true });
+    expect(names(0)).toEqual(['COPY.COM', 'HELLO.COM', 'README.TXT']);
+    expect(Array.from(readFile(workbench.readDisk(0), 'README.TXT') ?? []).slice(0, 4)).toEqual([...bytesOf('new'), 0x1A]);
+  });
+
+  it.each([
+    ['名前が長い', 'long-name-here.txt', 1, 'bad-name'],
+    ['拡張子が長い', 'a.html', 1, 'bad-name'],
+    ['空きが足りない（A: には、もうファイルがある）', 'big.bin', DISK_FILE_CAPACITY, 'disk-full'],
+  ] as const)('%s: 入れない（何も変えない・知らせない）', (_, name, size, error) => {
+    const { disks, notified, workbench } = created();
+    const before = disks();
+    const image = Array.from(workbench.readDisk(0));
+    const count = notified();
+    expect(workbench.addDiskFile(0, name, new Uint8Array(size))).toEqual({ ok: false, error });
+    expect(disks()).toBe(before);
+    expect(Array.from(workbench.readDisk(0))).toEqual(image);
+    expect(notified()).toBe(count);
+  });
+
+  it('空のディスクには、241 KB ちょうどまで入る', () => {
+    const { workbench } = created();
+    expect(workbench.addDiskFile(1, 'big.bin', new Uint8Array(DISK_FILE_CAPACITY + 1))).toEqual({ ok: false, error: 'disk-full' });
+    expect(workbench.addDiskFile(1, 'big.bin', new Uint8Array(DISK_FILE_CAPACITY))).toMatchObject({ ok: true });
+  });
+
+  it('ディレクトリがいっぱいなら、入れない', () => {
+    const { names, workbench } = created();
+    for (let index = 0; index < 64; index++) {
+      expect(workbench.addDiskFile(1, `F${index}.TXT`, new Uint8Array(0))).toMatchObject({ ok: true });
+    }
+    expect(workbench.addDiskFile(1, 'LAST.TXT', new Uint8Array(0))).toEqual({ ok: false, error: 'directory-full' });
+    expect(names(1)).toHaveLength(64);
+  });
+
+  it('動いている OS から見える（DIR に出て、実行できる）', () => {
+    const { command, tail, workbench } = started();
+    const hello = readFile(workbench.readDisk(0), 'HELLO.COM');
+    expect(workbench.addDiskFile(1, 'hi.com', hello ?? new Uint8Array(0))).toMatchObject({ ok: true, name: 'HI.COM' });
+    command('DIR B:');
+    expect(tail(2)).toEqual(['B: HI       COM', 'A>']);
+    command('B:HI');
+    expect(tail(2)[1]).toBe('A>');
+    expect(tail(3).join('\n')).toContain('Hello');
+  });
+});
+
+describe('イメージを保存する', () => {
+  it('今の中身と名前を返し、保存していない変更は無いものとする（もとは、保存したファイル）', () => {
+    const { disks, notified, workbench } = created();
+    workbench.addDiskFile(0, 'note.txt', bytesOf('hello'));
+    expect(disks()[0]?.dirty).toBe(true);
+    const before = notified();
+    const saved = workbench.saveDiskImage(0);
+    expect(saved?.name).toBe('z80-lens-a.img');
+    expect(Array.from(saved?.bytes ?? [])).toEqual(Array.from(workbench.readDisk(0)));
+    expect(listFiles(saved?.bytes ?? createBlankDisk()).map(({ name }) => name)).toContain('NOTE.TXT');
+    expect(disks()[0]).toMatchObject({ origin: { kind: 'image', name: 'z80-lens-a.img' }, dirty: false });
+    expect(notified()).toBe(before + 1);
+  });
+
+  it('B: は z80-lens-b.img。開いたイメージは、その名前', () => {
+    const { workbench } = created();
+    expect(workbench.saveDiskImage(1)?.name).toBe('z80-lens-b.img');
+    workbench.loadDiskImage(1, 'work.dsk', WORK_IMAGE);
+    expect(workbench.saveDiskImage(1)?.name).toBe('work.dsk');
+    // 保存した後に、もう一度保存しても、同じ名前。
+    expect(workbench.saveDiskImage(1)?.name).toBe('work.dsk');
+    expect(workbench.saveDiskImage(0)?.name).toBe('z80-lens-a.img');
+    expect(workbench.saveDiskImage(0)?.name).toBe('z80-lens-a.img');
+  });
+
+  it('返したバイト列は写し（書き換えても、ディスクは変わらない）', () => {
+    const { workbench } = created();
+    const saved = workbench.saveDiskImage(0);
+    saved?.bytes.fill(0x00);
+    expect(Array.from(workbench.readDisk(0))).toEqual(Array.from(KIT.createInitialDisk()));
+  });
+
+  it('変更の無いディスクを保存しても、もとは保存したファイルになる', () => {
+    const { disks, workbench } = created();
+    const before = disks();
+    expect(workbench.saveDiskImage(1)?.name).toBe('z80-lens-b.img');
+    expect(disks()[1]).toEqual({ origin: { kind: 'image', name: 'z80-lens-b.img' }, version: before[1]?.version, dirty: false });
+    expect(disks()[0]).toBe(before[0]);
+  });
+
+  it('保存した後に変えたら、また保存していない変更になる', () => {
+    const { disks, workbench } = created();
+    workbench.saveDiskImage(1);
+    expect(disks()[1]?.dirty).toBe(false);
+    workbench.addDiskFile(1, 'a.txt', bytesOf('a'));
+    expect(disks()[1]).toMatchObject({ origin: { kind: 'image', name: 'z80-lens-b.img' }, dirty: true });
+  });
+});
+
+describe('OS がディスクに書いたとき', () => {
+  it('保存していない変更になる（書いたドライブだけ）', () => {
+    const { command, disks, names } = started();
+    expect(disks().map(({ dirty }) => dirty)).toEqual([false, false]);
+    command('COPY README.TXT B:COPY.TXT');
+    expect(names(1)).toEqual(['COPY.TXT']);
+    expect(disks().map(({ dirty }) => dirty)).toEqual([false, true]);
+    command('ERA README.TXT');
+    expect(disks().map(({ dirty }) => dirty)).toEqual([true, true]);
+  });
+
+  it('読むだけ（DIR・TYPE・実行）では、変更にならない', () => {
+    const { command, disks } = started();
+    const before = disks();
+    command('DIR');
+    command('TYPE README.TXT');
+    command('HELLO');
+    command('DIR B:');
+    expect(disks()).toBe(before);
+  });
+});
+
+describe('Reset と履歴', () => {
+  it('Reset しても、ディスクの中身・もと・保存していない変更は残る', () => {
+    const { disks, names, workbench } = created();
+    workbench.loadDiskImage(1, 'work.img', WORK_IMAGE);
+    workbench.addDiskFile(0, 'a.txt', bytesOf('a'));
+    const before = disks();
+    workbench.reset();
+    expect(disks()).toBe(before);
+    expect(names(0)).toContain('A.TXT');
+    expect(names(1)).toEqual(['NOTE.TXT']);
+  });
+
+  it('戻っても、ディスクの中身と状態は巻き戻らない（今の中身を読む）', () => {
+    const { command, disks, names, workbench } = started();
+    command('ERA README.TXT');
+    workbench.pause();
+    const after = disks();
+    expect(after[0]?.dirty).toBe(true);
+    workbench.stepBack();
+    expect(workbench.board.history.isAtLatest).toBe(false);
+    expect(disks()).toBe(after);
+    expect(names(0)).toEqual(['COPY.COM', 'HELLO.COM']);
+  });
+});
+
+describe('履歴の過去の位置では、受けない（何も変えない・知らせない）', () => {
+  it('イメージを開く', () => {
+    const { disks, names, notified, workbench } = inPast();
+    const before = disks();
+    const count = notified();
+    expect(workbench.loadDiskImage(1, 'work.img', WORK_IMAGE)).toEqual({ ok: false, error: 'in-past' });
+    // 大きさの違うイメージでも、過去の位置であることを先に知らせる。
+    expect(workbench.loadDiskImage(1, 'bad.img', new Uint8Array(1))).toEqual({ ok: false, error: 'in-past' });
+    expect(disks()).toBe(before);
+    expect(names(1)).toEqual([]);
+    expect(notified()).toBe(count);
+  });
+
+  it('初期ディスク・空のディスクにする', () => {
+    const { disks, names, notified, workbench } = inPast();
+    const before = disks();
+    const count = notified();
+    expect(workbench.resetDisk(0, 'blank')).toBe(false);
+    expect(workbench.resetDisk(1, 'initial')).toBe(false);
+    expect(disks()).toBe(before);
+    expect(names(0)).toHaveLength(3);
+    expect(names(1)).toEqual([]);
+    expect(notified()).toBe(count);
+  });
+
+  it('ファイルを入れる', () => {
+    const { disks, names, notified, workbench } = inPast();
+    const before = disks();
+    const count = notified();
+    expect(workbench.addDiskFile(1, 'a.txt', bytesOf('a'))).toEqual({ ok: false, error: 'in-past' });
+    expect(workbench.addDiskFile(1, 'bad name.txt', bytesOf('a'))).toEqual({ ok: false, error: 'in-past' });
+    expect(disks()).toBe(before);
+    expect(names(1)).toEqual([]);
+    expect(notified()).toBe(count);
+  });
+
+  it('イメージを保存する', () => {
+    const context = inPast();
+    context.workbench.goToLatest();
+    context.workbench.addDiskFile(0, 'a.txt', bytesOf('a'));
+    context.workbench.stepBack();
+    const before = context.disks();
+    const count = context.notified();
+    expect(context.workbench.saveDiskImage(0)).toBeUndefined();
+    expect(context.disks()).toBe(before);
+    expect(before[0]).toMatchObject({ origin: { kind: 'initial' }, dirty: true });
+    expect(context.notified()).toBe(count);
+  });
+
+  it('中身を読むのは、過去の位置でもできる', () => {
+    const { workbench } = inPast();
+    expect(listFiles(workbench.readDisk(0))).toHaveLength(3);
+  });
+
+  it('最新の位置へ戻れば、受ける', () => {
+    const { names, workbench } = inPast();
+    workbench.goToLatest();
+    expect(workbench.addDiskFile(1, 'a.txt', bytesOf('a'))).toMatchObject({ ok: true });
+    expect(names(1)).toEqual(['A.TXT']);
+  });
+});
+
+describe('作りの誤り', () => {
+  it.each([
+    ['readDisk', (workbench: Workbench) => workbench.readDisk(0)],
+    ['loadDiskImage', (workbench: Workbench) => workbench.loadDiskImage(0, 'a.img', createBlankDisk())],
+    ['resetDisk', (workbench: Workbench) => workbench.resetDisk(0, 'blank')],
+    ['addDiskFile', (workbench: Workbench) => workbench.addDiskFile(0, 'a.txt', new Uint8Array(1))],
+    ['saveDiskImage', (workbench: Workbench) => workbench.saveDiskImage(0)],
+  ] as const)('標準モードで %s を呼ぶと例外', (name, call) => {
+    const standard = new Workbench({ clock: new FakeClock(), assembler: createAsm80Adapter() });
+    expect(() => call(standard)).toThrow(`Workbench.${name} is only available in CP/M mode`);
+  });
+
+  it.each([2, -1, 0.5])('ドライブ %d は無い（例外。何も変えない）', (drive) => {
+    const { disks, workbench } = created();
+    const before = disks();
+    expect(() => workbench.readDisk(drive)).toThrow(RangeError);
+    expect(() => workbench.loadDiskImage(drive, 'a.img', createBlankDisk())).toThrow(RangeError);
+    expect(() => workbench.resetDisk(drive, 'blank')).toThrow(RangeError);
+    expect(() => workbench.addDiskFile(drive, 'a.txt', new Uint8Array(1))).toThrow(RangeError);
+    expect(() => workbench.saveDiskImage(drive)).toThrow(RangeError);
+    expect(disks()).toBe(before);
+  });
+});

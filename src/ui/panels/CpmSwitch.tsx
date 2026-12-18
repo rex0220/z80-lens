@@ -12,13 +12,15 @@ interface CpmSampleSelectProps {
   readonly onPendingIdChange: (id: string | undefined) => void;
   /** 「切り替えて開く」を押したときに呼ぶ。 */
   readonly onOpen: (id: string) => void;
+  /** ディスクに、保存していない変更があるか（確かめに、失われることを書く）。 */
+  readonly diskDirty: boolean;
 }
 
 /**
  * CP/M モードの、サンプルの選択。選ぶと「標準モードへ切り替えて開きますか」と確かめる。
  * どのサンプルも選んでいない（CP/M モードのボードに載っているのは OS）。
  */
-export function CpmSampleSelect({ pendingId, onPendingIdChange, onOpen }: CpmSampleSelectProps) {
+export function CpmSampleSelect({ pendingId, onPendingIdChange, onOpen, diskDirty }: CpmSampleSelectProps) {
   const { lang, messages: t } = useLang();
   const pending = PRESET_PROGRAMS.find((sample) => sample.id === pendingId);
 
@@ -43,6 +45,8 @@ export function CpmSampleSelect({ pendingId, onPendingIdChange, onOpen }: CpmSam
       {pending === undefined ? null : (
         <SwitchConfirm
           text={t.mode.switchForSample(pending.title[lang])}
+          diskDirty={diskDirty}
+          openLabel={t.mode.switchAndOpen}
           onOpen={() => onOpen(pending.id)}
           onCancel={() => onPendingIdChange(undefined)}
         />
@@ -51,42 +55,71 @@ export function CpmSampleSelect({ pendingId, onPendingIdChange, onOpen }: CpmSam
   );
 }
 
-interface CpmCodeConfirmProps {
+interface CpmBandConfirmProps {
+  /**
+   * 確かめるもの。`code`: CP/M モードの間に URL のソース（`#code=`）が届いた。`leave`: ディスクに保存して
+   * いない変更があるまま、標準モードへ戻ろうとした。
+   */
+  readonly kind: 'code' | 'leave';
+  /** ディスクに、保存していない変更があるか（`leave` は、いつもある）。 */
+  readonly diskDirty: boolean;
   readonly onOpen: () => void;
   readonly onCancel: () => void;
 }
 
 /**
- * CP/M モードの間に URL のソース（`#code=`）が届いたときの確認。ヘッダーの下（知らせの帯と同じ場所）に置く。
- * 「切り替えて開く」で、標準モードの画面がソースをほどいて、エディタに入れる（アセンブルはしない）。
+ * 標準モードへ切り替える前の確認の帯。ヘッダーの下（知らせの帯と同じ場所）に置く。
+ *
+ * - `code`: 「切り替えて開く」で、標準モードの画面がソースをほどいて、エディタに入れる（アセンブルはしない）
+ * - `leave`: 「標準モードへ戻る」で、ディスクの変更を捨てて戻る
  */
-export function CpmCodeConfirm({ onOpen, onCancel }: CpmCodeConfirmProps) {
+export function CpmBandConfirm({ kind, diskDirty, onOpen, onCancel }: CpmBandConfirmProps) {
   const t = useMessages();
   return (
     <div className="flex flex-wrap items-center rounded-lg border border-changed/60 bg-panel px-4 py-2">
-      <SwitchConfirm text={t.mode.switchForCode} onOpen={onOpen} onCancel={onCancel} />
+      {kind === 'code' ? (
+        <SwitchConfirm
+          text={t.mode.switchForCode}
+          diskDirty={diskDirty}
+          openLabel={t.mode.switchAndOpen}
+          onOpen={onOpen}
+          onCancel={onCancel}
+        />
+      ) : (
+        <SwitchConfirm
+          text={t.mode.leaveDirty}
+          diskDirty={false}
+          openLabel={t.mode.backToStandard}
+          onOpen={onOpen}
+          onCancel={onCancel}
+        />
+      )}
     </div>
   );
 }
 
 interface SwitchConfirmProps {
   readonly text: string;
+  /** ディスクの変更が失われることを、文の後ろに足すか。 */
+  readonly diskDirty: boolean;
+  /** 進めるボタンの表示。 */
+  readonly openLabel: string;
   readonly onOpen: () => void;
   readonly onCancel: () => void;
 }
 
-/** 標準モードへ切り替える前の確認（文と、「切り替えて開く」「やめる」）。 */
-function SwitchConfirm({ text, onOpen, onCancel }: SwitchConfirmProps) {
+/** 標準モードへ切り替える前の確認（文と、進めるボタン・「やめる」）。 */
+function SwitchConfirm({ text, diskDirty, openLabel, onOpen, onCancel }: SwitchConfirmProps) {
   const t = useMessages();
   return (
     <div role="alertdialog" aria-label={t.mode.confirmLabel} className="flex flex-wrap items-center gap-2 text-sm">
-      <span className="text-changed">{text}</span>
+      <span className="text-changed">{diskDirty ? t.mode.withDiskLoss(text) : text}</span>
       <button
         type="button"
         onClick={onOpen}
         className="rounded border border-changed px-2 py-1 font-semibold text-changed hover:bg-changed/15"
       >
-        {t.mode.switchAndOpen}
+        {openLabel}
       </button>
       <button type="button" onClick={onCancel} className="rounded border border-line px-2 py-1 text-ink hover:bg-raised">
         {t.mode.cancel}

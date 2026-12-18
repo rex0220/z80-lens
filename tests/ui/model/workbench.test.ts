@@ -110,6 +110,7 @@ describe('最初の状態', () => {
     expect(snapshot()).toEqual({
       version: 0,
       mode: 'standard',
+      disks: [],
       cpu: createResetState(),
       lastStep: undefined,
       effect: undefined,

@@ -218,7 +218,7 @@ async function codeOf(source: string): Promise<string> {
 }
 
 const STANDARD_PANELS = ['命令の解説', 'ソース', '逆アセンブル', 'フラグ', 'レジスタ', 'UART ターミナル', 'LED', 'DIP スイッチ', '7 セグメント LED', '画面とキー', 'メモリ', 'スタック'];
-const CPM_PANELS = ['命令の解説', 'ソース', '逆アセンブル', 'フラグ', 'レジスタ', 'UART ターミナル', 'LED', 'DIP スイッチ', '7 セグメント LED', 'メモリ', 'スタック'];
+const CPM_PANELS = ['命令の解説', 'ソース', '逆アセンブル', 'フラグ', 'レジスタ', 'UART ターミナル', 'LED', 'DIP スイッチ', '7 セグメント LED', 'ディスク', 'ドライブ A:', 'ドライブ B:', 'メモリ', 'スタック'];
 
 describe('始めの画面', () => {
   it('標準モード。切り替えは「標準」が押されていて、「標準」「CP/M」の順', async () => {
@@ -486,7 +486,9 @@ describe('標準モードへ戻る', () => {
       first.workbench.typeText('ERA README.TXT\r');
       first.clock.frames(SETTLE_FRAMES);
     });
+    // ディスクに保存していない変更があるので、戻る前に確かめる（tests/ui/panels/disk-panel.test.tsx）。
     fireEvent.click(modeButton('標準'));
+    fireEvent.click(within(switchConfirm()!).getByRole('button', { name: '標準モードへ戻る' }));
     await enterCpm();
     expect(cpm.made).toHaveLength(2);
     const second = cpm.made[1]!;

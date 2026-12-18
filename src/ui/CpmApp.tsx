@@ -10,8 +10,9 @@ import type { Workbench } from './model/workbench';
 import { DeviceRow, MemoryRow } from './panels/BoardRows';
 import { ControlPanel } from './panels/ControlPanel';
 import { CpmDropNotice, CpmEditorNote } from './panels/CpmNotes';
-import { CpmCodeConfirm, CpmSampleSelect } from './panels/CpmSwitch';
+import { CpmBandConfirm, CpmSampleSelect } from './panels/CpmSwitch';
 import { DisassemblyPanel } from './panels/DisassemblyPanel';
+import { DiskPanel } from './panels/DiskPanel';
 import { ExplainPanel } from './panels/ExplainPanel';
 import { FlagPanel } from './panels/FlagPanel';
 import { LangToggle } from './panels/LangToggle';
@@ -29,8 +30,11 @@ export type LeaveCpmRequest =
   | { readonly kind: 'plain' | 'code' }
   | { readonly kind: 'sample'; readonly id: string };
 
-/** 標準モードへ切り替える前に、確かめているもの。一度に 1 つだけ出す。 */
-type PendingSwitch = { readonly kind: 'code' } | { readonly kind: 'sample'; readonly id: string };
+/**
+ * 標準モードへ切り替える前に、確かめているもの。一度に 1 つだけ出す。`leave` は、ディスクに保存していない
+ * 変更があるまま、何も開かずに戻ろうとしたとき。
+ */
+type PendingSwitch = { readonly kind: 'code' | 'leave' } | { readonly kind: 'sample'; readonly id: string };
 
 interface CpmAppProps {
   /** CP/M モードの Workbench（`WorkbenchOptions.cpm` を渡して作ったもの）。 */
@@ -55,6 +59,9 @@ interface CpmAppProps {
  * - エディタの場所には、案内と「標準モードへ戻る」
  * - サンプルの選択と、届いた URL のソース（`#code=`）は、標準モードへ切り替えるかを確かめる
  * - ページへのファイルのドロップは受けない（ブラウザがファイルを開くのは止めて、知らせを出す）
+ * - 「画面とキー」のパネルの場所に、「ディスク」のパネル
+ * - ディスクに保存していない変更があるあいだは、標準モードへ戻る前にページの中で確かめ、ページを離れる
+ *   （閉じる・読み直す）前にブラウザが確かめる（`beforeunload`）
  */
 export function CpmApp({ workbench, initialLang, onLangChange, onLeave, startupHref }: CpmAppProps) {
   const snapshot = useWorkbench(workbench);
@@ -62,6 +69,30 @@ export function CpmApp({ workbench, initialLang, onLangChange, onLeave, startupH
   const langState = useLangState(initialLang, onLangChange);
   const [pending, setPending] = useState<PendingSwitch>();
   const [dropNotice, setDropNotice] = useState(false);
+  const diskDirty = snapshot.disks.some((drive) => drive.dirty);
+
+  // 保存していない変更があるあいだだけ、ページを離れる前に、ブラウザに確かめさせる。
+  useEffect(() => {
+    if (!diskDirty) {
+      return undefined;
+    }
+    const onBeforeUnload = (event: BeforeUnloadEvent): void => {
+      event.preventDefault();
+      // 古いブラウザは、この値を見る。
+      event.returnValue = '';
+    };
+    window.addEventListener('beforeunload', onBeforeUnload);
+    return () => window.removeEventListener('beforeunload', onBeforeUnload);
+  }, [diskDirty]);
+
+  /** 何も開かずに、標準モードへ戻る。ディスクに保存していない変更があれば、先に確かめる。 */
+  const leave = (): void => {
+    if (diskDirty) {
+      setPending({ kind: 'leave' });
+    } else {
+      onLeave({ kind: 'plain' });
+    }
+  };
 
   // URL のソースが届いたら、サンプルの確かめを閉じて、こちらを出す。`#code=` が消えたら、こちらだけを閉じる。
   const onCodeChange = useCallback((hasCode: boolean) => {
@@ -93,8 +124,9 @@ export function CpmApp({ workbench, initialLang, onLangChange, onLeave, startupH
                 pendingId={pending?.kind === 'sample' ? pending.id : undefined}
                 onPendingIdChange={(id) => setPending(id === undefined ? undefined : { kind: 'sample', id })}
                 onOpen={(id) => onLeave({ kind: 'sample', id })}
+                diskDirty={diskDirty}
               />
-              <ModeToggle mode="cpm" onSelect={() => onLeave({ kind: 'plain' })} />
+              <ModeToggle mode="cpm" onSelect={leave} />
               <LangToggle />
             </div>
           </div>
@@ -102,13 +134,18 @@ export function CpmApp({ workbench, initialLang, onLangChange, onLeave, startupH
         </header>
 
         {dropNotice ? <CpmDropNotice onDismiss={() => setDropNotice(false)} /> : null}
-        {pending?.kind === 'code' ? (
-          <CpmCodeConfirm onOpen={() => onLeave({ kind: 'code' })} onCancel={() => setPending(undefined)} />
+        {pending?.kind === 'code' || pending?.kind === 'leave' ? (
+          <CpmBandConfirm
+            kind={pending.kind}
+            diskDirty={diskDirty}
+            onOpen={() => onLeave({ kind: pending.kind === 'code' ? 'code' : 'plain' })}
+            onCancel={() => setPending(undefined)}
+          />
         ) : null}
 
         <main className="flex flex-col gap-3">
           <ExplainPanel snapshot={snapshot} />
-          <CpmEditorNote onBack={() => onLeave({ kind: 'plain' })} />
+          <CpmEditorNote onBack={leave} />
 
           {/*
             コードとレジスタ。xl 以上: 逆アセンブル | フラグとレジスタ。それより狭い画面: 縦に積む。
@@ -125,6 +162,8 @@ export function CpmApp({ workbench, initialLang, onLangChange, onLeave, startupH
           </div>
 
           <DeviceRow workbench={workbench} snapshot={snapshot} inPast={inPast} />
+          {/* ディスク。標準モードの「画面とキー」と同じ場所（デバイスの段のすぐ下・横いっぱい）。 */}
+          <DiskPanel workbench={workbench} disks={snapshot.disks} inPast={inPast} />
           <MemoryRow workbench={workbench} snapshot={snapshot} />
         </main>
       </div>
