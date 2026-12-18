@@ -5,6 +5,7 @@ import { DISK_IMAGE_SIZE, DISK_RECORD_SIZE, DISK_SECTORS_PER_TRACK, DISK_TRACKS 
 import { CPM_PARTS } from '../../src/roms/cpm';
 import { PRESET_PROGRAMS } from '../../src/roms/presets';
 import { SAMPLE_PROGRAMS } from '../../src/roms/samples';
+import { COM_EXTENSION, DEFAULT_COM_NAME } from '../../src/ui/model/com-image';
 import { MODE_PARAM } from '../../src/ui/url-mode';
 import { codeBlocks, inlineCode, keys, links, sections, tableRows } from '../helpers/markdown';
 import { OS_BASE, TPA } from '../os/machine';
@@ -143,7 +144,11 @@ describe('README の CP/M モード（docs/architecture.md S3b-11 のステッ�
       expect(inlineCode(cpmSection(text))).toContain(name);
     }
     // 部品に無いファイルを、初期ディスクにあるものとして書いていない（ファイルの名前だけを `...` で書いたもの）。
-    const written = inlineCode(cpmSection(text)).filter((code) => /^[A-Z0-9]{1,8}\.[A-Z0-9]{1,3}$/.test(code));
+    // エディタから送るプログラムの名前（Stage 3c。初めの名前の `PROG.COM`）は、初期ディスクのものではない。
+    const sent = `${DEFAULT_COM_NAME}.${COM_EXTENSION}`;
+    expect(sent).toBe('PROG.COM');
+    expect(inlineCode(cpmSection(text))).toContain(sent);
+    const written = inlineCode(cpmSection(text)).filter((code) => /^[A-Z0-9]{1,8}\.[A-Z0-9]{1,3}$/.test(code) && code !== sent);
     expect([...new Set(written)].sort()).toEqual(names);
   });
 

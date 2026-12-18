@@ -528,7 +528,8 @@ describe('README の日英（os/cpm/）', () => {
     expect(sections(JA).length).toBe(sections(EN).length);
     expect(sections(EN).length).toBe(9);
     expect(sections(JA).map(tableRows)).toEqual(sections(EN).map(tableRows));
-    expect(codeBlocks(EN)).toHaveLength(2);
+    // ビルドのコマンド、アセンブリのプログラム（エディタから送る。Stage 3c）、C のプログラム。
+    expect(codeBlocks(EN)).toHaveLength(3);
     expect(codeBlocks(JA)).toEqual(codeBlocks(EN));
     expect(inlineCode(JA)).toEqual(inlineCode(EN));
     expect(links(JA)).toEqual(links(EN));

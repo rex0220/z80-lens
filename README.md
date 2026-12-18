@@ -44,7 +44,7 @@ Everything runs in the browser. There is no server.
 - **Samples**: 10 small programs (LEDs, flags, stack, shadow registers, UART, 7-segment, interrupts, and a small game for the screen and keys) and **Palo Alto Tiny BASIC 2.0**. BASIC runs as Z80 machine code on the simulated CPU; type `PRINT 1+2` in the terminal.
 - **Share a link**: **Copy URL** copies a link that opens your current source. An unchanged sample is shared by its name.
 - **Intel HEX and C**: load an Intel HEX file (`.ihx` / `.hex`), for example a C program built with SDCC and the board support package in [`bsp/sdcc/`](./bsp/sdcc/).
-- **CP/M mode**: the **Standard** / **CP/M** switch in the header turns the board into a CP/M machine with 64 KB of RAM and two virtual floppy disk drives, and starts **Z80 Lens DOS**, a small CP/M 2.2 compatible system written for this project ([`os/cpm/`](./os/cpm/)). At the `A>` prompt, type `HELP` to see the commands, or `DIR`. See **CP/M mode** below.
+- **CP/M mode**: the **Standard** / **CP/M** switch in the header turns the board into a CP/M machine with 64 KB of RAM and two virtual floppy disk drives, and starts **Z80 Lens DOS**, a small CP/M 2.2 compatible system written for this project ([`os/cpm/`](./os/cpm/)). At the `A>` prompt, type `HELP` to see the commands, or `DIR`. **Send to CP/M…** in the Source panel puts the program in the editor on a disk as a `.COM` file. See **CP/M mode** below.
 - **English and Japanese** (the `EN` / `JA` toggle in the header).
 
 ## Keyboard shortcuts
@@ -98,7 +98,7 @@ Unbalanced parentheses (`LD A,(`), an empty index offset (`LD A,(IX+)`), and a c
 Besides assembly source, Z80 Lens loads Intel HEX files (`.ihx`, `.hex`). Press **Open Intel HEX…** in the header and choose a file, or drop the file onto the page.
 
 - The bytes are written to the board as they are (ROM too, like burning a ROM). The program starts at the start address in the file, or at the lowest address if the file has none.
-- The source panel shows the file read-only, with line numbers. While it is shown, **Assemble** and **Copy URL** are off. **Back to editing the source** brings back your assembly source, which is kept. The disassembly, address breakpoints, watchpoints, the history and the explanation work as usual; breakpoints on source lines and history search by source line do not.
+- The source panel shows the file read-only, with line numbers. While it is shown, **Assemble**, **Copy URL** and **Send to CP/M…** are off. **Back to editing the source** brings back your assembly source, which is kept. The disassembly, address breakpoints, watchpoints, the history and the explanation work as usual; breakpoints on source lines and history search by source line do not.
 - Records `00` (data) and `01` (end of file) are read, `02` and `04` only with the value 0, and `03` and `05` as the start address. Addresses above `0xFFFF`, an address written twice, a wrong checksum and a missing end-of-file record are errors: a notice gives the line number, and the board is left unchanged.
 - Files up to 1 MiB. Symbol files (`.map`, `.noi`) are not read.
 
@@ -121,9 +121,10 @@ Press **CP/M** in the header (or open the page with `?mode=cpm`), then press **R
 | LEDs, DIP switches, 7-segment LED | the same ports as in Standard mode |
 
 - **Commands**: `DIR`, `TYPE`, `ERA`, `REN`, `HELP` (shows this list of commands), `A:` and `B:`, and the name of a `.COM` file to run it. Disk A: starts with `HELLO.COM` and `COPY.COM` (both written in C) and `README.TXT`. Disk B: starts blank. Try `TYPE README.TXT`, or `COPY README.TXT B:COPY.TXT` and then `DIR B:`.
-- **Disks panel**: for each drive, it lists the files and the free space, and has the buttons **Open image…**, **Save image**, **Add file…**, **Make blank** and (for A:) **Restore initial disk**. A disk image (`.img` / `.dsk`) is 256,256 bytes: 77 tracks of 26 sectors of 128 bytes, the standard 8-inch single-density CP/M format. A file that you add gets a name of up to 8 + 3 characters in capital letters.
+- **Disks panel**: for each drive, it lists the files and the free space, and has the buttons **Open image…**, **Save image**, **Add file…**, **Make blank** and (for A:) **Restore initial disk**. A disk image (`.img` / `.dsk`) is 256,256 bytes: 77 tracks of 26 sectors of 128 bytes, the standard 8-inch single-density CP/M format. A file that you add gets a name of up to 8 + 3 characters in capital letters. Each file in the list has a **Save** button, which downloads that one file as it is on the disk: the size is a multiple of 128 bytes, so a text file ends with `0x1A` padding. Saving a file does not change the disk or the **Modified** mark.
 - **Disks are kept only in the page.** A drive whose disk has changed is marked **Modified**; save the image to keep it. The mark goes away as soon as the download starts; if you cancel the download, save the image again. Z80 Lens asks before it replaces a modified disk and before it goes back to Standard mode, and the browser asks before the page is closed or reloaded. The buttons of the Disks panel also work while the system is running. If you replace a disk or add a file while a program is writing to that disk, what is on the disk can be damaged, as when a real disk is pulled out while it is being written. This is also true while the program is paused, or run one step at a time, in the middle of writing a file.
-- **See inside, as in Standard mode**: Step, Step Back, the history, watchpoints, the explanation and the diagram all work. You can follow a BDOS call (`CALL 0x0005`), or watch a sector arrive one byte at a time through port `0x34`. Going back through the history rewinds the CPU, the memory and the registers of the disk device, but not what is on the disks. At a past position, the buttons of the Disks panel are off.
+- **See inside, as in Standard mode**: Step, Step Back, the history, watchpoints, the explanation and the diagram all work. You can follow a BDOS call (`CALL 0x0005`), or watch a sector arrive one byte at a time through port `0x34`. The explanation of a `CALL 0x0005` names the function from the value in `C`, for example `BDOS 9: Print String`. Going back through the history rewinds the CPU, the memory and the registers of the disk device, but not what is on the disks. At a past position, the buttons that change a disk and **Save image** are off; the **Save** button of a file still works.
+- **Write a CP/M program in the editor**: in Standard mode, write a program that starts with `ORG 0x0100`, press **Send to CP/M…** in the Source panel, choose a name (`PROG` at first) and press **Put on A: and switch to CP/M mode**. Z80 Lens assembles the source in the editor, puts it on disk A: as `PROG.COM`, and switches to CP/M mode. The Standard board is not loaded with the program. Then press **Run** and type `PROG`: execution stops at the first instruction of the program (a breakpoint is set at `0x0100`), so you can step through it from the start. The program is not counted as a change of the disk, and **Restore initial disk** removes it. A source that does not start at `0x0100`, or that goes past `0xCFFF`, is refused with the reason. Space in the middle of the source (a `DS`, or a second `ORG`) becomes `0x00` in the file. The names of the built-in commands cannot be used.
 - **Standard mode only**: the editor, **Assemble**, **Copy URL**, the samples and Intel HEX. Choosing a sample, or pasting a `#code=` link, asks whether to switch to Standard mode. Going into CP/M mode resets the Standard board; the source in the editor is kept.
 - The speed starts at 4 MHz. **Reset** starts the system again (a cold boot) and leaves the disks as they are.
 - To write your own program in C and put it on a disk, see [`os/cpm/`](./os/cpm/).
@@ -131,6 +132,18 @@ Press **CP/M** in the header (or open the page with `?mode=cpm`), then press **R
 ```sh
 cd os/cpm
 make
+```
+
+The smallest program to send from the editor prints one line with BDOS function 9 and returns to the prompt:
+
+```asm
+BDOS    EQU  0x0005
+        ORG  0x0100
+        LD   DE,TEXT
+        LD   C,9             ; BDOS 9: Print String
+        CALL BDOS
+        RET
+TEXT:   DB   "Hello from the editor!",0x0D,0x0A,"$"
 ```
 
 ## Local development

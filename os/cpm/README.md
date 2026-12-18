@@ -151,3 +151,25 @@ sdobjcopy -I ihex -O binary build/mine.ihx MINE.COM
 - The startup code (`apps/com_crt0.s`) puts the stack at the top of the TPA, clears the global variables, calls `main`, and does a warm boot when `main` returns.
 - Global variables with an initial value do not work (the startup code does not copy the values), and there is no C library: no `printf`, and no 16-bit multiplication or division.
 - The tests of this repository expect only the bundled files in `apps/` and `build/`, so keep your own files out of a commit.
+
+### In assembly, without SDCC
+
+A program in Z80 assembly needs no tools: write it in the editor of Z80 Lens (Standard mode) and press **Send to CP/M…** in the Source panel. Z80 Lens assembles it, puts it on disk A: as a `.COM` file with the name you choose, and switches to CP/M mode, with a breakpoint at `0x0100`.
+
+```asm
+BDOS    EQU  0x0005
+        ORG  0x0100
+        LD   DE,TEXT
+        LD   C,9             ; BDOS 9: Print String
+        CALL BDOS
+        RET
+TEXT:   DB   "Hello from the editor!",0x0D,0x0A,"$"
+```
+
+- The source must start at `0x0100` and end at `0xCFFF` or below. Space in the middle (a `DS`, or a second `ORG`) is `0x00` in the file; a `DS` at the end is not in the file.
+- `RET` goes back to the prompt (through a warm boot, like `JP 0`). The program starts with a small stack of the system (64 bytes); set `SP` yourself if you need more, and then end with `JP 0`.
+- In the explanation of Z80 Lens, a `CALL 0x0005` shows the name of the function, as in the table above.
+
+### Getting a file out
+
+Each file in the list of the **Disks** panel has a **Save** button. It downloads that one file as it is on the disk. CP/M keeps the size of a file in records of 128 bytes, so the downloaded file is a multiple of 128 bytes, and a text file ends with `0x1A` padding (`TYPE` stops at the first `0x1A`).
