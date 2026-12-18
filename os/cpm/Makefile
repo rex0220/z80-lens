@@ -19,11 +19,11 @@ OS_DATA := 0xF800
 CFLAGS := -mz80 --opt-code-size -Isrc
 LDFLAGS := -mz80 --no-std-crt0 --nostdlib --code-loc $(OS_BASE) --data-loc $(OS_DATA)
 
-OS_OBJECTS := obj/head.rel obj/bdos.rel obj/ccp.rel
+OS_OBJECTS := obj/head.rel obj/bdos.rel obj/bdos_file.rel obj/ccp.rel
 
 # ビルド済みが、どのソースから作ったものかを残す（build/zlos.cksum。POSIX の cksum の値）。
 # ソースを直して make し忘れると、テスト（tests/os/files.test.ts）が、値の違いで見つける。
-OS_SOURCES := Makefile src/head.s src/os.h src/bdos.c src/ccp.c
+OS_SOURCES := Makefile src/head.s src/os.h src/bdos.c src/bdos_file.c src/ccp.c
 
 .PHONY: all clean
 

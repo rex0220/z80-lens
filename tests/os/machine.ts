@@ -40,6 +40,17 @@ export async function assembleCom(source: string): Promise<Uint8Array> {
   return bytes;
 }
 
+/** 文字列を、1 文字 1 バイトのバイト列に。 */
+export function bytesOf(text: string): Uint8Array {
+  return Uint8Array.from(text, (character) => character.charCodeAt(0));
+}
+
+/** `NAME.EXT` を、FCB の 11 文字（空白で埋めた名前 8 + 拡張子 3）に。 */
+export function fcbName(name: string): string {
+  const [base = '', extension = ''] = name.split('.');
+  return base.padEnd(8, ' ') + extension.padEnd(3, ' ');
+}
+
 /** 1 回の `runBatch` で進める T ステートの数（4 MHz の 1 フレームほど）。 */
 const SLICE_T_STATES = 66_000;
 

@@ -72,8 +72,23 @@ u16 bdos(u8 function, u16 argument);
 void print(const char *text);
 void new_line(void);
 void read_line(u8 *buffer);
+void select_error(void);
 void os_cold(void);
 void os_warm(void);
+
+/* ---- bdos_file.c ---- */
+extern u8 dir_buffer[RECORD_SIZE];
+extern u8 allocation[DRIVE_COUNT * ALLOCATION_BYTES];
+void disk_reset(void);
+u8 file_open(u8 *fcb);
+u8 file_close(u8 *fcb);
+u8 file_search_first(u8 *fcb);
+u8 file_search_next(void);
+u8 file_delete(u8 *fcb);
+u8 file_read(u8 *fcb);
+u8 file_write(u8 *fcb);
+u8 file_make(u8 *fcb);
+u8 file_rename(u8 *fcb);
 
 /* ---- ccp.c ---- */
 void ccp(void);

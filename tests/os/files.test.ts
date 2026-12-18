@@ -88,7 +88,7 @@ function equate(name: string): number | undefined {
 
 describe('os/cpm のファイル', () => {
   it('ソースは、入口のアセンブリ・共通のヘッダ・C のファイル', () => {
-    expect(SOURCES).toEqual(['bdos.c', 'ccp.c', 'head.s', 'os.h']);
+    expect(SOURCES).toEqual(['bdos.c', 'bdos_file.c', 'ccp.c', 'head.s', 'os.h']);
   });
 
   it('どのソースと Makefile も、先頭の行が MIT のライセンスの印', () => {

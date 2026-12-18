@@ -155,8 +155,13 @@ describe('BIOS: ドライブを選ぶ（SELDSK）と、ディスクの表', () =
     }
     const last = areas[areas.length - 1];
     expect((last?.start ?? 0) + (last?.length ?? 0)).toBeLessThanOrEqual(end);
+    // ディレクトリの置き場と割り当ての場所は、BDOS のファイルの機能が使う変数（C の側にある）。
+    expect(dphA[4]).toBe(symbol(symbols, '_dir_buffer'));
+    expect(dphA[7]).toBe(symbol(symbols, '_allocation'));
     // 置き場の中に、ほかの変数（記号の一覧にある、C の変数）が入っていない。
-    const variables = [...symbols].filter(([name, address]) => name.startsWith('_') && address >= OS_DATA && address < end);
+    const variables = [...symbols].filter(
+      ([name, address]) => name.startsWith('_') && name !== '_dir_buffer' && name !== '_allocation' && address >= OS_DATA && address < end,
+    );
     expect(variables.length).toBeGreaterThan(0);
     for (const [name, address] of variables) {
       const inside = areas.some((area) => address >= area.start && address < area.start + area.length);

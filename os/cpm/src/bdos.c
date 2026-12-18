@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: MIT */
 /*
- * Z80 Lens DOS: BDOS の入口の振り分けと、コンソールの機能。
+ * Z80 Lens DOS: BDOS の入口の振り分けと、コンソールの機能（ファイルの機能は bdos_file.c）。
  *
  * プログラムは CALL 0x0005 で呼ぶ（C = 番号、DE = 引数）。head.s の入口が、OS のスタックに切り替えて
  * bdos() を呼ぶ。CCP は、C の関数として、じかに呼ぶ。
@@ -71,19 +71,26 @@ void read_line(u8 *buffer)
     con_out(CR);
 }
 
-/* 機能 13: A: を選び、読み書きの番地を既定（0x0080）に戻す。 */
+/* 機能 13: A: を選び、読み書きの番地を既定（0x0080）に戻す。ディスクについて覚えているものを捨てる。 */
 static void reset_system(void)
 {
     current_drive = 0;
     dma = DEFAULT_DMA;
+    disk_reset();
 }
 
-/* 機能 14: ドライブを選ぶ。無いドライブなら、文を出してウォームブート。 */
+/* 無いドライブを選んだ: 文を出してウォームブート（戻らない）。 */
+void select_error(void)
+{
+    print("\r\nBdos Err: Select\r\n");
+    warm_boot();
+}
+
+/* 機能 14: ドライブを選ぶ。 */
 static void select_drive(u8 drive)
 {
     if (drive >= DRIVE_COUNT) {
-        print("\r\nBdos Err: Select\r\n");
-        warm_boot();
+        select_error();
     }
     current_drive = drive;
     PAGE0_DRIVE = drive;
@@ -129,6 +136,24 @@ u16 bdos(u8 function, u16 argument)
     case 14: /* Select Disk */
         select_drive(low);
         return 0;
+    case 15: /* Open File */
+        return file_open(pointer);
+    case 16: /* Close File */
+        return file_close(pointer);
+    case 17: /* Search for First */
+        return file_search_first(pointer);
+    case 18: /* Search for Next */
+        return file_search_next();
+    case 19: /* Delete File */
+        return file_delete(pointer);
+    case 20: /* Read Sequential */
+        return file_read(pointer);
+    case 21: /* Write Sequential */
+        return file_write(pointer);
+    case 22: /* Make File */
+        return file_make(pointer);
+    case 23: /* Rename File */
+        return file_rename(pointer);
     case 25: /* Return Current Disk */
         return current_drive;
     case 26: /* Set DMA Address */

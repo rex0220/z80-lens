@@ -20,6 +20,8 @@
 	.globl	_os_warm
 	.globl	_ccp
 	.globl	_bdos
+	.globl	_dir_buffer
+	.globl	_allocation
 	.globl	s__DATA
 	.globl	l__DATA
 
@@ -132,7 +134,7 @@ wboot:
 	call	_os_warm
 	;; CCP へ続く
 
-;; CCP を、空のスタックから始める（プログラムが RET で戻ったときも、ここ）。CCP は戻らない。
+;; CCP を、空のスタックから始める。CCP は戻らない（戻ったら、始め直す）。
 ccp_start:
 	ld	sp, #STACK_TOP
 	call	_ccp
@@ -143,10 +145,11 @@ _warm_boot::
 	jp	wboot
 
 ;; void run_program(void) — 0x0100 のプログラムを呼ぶ。戻らない。
-;; プログラムには、小さなスタック（戻り先を 1 つ積んである）を渡す。RET で戻ると、CCP を始め直す。
+;; プログラムには、小さなスタック（戻り先を 1 つ積んである）を渡す。RET で戻ると、ウォームブート
+;; （JP 0・BDOS 0 で終わるのと同じ道。ディスクについて覚えているものを、捨てる）。
 _run_program::
 	ld	sp, #program_stack_top
-	ld	hl, #ccp_start
+	ld	hl, #wboot
 	push	hl
 	jp	TPA_START
 
@@ -345,10 +348,10 @@ dpb:
 ;; ドライブごとの表（DPH）。CP/M 2.2 の並び。
 dph_a:
 	.dw	_skew_table, 0, 0, 0
-	.dw	dir_buffer, dpb, check_a, allocation
+	.dw	_dir_buffer, dpb, check_a, _allocation
 dph_b:
 	.dw	_skew_table, 0, 0, 0
-	.dw	dir_buffer, dpb, check_b, allocation + 31
+	.dw	_dir_buffer, dpb, check_b, _allocation + 31
 
 ; ---------------------------------------------------------------------------
 ; 変数
@@ -365,7 +368,3 @@ check_b:
 	.ds	16
 	.ds	64			; プログラムに渡すスタック
 program_stack_top:
-dir_buffer:
-	.ds	128			; ディレクトリのセクタの置き場（ステップ 4 で、BDOS のファイルの機能が使う）
-allocation:
-	.ds	62			; ブロックの割り当てのビット（ドライブごとに 31 バイト）
