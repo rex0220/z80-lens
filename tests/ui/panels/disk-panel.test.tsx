@@ -1684,3 +1684,42 @@ describe('ページを離れる前の確かめ（beforeunload）', () => {
     expect(live()).toBe(1);
   });
 });
+
+describe('ファイルを足して始めたディスク（「CP/M へ送る…」。S3c-3 (c)）', () => {
+  function renderWithProgram(lang: Lang = 'ja') {
+    const workbench = new Workbench({
+      clock: new FakeClock(),
+      assembler: createAsm80Adapter(),
+      cpm: KIT,
+      cpmFiles: [{ name: 'PROG.COM', data: Uint8Array.from([0xC9]) }],
+    });
+    render(
+      <StrictMode>
+        <Harness workbench={workbench} saved={[]} options={{}} />
+      </StrictMode>,
+      { wrapper: langWrapper(lang) },
+    );
+    return workbench;
+  }
+
+  it('もとは「初期ディスク + PROG.COM」。一覧にあり、「変更あり」は出ない', () => {
+    renderWithProgram();
+    expect(origin('A')).toEqual({ kind: 'initial', text: '初期ディスク + PROG.COM' });
+    expect(files('A')).toContainEqual(['PROG.COM', '128']);
+    expect(dirtyBadge('A')).toBeNull();
+    expect(origin('B')).toEqual({ kind: 'blank', text: '空のディスク' });
+  });
+
+  it('英語でも、同じ形', () => {
+    renderWithProgram('en');
+    expect(origin('A')).toEqual({ kind: 'initial', text: 'Initial disk + PROG.COM' });
+  });
+
+  it('「初期ディスクに戻す」は、確かめずに、素の初期ディスクに戻す', () => {
+    const workbench = renderWithProgram();
+    fireEvent.click(button('A', '初期ディスクに戻す'));
+    expect(origin('A')).toEqual({ kind: 'initial', text: '初期ディスク' });
+    expect(listFiles(workbench.readDisk(0)).map(({ name }) => name)).toEqual(INITIAL_FILES.map(({ name }) => name));
+    expect(dirtyBadge('A')).toBeNull();
+  });
+});

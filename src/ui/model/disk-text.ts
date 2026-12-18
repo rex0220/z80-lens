@@ -5,6 +5,7 @@
 
 import type { WriteFileError } from '../../disk';
 import type { Messages } from '../i18n';
+import type { DiskOrigin } from './disk-view';
 import type { DiskResetKind } from './workbench';
 import { formatCount } from './format';
 
@@ -26,6 +27,19 @@ export type DiskMessage =
   | { readonly kind: 'error'; readonly error: 'in-past' }
   /** イメージをブラウザに渡せなかった（保存していない変更は、そのまま）。 */
   | { readonly kind: 'error'; readonly error: 'save-failed' };
+
+/**
+ * ドライブに入っているディスクのもとの表示。開いたイメージは、ファイルの名前。ファイルを足して始めた
+ * 初期ディスクは「初期ディスク + PROG.COM」の形。
+ */
+export function describeDiskOrigin(origin: DiskOrigin, t: Messages['disk']['origins']): string {
+  if (origin.kind === 'image') {
+    return origin.name;
+  }
+  const label = t[origin.kind];
+  const added = origin.kind === 'initial' ? (origin.added ?? []) : [];
+  return added.length > 0 ? `${label} + ${added.join(', ')}` : label;
+}
 
 /** 誤り（何も変えなかった）の知らせか。 */
 export function isDiskError(message: DiskMessage): boolean {

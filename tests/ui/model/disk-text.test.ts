@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { MESSAGES } from '../../../src/ui/i18n';
-import { describeDiskMessage, isDiskError } from '../../../src/ui/model/disk-text';
+import { describeDiskMessage, describeDiskOrigin, isDiskError } from '../../../src/ui/model/disk-text';
 import type { DiskMessage } from '../../../src/ui/model/disk-text';
 
 // ディスクのパネルの、操作の結果の文（docs/architecture.md S3b-8 (b)）。
@@ -69,5 +69,37 @@ describe('操作の結果の文', () => {
     expect(describeDiskMessage(message, ja)).toBe(japanese);
     expect(describeDiskMessage(message, en)).toBe(english);
     expect(isDiskError(message)).toBe(error);
+  });
+});
+
+describe('describeDiskOrigin（ディスクのもとの表示。S3c-3 (c)）', () => {
+  const jaOrigins = MESSAGES.ja.disk.origins;
+  const enOrigins = MESSAGES.en.disk.origins;
+
+  it('初期ディスクと、空のディスク', () => {
+    expect(describeDiskOrigin({ kind: 'initial' }, jaOrigins)).toBe('初期ディスク');
+    expect(describeDiskOrigin({ kind: 'initial' }, enOrigins)).toBe('Initial disk');
+    expect(describeDiskOrigin({ kind: 'blank' }, jaOrigins)).toBe('空のディスク');
+    expect(describeDiskOrigin({ kind: 'blank' }, enOrigins)).toBe('Blank disk');
+  });
+
+  it('開いたイメージは、ファイルの名前', () => {
+    expect(describeDiskOrigin({ kind: 'image', name: 'work.img' }, jaOrigins)).toBe('work.img');
+    expect(describeDiskOrigin({ kind: 'image', name: 'work.img' }, enOrigins)).toBe('work.img');
+  });
+
+  it('ファイルを足して始めた初期ディスクは、「初期ディスク + PROG.COM」', () => {
+    expect(describeDiskOrigin({ kind: 'initial', added: ['PROG.COM'] }, jaOrigins)).toBe('初期ディスク + PROG.COM');
+    expect(describeDiskOrigin({ kind: 'initial', added: ['PROG.COM'] }, enOrigins)).toBe('Initial disk + PROG.COM');
+  });
+
+  it('足したファイルが 2 つなら、「, 」で並べる', () => {
+    expect(describeDiskOrigin({ kind: 'initial', added: ['ONE.COM', 'TWO.COM'] }, jaOrigins)).toBe(
+      '初期ディスク + ONE.COM, TWO.COM',
+    );
+  });
+
+  it('足したファイルの並びが空なら、素の初期ディスクと同じ', () => {
+    expect(describeDiskOrigin({ kind: 'initial', added: [] }, jaOrigins)).toBe('初期ディスク');
   });
 });

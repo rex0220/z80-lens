@@ -16,12 +16,14 @@ export function driveLetter(drive: number): string {
 /**
  * ドライブに入っているディスクの、もと。
  *
- * - `initial`: 初期ディスク（`HELLO.COM` などが入っている）
+ * - `initial`: 初期ディスク（`HELLO.COM` などが入っている）。`added` があれば、そのファイルを足して始めた
+ *   （「CP/M へ送る…」のプログラム。docs/architecture.md S3c-3 (c)。名前は、ディスクでの名前）
  * - `blank`: 空のディスク
  * - `image`: 開いた（か、保存した）イメージのファイル
  */
 export type DiskOrigin =
-  | { readonly kind: 'initial' | 'blank' }
+  | { readonly kind: 'initial'; readonly added?: readonly string[] }
+  | { readonly kind: 'blank' }
   | { readonly kind: 'image'; readonly name: string };
 
 /** 写し（`WorkbenchSnapshot`）に入れる、ドライブ 1 つの状態。 */

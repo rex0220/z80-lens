@@ -3,7 +3,7 @@ import type { RefObject } from 'react';
 import { downloadBytes, readBytes } from '../browser-disk-file';
 import type { BinaryFile } from '../browser-disk-file';
 import { useMessages } from '../hooks/use-lang';
-import { describeDiskMessage, isDiskError } from '../model/disk-text';
+import { describeDiskMessage, describeDiskOrigin, isDiskError } from '../model/disk-text';
 import type { DiskMessage } from '../model/disk-text';
 import { DISK_IMAGE_ACCEPT, buildDiskView, checkHostFile, checkImageFile, driveLetter } from '../model/disk-view';
 import type { DiskDriveSnapshot } from '../model/disk-view';
@@ -248,7 +248,7 @@ function DriveCard({ workbench, drive, state, inPast, download, report }: DriveC
       <header className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
         <h3 className="m-0 font-mono text-sm font-semibold text-ink">{letter}:</h3>
         <span data-disk-origin={origin.kind} className="min-w-0 break-all text-sm text-muted">
-          {origin.kind === 'image' ? origin.name : t.disk.origins[origin.kind]}
+          {describeDiskOrigin(origin, t.disk.origins)}
         </span>
         {dirty ? (
           <span data-disk-dirty="" title={t.disk.dirtyTitle} className="text-xs font-semibold text-changed">

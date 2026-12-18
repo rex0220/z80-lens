@@ -6,7 +6,7 @@
 //
 // React にも DOM にも依存しない。時計とフレームの予約は FrameClock として外から受け取る。
 
-import type { AssembleError, AssembledProgram, AssemblerAdapter } from '../../assembler';
+import type { AssembleError, AssembledProgram, AssembledSegment, AssemblerAdapter } from '../../assembler';
 import { Board, KEY_COUNT, WatchSet, runBatch } from '../../core';
 import type {
   BoardMode,
@@ -22,6 +22,8 @@ import { parseIntelHex } from '../../loader';
 import type { IntelHexError, IntelHexProgram } from '../../loader';
 import { breakpointAddressOfLine, breakpointsOnLine, clampErrorLines } from './code-view';
 import { checkDiskImage, createBlankDisk, writeFile } from '../../disk';
+import { COM_EXTENSION } from './com-image';
+import { CPM_TPA_START } from './cpm-kit';
 import type { CpmKit } from './cpm-kit';
 import { diskImageFileName } from './disk-view';
 import type {
@@ -235,6 +237,26 @@ export type HexLoadOutcome =
   | { readonly status: 'loaded'; readonly program: HexLoadedProgram }
   | { readonly status: 'failed'; readonly error: IntelHexError };
 
+/**
+ * `assembleCom` の結果。
+ *
+ * - `'assembled'`: アセンブルが通った（ボードには載せていない）。`segments` は、番地の昇順の区切り
+ * - `'failed'`: エラーがあった（エラーは `assembleErrors` にも残る）
+ * - `'superseded'`: アセンブルの間に、エディタのソースが変わったか、ボードに別のものを載せ始めたので、
+ *   この結果は捨てた
+ */
+export type ComAssembleOutcome =
+  | { readonly status: 'assembled'; readonly segments: readonly AssembledSegment[] }
+  | { readonly status: 'failed'; readonly errors: readonly AssembleError[] }
+  | { readonly status: 'superseded' };
+
+/** 初期ディスクに足して始めるファイル（`WorkbenchOptions.cpmFiles`）。 */
+export interface CpmStartFile {
+  /** ファイルの名前（`PROG.COM`。8 文字 + 3 文字の大文字にして入れる）。 */
+  readonly name: string;
+  readonly data: Uint8Array;
+}
+
 export interface WorkbenchOptions {
   readonly clock: FrameClock;
   readonly assembler: AssemblerAdapter;
@@ -243,6 +265,13 @@ export interface WorkbenchOptions {
    * （docs/architecture.md S3b-8 (a)）。渡さなければ、標準モード。
    */
   readonly cpm?: CpmKit | undefined;
+  /**
+   * A: の初期ディスクに足して始めるファイル（「CP/M へ送る…」のプログラム。docs/architecture.md S3c-3 (c)）。
+   * 同じ名前のファイルがあれば、置き換える。足したファイルは、保存していない変更に数えない。
+   * プログラム（`.COM`）があれば、TPA の先頭（0x0100）にブレークポイントを置いて始める（実行すると、
+   * プログラムの 1 命令目の前で止まる）。CP/M モードだけ（`cpm` と一緒に渡す）。
+   */
+  readonly cpmFiles?: readonly CpmStartFile[] | undefined;
 }
 
 /** CP/M モードの速度（`SPEED_OPTIONS` の `id`）。当時の機械に近い 4 MHz で始める。 */
@@ -311,6 +340,9 @@ export class Workbench {
   /**
    * 標準モードでは、空のボードを作る。CP/M モード（`options.cpm`）では、OS を置き、A: に初期ディスクを
    * 入れて（B: は空のディスク）、コールドブートの入口から始める。速度は 4 MHz。
+   *
+   * @throws `cpmFiles` を、標準モードで渡した場合。`cpmFiles` のファイルが、初期ディスクに入らない場合
+   *   （名前が使えない・いっぱい）。
    */
   constructor(options: WorkbenchOptions) {
     this.assembler = options.assembler;
@@ -323,14 +355,25 @@ export class Workbench {
       this.handleFrame,
       speedSettingOf(this.speedId),
     );
-    if (this.cpm !== undefined) {
+    const startFiles = options.cpmFiles ?? [];
+    if (this.cpm === undefined) {
+      if (startFiles.length > 0) {
+        throw new Error('Workbench: cpmFiles needs the CP/M kit (cpm)');
+      }
+    } else {
       const { disk } = this.cpmOf('constructor');
+      const { image, added } = addStartFiles(this.cpm.createInitialDisk(), startFiles);
       // B: は、デバイスの始めのまま（空のディスク。全部 0xE5）。
-      disk.setMedium(DRIVE_A, this.cpm.createInitialDisk());
+      disk.setMedium(DRIVE_A, image);
       this.board.loadProgram(this.cpm.os);
       for (const [drive, origin] of INITIAL_ORIGINS.entries()) {
-        this.diskOrigins[drive] = origin;
+        // 足したファイルは、ディスクのもとに書く（入れた後の版を覚えるので、保存していない変更にはならない）。
+        this.diskOrigins[drive] =
+          drive === DRIVE_A && added.length > 0 ? Object.freeze({ kind: 'initial', added }) : origin;
         this.diskSavedVersions[drive] = disk.mediumVersion(drive);
+      }
+      if (added.some((name) => name.endsWith(`.${COM_EXTENSION}`))) {
+        this.breakpoints = new Set([CPM_TPA_START]);
       }
     }
     this.devices = readDevices(this.board);
@@ -401,6 +444,39 @@ export class Workbench {
    */
   loadPreset(source: string): Promise<LoadOutcome> {
     return this.load(source, true);
+  }
+
+  /**
+   * エディタの今のソースをアセンブルして、区切りを返す（「CP/M へ送る…」。docs/architecture.md S3c-3 (b)）。
+   * **ボードには載せない**: ボード・履歴・ブレークポイント・載っているプログラム・連続実行は、そのまま。
+   *
+   * エラーがあれば `assembleErrors` に残し、エディタを出す（`loadSource` の失敗と同じ）。通ったら、
+   * `assembleErrors` を空にする（エラーは、エディタのソースのもの。今のソースには無い）。
+   * アセンブルの間に、エディタのソースが変わったか、ボードに別のものを載せ始めたら（`loadSource`・
+   * `loadPreset`・`loadHex`）、何も変えずに `'superseded'`。
+   *
+   * @throws CP/M モードの場合。
+   */
+  async assembleCom(): Promise<ComAssembleOutcome> {
+    this.assertStandardMode('assembleCom');
+    const { source } = this;
+    const generation = this.loadGeneration;
+    const result = await this.assembler.assemble(source);
+    if (generation !== this.loadGeneration || source !== this.source) {
+      return { status: 'superseded' };
+    }
+    if (!result.ok) {
+      const errors = clampErrorLines(result.errors, source);
+      this.assembleErrors = Object.freeze(errors.slice());
+      this.sourceView = 'editor';
+      this.publish();
+      return { status: 'failed', errors: this.assembleErrors };
+    }
+    if (this.assembleErrors.length > 0) {
+      this.assembleErrors = NO_ERRORS;
+      this.publish();
+    }
+    return { status: 'assembled', segments: result.program.segments };
   }
 
   private async load(source: string, preset: boolean): Promise<LoadOutcome> {
@@ -1331,6 +1407,29 @@ function copyWatchTarget(target: WatchTarget): WatchTarget {
     case 'interrupt':
       return Object.freeze({ kind: 'interrupt', interrupt: target.interrupt });
   }
+}
+
+/**
+ * 初期ディスクのイメージに、始めのファイルを足す。
+ *
+ * @returns 足した後のイメージと、足したファイルの、ディスクでの名前（渡した順）。
+ * @throws 入らないファイルがある場合（名前が使えない・いっぱい）。
+ */
+function addStartFiles(
+  initial: Uint8Array,
+  files: readonly CpmStartFile[],
+): { readonly image: Uint8Array; readonly added: readonly string[] } {
+  let image = initial;
+  const added: string[] = [];
+  for (const file of files) {
+    const result = writeFile(image, file.name, file.data);
+    if (!result.ok) {
+      throw new Error(`Workbench: cannot put ${file.name} on the initial disk (${result.error})`);
+    }
+    image = result.image;
+    added.push(result.name);
+  }
+  return { image, added: Object.freeze(added) };
 }
 
 function speedSettingOf(id: string) {
