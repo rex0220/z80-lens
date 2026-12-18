@@ -3,9 +3,11 @@
 // src/explain/ は純粋な TypeScript で、core と assembler の公開の入口（各 index.ts）だけを import する。
 // UI（と将来の src/mcp/）は、ここからだけ import する。
 
+export { BDOS_ENTRY, BDOS_FUNCTIONS } from './bdos';
 export { explainStep } from './explain';
 export type {
   AddressSource,
+  BdosCall,
   BranchOutcome,
   ByteWrite,
   CpuFlagName,

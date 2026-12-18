@@ -7,7 +7,7 @@
 import { describe, expect, it } from 'vitest';
 import { Board, STANDARD_MEMORY_MAP, runBatch } from '../../../src/core';
 import type { BoardMode, CpuState, InterruptSource, MemoryRegion, StepResult } from '../../../src/core';
-import { explainStep } from '../../../src/explain';
+import { BDOS_FUNCTIONS, explainStep } from '../../../src/explain';
 import type { FlagReason, Operation, StepExplanation } from '../../../src/explain';
 import type { Messages } from '../../../src/ui/i18n';
 import { en } from '../../../src/ui/i18n/en';
@@ -942,6 +942,10 @@ describe('表のすべての並び', () => {
       // CP/M モードの仮想ディスク（Stage 3b）: ドライブ・トラック・セクタ・コマンド・データへ書く、ステータスを読む。
       ...[0x30, 0x31, 0x32, 0x33, 0x34].map((port): Setup => ({ program: [0xD3, port], mode: 'cpm' })),
       { program: [0xDB, 0x33], mode: 'cpm' },
+      // CP/M モードの BDOS の呼び出し（Stage 3c）: 21 個の機能と、無い番号。
+      ...[...BDOS_FUNCTIONS.keys(), 40].map(
+        (number): Setup => ({ program: [0xCD, 0x05, 0x00], state: { C: number, SP: 0xA000 }, mode: 'cpm' }),
+      ),
     ];
     for (const setup of extra) {
       describeExplanation(explain(setup), t);
@@ -1037,6 +1041,108 @@ describe('帯に出すもの（buildExplainBand）', () => {
         en.explain,
       ),
     ).toEqual({ kind: 'failed', text: 'This step could not be explained' });
+  });
+});
+
+describe('BDOS の呼び出し（CP/M モードの CALL 0x0005。S3c-4）', () => {
+  /** `C` に番号を入れて、0x0100 の `CALL 0x0005` を実行する。 */
+  const bdos = (number: number, mode: BoardMode = 'cpm'): Setup => ({
+    program: [0xCD, 0x05, 0x00],
+    origin: 0x0100,
+    state: { C: number, SP: 0xD000 },
+    mode,
+  });
+
+  it('機能の名前と短い説明を、「実際の値」の初めの行に出す（日英）', () => {
+    expect(lines(bdos(9)).values).toEqual([
+      'BDOS 9: Print String（DE からの文字を、$ の前まで出す）',
+      '(0xCFFE) = 0x0103 ← PC',
+      'SP: 0xD000 → 0xCFFE',
+      'PC: 0x0100 → 0x0005',
+    ]);
+    expect(lines(bdos(9), en).values[0]).toBe('BDOS 9: Print String (writes the characters from DE up to the $)');
+    expect(lines(bdos(26)).values[0]).toBe('BDOS 26: Set DMA Address（DMA（ファイルの中身を読み書きする番地）を DE にする）');
+    expect(lines(bdos(0), en).values[0]).toBe('BDOS 0: System Reset (ends the program and goes back to the prompt)');
+  });
+
+  it('見出し・意味・T ステートは、ふつうの CALL と同じ', () => {
+    const result = lines(bdos(9));
+    expect(result.title).toBe('0x0100  CALL 0x0005');
+    expect(result.meaning).toBe('0x0005 のサブルーチンを呼ぶ（戻り先を積んで飛ぶ）');
+    expect(result.tStates).toBe('17 T');
+    expect(result.flags).toEqual([]);
+  });
+
+  it.each([3, 24, 40, 255])('Z80 Lens DOS に無い番号（%i）は、無いと書く（日英）', (number) => {
+    expect(lines(bdos(number)).values[0]).toBe(`BDOS ${number}: Z80 Lens DOS には無い機能（何もせず、A = 0xFF を返す）`);
+    expect(lines(bdos(number), en).values[0]).toBe(
+      `BDOS ${number}: not a function of Z80 Lens DOS (it does nothing and returns A = 0xFF)`,
+    );
+  });
+
+  it('条件付きの CALL でも、初めの行（判定の文の前）', () => {
+    const taken = lines({ program: [0xCC, 0x05, 0x00], origin: 0x0100, state: { C: 2, F: 0x40, SP: 0xD000 }, mode: 'cpm' });
+    expect(taken.values).toEqual([
+      'BDOS 2: Console Output（E の文字を出す）',
+      'Z = 1 なので Z が成立 → 0x0005 へ',
+      '(0xCFFE) = 0x0103 ← PC',
+      'SP: 0xD000 → 0xCFFE',
+    ]);
+    const notTaken = lines({ program: [0xC4, 0x05, 0x00], origin: 0x0100, state: { C: 2, F: 0x40, SP: 0xD000 }, mode: 'cpm' });
+    expect(notTaken.values).toEqual(['Z = 1 なので NZ は不成立 → 次の 0x0103 へ']);
+  });
+
+  it('標準モードでは出さない（モードを渡さないときも）', () => {
+    const plain = ['(0xCFFE) = 0x0103 ← PC', 'SP: 0xD000 → 0xCFFE', 'PC: 0x0100 → 0x0005'];
+    expect(lines(bdos(9, 'standard')).values).toEqual(plain);
+    expect(lines({ program: [0xCD, 0x05, 0x00], origin: 0x0100, state: { C: 9, SP: 0xD000 } }).values).toEqual(plain);
+  });
+
+  it('解説の帯（buildExplainBand）は、スナップショットのモードで見分ける', () => {
+    const machine = createTestMachine({
+      regions: STANDARD_MEMORY_MAP,
+      program: [0xCD, 0x05, 0x00],
+      origin: 0x0100,
+      state: { C: 9, SP: 0xD000 },
+    });
+    const lastStep = machine.step();
+    const source = { running: false, speedId: SPEED_OPTIONS[0]?.id ?? '', lastStep, cpu: machine.state() };
+    const first = (band: ExplainBand): string | undefined => (band.kind === 'explained' ? band.lines.values[0] : band.kind);
+    expect(first(buildExplainBand({ ...source, mode: 'cpm' }, ja.explain))).toBe(
+      'BDOS 9: Print String（DE からの文字を、$ の前まで出す）',
+    );
+    expect(first(buildExplainBand({ ...source, mode: 'standard' }, ja.explain))).toBe('(0xCFFE) = 0x0103 ← PC');
+    expect(first(buildExplainBand(source, ja.explain))).toBe('(0xCFFE) = 0x0103 ← PC');
+  });
+
+  it('短い説明は、21 個の機能のすべてにあり、ほかの番号には無い（日英）', () => {
+    const numbers = [...BDOS_FUNCTIONS.keys()].map(String);
+    expect(Object.keys(ja.explain.bdos.functions)).toEqual(numbers);
+    expect(Object.keys(en.explain.bdos.functions)).toEqual(numbers);
+    for (const [number, name] of BDOS_FUNCTIONS) {
+      const japanese = lines(bdos(number)).values[0] ?? '';
+      const english = lines(bdos(number), en).values[0] ?? '';
+      expect(japanese.startsWith(`BDOS ${number}: ${name}（`)).toBe(true);
+      expect(english.startsWith(`BDOS ${number}: ${name} (`)).toBe(true);
+      expect(english).not.toMatch(JAPANESE);
+      expect(japanese).toMatch(JAPANESE);
+    }
+  });
+
+  it('説明の無い機能（辞書の抜け）は、説明できなかったことにする（画面を止めない）', () => {
+    const machine = createTestMachine({
+      regions: STANDARD_MEMORY_MAP,
+      program: [0xCD, 0x05, 0x00],
+      origin: 0x0100,
+      state: { C: 9, SP: 0xD000 },
+    });
+    const lastStep = machine.step();
+    const broken = { ...ja.explain, bdos: { ...ja.explain.bdos, functions: {} } };
+    const band = buildExplainBand(
+      { running: false, speedId: SPEED_OPTIONS[0]?.id ?? '', lastStep, cpu: machine.state(), mode: 'cpm' },
+      broken,
+    );
+    expect(band).toEqual({ kind: 'failed', text: ja.explain.failed });
   });
 });
 

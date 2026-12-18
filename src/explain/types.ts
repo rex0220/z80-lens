@@ -358,6 +358,16 @@ export interface DataFlow {
   readonly role: FlowRole;
 }
 
+/**
+ * CP/M モードの BDOS の呼び出し（`CALL 0x0005`。docs/architecture.md S3c-4）。
+ */
+export interface BdosCall {
+  /** 機能の番号（実行の前の `C`）。 */
+  readonly number: number;
+  /** 機能の名前（英語。`Print String` など）。Z80 Lens DOS に無い番号では undefined。 */
+  readonly name: string | undefined;
+}
+
 export interface InstructionExplanation {
   /** 逆アセンブルの文（`ADD A,(IX+0x05)`）。 */
   readonly text: string;
@@ -366,6 +376,11 @@ export interface InstructionExplanation {
   readonly group: InstructionGroup;
   readonly operation: Operation;
   readonly branch: BranchOutcome | undefined;
+  /**
+   * BDOS の呼び出しなら、その機能。CP/M モードで、`CALL` が実際に `0x0005` を呼んだときだけ
+   * （標準モードと、ほかの命令では undefined）。
+   */
+  readonly bdos: BdosCall | undefined;
 }
 
 export interface InterruptExplanation {

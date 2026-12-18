@@ -925,6 +925,39 @@ export const en = {
     tStatesNotTaken: (count: string) => `${count} ${plural(count, 'T-state', 'T-states')} (not taken)`,
     tStatesRepeating: (count: string) => `${count} ${plural(count, 'T-state', 'T-states')} (repeating)`,
     tStatesDone: (count: string) => `${count} ${plural(count, 'T-state', 'T-states')} (finished)`,
+
+    /**
+     * CP/M モードの BDOS の呼び出し（`CALL 0x0005`）の行。機能の名前は英語のまま、かっこの中の説明は、
+     * 表示の言語。`functions` は、Z80 Lens DOS が持つ機能の番号 → 短い説明。
+     */
+    bdos: {
+      known: (number: string, name: string, description: string) => `BDOS ${number}: ${name} (${description})`,
+      unknown: (number: string) =>
+        `BDOS ${number}: not a function of Z80 Lens DOS (it does nothing and returns A = 0xFF)`,
+      functions: {
+        0: 'ends the program and goes back to the prompt',
+        1: 'waits for a character and shows it; A = the character',
+        2: 'writes the character in E',
+        6: 'E = 0xFF reads a character (A = 0 if there is none); any other E is written',
+        9: 'writes the characters from DE up to the $',
+        10: 'reads a line into the buffer at DE',
+        11: 'A = 0xFF if a character is waiting, 0x00 if not',
+        12: 'HL = 0x0022 (CP/M 2.2)',
+        13: 'selects A:, sets the DMA address to 0x0080 and forgets what it knows about the disks',
+        14: 'selects the drive in E (0 = A:, 1 = B:)',
+        15: 'opens the file named in the FCB at DE',
+        16: 'closes the file of the FCB at DE',
+        17: 'finds the first file that matches the FCB at DE (? matches any character)',
+        18: 'finds the next file that matches',
+        19: 'deletes the files that match the FCB at DE',
+        20: 'reads the next 128 bytes of the file to the DMA address',
+        21: 'writes 128 bytes from the DMA address to the file',
+        22: 'makes a new, empty file named in the FCB at DE',
+        23: 'renames a file (the FCB at DE holds the old name, then the new name)',
+        25: 'A = the current drive (0 = A:, 1 = B:)',
+        26: 'sets the DMA address (where file data is read and written) to DE',
+      } as Readonly<Record<number, string>>,
+    },
   },
 };
 

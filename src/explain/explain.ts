@@ -4,6 +4,7 @@ import { disassemble } from '../assembler';
 import { decodeInstruction } from '../core';
 import type { BoardMode, CpuState, StepResult } from '../core';
 import { explainAccumulator, explainAlu8, explainAlu16, explainIncDec8, explainIncDec16 } from './arithmetic';
+import { bdosCallOf } from './bdos';
 import { explainBlock } from './block';
 import { explainCallReturn, explainDjnz, explainJump } from './branch';
 import { Explainer, hex } from './explainer';
@@ -68,7 +69,8 @@ function parsed(mnemonic: string): ParsedMnemonic {
  * @param step 説明するステップ（スナップショットの `lastStep`）。
  * @param after `step` の直後の状態（スナップショットの `cpu`）。
  * @param mode ボードのモード（`board.mode`）。番地の領域（ROM・RAM）とポートの機器を、このモードの
- *             割り当てで答える。既定は標準モード。
+ *             割り当てで答える。CP/M モードでは、`CALL 0x0005` を BDOS の呼び出しとして見分ける
+ *             （`instruction.bdos`）。既定は標準モード。
  * @throws `step` と `after` が組でない場合（記録に無い読み書きを意味の表が求めたとき）。
  */
 export function explainStep(
@@ -103,6 +105,7 @@ export function explainStep(
           group: mnemonic.group,
           operation: mnemonic.operation,
           branch: x.branch,
+          bdos: bdosCallOf(mode, mnemonic.operation, x.branch, before.C),
         },
         interrupt: undefined,
         inputs: x.inputs,

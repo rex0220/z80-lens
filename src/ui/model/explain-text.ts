@@ -10,6 +10,7 @@ import { REGISTER_LABELS } from '../../core';
 import type { BoardMode, Condition, CpuState, StepResult } from '../../core';
 import { explainStep } from '../../explain';
 import type {
+  BdosCall,
   BranchOutcome,
   FlagExplanation,
   FlagName,
@@ -166,6 +167,10 @@ function describeInstruction(
   });
 
   const values = new ValueLines(t);
+  if (instruction.bdos !== undefined) {
+    // BDOS の呼び出し（CP/M モードの `CALL 0x0005`）: どの機能かを、初めに書く。
+    values.add(bdosLine(instruction.bdos, t));
+  }
   const next = hexValue(explanation.address + explanation.bytes.length, 16);
   if (branch?.kind === 'jump' && condition !== undefined) {
     // 条件の判定を先に書き、その後に、積んだ・取り出した値を書く。PC の行き先は判定の文が示す。
@@ -189,6 +194,18 @@ function describeInstruction(
     flags: flagLines(explanation.flags, reasonContext(instruction, operands), t),
     tStates: tStatesText(explanation.tStates, branch, t),
   };
+}
+
+/**
+ * BDOS の機能の行（`BDOS 9: Print String（DE からの文字を、$ の前まで出す）`）。名前は英語のまま
+ * （CP/M の決まった呼び名）、かっこの中の説明は、表示の言語。Z80 Lens DOS に無い番号は、無いと書く。
+ */
+function bdosLine(bdos: BdosCall, t: ExplainMessages): string {
+  const number = String(bdos.number);
+  if (bdos.name === undefined) {
+    return t.bdos.unknown(number);
+  }
+  return t.bdos.known(number, bdos.name, required(t.bdos.functions[bdos.number], 'BDOS function description'));
 }
 
 /** 逆アセンブルした文の被演算子（`LD (IX+0x05),0x2A` → `(IX+0x05)`、`0x2A`）。 */
