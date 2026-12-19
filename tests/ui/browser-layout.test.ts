@@ -147,15 +147,19 @@ describe('rememberLayoutChoice', () => {
     expect(browser.stored.get(LAYOUT_STORAGE_KEYS.standard)).toBe('learn');
   });
 
-  it.each(MODES)('localStorage が例外を出しても落ちない。取り出しも書き込みも、やり直さない（%s）', (mode) => {
-    // 取り出すだけで例外: 取り出しは 1 回。
-    const access = fakeBrowser({}, 'access');
-    expect(() => rememberLayoutChoice(mode, 'learn', access)).not.toThrow();
-    expect(access.calls).toEqual(['localStorage']);
-    // 呼ぶと例外: 取り出しも書き込みも 1 回。
-    const calls = fakeBrowser({}, 'calls');
-    expect(() => rememberLayoutChoice(mode, 'learn', calls)).not.toThrow();
-    expect(calls.calls).toEqual(['localStorage', `set ${LAYOUT_STORAGE_KEYS[mode]} learn`]);
-    expect(calls.stored.size).toBe(0);
+  it.each(MODES)('localStorage が例外を出しても落ちない。取り出しも書き込みも、やり直さない（%s。選べる並びのすべて）', (mode) => {
+    // 選んだ並びによって、扱いが変わらないこと（CP/M モードだけの OS 用も含める）。並びごとに、新しい偽物で見る。
+    expect(layoutChoices(mode)).toHaveLength(mode === 'standard' ? 3 : 4);
+    for (const choice of layoutChoices(mode)) {
+      // 取り出すだけで例外: 取り出しは 1 回。
+      const access = fakeBrowser({}, 'access');
+      expect(() => rememberLayoutChoice(mode, choice, access)).not.toThrow();
+      expect([choice, access.calls]).toEqual([choice, ['localStorage']]);
+      // 呼ぶと例外: 取り出しも書き込みも 1 回。
+      const calls = fakeBrowser({}, 'calls');
+      expect(() => rememberLayoutChoice(mode, choice, calls)).not.toThrow();
+      expect([choice, calls.calls]).toEqual([choice, ['localStorage', `set ${LAYOUT_STORAGE_KEYS[mode]} ${choice}`]]);
+      expect(calls.stored.size).toBe(0);
+    }
   });
 });
