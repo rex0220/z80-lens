@@ -76,7 +76,8 @@ const REST_CLASS = 'flex flex-col gap-3 rounded-b-lg border border-t-0 border-li
  * 「検索」のボタン｜Watchpoint の開閉のボタン｜状態。開いた検索の欄と Watchpoint の一覧は、
  * その下の行に、横いっぱいに入る（開いた順ではなく、検索の欄が上）。
  *
- * 下に伸びる高さには、上限がある（全体で 13.75rem。1 行目の 2.75rem を除いて、11rem = 176 px）。
+ * 下に伸びる高さには、上限がある（全体で 13.75rem = 220 px。1 行目は中身の高さで、測ると 43 px なので、
+ * 下に伸びるのは、残りの約 177 px。docs/architecture.md SU2-7 のステップ 4）。
  * 1 行目は中身の高さのまま、下の行は、上限を越えるぶんだけ縮み、その中でスクロールする
  * （Watchpoint を足しても、下の区画は、それ以上は押されない）。
  */

@@ -217,7 +217,7 @@ export function MemoryPanel({ workbench, snapshot }: MemoryPanelProps) {
 
   // 直前の命令が読み書きした場所が見えていなければ、そこへ移動する。
   // 命令も追いかけの設定も変わらず、枠の高さだけが変わったとき（1 画面の並びで、区画の高さが変わった。
-  // docs/architecture.md SU2-7）は、前の高さで、その場所が見えていた時だけ、見え続けるように動かす。
+  // docs/architecture.md SU2-8 (a)）は、前の高さで、その場所が見えていた時だけ、見え続けるように動かす。
   // 見えていなければ（番地の欄や、スクロールで、利用者が動かした）、そのままにする。
   const followed = useRef<{ readonly lastStep: typeof lastStep; readonly follow: boolean; readonly height: number }>(
     undefined,

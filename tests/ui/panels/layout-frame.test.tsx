@@ -804,6 +804,57 @@ describe.each(MODES)('並びが切り替わっても、部品は同じ（%s）',
   });
 });
 
+describe('CP/M モード: 両方のドライブにファイルが無いとき（過去の位置で、ディスクの中に Tab で入るものが無くなる）', () => {
+  it.each([
+    ['3 列', [WIDE_QUERY, MEDIUM_QUERY]],
+    ['2 列', [MEDIUM_QUERY]],
+  ] as const)('過去の位置では、ディスクの置き場所が、見えているあいだ、Tab の順に入る（%s の形）', (_name, queries) => {
+    media.install(queries);
+    const workbench = new Workbench({ clock: new FakeClock(), assembler: createAsm80Adapter(), cpm: KIT });
+    expect(workbench.resetDisk(0, 'blank')).toBe(true);
+    expect(workbench.resetDisk(1, 'blank')).toBe(true);
+    render(<CpmApp workbench={workbench} initialLang="ja" onLeave={() => undefined} />);
+    const disk = slot('disk');
+    const buttons = (): HTMLButtonElement[] => Array.from(disk.querySelectorAll<HTMLButtonElement>('button'));
+    const expectEmpty = (): void => {
+      expect(disk.querySelectorAll('[data-disk-drive]')).toHaveLength(2);
+      expect(disk.querySelectorAll('[data-disk-files="none"]')).toHaveLength(2);
+      expect(disk.querySelectorAll('[data-disk-save-file]')).toHaveLength(0);
+    };
+
+    // 最新の位置: ディスクの操作が押せるので、置き場所は Tab の順に入らない。
+    fireEvent.click(tab('disk'));
+    expectEmpty();
+    expect(buttons().filter((button) => !button.disabled).length).toBeGreaterThan(0);
+    expect([disk.hasAttribute('inert'), slotTabIndex('disk')]).toEqual([false, '-1']);
+
+    // 見えていないあいだに、過去の位置へ移る。
+    fireEvent.click(tab('terminal'));
+    act(() => {
+      workbench.step();
+      workbench.step();
+      workbench.stepBack();
+    });
+    expect([disk.hasAttribute('inert'), slotTabIndex('disk')]).toEqual([true, '-1']);
+
+    // 選ぶと、中のボタンはすべて止まっていて、置き場所そのものが Tab の順に入る（前回の再現の手順）。
+    fireEvent.click(tab('disk'));
+    expect(slot('disk')).toBe(disk);
+    expectEmpty();
+    expect(buttons().length).toBeGreaterThan(0);
+    expect(buttons().filter((button) => !button.disabled)).toEqual([]);
+    expect([disk.hasAttribute('inert'), slotTabIndex('disk')]).toEqual([false, '0']);
+
+    // 最新へ戻れば、中の操作がまた押せるので、外れる。
+    act(() => {
+      workbench.goToLatest();
+    });
+    expectEmpty();
+    expect(buttons().filter((button) => !button.disabled).length).toBeGreaterThan(0);
+    expect([disk.hasAttribute('inert'), slotTabIndex('disk')]).toEqual([false, '-1']);
+  });
+});
+
 describe('CP/M モード: 戻る前の確かめを、やめたとき', () => {
   /** ディスクに、保存していない変更を作る（戻る前に、確かめを出すように）。 */
   function makeDirty(workbench: Workbench): void {

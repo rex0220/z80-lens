@@ -330,6 +330,26 @@ describe('scrollTopToReveal', () => {
     expect(scrollTopToReveal(0x01A0, TOP, SIXTEEN_ROWS + 22)).toBeUndefined();
   });
 
+  // スクロールの位置と高さの、両方に端数があるとき（実際のブラウザの高さは、行の高さの倍数とは限らない）。
+  // 26 行目の下の端は 27 行ぶん。見えている範囲の下の端（位置 + 高さ）と、ピクセルで比べる。
+  const ROW_26_BOTTOM = 27 * MEMORY_ROW_HEIGHT;
+  it.each([1, 5, 11, 21, 0.25, 21.75])('位置の端数が %d px で、高さの端数と打ち消し合って、下の端にちょうど届く', (offset) => {
+    const top = TOP + offset;
+    const height = ROW_26_BOTTOM - top;
+    expect(Number.isInteger(height / MEMORY_ROW_HEIGHT)).toBe(false);
+    expect(scrollTopToReveal(0x01A0, top, height)).toBeUndefined();
+    expect(scrollTopToReveal(0x01A0, top, height + 1)).toBeUndefined();
+    expect(scrollTopToReveal(0x01A0, top, height - 1)).toBe(24 * MEMORY_ROW_HEIGHT);
+    expect(scrollTopToReveal(0x01A0, top, height - 0.25)).toBe(24 * MEMORY_ROW_HEIGHT);
+  });
+
+  it('表の最後の行でも、高さの端数を切り捨てない', () => {
+    const top = (0xFFF - 16) * MEMORY_ROW_HEIGHT + 1;
+    const height = 0x1000 * MEMORY_ROW_HEIGHT - top;
+    expect(scrollTopToReveal(0xFFFF, top, height)).toBeUndefined();
+    expect(scrollTopToReveal(0xFFFF, top, height - 1)).toBe((0xFFF - 2) * MEMORY_ROW_HEIGHT);
+  });
+
   it.each([0, -1, Number.NaN, Number.POSITIVE_INFINITY])(
     '高さが測れない（%d）ときは、16 行が見えているとみなす',
     (height) => {

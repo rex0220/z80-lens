@@ -10,7 +10,7 @@ import { MemoryPanel } from '../../../src/ui/panels/MemoryPanel';
 import { FakeClock } from '../../helpers/fake-clock';
 import { langWrapper } from '../../helpers/lang-wrapper';
 
-// 枠の高さだけが変わったときの、追いかけの動き（docs/architecture.md SU2-7 の、初回レビューへの対応）。
+// 枠の高さだけが変わったときの、追いかけの動き（docs/architecture.md SU2-8 (a)。初回レビューへの対応）。
 // 1 画面の並びでは、解説の図や検索の欄を開く、形が変わる、などで、メモリと逆アセンブルの枠の高さが変わる。
 // - 前の高さで、追いかける場所（読み書きした場所・次に実行する行）が見えていれば、見え続けるように動かす
 // - 見えていなければ（利用者が、番地の欄やスクロールで動かした）、動かさない
@@ -203,13 +203,26 @@ describe('逆アセンブル: 枠の高さだけが変わったとき', () => {
     return {
       workbench,
       frame,
-      /** 次に実行する行の、一覧の中の位置（0 から）。見出しの行が 1、一覧の初めの行が 2。 */
+      /**
+       * 次に実行する行の、一覧の中の位置（0 から。上から何行目の高さにあるか）。見える行だけを描くので、
+       * 表の中の並びを上から数える: 前の空き行は、その高さの行数ぶん、区切りの行も 1 行（読み上げ用の
+       * 行番号 `aria-rowindex` は、区切りの行を数えないので、使えない）。
+       */
       currentIndex(): number {
-        const row = frame.querySelector('tr[data-current="true"]');
-        if (row === null) {
-          throw new Error('次に実行する行が無い');
+        let index = 0;
+        for (const row of frame.querySelectorAll<HTMLElement>('tbody > tr')) {
+          if (row.getAttribute('data-current') === 'true') {
+            return index;
+          }
+          if (row.hasAttribute('data-address') || row.hasAttribute('data-gap')) {
+            index += 1;
+          } else {
+            const lines = Number.parseFloat(row.style.height) / DISASSEMBLY_ROW_HEIGHT;
+            expect(Number.isInteger(lines)).toBe(true);
+            index += lines;
+          }
         }
-        return Number(row.getAttribute('aria-rowindex')) - 2;
+        throw new Error('次に実行する行が無い');
       },
       step(times: number): void {
         for (let count = 0; count < times; count += 1) {
@@ -242,6 +255,7 @@ describe('逆アセンブル: 枠の高さだけが変わったとき', () => {
   it('前の高さで見えていた実行中の行は、低くなって隠れるなら、見えるように動かす', async () => {
     const view = await create();
     view.step(8);
+    // 0x0000 から並ぶ NOP の一覧（区切りの行は無い）: 0x0008 は 9 行目。
     expect(view.currentIndex()).toBe(8);
     const top = view.frame.scrollTop;
     expectRowVisible(view.frame, 8, DISASSEMBLY_ROW_HEIGHT, DISASSEMBLY_ROWS * DISASSEMBLY_ROW_HEIGHT);
@@ -257,12 +271,28 @@ describe('逆アセンブル: 枠の高さだけが変わったとき', () => {
     const view = await create('        ORG  0x0000\n        JP   0x8000\n');
     view.step(1);
     expect(view.workbench.getSnapshot().cpu.PC).toBe(0x8000);
+    // 一覧は、プログラム（JP の 1 行）、区切りの行、PC から先、の順: 実行中の行は 3 行目。
     const index = view.currentIndex();
+    expect(index).toBe(2);
+    const current = view.frame.querySelector('tr[data-current="true"]');
+    expect(current?.getAttribute('data-address')).toBe('8000');
+    expect(current?.previousElementSibling?.getAttribute('data-gap')).toBe('true');
     view.frame.scrollTop = 20 * DISASSEMBLY_ROW_HEIGHT;
     fireEvent.scroll(view.frame);
     view.step(1);
     expect(view.workbench.getSnapshot().cpu.PC).toBe(0x8001);
+    expect(view.frame.querySelector('tr[data-current="true"]')?.getAttribute('data-address')).toBe('8001');
     expect(view.currentIndex()).toBe(index);
     expectRowVisible(view.frame, index, DISASSEMBLY_ROW_HEIGHT, DISASSEMBLY_ROWS * DISASSEMBLY_ROW_HEIGHT);
+  });
+
+  it('前の空き行も数える: 一覧の奥の行へ動いた後も、実行中の行の全体が見える', async () => {
+    // 0x0000 から NOP が 300 行。200 行目あたりまで進めると、上の行は描かず、空き行 1 つにまとめる。
+    const view = await create();
+    view.step(200);
+    expect(view.workbench.getSnapshot().cpu.PC).toBe(200);
+    expect(view.frame.querySelector('tbody > tr:first-child')?.hasAttribute('data-address')).toBe(false);
+    expect(view.currentIndex()).toBe(200);
+    expectRowVisible(view.frame, 200, DISASSEMBLY_ROW_HEIGHT, DISASSEMBLY_ROWS * DISASSEMBLY_ROW_HEIGHT);
   });
 });

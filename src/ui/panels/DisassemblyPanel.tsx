@@ -176,7 +176,7 @@ export function DisassemblyPanel({ workbench, snapshot }: DisassemblyPanelProps)
   // スクロールのイベントは急がない更新として後で反映されるので、連続実行のスナップショットが
   // 先に描かれると、state だけが古いままになり、見えている行（実行中の行も）を描かないことがある。
   // 次に実行する行が変わらず、枠の高さだけが変わったとき（1 画面の並びで、区画の高さが変わった。
-  // docs/architecture.md SU2-7）は、前の高さで、その行が見えていた時だけ、見え続けるように動かす
+  // docs/architecture.md SU2-8 (a)）は、前の高さで、その行が見えていた時だけ、見え続けるように動かす
   // （利用者がスクロールで動かしていれば、そのままにする）。
   const pc = cpu.PC;
   const followed = useRef<{
