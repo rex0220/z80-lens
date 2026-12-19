@@ -2,12 +2,15 @@ import { act, cleanup, render } from '@testing-library/react';
 import { Profiler, StrictMode, useLayoutEffect } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { useLayoutShape } from '../../../src/ui/hooks/use-layout-shape';
-import { DEBUG_LAYOUT } from '../../../src/ui/model/layout';
+import { DEBUG_LAYOUT, LEARN_LAYOUT, OS_LAYOUT } from '../../../src/ui/model/layout';
+import type { LayoutDef } from '../../../src/ui/model/layout';
 
 // 今の画面の大きさで使う、並びの形（docs/architecture.md SU2-3 (g)）。ブラウザへの問い合わせ（matchMedia）を偽る。
 
 const WIDE = '(min-width: 96rem) and (min-height: 50rem)';
 const MEDIUM = '(min-width: 80rem) and (min-height: 50rem)';
+/** OS の操作用の並びの、ただ 1 つの形の条件。 */
+const OS_WIDE = '(min-width: 90rem) and (min-height: 50rem)';
 
 class FakeQueryList {
   readonly media: string;
@@ -59,6 +62,16 @@ function setMatching(queries: readonly string[]): void {
 function Probe() {
   const shape = useLayoutShape(DEBUG_LAYOUT);
   return <p data-shape={shape?.id ?? 'stacked'} />;
+}
+
+/** 渡された並びの形。形の名前と、列の指定（同じ名前の形でも、並びごとに表が違う）を出す。 */
+function LayoutProbe({ layout }: { readonly layout: LayoutDef | undefined }) {
+  const shape = useLayoutShape(layout);
+  return <p data-shape={shape?.id ?? 'stacked'} data-columns={shape?.columns ?? ''} />;
+}
+
+function columns(): string | undefined {
+  return document.querySelector<HTMLElement>('[data-shape]')?.dataset.columns;
 }
 
 /**
@@ -264,5 +277,74 @@ describe('今の画面の大きさで使う形', () => {
     Object.defineProperty(window, 'matchMedia', { configurable: true, writable: true, value: undefined });
     render(<Probe />);
     expect(shown()).toBe('stacked');
+  });
+});
+
+describe('並びが無いとき・並びを替えたとき（docs/architecture.md SU3-3 (d)）', () => {
+  it('並びが無ければ（縦に積む並びを選んだ）、条件に当てはまっていても、問い合わせを作らずに、縦に積む並び', () => {
+    matching = new Set([WIDE, MEDIUM, OS_WIDE]);
+    render(
+      <StrictMode>
+        <LayoutProbe layout={undefined} />
+      </StrictMode>,
+    );
+    expect(shown()).toBe('stacked');
+    expect(lists).toEqual([]);
+    expect(reads).toBe(0);
+  });
+
+  it('並びを替えると、その並びの問い合わせを作り、聞くのは、その問い合わせだけ', () => {
+    matching = new Set([WIDE, MEDIUM]);
+    const view = render(<LayoutProbe layout={DEBUG_LAYOUT} />);
+    expect(shown()).toBe('wide');
+    expect(columns()).toBe(DEBUG_LAYOUT.shapes[0]!.columns);
+    expect(listening().map((list) => list.media).sort()).toEqual([MEDIUM, WIDE].sort());
+
+    // 学習用の形は 1 つ（デバッグ用の 3 列と同じ条件）。同じ名前でも、学習用の表の形になる。
+    view.rerender(<LayoutProbe layout={LEARN_LAYOUT} />);
+    expect(shown()).toBe('wide');
+    expect(columns()).toBe(LEARN_LAYOUT.shapes[0]!.columns);
+    expect(columns()).not.toBe(DEBUG_LAYOUT.shapes[0]!.columns);
+    expect(lists.map((list) => list.media)).toHaveLength(3);
+    expect(listening().map((list) => list.media)).toEqual([WIDE]);
+
+    view.rerender(<LayoutProbe layout={undefined} />);
+    expect(shown()).toBe('stacked');
+    expect(listening()).toEqual([]);
+    expect(lists).toHaveLength(3);
+
+    // OS の操作用。条件に当てはまらなければ縦に積む並び。当てはまれば、OS 用の表の形。
+    view.rerender(<LayoutProbe layout={OS_LAYOUT} />);
+    expect(shown()).toBe('stacked');
+    expect(listening().map((list) => list.media)).toEqual([OS_WIDE]);
+    setMatching([OS_WIDE]);
+    expect(shown()).toBe('wide');
+    expect(columns()).toBe(OS_LAYOUT.shapes[0]!.columns);
+    expect(lists).toHaveLength(4);
+  });
+
+  it('同じ並びのまま描き直しても、問い合わせを作り直さない。替えた後の知らせは、新しい並びで受ける', () => {
+    matching = new Set([MEDIUM]);
+    const view = render(<LayoutProbe layout={DEBUG_LAYOUT} />);
+    expect(shown()).toBe('medium');
+    view.rerender(<LayoutProbe layout={DEBUG_LAYOUT} />);
+    expect(lists).toHaveLength(2);
+
+    // 学習用には 2 列の形が無いので、縦に積む並び。
+    view.rerender(<LayoutProbe layout={LEARN_LAYOUT} />);
+    expect(shown()).toBe('stacked');
+    view.rerender(<LayoutProbe layout={LEARN_LAYOUT} />);
+    expect(lists).toHaveLength(3);
+    setMatching([WIDE, MEDIUM]);
+    expect(shown()).toBe('wide');
+    expect(columns()).toBe(LEARN_LAYOUT.shapes[0]!.columns);
+    setMatching([MEDIUM]);
+    expect(shown()).toBe('stacked');
+
+    // デバッグ用に戻すと、作り直した問い合わせで、今の形（2 列）になる。
+    view.rerender(<LayoutProbe layout={DEBUG_LAYOUT} />);
+    expect(shown()).toBe('medium');
+    expect(lists).toHaveLength(5);
+    expect(listening().map((list) => list.media).sort()).toEqual([MEDIUM, WIDE].sort());
   });
 });

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { listenForFileDrop } from './browser-file';
 import { useCodeArrival } from './hooks/use-code-arrival';
 import { LangContext } from './hooks/use-lang';
+import { useLayoutChoice } from './hooks/use-layout-choice';
 import { useLayoutFrame } from './hooks/use-layout-frame';
 import { useLangState } from './hooks/use-lang-state';
 import { useWorkbench } from './hooks/use-workbench';
@@ -79,7 +80,8 @@ export function CpmApp({ workbench, initialLang, onLangChange, onLeave, startupH
   const snapshot = useWorkbench(workbench);
   const inPast = isInPast(snapshot.history);
   const langState = useLangState(initialLang, onLangChange);
-  const frame = useLayoutFrame('cpm');
+  const [layoutChoice] = useLayoutChoice('cpm');
+  const frame = useLayoutFrame('cpm', layoutChoice);
   const [pending, setPending] = useState<PendingSwitch>();
   const [dropNotice, setDropNotice] = useState(false);
   const [sentNotice, setSentNotice] = useState(sent !== undefined);
@@ -149,7 +151,7 @@ export function CpmApp({ workbench, initialLang, onLangChange, onLeave, startupH
         ページの入れ物。縦に積む並びでは、ヘッダーの残す部分が、ページ全体の高さの中で、画面の上に残る
         （docs/architecture.md SU1-3）。広くて高い画面では、1 画面の並びになる（SU2-3）。
       */}
-      <BoardPage frame={frame}>
+      <BoardPage frame={frame} choice={layoutChoice}>
         <header className="contents">
           <div
             data-control="title"

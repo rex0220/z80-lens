@@ -539,7 +539,10 @@ export const ja: Messages = {
 
   layout: {
     devices: 'デバイス',
-    tabs: 'パネルの切り替え',
+    tabLists: {
+      main: '主なパネルの切り替え',
+      other: 'ほかのパネルの切り替え',
+    },
   },
 
   explainPanel: {

@@ -3,9 +3,13 @@ import { act } from '@testing-library/react';
 // ブラウザへの、CSS の条件の問い合わせ（`window.matchMedia`）を偽る。画面の並び（docs/architecture.md SU2-3）の
 // テストで、画面の大きさを変えたことにするために使う。
 
-/** 1 画面の並びの、形ごとの条件（`shapeQuery` が作る文と同じ）。 */
+/**
+ * 1 画面の並びの、形ごとの条件（`shapeQuery` が作る文と同じ）。`WIDE_QUERY` は、デバッグ用の 3 列の形と、
+ * CPU の学習用の形の条件。`MEDIUM_QUERY` は、デバッグ用の 2 列の形。`OS_QUERY` は、OS の操作用の形。
+ */
 export const WIDE_QUERY = '(min-width: 96rem) and (min-height: 50rem)';
 export const MEDIUM_QUERY = '(min-width: 80rem) and (min-height: 50rem)';
+export const OS_QUERY = '(min-width: 90rem) and (min-height: 50rem)';
 
 class FakeQueryList {
   readonly media: string;

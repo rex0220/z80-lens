@@ -1,6 +1,7 @@
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { createAsm80Adapter } from '../../../src/assembler';
+import { LAYOUT_STORAGE_KEYS } from '../../../src/ui/browser-layout';
 import { CPM_PARTS } from '../../../src/roms/cpm';
 import { App } from '../../../src/ui/App';
 import { CpmApp } from '../../../src/ui/CpmApp';
@@ -8,11 +9,11 @@ import { MESSAGES } from '../../../src/ui/i18n';
 import type { Lang } from '../../../src/ui/i18n';
 import { buildCpmKit } from '../../../src/ui/model/cpm-kit';
 import { hex16 } from '../../../src/ui/model/format';
-import { DEBUG_LAYOUT, MODE_SLOTS, gridLines, regionOf } from '../../../src/ui/model/layout';
+import { DEBUG_LAYOUT, LEARN_LAYOUT, MODE_SLOTS, OS_LAYOUT, gridLines, regionOf } from '../../../src/ui/model/layout';
 import type { BoardMode, SlotId } from '../../../src/ui/model/layout';
 import { Workbench } from '../../../src/ui/model/workbench';
 import { FakeClock } from '../../helpers/fake-clock';
-import { FakeMedia, MEDIUM_QUERY, WIDE_QUERY } from '../../helpers/fake-media';
+import { FakeMedia, MEDIUM_QUERY, OS_QUERY, WIDE_QUERY } from '../../helpers/fake-media';
 
 // 1 画面の並びの枠（docs/architecture.md SU2-3 (a)〜(d)）。ブラウザへの問い合わせ（matchMedia）を偽って、
 // 画面の大きさを変えたことにする。happy-dom は、位置と大きさを計算しないので、ここでは、指定と属性、
@@ -35,12 +36,14 @@ LOOP:   INC  A
 const media = new FakeMedia();
 
 beforeEach(() => {
+  localStorage.clear();
   media.install();
 });
 
 afterEach(() => {
   cleanup();
   media.restore();
+  localStorage.clear();
 });
 
 async function renderMode(mode: BoardMode, lang: Lang = 'ja'): Promise<Workbench> {
@@ -139,6 +142,8 @@ describe.each(MODES)('縦に積む並びのまま（%s）', (mode) => {
   it('どの条件にも当てはまらなければ、縦に積む並び', async () => {
     await renderMode(mode);
     expect(page().getAttribute('data-layout')).toBe('stacked');
+    // 選んだ並びは、既定のデバッグ用（画面に入らないので、縦に積んでいる）。
+    expect(page().getAttribute('data-layout-choice')).toBe('debug');
     expect(page().getAttribute('class')).toBe(PAGE_STACKED);
     expect(main().getAttribute('class')).toBe('flex flex-col gap-3');
     expect(main().hasAttribute('style')).toBe(false);
@@ -292,10 +297,12 @@ describe.each(MODES)('1 画面の並び: 3 列の形（%s）', (mode) => {
   it('切り替えの行は 2 つ。区画の上に、区画の初めの置き場所のすぐ前に置く。文は、パネルの見出し', async () => {
     await renderMode(mode);
     expect(tabLists().map((list) => list.getAttribute('data-slot-tabs'))).toEqual(['main', 'side']);
+    // 行の名前（読み上げ）は、区画ごとに違う（docs/architecture.md SU3-3 (e)）。
+    const names: Readonly<Record<string, string>> = { main: '主なパネルの切り替え', side: 'ほかのパネルの切り替え' };
     for (const region of ['main', 'side']) {
       const list = tabList(region);
       const leading = slot(LEADING[region]!);
-      expect(list.getAttribute('aria-label')).toBe('パネルの切り替え');
+      expect(list.getAttribute('aria-label')).toBe(names[region]);
       expect(list.nextElementSibling).toBe(leading);
       expect(placement(list)).toEqual(placement(leading));
       expect(list.getAttribute('class')).toBe(
@@ -318,7 +325,7 @@ describe.each(MODES)('1 画面の並び: 3 列の形（%s）', (mode) => {
   it('英語の画面では、切り替えの行の名前と文も英語', async () => {
     await renderMode(mode, 'en');
     const en = MESSAGES.en;
-    expect(tabLists().map((list) => list.getAttribute('aria-label'))).toEqual(['Panels', 'Panels']);
+    expect(tabLists().map((list) => list.getAttribute('aria-label'))).toEqual(['Main panels', 'Other panels']);
     expect(tabs('side').map((button) => button.textContent)).toEqual([en.stackPanel.title, 'Devices']);
     expect(tabs('main').map((button) => button.textContent)).toEqual(
       mode === 'standard'
@@ -445,6 +452,7 @@ describe.each(MODES)('1 画面の並び: 2 列の形（%s）', (mode) => {
     await renderMode(mode);
     expect(tabLists().map((list) => list.getAttribute('data-slot-tabs'))).toEqual(['main']);
     const list = tabList('main');
+    expect(list.getAttribute('aria-label')).toBe('主なパネルの切り替え');
     expect(list.nextElementSibling).toBe(slot('source'));
     expect(placement(list)).toEqual(['1 / 2', '2 / 3']);
     expect(tabs('main').map((button) => button.textContent)).toEqual(MEDIUM_TAB_LABELS[mode]);
@@ -1160,5 +1168,185 @@ describe.each(MODES)('パネルの高さを、区画に合わせる（%s）', (m
     expect(within(slot('memory')).getByRole('group', { name: MESSAGES.ja.memoryPanel.contents })).toBe(table);
     media.set([]);
     expect(current()).toEqual(expected(STACKED));
+  });
+});
+
+/** 選んだ並びを、そのモードのキーに覚えておく（画面を作る前に）。 */
+function storeChoice(mode: BoardMode, value: string): void {
+  localStorage.setItem(LAYOUT_STORAGE_KEYS[mode], value);
+}
+
+/** 区画の切り替えの行（区画の名前と、読み上げの名前）。 */
+function tabListNames(): (string | null)[][] {
+  return tabLists().map((list) => [list.getAttribute('data-slot-tabs'), list.getAttribute('aria-label')]);
+}
+
+/** 切り替えのボタンの文（フラグとレジスタは、2 つの見出しをつなぐ）。 */
+function tabTexts(region: string): (string | null)[] {
+  return tabs(region).map((button) => button.textContent);
+}
+
+const CPU_TAB = `${MESSAGES.ja.flagPanel.title} / ${MESSAGES.ja.registerPanel.title}`;
+
+describe.each(MODES)('覚えた並びで始まる（%s。docs/architecture.md SU3-3 (f)）', (mode) => {
+  const t = MESSAGES.ja;
+  const other: BoardMode = mode === 'standard' ? 'cpm' : 'standard';
+  const LEARN = LEARN_LAYOUT.shapes[0]!;
+
+  it('覚えていなければ、デバッグ用。読んだだけでは書かず、形が変わっても書かない', async () => {
+    media.install([WIDE_QUERY, MEDIUM_QUERY]);
+    await renderMode(mode);
+    expect(page().getAttribute('data-layout-choice')).toBe('debug');
+    expect(page().getAttribute('data-layout')).toBe('wide');
+    expect(main().style.gridTemplateColumns).toBe(WIDE.columns);
+    media.set([MEDIUM_QUERY]);
+    expect(page().getAttribute('data-layout')).toBe('medium');
+    media.set([]);
+    expect(page().getAttribute('data-layout')).toBe('stacked');
+    expect(page().getAttribute('data-layout-choice')).toBe('debug');
+    expect(localStorage.getItem(LAYOUT_STORAGE_KEYS.standard)).toBeNull();
+    expect(localStorage.getItem(LAYOUT_STORAGE_KEYS.cpm)).toBeNull();
+  });
+
+  it('CPU の学習用を覚えていれば、学習用の表の格子と区画。始めは、区画の初めのもの', async () => {
+    storeChoice(mode, 'learn');
+    media.install([WIDE_QUERY, MEDIUM_QUERY]);
+    await renderMode(mode);
+    expect(page().getAttribute('data-layout-choice')).toBe('learn');
+    expect(page().getAttribute('data-layout')).toBe('wide');
+    expect(page().getAttribute('class')).toBe(PAGE_FRAME);
+    expect(main().style.gridTemplateColumns).toBe('minmax(0, 1fr) 37rem 35rem');
+    expect(main().style.gridTemplateRows).toBe('fit-content(65%) minmax(0, 1fr)');
+    expect(tabListNames()).toEqual([
+      ['code', '主なパネルの切り替え'],
+      ['side', 'ほかのパネルの切り替え'],
+    ]);
+    for (const id of MODE_SLOTS[mode]) {
+      const region = regionOf(LEARN, mode, id)!;
+      expect([id, ...placement(slot(id))]).toEqual([id, gridLines(region.column), gridLines(region.row)]);
+    }
+    // 表から引いた値が、設計の図のとおりであること（左の列の高さいっぱいにコード、中の列の上に解説、
+    // 下に切り替え、右の列の高さいっぱいにフラグとレジスタ）。
+    expect(placement(slot('memory'))).toEqual(['1 / 2', '1 / 3']);
+    expect(placement(slot('explain'))).toEqual(['2 / 3', '1 / 2']);
+    expect(placement(slot('stack'))).toEqual(['2 / 3', '2 / 3']);
+    expect(placement(slot('cpu'))).toEqual(['3 / 4', '1 / 3']);
+    expect(slot('explain').hasAttribute('role')).toBe(false);
+    expect(slot('cpu').hasAttribute('role')).toBe(false);
+    expect(tabTexts('code')).toEqual(
+      mode === 'standard'
+        ? [t.source.title, t.disassembly.title, t.memoryPanel.title, t.terminal.title]
+        : [t.disassembly.title, t.source.title, t.memoryPanel.title, t.terminal.title],
+    );
+    expect(tabTexts('side')).toEqual([t.stackPanel.title, t.layout.devices, mode === 'standard' ? t.screen.title : t.disk.title]);
+    expect(selected('code')).toBe('1000');
+    expect(selected('side')).toBe('100');
+    expect(hidden(mode)).toEqual(
+      MODE_SLOTS[mode].filter((id) => !['explain', 'cpu', 'stack', mode === 'standard' ? 'source' : 'disassembly'].includes(id)),
+    );
+
+    // 学習用には 2 列の形が無いので、狭い画面では、縦に積む並び（選んだ並びは、学習用のまま。書かない）。
+    media.set([MEDIUM_QUERY]);
+    expect(page().getAttribute('data-layout')).toBe('stacked');
+    expect(page().getAttribute('data-layout-choice')).toBe('learn');
+    expect(tabLists()).toHaveLength(0);
+    expect(localStorage.getItem(LAYOUT_STORAGE_KEYS[mode])).toBe('learn');
+  });
+
+  it('英語の画面でも、区画ごとに、行の名前が違う', async () => {
+    storeChoice(mode, 'learn');
+    media.install([WIDE_QUERY]);
+    await renderMode(mode, 'en');
+    expect(tabListNames()).toEqual([
+      ['code', 'Main panels'],
+      ['side', 'Other panels'],
+    ]);
+  });
+
+  it('縦に積むを覚えていれば、広い画面でも、縦に積む並び', async () => {
+    storeChoice(mode, 'stacked');
+    media.install([WIDE_QUERY, MEDIUM_QUERY, OS_QUERY]);
+    await renderMode(mode);
+    expect(page().getAttribute('data-layout-choice')).toBe('stacked');
+    expect(page().getAttribute('data-layout')).toBe('stacked');
+    expect(page().getAttribute('class')).toBe(PAGE_STACKED);
+    expect(main().hasAttribute('style')).toBe(false);
+    expect(tabLists()).toHaveLength(0);
+    expect(document.querySelectorAll('[inert]')).toHaveLength(0);
+    media.set([MEDIUM_QUERY]);
+    media.set([WIDE_QUERY, MEDIUM_QUERY]);
+    expect(page().getAttribute('data-layout')).toBe('stacked');
+  });
+
+  // 標準モードの `os` は、OS の操作用の名前だが、標準モードでは選べない。
+  const invalid = mode === 'standard' ? ['wide', 'Learn', 'os'] : ['wide', 'Learn', 'OS'];
+  it.each(invalid)('知らない名前や、そのモードで選べない名前（%s）なら、デバッグ用。覚えた値は、そのまま', async (value) => {
+    storeChoice(mode, value);
+    media.install([WIDE_QUERY, MEDIUM_QUERY, OS_QUERY]);
+    await renderMode(mode);
+    expect(page().getAttribute('data-layout-choice')).toBe('debug');
+    expect(page().getAttribute('data-layout')).toBe('wide');
+    expect(main().style.gridTemplateColumns).toBe(WIDE.columns);
+    expect(localStorage.getItem(LAYOUT_STORAGE_KEYS[mode])).toBe(value);
+  });
+
+  it('ほかのモードで覚えた並びは、使わない', async () => {
+    storeChoice(other, 'learn');
+    media.install([WIDE_QUERY, MEDIUM_QUERY]);
+    await renderMode(mode);
+    expect(page().getAttribute('data-layout-choice')).toBe('debug');
+    expect(main().style.gridTemplateColumns).toBe(WIDE.columns);
+  });
+});
+
+describe('CP/M モード: OS の操作用を覚えていれば（docs/architecture.md SU3-3 (c)）', () => {
+  const t = MESSAGES.ja;
+  const OS = OS_LAYOUT.shapes[0]!;
+
+  it('OS 用の表の格子と区画。始めは、ターミナルと逆アセンブル', async () => {
+    storeChoice('cpm', 'os');
+    // 幅 1440〜1535 px の画面（OS 用の条件にだけ当てはまる）。
+    media.install([OS_QUERY, MEDIUM_QUERY]);
+    await renderMode('cpm');
+    expect(page().getAttribute('data-layout-choice')).toBe('os');
+    expect(page().getAttribute('data-layout')).toBe('wide');
+    expect(main().style.gridTemplateColumns).toBe('minmax(0, 1fr) 39rem');
+    expect(main().style.gridTemplateRows).toBe('fit-content(60%) minmax(0, 1fr)');
+    expect(tabListNames()).toEqual([
+      ['terminal', '主なパネルの切り替え'],
+      ['side', 'ほかのパネルの切り替え'],
+    ]);
+    for (const id of MODE_SLOTS.cpm) {
+      const region = regionOf(OS, 'cpm', id)!;
+      expect([id, ...placement(slot(id))]).toEqual([id, gridLines(region.column), gridLines(region.row)]);
+    }
+    expect(placement(slot('terminal'))).toEqual(['1 / 2', '1 / 3']);
+    expect(placement(slot('explain'))).toEqual(['1 / 2', '1 / 3']);
+    expect(placement(slot('disk'))).toEqual(['2 / 3', '1 / 2']);
+    expect(placement(slot('cpu'))).toEqual(['2 / 3', '2 / 3']);
+    expect(slot('disk').hasAttribute('role')).toBe(false);
+    expect(slot('explain').getAttribute('role')).toBe('tabpanel');
+    expect(tabTexts('terminal')).toEqual([t.terminal.title, t.explainPanel.title, t.source.title]);
+    expect(tabTexts('side')).toEqual([t.disassembly.title, CPU_TAB, t.memoryPanel.title, t.stackPanel.title, t.layout.devices]);
+    expect(selected('terminal')).toBe('100');
+    expect(selected('side')).toBe('10000');
+    expect(hidden('cpm')).toEqual(MODE_SLOTS.cpm.filter((id) => !['terminal', 'disk', 'disassembly'].includes(id)));
+    // 切り替えの行は、区画の初めの置き場所（画面の部品の順）のすぐ前。
+    expect(tabList('terminal').nextElementSibling).toBe(slot('explain'));
+    expect(tabList('side').nextElementSibling).toBe(slot('disassembly'));
+
+    media.set([MEDIUM_QUERY]);
+    expect(page().getAttribute('data-layout')).toBe('stacked');
+    expect(page().getAttribute('data-layout-choice')).toBe('os');
+  });
+
+  it('英語の画面', async () => {
+    storeChoice('cpm', 'os');
+    media.install([OS_QUERY]);
+    await renderMode('cpm', 'en');
+    expect(tabListNames()).toEqual([
+      ['terminal', 'Main panels'],
+      ['side', 'Other panels'],
+    ]);
   });
 });

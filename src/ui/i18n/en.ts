@@ -702,8 +702,13 @@ export const en = {
   layout: {
     /** LED・DIP スイッチ・7 セグメント LED をまとめた置き場所の名前（切り替えの行）。 */
     devices: 'Devices',
-    /** 切り替えの行の名前（読み上げ）。 */
-    tabs: 'Panels',
+    /** 区画の切り替えの行の名前（読み上げ。docs/architecture.md SU3-3 (e)）。区画の読み上げの名前ごと。 */
+    tabLists: {
+      /** 左の列の、切り替えの区画。 */
+      main: 'Main panels',
+      /** もう 1 つの、切り替えの区画。 */
+      other: 'Other panels',
+    },
   },
 
   /** 命令の解説の帯の、画面の文（docs/architecture.md S2b-6）。 */

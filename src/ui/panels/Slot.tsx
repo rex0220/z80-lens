@@ -5,7 +5,7 @@ import type { LayoutFrame } from '../hooks/use-layout-frame';
 import { useMessages } from '../hooks/use-lang';
 import type { Messages } from '../i18n';
 import { gridLines, tabKeyTarget } from '../model/layout';
-import type { RegionDef, SlotId } from '../model/layout';
+import type { LayoutChoice, RegionDef, SlotId } from '../model/layout';
 
 // 画面の並びの枠と、パネルの置き場所（docs/architecture.md SU2-3）。
 //
@@ -74,6 +74,8 @@ const TAB_IDLE_CLASS = 'text-muted hover:bg-raised hover:text-ink';
 interface BoardPageProps {
   /** 並びの枠（`useLayoutFrame`）。縦に積む並びなら `undefined`。 */
   readonly frame: LayoutFrame | undefined;
+  /** 選んだ並び（`useLayoutChoice`）。 */
+  readonly choice: LayoutChoice;
   readonly children: ReactNode;
 }
 
@@ -81,11 +83,16 @@ interface BoardPageProps {
  * ページの入れ物。中身のあいだのすき間は、直接の中身（知らせの帯・main）の上の余白で取る。
  * ヘッダーは箱を作らず、中の 3 つの部分（題・残す部分・流れる部分）が、すき間なしで縦につながる
  * （docs/architecture.md SU1-3）。`data-layout` は、今の並び（形の名前。縦に積む並びは `stacked`）。
+ * `data-layout-choice` は、選んだ並びの名前（画面に入らなくて、縦に積んでいるときも、選んだもの。SU3-3 (d)）。
  */
-export function BoardPage({ frame, children }: BoardPageProps) {
+export function BoardPage({ frame, choice, children }: BoardPageProps) {
   return (
     <SlotFrameContext value={frame}>
-      <div data-layout={frame?.shape.id ?? 'stacked'} className={frame === undefined ? PAGE_CLASS : PAGE_FRAME_CLASS}>
+      <div
+        data-layout={frame?.shape.id ?? 'stacked'}
+        data-layout-choice={choice}
+        className={frame === undefined ? PAGE_CLASS : PAGE_FRAME_CLASS}
+      >
         {children}
       </div>
     </SlotFrameContext>
@@ -155,8 +162,8 @@ interface SlotTabsProps {
 }
 
 /**
- * 区画の中の切り替えの行。読み上げとキーボードには、タブの並びとして伝える。
- * フォーカスが入るのは、選ばれているボタンだけ。左右の矢印・Home・End で、選ぶものを移す。
+ * 区画の中の切り替えの行。読み上げとキーボードには、タブの並びとして伝える。行の名前は、区画ごとに違う
+ * （主なパネル・ほかのパネル。docs/architecture.md SU3-3 (e)）。フォーカスが入るのは、選ばれているボタンだけ。左右の矢印・Home・End で、選ぶものを移す。
  */
 function SlotTabs({ frame, region }: SlotTabsProps) {
   const t = useMessages();
@@ -176,7 +183,7 @@ function SlotTabs({ frame, region }: SlotTabsProps) {
   return (
     <div
       role="tablist"
-      aria-label={t.layout.tabs}
+      aria-label={region.label === undefined ? undefined : t.layout.tabLists[region.label]}
       data-slot-tabs={region.id}
       className={TABS_CLASS}
       style={regionStyle(region)}

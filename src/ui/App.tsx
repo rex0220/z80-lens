@@ -5,6 +5,7 @@ import type { HexFile } from './browser-file';
 import { readScreenOpen, rememberScreenOpen } from './browser-screen';
 import { useHashShare } from './hooks/use-hash-share';
 import { useHexLoad } from './hooks/use-hex-load';
+import { useLayoutChoice } from './hooks/use-layout-choice';
 import { useLayoutFrame } from './hooks/use-layout-frame';
 import { LangContext } from './hooks/use-lang';
 import { useLangState } from './hooks/use-lang-state';
@@ -80,7 +81,8 @@ export function App({
   const snapshot = useWorkbench(workbench);
   const inPast = isInPast(snapshot.history);
   const langState = useLangState(initialLang, onLangChange);
-  const frame = useLayoutFrame('standard');
+  const [layoutChoice] = useLayoutChoice('standard');
+  const frame = useLayoutFrame('standard', layoutChoice);
   const [notice, setNotice] = useState(startupNotice);
   // サンプルの選択の確かめ。URL のソースの確かめと、一度に 1 つだけ出す（docs/architecture.md S1-4 (g)）。
   const [pendingSampleId, setPendingSampleId] = useState(startupPendingSampleId);
@@ -127,7 +129,7 @@ export function App({
         ページの入れ物。縦に積む並びでは、ヘッダーの残す部分が、ページ全体の高さの中で、画面の上に残る
         （docs/architecture.md SU1-3）。広くて高い画面では、1 画面の並びになる（SU2-3）。
       */}
-      <BoardPage frame={frame}>
+      <BoardPage frame={frame} choice={layoutChoice}>
         <header className="contents">
           <div
             data-control="title"
