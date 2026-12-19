@@ -223,7 +223,8 @@ export function CpmApp({ workbench, initialLang, onLangChange, onLeave, startupH
 
           <DeviceRow workbench={workbench} snapshot={snapshot} inPast={inPast} />
           {/* ディスク。標準モードの「画面とキー」と同じ場所（デバイスの段のすぐ下・横いっぱい）。 */}
-          <Slot id="disk">
+          {/* 過去の位置では、ディスクの操作が止まり、中に Tab で入るものが無くなることがある。 */}
+          <Slot id="disk" focusable={inPast}>
             <DiskPanel workbench={workbench} disks={snapshot.disks} inPast={inPast} />
           </Slot>
           <MemoryRow workbench={workbench} snapshot={snapshot} />

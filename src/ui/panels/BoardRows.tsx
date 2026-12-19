@@ -36,8 +36,10 @@ export function DeviceRow({ workbench, snapshot, inPast }: DeviceRowProps) {
           inPast={inPast}
         />
       </Slot>
+      {/* 過去の位置では、DIP スイッチが押せなくなり、中に Tab で入るものが無くなる。 */}
       <Slot
         id="devices"
+        focusable={inPast}
         className="grid min-w-0 content-start gap-3 sm:grid-cols-2 lg:grid-cols-1"
         frameClassName="grid content-start gap-3"
       >

@@ -210,6 +210,28 @@ describe('今の画面の大きさで使う形', () => {
     expect(shown()).toBe('stacked');
   });
 
+  it('問い合わせを作るのは、条件ごとに 1 つだけ（初めに描いた時も、知らせを何度受けても、増えない）', () => {
+    // StrictMode は、入れ物を 2 度作ることがあるので、使わない。作った問い合わせを、すべて数える。
+    matching = new Set([MEDIUM]);
+    const view = render(<Probe />);
+    expect(shown()).toBe('medium');
+    expect(lists.map((list) => list.media).sort()).toEqual([MEDIUM, WIDE].sort());
+    const changes = [
+      [[WIDE, MEDIUM], 'wide'],
+      [[], 'stacked'],
+      [[MEDIUM], 'medium'],
+      [[WIDE, MEDIUM], 'wide'],
+      [[MEDIUM], 'medium'],
+    ] as const;
+    for (const [queries, expected] of changes) {
+      setMatching(queries);
+      expect(shown()).toBe(expected);
+      view.rerender(<Probe />);
+      expect(shown()).toBe(expected);
+    }
+    expect(lists.map((list) => list.media).sort()).toEqual([MEDIUM, WIDE].sort());
+  });
+
   it('描いてから聞き始めるまでのあいだに条件が変わっても、取りこぼさない', () => {
     render(
       <>

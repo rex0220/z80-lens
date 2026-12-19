@@ -309,8 +309,19 @@ describe('scrollTopToReveal', () => {
     // 10 行目が 1 ピクセルだけ隠れている: 11 行目からが見えている行。
     expect(scrollTopToReveal(0x00A0, TOP + 1, SIXTEEN_ROWS)).toBe(8 * MEMORY_ROW_HEIGHT);
     expect(scrollTopToReveal(0x00B0, TOP + 1, SIXTEEN_ROWS)).toBeUndefined();
-    expect(scrollTopToReveal(0x01A0, TOP + 1, SIXTEEN_ROWS)).toBeUndefined();
     expect(scrollTopToReveal(0x01B0, TOP + 1, SIXTEEN_ROWS)).toBe(25 * MEMORY_ROW_HEIGHT);
+  });
+
+  it('行の途中までスクロールしているとき、下の端が欠けている行も、見えていない扱い', () => {
+    // 見えている範囲は TOP + 1 から 16 行ぶん: 25 行目までが全体で、26 行目は上の 1 ピクセルだけ。
+    expect(scrollTopToReveal(0x0190, TOP + 1, SIXTEEN_ROWS)).toBeUndefined();
+    expect(scrollTopToReveal(0x01A0, TOP + 1, SIXTEEN_ROWS)).toBe(24 * MEMORY_ROW_HEIGHT);
+    // 26 行目の下の端まで、ちょうど入る。
+    expect(scrollTopToReveal(0x01A0, TOP + MEMORY_ROW_HEIGHT, SIXTEEN_ROWS)).toBeUndefined();
+    expect(scrollTopToReveal(0x01A0, TOP + MEMORY_ROW_HEIGHT - 1, SIXTEEN_ROWS)).toBe(24 * MEMORY_ROW_HEIGHT);
+    // 高さが測れないとき（16 行とみなす）も同じ。
+    expect(scrollTopToReveal(0x01A0, TOP + 1, 0)).toBe(24 * MEMORY_ROW_HEIGHT);
+    expect(scrollTopToReveal(0x0190, TOP + 1, 0)).toBeUndefined();
   });
 
   it('高さに端数があれば、全体が見えている行だけを数える', () => {
@@ -330,6 +341,8 @@ describe('scrollTopToReveal', () => {
   it('1 行ぶんに満たない高さでも、いちばん上の行は見えている扱い', () => {
     expect(scrollTopToReveal(0x00A0, TOP, 10)).toBeUndefined();
     expect(scrollTopToReveal(0x00B0, TOP, 10)).toBe(9 * MEMORY_ROW_HEIGHT);
+    // 行の途中までスクロールしていれば、どの行も全体は入らない。
+    expect(scrollTopToReveal(0x00B0, TOP + 1, 10)).toBe(9 * MEMORY_ROW_HEIGHT);
   });
 
   it('アドレスは 16bit に丸める', () => {

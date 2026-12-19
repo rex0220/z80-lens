@@ -146,6 +146,9 @@ export function scrollTopOfRow(row: number): number {
  *
  * すでに見えていれば、今の位置のまま（undefined を返す）。見えていなければ、その行の上に
  * 2 行ぶんの余白を取った位置を返す（前後のバイトも一緒に見えるように）。
+ *
+ * 見えているのは、行の全体が、枠の中に入っているとき（上の端か下の端が、少しでも欠けていれば、見えていない）。
+ * 行の途中までスクロールしていても同じ。高さが測れないときは 16 行、1 行に満たない高さは 1 行とみなす。
  */
 export function scrollTopToReveal(
   address: number,
@@ -153,12 +156,13 @@ export function scrollTopToReveal(
   viewportHeight: number,
 ): number | undefined {
   const row = rowOfAddress(address);
-  const visibleRows =
+  const height =
     Number.isFinite(viewportHeight) && viewportHeight > 0
-      ? Math.floor(viewportHeight / MEMORY_ROW_HEIGHT)
-      : MEMORY_DEFAULT_VISIBLE_ROWS;
-  const firstVisible = Math.ceil(Math.max(scrollTop, 0) / MEMORY_ROW_HEIGHT);
-  if (row >= firstVisible && row < firstVisible + Math.max(visibleRows, 1)) {
+      ? Math.max(viewportHeight, MEMORY_ROW_HEIGHT)
+      : MEMORY_DEFAULT_VISIBLE_ROWS * MEMORY_ROW_HEIGHT;
+  const top = Math.max(scrollTop, 0);
+  const rowTop = row * MEMORY_ROW_HEIGHT;
+  if (rowTop >= top && rowTop + MEMORY_ROW_HEIGHT <= top + height) {
     return undefined;
   }
   return scrollTopOfRow(row - 2);

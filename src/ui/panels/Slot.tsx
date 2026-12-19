@@ -232,7 +232,9 @@ interface SlotProps {
   readonly frameClassName?: string;
   /**
    * 1 画面の並びで、置き場所そのものを、Tab の順に入れるか。中に Tab で入るもの（ボタン・入力）が無い
-   * パネルに付ける（区画の中でスクロールするとき、キーボードで動かせるように。docs/architecture.md SU2-7）。
+   * パネルに付ける。過去の位置でボタンが止まるパネルは、そのあいだだけ付ける（区画の中でスクロールする
+   * とき、キーボードで動かせるように。タブの中身なら、タブの並びの決まりでも、Tab の順に入れる。
+   * docs/architecture.md SU2-8）。
    */
   readonly focusable?: boolean;
   readonly children: ReactNode;

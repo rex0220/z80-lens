@@ -15,7 +15,7 @@ import { langWrapper } from '../../helpers/lang-wrapper';
 // - 前の高さで、追いかける場所（読み書きした場所・次に実行する行）が見えていれば、見え続けるように動かす
 // - 見えていなければ（利用者が、番地の欄やスクロールで動かした）、動かさない
 // happy-dom は大きさを計算しないので、枠の高さ（clientHeight）を偽り、大きさの知らせ（ResizeObserver）を
-// 自分で送る。スクロール位置は、代入した値がそのまま残る。
+// 自分で送る（パネルが見張っている要素の分だけ）。スクロール位置は、代入した値がそのまま残る。
 
 const t = MESSAGES.ja;
 const MEMORY_ROWS = 16;
@@ -28,30 +28,39 @@ let originalHeight: PropertyDescriptor | undefined;
 class FakeResizeObserver {
   static readonly all: FakeResizeObserver[] = [];
   readonly callback: () => void;
-  connected = true;
+  /** 見張っている要素（`observe` で足し、`unobserve`・`disconnect` で外す）。 */
+  readonly targets = new Set<Element>();
   constructor(callback: () => void) {
     this.callback = callback;
     FakeResizeObserver.all.push(this);
   }
-  observe(): void {
-    // 何もしない（知らせは、resize で送る）。
+  observe(target: Element): void {
+    this.targets.add(target);
   }
-  unobserve(): void {
-    // 何もしない。
+  unobserve(target: Element): void {
+    this.targets.delete(target);
   }
   disconnect(): void {
-    this.connected = false;
+    this.targets.clear();
   }
 }
 
-/** 枠の高さを変えて、大きさの知らせを送る。 */
-function resize(next: number): void {
+/** 枠の高さを変えて、その枠を見張っているものに、大きさの知らせを送る。 */
+function resize(frame: Element, next: number): void {
   height = next;
+  const watching = FakeResizeObserver.all.filter((observer) => observer.targets.has(frame));
+  expect(watching.length).toBeGreaterThan(0);
   act(() => {
-    for (const observer of FakeResizeObserver.all.filter((item) => item.connected)) {
+    for (const observer of watching) {
       observer.callback();
     }
   });
+}
+
+/** `index` 行目（高さ `rowHeight`）の全体が、高さ `viewport` の枠の中に見えていること。 */
+function expectRowVisible(frame: HTMLElement, index: number, rowHeight: number, viewport: number): void {
+  expect(frame.scrollTop).toBeLessThanOrEqual(index * rowHeight);
+  expect(frame.scrollTop + viewport).toBeGreaterThanOrEqual((index + 1) * rowHeight);
 }
 
 beforeEach(() => {
@@ -115,9 +124,9 @@ describe('メモリ: 枠の高さだけが変わったとき', () => {
     view.jumpTo('8000');
     expect(view.frame.scrollTop).toBe(0x800 * MEMORY_ROW_HEIGHT);
 
-    resize(8 * MEMORY_ROW_HEIGHT);
+    resize(view.frame, 8 * MEMORY_ROW_HEIGHT);
     expect(view.frame.scrollTop).toBe(0x800 * MEMORY_ROW_HEIGHT);
-    resize(20 * MEMORY_ROW_HEIGHT);
+    resize(view.frame, 20 * MEMORY_ROW_HEIGHT);
     expect(view.frame.scrollTop).toBe(0x800 * MEMORY_ROW_HEIGHT);
     expect(view.follow().checked).toBe(true);
 
@@ -132,15 +141,38 @@ describe('メモリ: 枠の高さだけが変わったとき', () => {
     view.frame.scrollTop = (0x400 - (MEMORY_ROWS - 1)) * MEMORY_ROW_HEIGHT;
     fireEvent.scroll(view.frame);
 
-    resize(8 * MEMORY_ROW_HEIGHT);
+    resize(view.frame, 8 * MEMORY_ROW_HEIGHT);
     expect(view.frame.scrollTop).toBe(followedTop(0x400));
+  });
+
+  it('行の途中までスクロールしていて、低くなった枠に、その行の上の 1 ピクセルしか残らないなら、見えるように動かす', async () => {
+    const view = await create();
+    view.step();
+    // 0x4000 の行が、見えている 16 行の、9 行目に入る位置から、1 ピクセルだけ下へ。
+    view.frame.scrollTop = (0x400 - 8) * MEMORY_ROW_HEIGHT + 1;
+    fireEvent.scroll(view.frame);
+    expectRowVisible(view.frame, 0x400, MEMORY_ROW_HEIGHT, MEMORY_ROWS * MEMORY_ROW_HEIGHT);
+
+    resize(view.frame, 8 * MEMORY_ROW_HEIGHT);
+    expect(view.frame.scrollTop).toBe(followedTop(0x400));
+  });
+
+  it('前の高さで、行の上の 1 ピクセルしか見えていなかった場所は、見えていなかった扱い（動かさない）', async () => {
+    const view = await create();
+    view.step();
+    const top = (0x400 - MEMORY_ROWS) * MEMORY_ROW_HEIGHT + 1;
+    view.frame.scrollTop = top;
+    fireEvent.scroll(view.frame);
+
+    resize(view.frame, 8 * MEMORY_ROW_HEIGHT);
+    expect(view.frame.scrollTop).toBe(top);
   });
 
   it('前の高さで見えていた場所が、新しい高さでも見えていれば、動かさない', async () => {
     const view = await create();
     view.step();
     const top = view.frame.scrollTop;
-    resize(8 * MEMORY_ROW_HEIGHT);
+    resize(view.frame, 8 * MEMORY_ROW_HEIGHT);
     expect(view.frame.scrollTop).toBe(top);
   });
 
@@ -149,9 +181,9 @@ describe('メモリ: 枠の高さだけが変わったとき', () => {
     fireEvent.click(view.follow());
     expect(view.follow().checked).toBe(false);
     view.jumpTo('9000');
-    resize(8 * MEMORY_ROW_HEIGHT);
+    resize(view.frame, 8 * MEMORY_ROW_HEIGHT);
     view.step();
-    resize(20 * MEMORY_ROW_HEIGHT);
+    resize(view.frame, 20 * MEMORY_ROW_HEIGHT);
     expect(view.frame.scrollTop).toBe(0x900 * MEMORY_ROW_HEIGHT);
   });
 });
@@ -171,6 +203,14 @@ describe('逆アセンブル: 枠の高さだけが変わったとき', () => {
     return {
       workbench,
       frame,
+      /** 次に実行する行の、一覧の中の位置（0 から）。見出しの行が 1、一覧の初めの行が 2。 */
+      currentIndex(): number {
+        const row = frame.querySelector('tr[data-current="true"]');
+        if (row === null) {
+          throw new Error('次に実行する行が無い');
+        }
+        return Number(row.getAttribute('aria-rowindex')) - 2;
+      },
       step(times: number): void {
         for (let count = 0; count < times; count += 1) {
           act(() => {
@@ -187,23 +227,28 @@ describe('逆アセンブル: 枠の高さだけが変わったとき', () => {
     view.frame.scrollTop = 200 * DISASSEMBLY_ROW_HEIGHT;
     fireEvent.scroll(view.frame);
 
-    resize(5 * DISASSEMBLY_ROW_HEIGHT);
+    resize(view.frame, 5 * DISASSEMBLY_ROW_HEIGHT);
     expect(view.frame.scrollTop).toBe(200 * DISASSEMBLY_ROW_HEIGHT);
-    resize(12 * DISASSEMBLY_ROW_HEIGHT);
+    resize(view.frame, 12 * DISASSEMBLY_ROW_HEIGHT);
     expect(view.frame.scrollTop).toBe(200 * DISASSEMBLY_ROW_HEIGHT);
 
     // 次の命令では、今までどおり、実行中の行へ動かす。
     view.step(1);
-    expect(view.frame.scrollTop).toBeLessThan(200 * DISASSEMBLY_ROW_HEIGHT);
+    expect(view.workbench.getSnapshot().cpu.PC).toBe(0x0001);
+    expect(view.currentIndex()).toBe(1);
+    expectRowVisible(view.frame, 1, DISASSEMBLY_ROW_HEIGHT, 12 * DISASSEMBLY_ROW_HEIGHT);
   });
 
   it('前の高さで見えていた実行中の行は、低くなって隠れるなら、見えるように動かす', async () => {
     const view = await create();
     view.step(8);
+    expect(view.currentIndex()).toBe(8);
     const top = view.frame.scrollTop;
+    expectRowVisible(view.frame, 8, DISASSEMBLY_ROW_HEIGHT, DISASSEMBLY_ROWS * DISASSEMBLY_ROW_HEIGHT);
     // 10 行のうち、下のほうにある実行中の行は、5 行の高さでは隠れる。
-    resize(5 * DISASSEMBLY_ROW_HEIGHT);
-    expect(view.frame.scrollTop).toBeGreaterThan(top);
+    expect(top + 5 * DISASSEMBLY_ROW_HEIGHT).toBeLessThan(9 * DISASSEMBLY_ROW_HEIGHT);
+    resize(view.frame, 5 * DISASSEMBLY_ROW_HEIGHT);
+    expectRowVisible(view.frame, 8, DISASSEMBLY_ROW_HEIGHT, 5 * DISASSEMBLY_ROW_HEIGHT);
   });
 
   it('PC がプログラムの外にあり、一覧を PC から並べるとき（行の位置は変わらない）も、命令を進めれば、実行中の行へ動かす', async () => {
@@ -212,10 +257,12 @@ describe('逆アセンブル: 枠の高さだけが変わったとき', () => {
     const view = await create('        ORG  0x0000\n        JP   0x8000\n');
     view.step(1);
     expect(view.workbench.getSnapshot().cpu.PC).toBe(0x8000);
+    const index = view.currentIndex();
     view.frame.scrollTop = 20 * DISASSEMBLY_ROW_HEIGHT;
     fireEvent.scroll(view.frame);
     view.step(1);
     expect(view.workbench.getSnapshot().cpu.PC).toBe(0x8001);
-    expect(view.frame.scrollTop).toBeLessThan(20 * DISASSEMBLY_ROW_HEIGHT);
+    expect(view.currentIndex()).toBe(index);
+    expectRowVisible(view.frame, index, DISASSEMBLY_ROW_HEIGHT, DISASSEMBLY_ROWS * DISASSEMBLY_ROW_HEIGHT);
   });
 });

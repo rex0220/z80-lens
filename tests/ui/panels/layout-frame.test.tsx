@@ -120,6 +120,14 @@ function ledValue(): number {
 
 /** 中に Tab で入るもの（ボタン・入力）が無い置き場所。1 画面の並びで、見えているあいだ、Tab の順に入る。 */
 const FOCUSABLE: ReadonlySet<SlotId> = new Set<SlotId>(['cpu', 'stack']);
+/** 過去の位置で、中のボタンが止まる置き場所。過去の位置のあいだだけ、FOCUSABLE と同じに扱う。 */
+const FOCUSABLE_IN_PAST: ReadonlySet<SlotId> = new Set<SlotId>(['devices', 'disk']);
+
+/**
+ * 置き場所の `tabindex` の属性（happy-dom の `tabIndex` は、属性が無くても -1 を返すので、属性で見る）。
+ * 1 画面の並びでは、Tab の順に入るものが '0'、ほかは '-1'。縦に積む並びでは、付けない（null）。
+ */
+const slotTabIndex = (id: SlotId): string | null => slot(id).getAttribute('tabindex');
 
 const PAGE_STACKED = 'mx-auto flex min-h-screen max-w-[112rem] flex-col p-3 [&>*+*]:mt-3';
 const PAGE_FRAME = 'relative mx-auto flex h-dvh max-w-[112rem] flex-col overflow-hidden p-3 [&>*+*]:mt-3';
@@ -256,7 +264,10 @@ describe.each(MODES)('1 画面の並び: 3 列の形（%s）', (mode) => {
       expect([expected.id, element.hasAttribute('inert')]).toEqual([expected.id, !shown]);
       // 置き場所は、フォーカスを受けられる（形が変わった時の、フォーカスの移し先）。中に Tab で入るものの
       // 無い置き場所は、見えているあいだ、Tab の順にも入る。
-      expect([expected.id, element.tabIndex]).toEqual([expected.id, FOCUSABLE.has(expected.id) && shown ? 0 : -1]);
+      expect([expected.id, slotTabIndex(expected.id)]).toEqual([
+        expected.id,
+        FOCUSABLE.has(expected.id) && shown ? '0' : '-1',
+      ]);
       if (expected.tabbed === undefined) {
         expect([expected.id, element.getAttributeNames().sort()]).toEqual([
           expected.id,
@@ -572,20 +583,79 @@ describe.each(MODES)('3 列の形 ⇔ 2 列の形（%s）', (mode) => {
   it('中に Tab で入るものの無い置き場所（フラグとレジスタ、スタック）は、見えているあいだ、Tab の順に入る', async () => {
     media.install([MEDIUM_QUERY]);
     await renderMode(mode);
-    expect(slot('cpu').tabIndex).toBe(0);
-    expect(slot('stack').tabIndex).toBe(-1);
+    expect(slotTabIndex('cpu')).toBe('0');
+    expect(slotTabIndex('stack')).toBe('-1');
     fireEvent.click(tab('stack'));
-    expect(slot('stack').tabIndex).toBe(0);
+    expect(slotTabIndex('stack')).toBe('0');
     expect(slot('stack').getAttribute('role')).toBe('tabpanel');
     for (const id of MODE_SLOTS[mode].filter((name) => !FOCUSABLE.has(name))) {
-      expect([id, slot(id).tabIndex]).toEqual([id, -1]);
+      expect([id, slotTabIndex(id)]).toEqual([id, '-1']);
     }
     // 縦に積む並びでは、置き場所にフォーカスは入らない（v1.8.0 と同じ）。
     media.set([]);
     for (const id of MODE_SLOTS[mode]) {
-      expect([id, slot(id).hasAttribute('tabindex')]).toEqual([id, false]);
+      expect([id, slotTabIndex(id)]).toEqual([id, null]);
     }
   });
+
+  it.each([
+    ['3 列', true],
+    ['2 列', false],
+  ] as const)(
+    '過去の位置では、中のボタンが止まる置き場所（デバイス、ディスク）も、見えているあいだ、Tab の順に入る（%s の形）',
+    async (_name, wide) => {
+      media.install(wide ? both : [MEDIUM_QUERY]);
+      const workbench = await renderMode(mode);
+      const pastSlots = MODE_SLOTS[mode].filter((id) => FOCUSABLE_IN_PAST.has(id));
+      expect(pastSlots).toEqual(mode === 'cpm' ? ['devices', 'disk'] : ['devices']);
+      const dips = (): HTMLButtonElement[] =>
+        Array.from(slot('devices').querySelectorAll<HTMLButtonElement>('[data-dip]'));
+      /** すべての置き場所の属性。区画の切り替えのボタンを 1 つずつ押して、見えている時と、いない時を見る。 */
+      const checkAll = (past: boolean): void => {
+        const check = (): void => {
+          for (const id of MODE_SLOTS[mode]) {
+            const shown = !slot(id).hasAttribute('inert');
+            const inOrder = shown && (FOCUSABLE.has(id) || (past && FOCUSABLE_IN_PAST.has(id)));
+            expect([id, slotTabIndex(id)]).toEqual([id, inOrder ? '0' : '-1']);
+          }
+        };
+        check();
+        for (const button of document.querySelectorAll<HTMLElement>('[data-slot-tab]')) {
+          fireEvent.click(button);
+          check();
+        }
+      };
+
+      // 最新の位置: DIP スイッチ（ディスクの操作）が押せるので、置き場所は Tab の順に入らない。
+      fireEvent.click(tab('devices'));
+      expect(dips()).toHaveLength(8);
+      expect(dips().filter((button) => button.disabled)).toEqual([]);
+      checkAll(false);
+
+      act(() => {
+        workbench.step();
+        workbench.step();
+        workbench.stepBack();
+      });
+      fireEvent.click(tab('devices'));
+      expect(dips()).toHaveLength(8);
+      expect(dips().filter((button) => !button.disabled)).toEqual([]);
+      checkAll(true);
+      // 空回りしていないこと: 選べば、見えて、Tab の順に入る。
+      for (const id of pastSlots) {
+        const button = document.querySelector<HTMLElement>(`[data-slot-tab="${id}"]`);
+        if (button !== null) {
+          fireEvent.click(button);
+        }
+        expect([id, slot(id).hasAttribute('inert'), slotTabIndex(id)]).toEqual([id, false, '0']);
+      }
+      // 縦に積む並びでは、過去の位置でも、置き場所にフォーカスは入らない（v1.8.0 と同じ）。
+      media.set([]);
+      for (const id of MODE_SLOTS[mode]) {
+        expect([id, slotTabIndex(id)]).toEqual([id, null]);
+      }
+    },
+  );
 });
 
 describe.each(MODES)('並びが切り替わっても、部品は同じ（%s）', (mode) => {
