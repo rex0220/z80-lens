@@ -9,7 +9,10 @@ import type { BoardMode } from '../../src/ui/model/layout';
 
 interface FakeBrowser extends LayoutBrowser {
   readonly stored: Map<string, string>;
-  /** localStorage を呼んだ順（`get キー`・`set キー 値`）。例外を出した呼び出しも入る。 */
+  /**
+   * localStorage に触った順（取り出しは `localStorage`、呼び出しは `get キー`・`set キー 値`）。例外を出したものも入る
+   * （取り出しや呼び出しを、やり直せば、ここに残る）。
+   */
   readonly calls: string[];
 }
 
@@ -36,6 +39,7 @@ function fakeBrowser(stored: Readonly<Record<string, string>> = {}, mode: 'ok' |
     stored: map,
     calls,
     get localStorage(): Pick<Storage, 'getItem' | 'setItem'> {
+      calls.push('localStorage');
       return mode === 'access' ? fail() : storage;
     },
   };
@@ -81,7 +85,12 @@ describe('readLayoutChoice', () => {
     const browser = fakeBrowser({ [LAYOUT_STORAGE_KEYS.cpm]: 'learn', [LAYOUT_STORAGE_KEYS.standard]: 'stacked' });
     expect(readLayoutChoice('standard', browser)).toBe('stacked');
     expect(readLayoutChoice('cpm', browser)).toBe('learn');
-    expect(browser.calls).toEqual([`get ${LAYOUT_STORAGE_KEYS.standard}`, `get ${LAYOUT_STORAGE_KEYS.cpm}`]);
+    expect(browser.calls).toEqual([
+      'localStorage',
+      `get ${LAYOUT_STORAGE_KEYS.standard}`,
+      'localStorage',
+      `get ${LAYOUT_STORAGE_KEYS.cpm}`,
+    ]);
     expect(readLayoutChoice('standard', fakeBrowser({ [LAYOUT_STORAGE_KEYS.cpm]: 'learn' }))).toBe('debug');
     expect(readLayoutChoice('cpm', fakeBrowser({ [LAYOUT_STORAGE_KEYS.standard]: 'learn' }))).toBe('debug');
   });
@@ -96,18 +105,20 @@ describe('readLayoutChoice', () => {
       }
       const browser = fakeBrowser(initial);
       readLayoutChoice(mode, browser);
-      expect([value, browser.calls]).toEqual([value, [`get ${key}`]]);
+      expect([value, browser.calls]).toEqual([value, ['localStorage', `get ${key}`]]);
       expect(Object.fromEntries(browser.stored)).toEqual(initial);
     }
   });
 
   it.each(MODES)('localStorage が例外を出したら、デバッグ用。やり直さず、ほかのキーも読まない（%s）', (mode) => {
+    // 取り出すだけで例外: 取り出しは 1 回。
     const access = fakeBrowser({}, 'access');
     expect(readLayoutChoice(mode, access)).toBe('debug');
-    expect(access.calls).toEqual([]);
+    expect(access.calls).toEqual(['localStorage']);
+    // 呼ぶと例外: 取り出しも呼び出しも 1 回。
     const calls = fakeBrowser({ [LAYOUT_STORAGE_KEYS.standard]: 'learn', [LAYOUT_STORAGE_KEYS.cpm]: 'learn' }, 'calls');
     expect(readLayoutChoice(mode, calls)).toBe('debug');
-    expect(calls.calls).toEqual([`get ${LAYOUT_STORAGE_KEYS[mode]}`]);
+    expect(calls.calls).toEqual(['localStorage', `get ${LAYOUT_STORAGE_KEYS[mode]}`]);
   });
 });
 
@@ -126,7 +137,7 @@ describe('rememberLayoutChoice', () => {
     const browser = fakeBrowser({ [key]: 'learn' });
     rememberLayoutChoice(mode, 'learn', browser);
     rememberLayoutChoice(mode, 'stacked', browser);
-    expect(browser.calls).toEqual([`set ${key} learn`, `set ${key} stacked`]);
+    expect(browser.calls).toEqual(['localStorage', `set ${key} learn`, 'localStorage', `set ${key} stacked`]);
   });
 
   it('ほかのモードの値は、変えない', () => {
@@ -136,10 +147,15 @@ describe('rememberLayoutChoice', () => {
     expect(browser.stored.get(LAYOUT_STORAGE_KEYS.standard)).toBe('learn');
   });
 
-  it('localStorage が例外を出しても落ちない。やり直さない', () => {
-    expect(() => rememberLayoutChoice('standard', 'learn', fakeBrowser({}, 'access'))).not.toThrow();
-    const browser = fakeBrowser({}, 'calls');
-    expect(() => rememberLayoutChoice('cpm', 'os', browser)).not.toThrow();
-    expect(browser.calls).toEqual([`set ${LAYOUT_STORAGE_KEYS.cpm} os`]);
+  it.each(MODES)('localStorage が例外を出しても落ちない。取り出しも書き込みも、やり直さない（%s）', (mode) => {
+    // 取り出すだけで例外: 取り出しは 1 回。
+    const access = fakeBrowser({}, 'access');
+    expect(() => rememberLayoutChoice(mode, 'learn', access)).not.toThrow();
+    expect(access.calls).toEqual(['localStorage']);
+    // 呼ぶと例外: 取り出しも書き込みも 1 回。
+    const calls = fakeBrowser({}, 'calls');
+    expect(() => rememberLayoutChoice(mode, 'learn', calls)).not.toThrow();
+    expect(calls.calls).toEqual(['localStorage', `set ${LAYOUT_STORAGE_KEYS[mode]} learn`]);
+    expect(calls.stored.size).toBe(0);
   });
 });

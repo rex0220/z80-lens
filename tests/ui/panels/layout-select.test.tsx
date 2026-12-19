@@ -253,18 +253,27 @@ describe.each(MODES)('並びの選ぶ欄（%s）', (mode) => {
       clock.frames(3);
     });
     expect(workbench.getSnapshot().running).toBe(true);
+    // 選んだ並びの、実際の枠（選んだもの、形、格子の列）。どの形にも入る大きさ。
+    const framed: Readonly<Record<LayoutChoice, ReturnType<typeof layout>>> = {
+      debug: ['debug', 'wide', DEBUG_LAYOUT.shapes[0]!.columns],
+      learn: ['learn', 'wide', LEARN_LAYOUT.shapes[0]!.columns],
+      os: ['os', 'wide', OS_LAYOUT.shapes[0]!.columns],
+      stacked: ['stacked', 'stacked', ''],
+    };
+    expect(layout()).toEqual(framed.debug);
     // デバッグ用で始まるので、ほかの並びを順に選んでから、デバッグ用に戻す。
     const order: readonly LayoutChoice[] = [...OPTIONS[mode].filter((choice) => choice !== 'debug'), 'debug'];
     for (const next of order) {
       const before = workbench.getSnapshot();
       choose(next);
-      expect(page().getAttribute('data-layout-choice')).toBe(next);
+      // 選んだ名前だけでなく、実際の枠も替わる（選んだ直後と、命令が進んで描き直した後）。
+      expect(layout()).toEqual(framed[next]);
       expect(workbench.getSnapshot().totalSteps).toBe(before.totalSteps);
       act(() => clock.frames(3));
       const after = workbench.getSnapshot();
       expect([next, after.running, after.totalSteps > before.totalSteps]).toEqual([next, true, true]);
+      expect(layout()).toEqual(framed[next]);
     }
-    expect(layout()).toEqual(['debug', 'wide', DEBUG_LAYOUT.shapes[0]!.columns]);
     act(() => workbench.pause());
   });
 
