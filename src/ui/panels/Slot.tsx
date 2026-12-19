@@ -34,8 +34,11 @@ export function useOneScreen(): boolean {
 
 /** ページの入れ物の指定。縦に積む並び（v1.8.0 と同じ）。 */
 const PAGE_CLASS = 'mx-auto flex min-h-screen max-w-[112rem] flex-col p-3 [&>*+*]:mt-3';
-/** ページの入れ物の指定。1 画面の並び（画面の高さにして、はみ出しを切る。ページはスクロールしない）。 */
-const PAGE_FRAME_CLASS = 'mx-auto flex h-dvh max-w-[112rem] flex-col overflow-hidden p-3 [&>*+*]:mt-3';
+/**
+ * ページの入れ物の指定。1 画面の並び（画面の高さにして、はみ出しを切る。ページはスクロールしない）。
+ * 位置の基準にもする（下の「置き場所の指定」と同じ理由）。
+ */
+const PAGE_FRAME_CLASS = 'relative mx-auto flex h-dvh max-w-[112rem] flex-col overflow-hidden p-3 [&>*+*]:mt-3';
 
 /** `<main>` の指定。縦に積む並び（v1.8.0 と同じ）。 */
 const MAIN_CLASS = 'flex flex-col gap-3';
@@ -45,17 +48,26 @@ const MAIN_FRAME_CLASS = 'grid min-h-0 flex-1 gap-3';
 /** 段の入れ物の指定。1 画面の並び（箱を作らない。中の置き場所が、`<main>` の格子に入る）。 */
 const ROW_FRAME_CLASS = 'contents';
 
-/** 置き場所の指定。1 画面の並び（区画に収め、はみ出したら、区画の中でスクロールする）。 */
-const SLOT_FRAME_CLASS = 'min-h-0 min-w-0 overflow-auto';
+/**
+ * 置き場所の指定。1 画面の並び（区画に収め、はみ出したら、区画の中でスクロールする）。
+ *
+ * 中の要素の、位置の基準にする。基準にしないと、パネルの中の、場所を決めて置く要素（読み上げ専用の文など）が、
+ * 置き場所のスクロールで切られず、区画の外（画面の下）に置かれて、ページがスクロールできるようになる
+ * （docs/architecture.md SU2-7 のステップ 6）。
+ */
+const SLOT_FRAME_CLASS = 'relative min-h-0 min-w-0 overflow-auto';
 /** 切り替えて見る区画の置き場所は、切り替えの行（高さ 2rem）と、すき間（0.5rem）のぶん、上を空ける。 */
 const SLOT_TABBED_CLASS = 'mt-10';
 /** 選ばれていない置き場所は、場所を持ったまま、見えなくする（スクロールの位置が残る）。 */
 const SLOT_HIDDEN_CLASS = 'invisible';
 
-/** 切り替えの行の指定。区画の上の端に置く。入りきらなければ、横にスクロールする。 */
+/**
+ * 切り替えの行の指定。区画の上の端に置く。入りきらなければ、横にスクロールする（行の高さを保つために、
+ * スクロールバーは出さない。フォーカスの移ったボタンは、見える所まで、ブラウザがスクロールする）。
+ */
 const TABS_CLASS =
-  'flex h-8 min-w-0 gap-1 self-start overflow-x-auto rounded-lg border border-line bg-panel p-1';
-const TAB_CLASS = 'shrink-0 rounded px-3 text-xs font-semibold whitespace-nowrap';
+  'flex h-8 min-w-0 gap-1 self-start overflow-x-auto rounded-lg border border-line bg-panel p-1 [scrollbar-width:none]';
+const TAB_CLASS = 'shrink-0 rounded px-2 text-xs font-semibold whitespace-nowrap';
 const TAB_SELECTED_CLASS = 'bg-raised text-ink shadow-[inset_0_-2px_0_var(--color-accent)]';
 const TAB_IDLE_CLASS = 'text-muted hover:bg-raised hover:text-ink';
 

@@ -89,8 +89,9 @@ function placement(element: HTMLElement): [string, string] {
 }
 
 const PAGE_STACKED = 'mx-auto flex min-h-screen max-w-[112rem] flex-col p-3 [&>*+*]:mt-3';
-const PAGE_FRAME = 'mx-auto flex h-dvh max-w-[112rem] flex-col overflow-hidden p-3 [&>*+*]:mt-3';
-const BASE = 'min-h-0 min-w-0 overflow-auto';
+const PAGE_FRAME = 'relative mx-auto flex h-dvh max-w-[112rem] flex-col overflow-hidden p-3 [&>*+*]:mt-3';
+// 置き場所は、中の要素の位置の基準（区画の外に置かれた要素が、ページをスクロールできるようにしないように）。
+const BASE = 'relative min-h-0 min-w-0 overflow-auto';
 const GROUP = `${BASE} grid content-start gap-3`;
 
 describe.each(MODES)('縦に積む並びのまま（%s）', (mode) => {
@@ -248,7 +249,7 @@ describe.each(MODES)('1 画面の並び: 3 列の形（%s）', (mode) => {
       expect(list.nextElementSibling).toBe(leading);
       expect(placement(list)).toEqual(placement(leading));
       expect(list.getAttribute('class')).toBe(
-        'flex h-8 min-w-0 gap-1 self-start overflow-x-auto rounded-lg border border-line bg-panel p-1',
+        'flex h-8 min-w-0 gap-1 self-start overflow-x-auto rounded-lg border border-line bg-panel p-1 [scrollbar-width:none]',
       );
       expect(tabs(region).map((button) => button.textContent)).toEqual(TAB_LABELS[mode][region]);
       expect(tabs(region).every((button) => button.tagName === 'BUTTON' && button.getAttribute('type') === 'button')).toBe(
@@ -259,8 +260,8 @@ describe.each(MODES)('1 画面の並び: 3 列の形（%s）', (mode) => {
     expect(selected('side')).toBe('10');
     // 選ばれているボタンと、いないボタンの見た目。
     expect(tabs('side').map((button) => button.getAttribute('class'))).toEqual([
-      'shrink-0 rounded px-3 text-xs font-semibold whitespace-nowrap bg-raised text-ink shadow-[inset_0_-2px_0_var(--color-accent)]',
-      'shrink-0 rounded px-3 text-xs font-semibold whitespace-nowrap text-muted hover:bg-raised hover:text-ink',
+      'shrink-0 rounded px-2 text-xs font-semibold whitespace-nowrap bg-raised text-ink shadow-[inset_0_-2px_0_var(--color-accent)]',
+      'shrink-0 rounded px-2 text-xs font-semibold whitespace-nowrap text-muted hover:bg-raised hover:text-ink',
     ]);
   });
 

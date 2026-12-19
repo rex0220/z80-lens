@@ -45,6 +45,7 @@ Everything runs in the browser. There is no server.
 - **Share a link**: **Copy URL** copies a link that opens your current source. An unchanged sample is shared by its name.
 - **Intel HEX and C**: load an Intel HEX file (`.ihx` / `.hex`), for example a C program built with SDCC and the board support package in [`bsp/sdcc/`](./bsp/sdcc/).
 - **CP/M mode**: the **Standard** / **CP/M** switch in the header turns the board into a CP/M machine with 64 KB of RAM and two virtual floppy disk drives, and starts **Z80 Lens DOS**, a small CP/M 2.2 compatible system written for this project ([`os/cpm/`](./os/cpm/)). At the `A>` prompt, type `HELP` to see the commands, or `DIR`. **Send to CP/M…** in the Source panel puts the program in the editor on a disk as a `.COM` file. See **CP/M mode** below.
+- **One-screen layout**: in a window at least 1280 px wide and 800 px high, everything fits in one screen and the page does not scroll. The run controls are at the top; the instruction explanation, the code, and the flags and registers are always in view; the other panels (Source, UART terminal, Memory, Stack and so on) are switched with tabs. From 1536 px wide there are three columns, and the disassembly and the stack are always in view too. Smaller windows keep the layout where the panels are stacked and the page scrolls, with the run controls staying at the top. The sizes are for the browser's default font size (16 px).
 - **English and Japanese** (the `EN` / `JA` toggle in the header).
 
 ## Keyboard shortcuts
