@@ -19,6 +19,7 @@
 | Stage UI-1: 実行の操作と履歴の行を、上に残す | **実装完了・Codex レビュー済み・公開済み（v1.8.0）**（2026-12-18 に設計の合意。SU1-5 のステップ 0〜3 が完了。Codex の初回レビューの 7 件への対応は SU1-8、3 回の再レビューの 4 件・5 件・2 件への対応は SU1-9・SU1-10・SU1-11。版を 1.8.0 にした（SU1-12）。要件は Gemini の答え（2026-12-18）。範囲は SU1-1、設計は SU1-3、計画は SU1-5、確認事項は SU1-6、実装の記録は SU1-7） |
 | Stage UI-2: 1 画面に収める枠と、デバッグ用の並び | **実装完了・Codex レビュー済み・公開済み（v1.9.0）**（2026-12-19 に設計の合意。SU2-5 のステップ 0〜6 が完了。確認事項は、すべて勧める案。Codex の初回レビューの 11 件と、2 回の再レビューの 7 件・5 件への対応は SU2-8。版を 1.9.0 にした（SU2-9）。要件は Gemini の答え（2026-12-19）。範囲は SU2-1、測った値は SU2-2、設計は SU2-3、計画は SU2-5、確認事項は SU2-6、実装の記録は SU2-7） |
 | Stage UI-3: 用途別の並びと、選んだ並びを覚えること | **実装完了・Codex レビュー済み・公開済み（v1.10.0）**（2026-12-19 に設計の合意。SU3-5 のステップ 0〜4 が完了。確認事項は、すべて勧める案。Codex の初回レビューの 9 件と、2 回の再レビューの 2 件・1 件への対応は SU3-8。版を 1.10.0 にした（SU3-9）。完了報告への Gemini の答えで、Stage UI を閉じた（SU3-10）。要件は Gemini の答え（2026-12-19）。範囲は SU3-1、測った値は SU3-2、設計は SU3-3、計画は SU3-5、確認事項は SU3-6、実装の記録は SU3-7） |
+| Stage 4a: lrexos モードの土台 | **実装中**（2026-12-19 に設計の合意。確認事項は、すべて勧める案。S4a-5 のステップ 0 が完了）。要件は、要件書の Stage 4 の節。範囲は S4a-1、今の作りは S4a-2、履歴の分岐の禁止の設計は S4a-3、テストは S4a-4、計画は S4a-5、確認事項は S4a-6。HostFS のデバイスと `src/hostfs/` の設計は、そのステップの前に足す |
 
 ---
 
@@ -10229,3 +10230,269 @@ Codex の初回レビューと 2 回の再レビューへの対応の後、利�
 
 * **要件書に入れたもの**（2026-12-19。Gemini の答えを、Claude Code が要件書の文にした）: Stage UI の節の、完了と、その後の扱い（Stage 4 まで、機能の追加を止め、不具合の直しだけにする）。Stage UI-3 の「実装との差分の承認」（4 点）と「既知の限界」。ロードマップの、Stage UI の完了と、Stage 4 の項。
 * **この後**: Z80 Lens は、Stage 4（LrexOS の統合、目標版 v2.0.0）まで、不具合の直し（とその公開）だけを行う。Stage 4 の要件は、LrexOS の側の進み具合を見て、着手の前に、要件書の節として決める。LrexOS の Phase 2 は、この後の `main` を出発点にする（Gemini の答え）。
+
+---
+
+## Stage 4a: lrexos モードの土台
+
+**状況: 実装中（S4a-5 のステップ 0 が完了）。設計の合意は 2026-12-19（オーナーが「コミットして、ステップ 1 に進めてください」と答え、確認事項は、すべて勧める案にした。S4a-6）。** 要件は、要件書の Stage 4 の節（2026-12-19。オーナーが確かめた）。もとは、LrexOS のリポジトリ（`rex0220/lrexos`）の設計書 `docs/architecture.md`（版 0.25）の 7 章・9 章・付録 A.4 と、`docs/hostfs-protocol.md`（版 0.11）。括弧の中の `Z-xx`・`AD-xx`・`HIS-xx` は、LrexOS の側の番号。
+
+この節は、今は、範囲（S4a-1）、今の作り（S4a-2）、履歴の分岐の禁止の設計（S4a-3）、そのテスト（S4a-4）、計画（S4a-5）、確認事項（S4a-6）を持つ。HostFS のデバイスと `src/hostfs/` の設計は、そのステップの前に足す（S4a-5 のステップ 3・4）。
+
+### S4a-1. 範囲
+
+| # | 作るもの | 完了の条件 | 要求 |
+| :--- | :--- | :--- | :--- |
+| 1 | 門（`BoardGate`）と、部品の入口の検査（core） | 状態を変える公開の入口が、すべて、状態を変える前に門を確かめる。どのボードも門は開いたままで、動きは今と同じ | Z-02 |
+| 2 | 履歴の分岐の禁止（core） | `'forbid'` のボードで、過去位置と「Reset が要る」の間、S4a-3 (h) の表の変更がすべて拒否され、状態が変わらない。記録の再生と読み出しは通る。再生の失敗の後、Reset で立て直せる | Z-02 |
+| 3 | lrexos モード（core） | `new Board({ mode: 'lrexos' })` で、全 64 KB が RAM、UART・LED・DIP スイッチ・7 セグメント・HostFS がつながり、ディスクとキー入力はつながらない。方針は `'forbid'`。ポートの割り当ては、作った後は変えられない | Z-01 |
+| 4 | `HostFsService` の型（core）と `src/hostfs/` | ファイルの木・上限・パスの検証・ハンドル・`/dev`・FS イメージ（JSON）の読み書きと検査。純粋 TypeScript | Z-04 |
+| 5 | HostFS のデバイス（core）と、ホスト側の変更の検査 | ポート `0x40`–`0x4F`。履歴に変化を届けない。状態を変えるポートの操作と Reset は門に従う。アップロード・Import・初期化の可否を、Board が答える | Z-03、AD-10 |
+
+* **変える場所:** `src/core/gate.ts`（新しい）、`src/core/cpu/z80.ts`（公開の入口の検査と、内部の道だけ。命令の実行・デコード・フラグは変えない）、`src/core/bus/`、`src/core/devices/`、`src/core/history/history.ts`、`src/core/board/`、`src/core/index.ts`、`src/hostfs/`（新しい層）、テスト、import 境界のテスト。画面の型を通すための 2 か所（S4a-6 の 2。合意が要る）。
+* **変えない場所:** `src/core/cpu/` の命令の表と実行、`src/assembler/`、`src/disk/`、`src/explain/`、`src/loader/`、`src/mcp/`、`src/roms/`、`src/share/`、`src/ui/`（上の 2 か所を除く）、`os/`、`bsp/`、`package.json` の版。
+* **完了の条件にしないもの:** 画面、URL、解説の層、LrexOS の成果物の取り込み、履歴の容量の見直し（Stage 4b）。LrexOS そのものの動き（LrexOS のリポジトリのテストが確かめる）。
+
+### S4a-2. 今の作りとのつながり（`87e86b9` で確かめた）
+
+* `Board` は、部品（メモリ・I/O のバス・デバイス・CPU）を、フィールドの初期化とコンストラクターで作り、`History` に、CPU・メモリ・デバイスの並びを渡す。部品はどれも公開（`board.cpu`・`board.memory`・`board.io`・`board.uart` など）で、テストは、これらを直接使う。
+* `History` は、記録を当てるのに、部品の **公開の入口** を使う（`memory.write`、`cpu.loadPackedState`、デバイスの `changeListener` への代入）。デバイスの巻き戻しとやり直し（`DeviceChange` の `undo`・`redo`）は、デバイスの中の関数で、公開の入口を通らない。
+* **今の分岐の道**（標準モード・CP/M モードでは、このまま残す）:
+  * 過去位置で、デバイスに入力が届くと（`Uart.receive` など）、`History.handleDeviceChange` が、そこから先の記録を捨てる（`truncate`）。今の位置が最新になり、次の `advance()` は、新しい命令を実行する。
+  * `History.setRecording`・`clear()`・`reset()` は、どの位置でも記録を捨てる。`Board.reset()` は、過去位置では、メモリがその位置の内容のままになる。
+* **History が気づけない変更がある。** 変化（`DeviceChange`）を届けないもの: すべてのデバイスの `reset()`、値が変わらない操作（DIP スイッチに同じ値を置く）、`DiskController.setMedium` のディスクの中身、CPU の `setState`・`reset`・`requestNmi`・`step`・`advance`・`loadPackedState`、メモリの `write`・`load`・`clear`、`PortIOBus.attach`。だから、変化が届いてから戻す方式（LrexOS の Phase 0 の方式 A）では止められず、**入口で、状態を変える前に** 拒否する（方式 B）。HostFS は、変化を届けないデバイスなので、とくにこれが要る。
+* 書き換えられる公開のプロパティは、デバイスの `changeListener` だけ（6 種類のデバイス）。ほかの公開のフィールドは、どれも `readonly`。
+* 引数を読むときに、呼び出し元のコードが動きうる入口（getter を持つオブジェクトなどを渡せる）: `Board.loadProgram`（`image`）、`MappedMemory.load`（`data`）、`Uart.receive`（`data`）、`Z80Cpu.setState`（`patch`）、`PortIOBus.attach`（`ports`）、`runBatch`（`limits`。ブレークポイントの `has` と Watchpoint の `match` は、1 命令ごとに呼ぶ）。`loadProgram` と `load` は、今も、検査した写しだけを置く。
+* `BoardMode` の型に `'lrexos'` を足すと、画面の 2 か所で型の誤りが出る（**実測**。`src/ui/model/flow-view.ts` の 137 行の表と、`src/ui/panels/ModeToggle.tsx` の 45 行の表。`src/mcp` は通る）。
+* **基準**（`87e86b9`。2026-12-19）: `npm run typecheck` は通る。`npm test` は、249 ファイル・10,183 件が通り、1 件がスキップ。
+* LrexOS の Phase 0 で、方式 B の試作を、Z80-Lens の作業用の複製に当てて確かめた（`src` の 10 ファイル・約 81 行。その時の全テスト 9,702 件が通った）。差分は、LrexOS のリポジトリの履歴にある（`git show 3b587df:prototypes/phase0/history-guard/design-b-reject-before-change.patch`）。試作は、検査の関数を、公開の書き換えられるプロパティに入れていたので、外から外せた。下の設計は、そこを門に替え、試作に無かった入口（部品の直接の変更、内部の道、知らせ先の固定、ポートの固定、履歴の消去、再生の失敗）を足す。
+
+### S4a-3. 履歴の分岐の禁止（Z-02）
+
+#### (a) 方針と、門の 3 つの状態
+
+* 履歴の方針は 2 つ。`'truncate'`（今の動き。標準モード・CP/M モード）と `'forbid'`（lrexos モード）。方針は **モードから決まり**、`BoardOptions` では選べない。`board.branchPolicy` で読める。
+* ボードは、門（`BoardGate`）を 1 つ持つ。門の状態は 3 つで、`board.gateState` で読める。
+
+  | 状態 | `gateState` | なるとき |
+  | :--- | :--- | :--- |
+  | 開（最新位置） | `'open'` | 作ったとき。最新位置に着いたとき。立て直しを終えたとき |
+  | 過去位置 | `'past'` | `'forbid'` のボードが、最新位置を離れたとき |
+  | Reset が要る | `'reset-required'` | `'forbid'` のボードで、記録を当てるのに失敗したとき。最新位置での命令の実行の途中に、例外が出たとき。立て直しの途中で失敗したとき |
+
+* `'truncate'` のボードの門は、いつも開。閉じる操作を呼ばないので、今の動きは変わらない。
+* 操作と状態の表（`'forbid'` のボード）:
+
+  | 操作 | 開 | 過去位置 | Reset が要る |
+  | :--- | :--- | :--- | :--- |
+  | 記録の再生（過去位置の `advance`・`step`・`runBatch`、`seek`・`stepBack`・`stepForward`） | — | 許す（内部の道） | —（履歴は空） |
+  | 新しい実行（`advance`・`step`・`runBatch`）、外からの入力、部品の直接の変更 | 許す | 拒否 | 拒否 |
+  | 履歴の消去（`History.clear`・`reset`）、記録の切り替え（`setRecording`） | 許す | 拒否 | 拒否 |
+  | ホスト側のファイルの変更（アップロード・Import・初期化） | 条件つきで許す（ステップ 4 で設計） | 拒否 | 拒否 |
+  | `Board.reset`・`Board.loadProgram` | 許す | 拒否 | **許す**（立て直しの道） |
+  | 状態を変えない読み出し、`Uart.takeOutput` | 許す | 許す | 許す |
+
+* 拒否は、例外で知らせる。過去位置は `PastPositionError`、Reset が要るは `ResetRequiredError`（どちらも `src/core/index.ts` から出す）。文には、呼ばれた入口の名前を入れる（英語。例: `Uart.receive is not allowed at a past history position`）。拒否したとき、ボードの状態は一切変わっていない。
+* **拒否は、操作の種類で決める。** 値が変わるかどうかは見ない（DIP スイッチに同じ値を置く、空の受信 FIFO を読む、も拒否する）。
+
+#### (b) 門（`src/core/gate.ts`）
+
+* `BoardGate` は、状態を 1 つ持つだけの小さなクラス。部品が呼ぶのは、2 つの検査だけ。
+  * `assertOpen(entry)`: **普通の変更の検査。** 開でなければ投げる（過去位置は `PastPositionError`、Reset が要るは `ResetRequiredError`）。
+  * `assertNotPast(entry)`: **立て直しの始めの検査。** 過去位置のときだけ投げる。`Board.reset` と `Board.loadProgram` だけが使う。
+* 状態を変える操作（`GateControl`）は、門を作ったときに 1 度だけ手に入る（`BoardGate.create()` が、門と操作の組を返す）。操作を持つのは、`Board` と、その `History` だけ。門そのものからは、状態を変えられない。
+* 部品を単体で作ったとき（`new Uart()`・`new MappedMemory(...)` など。今のテストの作り方）は、共通の「いつも開の門」を使う。操作は捨ててあるので、閉じられない。
+* 検査は、数を 1 つ比べるだけ。1 命令ごとに通るのは、`Z80Cpu.advance` の始めの 1 回と、メモリへの書き込み 1 回につき 1 回（性能は S4a-4 (d)）。
+* `BoardGate`・`GateControl` は、`src/core/index.ts` からは出さない（core の中の約束）。出すのは、2 つの例外と、`GateState` の型だけ。
+
+#### (c) 部品の作り方と、内部の道
+
+* 門に従う部品（`Z80Cpu`・`MappedMemory`・`PortIOBus`・6 種類のデバイス。ステップ 4 で HostFS のデバイス）に、静的な作り方 `gated(…, gate)` を足す。返すのは、部品と、その **内部の道** の組。公開のコンストラクターは、引数も動きも今のまま（いつも開の門）。
+* 内部の道は、門を見ない操作の束で、部品の中の関数を指す。`gated()` の戻り値でしか手に入らないので、持つのは、作った側（`Board`）と、`Board` が渡した `History` だけ。部品からは取り出せない。
+
+  | 部品 | 内部の道 | 使うところ |
+  | :--- | :--- | :--- |
+  | `Z80Cpu` | `reset()`、`setState(patch)`、`loadPackedState(source, offset)` | `Board.reset`（立て直し）、`History`（記録を当てた後の CPU の状態） |
+  | `MappedMemory` | `write(address, value)`、`load(address, bytes)`、`clear()` | `History`（記録の書き戻し）、`Board.loadProgram` |
+  | `PortIOBus` | `seal()`（割り当てを固定する） | `Board`（lrexos モード） |
+  | 各デバイス | `reset()`、`setChangeListener(listener)`、`lockChangeListener()` | `Board.reset`、`History`（記録の切り替え） |
+
+* 公開の入口は、「門を確かめる → 内部の道と同じ関数を呼ぶ」の形にする（中身を 2 つ書かない）。
+* **引数を読むときの順**（(g)）: 引数の取り出しと検証 → 門の検査 → 検証を済ませた写しだけで変更。
+
+#### (d) `History`
+
+* 公開のコンストラクター（`new History(cpu, memory, devices, options)`）は、今のまま。方針は `'truncate'` で、部品の公開の入口を使う（単体のテストの作り方）。`'forbid'` の履歴は、公開のコンストラクターからは作れない。
+* `Board` は、静的な作り方 `History.forBoard(…)` で作る。渡すのは、部品と、その内部の道、方針、門の操作。返すのは、履歴と、履歴の内部の道（`reset()`。`Board.reset` が使う）。
+* 記録を当てる道（`undoRecord`・`redoRecord`・`restoreCpu`）は、渡された道を通して書く（公開のコンストラクターでは公開の入口、`forBoard` では内部の道）。過去位置で門が閉じていても、再生は通る。
+* **門の切り替え**（`'forbid'` だけ）:
+  * 最新位置を離れるとき（`seek` で、`cursor === count` から戻る）: 最初の記録を戻す **前** に、門を「過去位置」にする。
+  * 最新位置に着いたとき（`seek`・`advance` の再生で `cursor === count`）: 最後の記録を当て終え、CPU の状態を入れ終えた **後** に、門を「開」にする（位置の数だけを見て、早く開けない）。
+* **再生の失敗**（`advance`・`seek`・`stepBack`・`stepForward` で、記録を当てる途中に例外）: 今と同じに、履歴を捨て、累計を移る前の値に戻す。そのうえで、`'forbid'` は、門を「Reset が要る」にする。`'truncate'` は今のまま（今の位置が、新しい出発点）。
+* **新しい実行**: `advance()` は、`'forbid'` で門が「Reset が要る」なら、何もせずに `ResetRequiredError` を投げる。過去位置では再生、開では実行（今のまま）。
+* **実行の途中の例外**（最新位置で、`cpu.advance()` の中から、バスやデバイスが例外を投げたとき）: 今と同じに、履歴を捨てて投げ直す。そのうえで、`'forbid'` は、門を「Reset が要る」にする（命令が途中まで進んだ状態から、記録なしで続けない。S4a-6 の 3）。`'truncate'` は今のまま。
+* **履歴の消去と記録の切り替え**: 公開の `clear()`・`reset()`・`setRecording()` は、始めに `assertOpen` を呼ぶ。中で履歴を捨てる道（再生の失敗、実行中の例外、`Board.reset`）は、公開しない別の関数にする。
+* **最後の守り**: `handleDeviceChange` に、命令の実行の外で、過去位置の変化が届いたら（門を確かめ忘れたデバイスがある）、`'forbid'` は、その変化を `undo()` してから、内部の誤りとして投げる。`'truncate'` は今のまま（先の記録を捨てる）。
+* **知らせ先の固定**（`'forbid'` だけ）: `forBoard` は、デバイスの知らせ先を、内部の道（`setChangeListener`）で入れ、`lockChangeListener()` で固定する。固定したデバイスは、公開の `changeListener` への代入を拒否し（例外）、読むと `undefined` を返す。だから、別の `History` を公開のコンストラクターで作って、ボードのデバイスを渡すと、作るときに例外になり、知らせ先は変わらない。固定していないデバイス（`'truncate'` のボード、単体）は、今のまま。
+* **再入の拒否**（`'forbid'` だけ）: 命令の実行中と、記録を当てている途中に、`advance`・`seek`・`stepBack`・`stepForward`・`clear`・`reset`・`setRecording` が呼ばれたら、拒否する（デバイスやサービスの中から、履歴を動かせないようにする。HostFS のサービスは、core の外のコードなので）。
+
+#### (e) `Board`
+
+* 部品を作る順を、コンストラクターの中に書く（今は、フィールドの初期化）: モードと方針を決める → 門 → メモリ・I/O のバス・デバイス・CPU（門を渡す）→ ポートの割り当て → `History.forBoard`（内部の道と、門の操作を渡す）→ lrexos モードなら、ポートの固定（`seal()`）。固定の後の `io.attach` は、例外になる。標準モード・CP/M モードは、固定しない（今のまま）。
+* 標準モード・CP/M モードのボードも、同じ作り方（`gated()` と `forBoard`）を通す。門が開いたままなので、動きは変わらない（S4a-6 の 5）。
+* `reset()`:
+  1. `assertNotPast`（過去位置なら、何も変えずに拒否。`'truncate'` は、いつも通る）。
+  2. 内部の道で、今と同じものを、今と同じ順に初期化する（CPU、開始番地、UART、LED、7 セグメント、ディスク。ステップ 4 で HostFS）。続けて、履歴の内部の道で、記録と累計を消す。
+  3. すべて終えてから、門を「開」にする。途中で例外が出たら、`'forbid'` は門を「Reset が要る」にして、投げ直す。
+* `loadProgram(image)`: `image` の検査と写し（今のまま。ここで外のコードが動きうる）→ `assertNotPast` → 内部の道でメモリを消し、写しを置き、開始番地を覚える → `reset()` の 2・3 と同じ。検査と門で拒否したときは、何も変わっていない（今の約束のまま）。
+* `step()`・`advance()` は、今のまま `History.advance()` を呼ぶ。
+* `runBatch`: 始めに `board.gateState` を見て、「Reset が要る」なら、止まった理由（HALT・ブレークポイント）を返す前に `ResetRequiredError` を投げる。過去位置では、今のとおり、記録を再生して進む。
+* メモリは、`reset()` では変えない（今のまま）。再生の失敗の後のメモリは、途中まで当たっていることがある。lrexos モードで OS を置き直すのは、ホスト（`loadProgram`。CP/M モードの画面の Reset と同じ）。
+
+#### (f) デバイスの入口
+
+* 状態を変える入口は、始めに `assertOpen` を呼ぶ。状態を変えない読み出しは、呼ばない。
+* I/O のバス（`PortIOBus.read`・`write`）は、そのままデバイスへ渡す。**拒否するかどうかは、デバイスが、ポートごとに決める**（UART のステータスの読み出しは通し、データの読み出しは拒否する、など。バスで一律に止めると、状態を変えない読み出しまで止まるため）。何もつながっていないポートと、書き込みを受けないデバイスへの書き込みは、今のとおり何も起きない。
+* `Uart.takeOutput` は、どの状態でも通す。送信バッファは、ゲストから見えず（送信の準備のビットは、いつも 1）、履歴の対象でもないので、分岐にならない。
+
+#### (g) 検査の時点
+
+* 門は、**最初に状態を変える直前** に確かめる。引数の取り出しと検証を先に終え、門の後は、検証を済ませた写しだけを使う（引数の getter の中から `seek()` を呼ばれても、過去位置で状態が変わらない）。
+
+  | 入口 | 先に済ませること | 門の後 |
+  | :--- | :--- | :--- |
+  | `Board.loadProgram` | `image` の検査と写し（今のまま） | 写しを置く |
+  | `MappedMemory.load` | 番地・長さ・値の検査と写し（今のまま） | 写しを置く |
+  | `Uart.receive` | 値の写しと検査（今のまま） | FIFO に入れる |
+  | `Z80Cpu.setState` | フィールドの検査と写し（今のまま） | 状態に入れる |
+  | `PortIOBus.attach` | ポートの並びの写しと検査（今のまま） | 割り当てる |
+  | `DiskController.setMedium` | 長さの検査と、**中身の写し**（今は、渡された並びから直接写す） | 写しを置く |
+  | `runBatch` | 上限の読み取りと検査（今のまま） | 1 命令ごとに `board.advance()`（履歴が、位置と門を毎回見る） |
+
+* 入口の始めで、先に門を見て早く断ることは、してよい（大きな入力を読む前に断れる）。ただし、最後の検査は、必ず、状態を変える直前に置く。
+
+#### (h) 入口の棚卸し（`87e86b9` の `src/core`）
+
+種類: **実** = 新しい実行、**入** = 外からの入力、**直** = 部品の直接の変更、**履** = 履歴の消去と切り替え、**立** = 立て直し、**再** = 記録の再生、**読** = 状態を変えない読み出し。
+
+| 部品 | 入口 | 種類 | 過去位置 | Reset が要る |
+| :--- | :--- | :--- | :--- | :--- |
+| `Board` | `step`・`advance` | 実 / 再 | 再生 | 拒否 |
+| | `reset`・`loadProgram` | 立 | 拒否 | 許す |
+| | `mode`・`branchPolicy`・`gateState`・`entry`・`lastStep`・`lastTrace`・`totalSteps`・`totalTStates` | 読 | 許す | 許す |
+| `runBatch` | — | 実 / 再 | 再生 | 拒否（止まった理由より先） |
+| `History` | `advance` | 実 / 再 | 再生 | 拒否 |
+| | `seek`・`stepBack`・`stepForward` | 再 | 許す | 許す（履歴は空で、動かない） |
+| | `clear`・`reset`・`setRecording` | 履 | 拒否 | 拒否 |
+| | `capacity`・`recording`・`length`・`position`・`isAtLatest`・`totalSteps`・`totalTStates`・`resultAt`・`traceAt`・`find` | 読 | 許す | 許す |
+| `Z80Cpu` | `step`・`advance` | 実 | 拒否 | 拒否 |
+| | `reset`・`setState`・`requestNmi`・`loadPackedState` | 直 | 拒否 | 拒否 |
+| | `getState`・`pc`・`halted`・`iff1`・`interruptPending`・`lastResult`・`lastTrace`・`savePackedState` | 読 | 許す | 許す |
+| `MappedMemory` | `write`・`load`・`clear` | 直 | 拒否 | 拒否 |
+| | `read`・`peek`・`regions` | 読 | 許す | 許す |
+| `PortIOBus` | `attach` | 直 | 拒否 | 拒否（lrexos モードは、固定の後は、いつも拒否） |
+| | `read`・`write` | — | デバイスが決める | デバイスが決める |
+| `Uart` | `read`（データ）・`write`（データ・制御） | 直 | 拒否 | 拒否 |
+| | `receive`・`sendBreak` | 入 | 拒否 | 拒否 |
+| | `reset` | 直 | 拒否 | 拒否 |
+| | `read`（ステータス）・`interruptRequested`・`peekReceived`・`getState`・`ports` | 読 | 許す | 許す |
+| | `takeOutput` | 出力の引き取り | 許す | 許す |
+| `LedArray` | `write`・`reset` | 直 | 拒否 | 拒否 |
+| | `value`・`isOn`・`getState`・`ports` | 読 | 許す | 許す |
+| `SevenSegmentDisplay` | `write`・`reset` | 直 | 拒否 | 拒否 |
+| | `digitAt`・`getState`・`ports` | 読 | 許す | 許す |
+| `DipSwitch` | `setValue`・`toggle` | 入 | 拒否 | 拒否 |
+| | `reset` | 直 | 拒否 | 拒否 |
+| | `read`・`value`・`isOn`・`getState`・`ports` | 読 | 許す | 許す |
+| `KeyInput` | `setValue`・`setKey` | 入 | 拒否 | 拒否 |
+| | `reset` | 直 | 拒否 | 拒否 |
+| | `read`・`value`・`isPressed`・`getState`・`ports` | 読 | 許す | 許す |
+| `DiskController` | `read`（データ）・`write`（5 つのポート） | 直 | 拒否 | 拒否 |
+| | `setMedium` | 入 | 拒否 | 拒否 |
+| | `reset` | 直 | 拒否 | 拒否 |
+| | `read`（ドライブ・トラック・セクタ・ステータス）・`status`・`readMedium`・`mediumVersion`・`peekBuffer`・`getState`・`ports` | 読 | 許す | 許す |
+| 6 種類のデバイス | `changeListener`（書き換えられるプロパティ） | 直 | 代入は拒否（固定） | 代入は拒否（固定） |
+
+* lrexos モードのボードには、`DiskController` は無く、`KeyInput` は、バスにも履歴にもつながっていない（`board.keys` は、CP/M モードと同じく残る）。どちらも、ほかのデバイスと同じ形で門に従わせ、`DiskController` は、`'forbid'` の門と組み合わせた単体のテストで確かめる（LrexOS の Phase 0 の R6）。
+* 読み出しが返すものは、写しか、凍らせた値（`getState`・`regions`・`ports`・`readMedium`・`peekBuffer`・`peekReceived`・`resultAt`・`lastStep`）。例外は、`Z80Cpu.lastTrace`・`Board.lastTrace`・`History.traceAt` が返す使い回しの領域（中身を書ける。「書き換えてはならない」と決めてある）。書き換えても、変わるのは、直前のステップの表示（`lastResult`・`lastStep`）だけで、CPU・メモリ・デバイス・履歴の記録は変わらない（履歴は、命令の実行の中で、記録を写し終えている）。だから、門の対象にしない。
+* `src/core/index.ts` が出す、ほかのもの（`decodeInstruction`・`getInstructionInfo`・`screenAddressOf`・`screenMaskOf`・`WatchSet`・定数）は、ボードの状態を持たない。
+* HostFS のデバイスの入口は、ステップ 4 の設計で、この表に足す。
+* 入口を足したとき・変えたときは、この表とテスト（S4a-4 (b)）を直す。
+
+#### (i) 知っている限界
+
+1. **守るのは、型のついた公開の API まで。** TypeScript の `private`・`readonly` は、実行時には破れる（`as any`、プロパティの書き換え）。そこまでは守らない（今の `private` のフィールドと同じ扱い）。
+2. **最新位置での部品の直接の変更は、今のとおり許す。** 履歴を通さずに `board.cpu.step()` や `board.memory.write()` を呼ぶと、今と同じに、記録と状態がずれうる（`Board` の説明の「直接書き換えたときは、`history.clear()` を呼ぶこと」のまま）。禁止するのは、過去位置と Reset が要る間だけ（LrexOS の要件 HIS-02 の範囲）。
+3. **`board.reset()` はメモリを変えない。** 再生の失敗の後は、ホストが OS を置き直す（`loadProgram`）。
+
+### S4a-4. テスト（Z-02 の分）
+
+#### (a) 要求 R1〜R12（LrexOS の Phase 0 と同じ番号）
+
+lrexos モードのボードで、何命令か実行してから過去位置へ戻り、操作が拒否されることと、**PC・レジスタ・RAM・デバイスの状態・履歴の長さと位置が変わらない** ことを確かめる。
+
+| # | 操作 | 期待 |
+| :--- | :--- | :--- |
+| R1 | UART へ文字を送る（`receive`） | 拒否 |
+| R2・R3 | Break を送る（Break の印が無いとき・あるとき） | 拒否 |
+| R4 | DIP スイッチを切り替える | 拒否 |
+| R5 | DIP スイッチに、今と同じ値を置く | 拒否（変化が無くても） |
+| R6 | ディスクを入れ替える | 拒否。中身と版の番号も変わらない（`'forbid'` の門と `DiskController` の単体） |
+| R7 | 変化を届けないデバイスへの、ホスト側の変更 | 拒否（ステップ 2 では、門に従う試験用のデバイス。ステップ 4 で、HostFS のアップロード） |
+| R8 | 記録を止める（`setRecording(false)`） | 拒否 |
+| R9 | `Board.reset` | 拒否 |
+| R10 | `Board.loadProgram` | 拒否 |
+| R11 | 過去位置からの Step・Run（記録の再生）と、最新位置での入力 | 動く。再生で、デバイスの `read`・`write` が呼ばれない |
+| R12 | 標準モード・CP/M モード | 今までどおり、過去位置の入力で、先の記録を捨てる |
+
+#### (b) 棚卸しの表の入口
+
+* (h) の表の「拒否」の入口を、1 つずつ、過去位置と Reset が要る状態で呼び、例外の種類と、状態が変わらないことを確かめる。「許す」の入口は、同じ 2 つの状態で通ることを確かめる。
+* 表とテストがずれないように、テストは、入口の一覧（部品・入口・種類）を 1 つの表として持ち、そこから作る。部品の公開のメソッドとプロパティの名前を実行時に数え、一覧に無い名前があれば失敗にする（入口を足して、表に書き忘れたときに気づく）。
+* 少なくとも、次を名指しで確かめる（LrexOS の Z-09）: 過去位置での `History.clear()`・`reset()`、`board.io.write(0, 65)`・`board.io.attach()`、`board.uart.write()`・`board.uart.reset()`、`board.cpu.step()`・`advance()`・`setState()`・`loadPackedState()`、`board.memory.write()`・`load()`。HostFS のポート（`board.io.read(0x42)`・`board.io.write(0x40, 0x01)`）と HostFS の `reset()` は、ステップ 4。
+
+#### (c) 再生の失敗、知らせ先、検査の時点
+
+* 再生の失敗の後: `advance`・`step`・`runBatch`・外からの入力・`History.clear()`・`reset()`・`setRecording()` が拒否される。`runBatch` は、HALT・ブレークポイントの判定より先に拒否する。`Board.reset`・`loadProgram` は通り、RAM（`loadProgram`）・PC・デバイス・履歴が初期化されてから、新しい命令を実行できる。
+* 立て直しの途中で例外が出たら、Reset が要るままである（試験用の、Reset で投げるデバイスで確かめる）。
+* 別の `History` を作ってボードのデバイスを渡しても、知らせ先が変わらない。`changeListener` への代入も同じ。
+* `MappedMemory.load`・`Board.loadProgram`・`Uart.receive`・`Z80Cpu.setState`・`PortIOBus.attach` の引数の getter から `seek()` を呼んでも、過去位置で状態が変わらない。
+* 最新位置に着く途中（最後の記録を当てている間）は、門が開かない。
+* lrexos モードで、作った後の `io.attach` が拒否される。
+
+#### (d) 回帰と性能
+
+* **標準モード・CP/M モードの回帰:** 既存のテスト（249 ファイル・10,183 件）を、テストを変えずに通す。変えるのは、足すテストだけ。
+* **性能:** ステップ 1 の前と後、ステップ 2 の後に、同じ機械で、ヘッドレスの連続実行（標準モード。記録あり・なし。`runBatch` で、決まったプログラムを決まった命令数）の速さを測り、実装の記録に書く。連続実行の進み方のテスト（`tests/ui/model/run-scheduler.test.ts`）が通ること。ブラウザでの 4 MHz の確認（画面の実測の速度）は、ステップ 4 の後に 1 回行う。
+
+### S4a-5. 計画
+
+1 ステップを 1 コミットにする。各ステップは、`typecheck`・`lint`・`test`・`build`・`check:dist` を通し、オーナーが確かめてからコミットする。`main` に入れる（画面には出ない。要件書の Stage 4 の「公開サイトとの関係」）。
+
+| ステップ | 中身 | 主なテスト |
+| :--- | :--- | :--- |
+| 0 | 文書だけ。要件書の Stage 4 の節（確認の後）と、この節。コードは変えない | — |
+| 1 | 門と部品。`src/core/gate.ts`、各部品の `gated()` と入口の検査（(c)・(f)・(g)）、`Board` の作る順、`History.forBoard` と内部の道。**方針は、まだ、どのボードも `'truncate'`**（門は開いたまま）。動きは今と同じ | 既存の全テスト（変えない）。門を閉じた部品の単体のテスト。性能の前後 |
+| 2 | 分岐の禁止。`History` の `'forbid'`（門の切り替え、再生の失敗、履歴の消去の検査、最後の守り、知らせ先の固定、再入の拒否）、`Board` の立て直しの道、`runBatch`、例外。lrexos モードの骨組み（全 RAM、デバイス、方針、ポートの固定。HostFS は、まだ無い） | R1〜R12、棚卸しの表の全入口、(c) |
+| — | Codex のレビュー（1 回目。Z-02）と反映 | — |
+| 3 | `HostFsService` の型（core）と `src/hostfs/`（Z-04）。始めに、設計（S4a-7）を足して示す | 単体、FS イメージの検査、import 境界 |
+| 4 | HostFS のデバイス（Z-03）、lrexos モードへの接続（Z-01 の完成）、ホスト側の変更の検査（AD-10）。始めに、設計（S4a-8）を足して示す | プロトコル、境界の長さの転送、転送の途中のアップロードの拒否、棚卸しの表の HostFS の行、ブラウザでの 4 MHz の確認 |
+| — | Codex のレビュー（2 回目。HostFS）と反映。実装の記録 | — |
+
+* この後は、LrexOS のリポジトリの作業（`z80-lens.ref` を、ステップ 4 の後の `main` のコミットに更新 → BIOS のファイルの関数と転送 → ファイルシステムと FD → `cd`・`pwd`）。
+* ステップ 2 で、lrexos モードを骨組みだけ先に入れるのは、`'forbid'` のボードを、公開の作り方（モード）で作ってテストするため。方針を外から選ぶ入口は、作らない。
+
+### S4a-6. 確認事項
+
+| # | 決めること | 勧める答え | 理由 |
+| :--- | :--- | :--- | :--- |
+| 1 | サブステージの分け方と名前 | 4a（core と `src/hostfs/`。版を上げない。画面に出さない）と、4b（取り込み・画面・解説。v2.0.0）。4b の詳細は、着手の前に定める | LrexOS の Phase 2〜4 と Phase 5a の分かれ目に合う。4b の画面は、LrexOS のシェルとコマンドがそろってから決めるほうが、手戻りが無い |
+| 2 | `'lrexos'` を `BoardMode` に足すと、画面の 2 か所（`flow-view.ts`・`ModeToggle.tsx`）で型の誤りが出る（実測） | ステップ 2 で足し、その 2 か所に、**型を通すだけの項目** を足す（番地の領域の名前は CP/M モードと同じ値、モードの名前は仮の文字列）。画面からは選べないので、利用者には見えない。Stage 4b で、正しい中身に替える | 「Stage 4a は core と `src/hostfs/` だけ」の、小さな例外になる。型を広げずに済ます案（lrexos モードだけ別の型にする）は、`board.mode` の型が 2 通りになり、Stage 4b で戻す手間が増える |
+| 3 | 最新位置での実行中に、バスやデバイスが例外を投げたとき（今は、履歴を消して投げ直し、そのまま続けられる） | `'forbid'` では、門を「Reset が要る」にする。`'truncate'` は今のまま | 命令が途中まで進んだ状態から、記録なしで続けることになるため。LrexOS の要件 HIS-02 の文は「記録を当てるのに失敗したとき」だけを挙げているので、広げる扱いになる（LrexOS の要件の文も合わせて直す） |
+| 4 | 固定したデバイスの `changeListener` を読んだときの値 | `undefined`（代入は例外） | 知らせ先の関数を外へ渡すと、にせの変化を履歴へ届けられる |
+| 5 | 標準モード・CP/M モードのボードの作り方 | lrexos モードと同じ道（`gated()`・`forBoard`。門は開いたまま）に一本化する | 道が 1 本なら、既存の 10,183 件が、内部の道も確かめる。2 本にすると、`'forbid'` の道は、足したテストだけが通る |
+| 6 | 検査の置き場所 | 門の 2 つのメソッド（`assertOpen`・`assertNotPast`）。LrexOS の設計書は「`History` の 2 つの検査」と書いているが、部品が `History` を知らずに済むよう、門に置く。動きは同じ | 部品（CPU・メモリ・デバイス）は、`History` より先に作る |
+| 7 | 再入の拒否（(d)）の範囲 | `'forbid'` だけ | 標準モード・CP/M モードの動きを変えない |
+| 8 | Codex のレビューの回数 | 2 回（ステップ 2 の後に Z-02、ステップ 4 の後に HostFS） | Z-02 は、既存の全モードの土台を触る。HostFS を載せる前に、独立した目で確かめる |
+
+* **答え（2026-12-19）:** オーナーが、8 件とも、勧める答えにした。3 は、LrexOS の要件 HIS-02 にも加えた（LrexOS の要件書 0.14）。要件書の Stage 4a の「Reset が要る」の説明にも入れた。
