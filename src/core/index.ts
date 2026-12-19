@@ -113,6 +113,30 @@ export type {
   SevenSegmentDisplayState,
 } from './devices/seven-segment-display';
 
+export {
+  HOST_FS_ERROR,
+  HOST_FS_NODE_KIND,
+  HOST_FS_OPEN_MODE,
+  HOST_FS_PROTOCOL_LIMITS,
+} from './devices/host-fs-service';
+export type {
+  HostFsBoardLink,
+  HostFsDirectoryEntry,
+  HostFsErrorTable,
+  HostFsHandleState,
+  HostFsHostChangeKind,
+  HostFsNodeInfo,
+  HostFsNodeKind,
+  HostFsNodeKindTable,
+  HostFsOpenModeTable,
+  HostFsOpened,
+  HostFsProtocolLimitTable,
+  HostFsProvider,
+  HostFsResult,
+  HostFsService,
+  HostFsServiceError,
+} from './devices/host-fs-service';
+
 export { DEFAULT_HISTORY_CAPACITY, History } from './history/history';
 export type { HistoryBranchPolicy, HistoryOptions } from './history/history';
 export type { HistoryQuery, RegisterTarget } from './history/search';

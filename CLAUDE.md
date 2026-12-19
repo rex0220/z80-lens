@@ -48,6 +48,7 @@
     │   ├── assembler/               # AssemblerAdapter + 逆アセンブラ (Phase 2)
     │   ├── disk/                    # CP/M のディスクの形と、中のファイルの読み書き（純粋 TS。何も import しない。Stage 3b）
     │   ├── explain/                 # 命令の解説とデータの流れの解析（純粋 TS。core・assembler の公開 API だけを使う。Stage 2b）
+    │   ├── hostfs/                  # lrexos モードのホスト側のファイルシステム（ファイルの木・上限・FS イメージの読み書き。純粋 TS。core の公開 API の型だけを使う。Stage 4a）
     │   ├── loader/                  # Intel HEX の読み込み（純粋 TS。core の公開 API の型だけを使う。Stage 2c-1）
     │   ├── mcp/                     # ローカル MCP サーバー（Node.js・標準入出力だけ。各層の公開 API・MCP SDK・zod・node: だけを import。サイトには入れない。Stage 2c-2）
     │   ├── roms/                    # プリセットサンプル・Z80 BASIC ROM (Phase 4)・CP/M モードの部品 (Stage 3b)
