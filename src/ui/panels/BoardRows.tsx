@@ -3,6 +3,7 @@ import { DipSwitchPanel } from './DipSwitchPanel';
 import { LedPanel } from './LedPanel';
 import { MemoryPanel } from './MemoryPanel';
 import { SevenSegmentPanel } from './SevenSegmentPanel';
+import { Slot } from './Slot';
 import { StackPanel } from './StackPanel';
 import { TerminalPanel } from './TerminalPanel';
 
@@ -26,7 +27,7 @@ interface DeviceRowProps extends BoardRowProps {
 export function DeviceRow({ workbench, snapshot, inPast }: DeviceRowProps) {
   return (
     <div className="grid gap-3 lg:grid-cols-[minmax(0,1fr)_22rem]">
-      <div className="min-w-0">
+      <Slot id="terminal" className="min-w-0">
         <TerminalPanel
           workbench={workbench}
           screen={snapshot.terminal}
@@ -34,12 +35,12 @@ export function DeviceRow({ workbench, snapshot, inPast }: DeviceRowProps) {
           uart={snapshot.devices.uart}
           inPast={inPast}
         />
-      </div>
-      <div className="grid min-w-0 content-start gap-3 sm:grid-cols-2 lg:grid-cols-1">
+      </Slot>
+      <Slot id="devices" className="grid min-w-0 content-start gap-3 sm:grid-cols-2 lg:grid-cols-1">
         <LedPanel value={snapshot.devices.leds} />
         <DipSwitchPanel workbench={workbench} value={snapshot.devices.dip} inPast={inPast} />
         <SevenSegmentPanel digits={snapshot.devices.sevenSegment} />
-      </div>
+      </Slot>
     </div>
   );
 }
@@ -48,12 +49,12 @@ export function DeviceRow({ workbench, snapshot, inPast }: DeviceRowProps) {
 export function MemoryRow({ workbench, snapshot }: BoardRowProps) {
   return (
     <div className="grid gap-3 lg:grid-cols-[minmax(0,1fr)_22rem]">
-      <div className="min-w-0">
+      <Slot id="memory" className="min-w-0">
         <MemoryPanel workbench={workbench} snapshot={snapshot} />
-      </div>
-      <div className="min-w-0">
+      </Slot>
+      <Slot id="stack" className="min-w-0">
         <StackPanel workbench={workbench} snapshot={snapshot} />
-      </div>
+      </Slot>
     </div>
   );
 }

@@ -19,6 +19,7 @@ import { FlagPanel } from './panels/FlagPanel';
 import { LangToggle } from './panels/LangToggle';
 import { ModeToggle } from './panels/ModeToggle';
 import { RegisterPanel } from './panels/RegisterPanel';
+import { Slot } from './panels/Slot';
 
 /**
  * CP/M モードから標準モードへ戻るときに、標準モードで開くもの。
@@ -192,26 +193,32 @@ export function CpmApp({ workbench, initialLang, onLangChange, onLeave, startupH
         ) : null}
 
         <main className="flex flex-col gap-3">
-          <ExplainPanel snapshot={snapshot} />
-          <CpmEditorNote onBack={leave} />
+          <Slot id="explain">
+            <ExplainPanel snapshot={snapshot} />
+          </Slot>
+          <Slot id="source">
+            <CpmEditorNote onBack={leave} />
+          </Slot>
 
           {/*
             コードとレジスタ。xl 以上: 逆アセンブル | フラグとレジスタ。それより狭い画面: 縦に積む。
             逆アセンブルは、置かれた場所の高さいっぱいに広がるので、場所に最小の高さを与える。
           */}
           <div className="grid gap-3 xl:grid-cols-[minmax(0,1fr)_39rem]">
-            <div className="min-h-[26rem] min-w-0">
+            <Slot id="disassembly" className="min-h-[26rem] min-w-0">
               <DisassemblyPanel workbench={workbench} snapshot={snapshot} />
-            </div>
-            <div className="grid min-w-0 content-start gap-3">
+            </Slot>
+            <Slot id="cpu" className="grid min-w-0 content-start gap-3">
               <FlagPanel snapshot={snapshot} />
               <RegisterPanel snapshot={snapshot} />
-            </div>
+            </Slot>
           </div>
 
           <DeviceRow workbench={workbench} snapshot={snapshot} inPast={inPast} />
           {/* ディスク。標準モードの「画面とキー」と同じ場所（デバイスの段のすぐ下・横いっぱい）。 */}
-          <DiskPanel workbench={workbench} disks={snapshot.disks} inPast={inPast} />
+          <Slot id="disk">
+            <DiskPanel workbench={workbench} disks={snapshot.disks} inPast={inPast} />
+          </Slot>
           <MemoryRow workbench={workbench} snapshot={snapshot} />
         </main>
       </div>

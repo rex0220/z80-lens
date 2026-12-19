@@ -76,7 +76,9 @@ describe('場所と開閉', () => {
   it('<main> の先頭（実行コントロールの下、ソースと逆アセンブルの上）に置く', async () => {
     await renderApp();
     const main = document.querySelector('main');
-    expect(main?.firstElementChild).toBe(band());
+    const first = main?.firstElementChild;
+    expect(first?.getAttribute('data-slot')).toBe('explain');
+    expect(Array.from(first?.children ?? [])).toEqual([band()]);
     expect(screen.getAllByRole('region').map((region) => region.getAttribute('aria-label')).slice(0, 3)).toEqual([
       '命令の解説',
       'ソース',

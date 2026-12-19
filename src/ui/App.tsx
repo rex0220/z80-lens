@@ -22,6 +22,7 @@ import { LangToggle } from './panels/LangToggle';
 import { RegisterPanel } from './panels/RegisterPanel';
 import { SampleSelect } from './panels/SampleSelect';
 import { ScreenPanel } from './panels/ScreenPanel';
+import { Slot } from './panels/Slot';
 import type { ComSendControl } from './panels/ComSendForm';
 import { SourcePanel } from './panels/SourcePanel';
 import { UrlConfirm } from './panels/UrlConfirm';
@@ -163,7 +164,9 @@ export function App({
 
         <main className="flex flex-col gap-3">
           {/* 命令の解説の帯。実行コントロールの下、ソースと逆アセンブルの上に、横いっぱいに置く（S2b-6）。 */}
-          <ExplainPanel snapshot={snapshot} />
+          <Slot id="explain">
+            <ExplainPanel snapshot={snapshot} />
+          </Slot>
 
           {/*
             コードとレジスタ。幅に応じた並べ方（なるべく 1 画面に収まるようにする）:
@@ -173,30 +176,38 @@ export function App({
             - それより狭い画面: 縦に積む
           */}
           <div className="grid gap-3 lg:grid-cols-[minmax(0,1fr)_22rem] xl:grid-cols-[minmax(0,1fr)_39rem] 2xl:grid-cols-[minmax(0,1fr)_22rem_39rem]">
-            <div className="min-w-0 xl:col-start-1 xl:row-start-1">
+            <Slot id="source" className="min-w-0 xl:col-start-1 xl:row-start-1">
               <SourcePanel workbench={workbench} snapshot={snapshot} comSend={comSend} />
-            </div>
-            <div className="min-w-0 xl:col-start-1 xl:row-start-2 2xl:col-start-2 2xl:row-start-1">
+            </Slot>
+            <Slot
+              id="disassembly"
+              className="min-w-0 xl:col-start-1 xl:row-start-2 2xl:col-start-2 2xl:row-start-1"
+            >
               <DisassemblyPanel workbench={workbench} snapshot={snapshot} />
-            </div>
-            <div className="grid min-w-0 content-start gap-3 lg:col-span-2 xl:col-span-1 xl:col-start-2 xl:row-span-2 xl:row-start-1 2xl:col-start-3 2xl:row-span-1">
+            </Slot>
+            <Slot
+              id="cpu"
+              className="grid min-w-0 content-start gap-3 lg:col-span-2 xl:col-span-1 xl:col-start-2 xl:row-span-2 xl:row-start-1 2xl:col-start-3 2xl:row-span-1"
+            >
               <FlagPanel snapshot={snapshot} />
               <RegisterPanel snapshot={snapshot} />
-            </div>
+            </Slot>
           </div>
 
           {/* デバイス（ターミナルと LED など）。プログラムの出力なので、コードのすぐ下に置く。 */}
           <DeviceRow workbench={workbench} snapshot={snapshot} inPast={inPast} />
 
           {/* 画面（VRAM）とキー入力。デバイスの段のすぐ下に、横いっぱいに置く。閉じているあいだは、写しの番号を渡さない（描き直さない）。 */}
-          <ScreenPanel
-            workbench={workbench}
-            version={screenOpen ? snapshot.version : 0}
-            keys={snapshot.devices.keys}
-            inPast={inPast}
-            open={screenOpen}
-            onOpenChange={changeScreenOpen}
-          />
+          <Slot id="screen">
+            <ScreenPanel
+              workbench={workbench}
+              version={screenOpen ? snapshot.version : 0}
+              keys={snapshot.devices.keys}
+              inPast={inPast}
+              open={screenOpen}
+              onOpenChange={changeScreenOpen}
+            />
+          </Slot>
           <MemoryRow workbench={workbench} snapshot={snapshot} />
         </main>
       </div>
