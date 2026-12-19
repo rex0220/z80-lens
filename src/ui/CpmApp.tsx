@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { listenForFileDrop } from './browser-file';
 import { useCodeArrival } from './hooks/use-code-arrival';
 import { LangContext } from './hooks/use-lang';
+import { useLayoutFrame } from './hooks/use-layout-frame';
 import { useLangState } from './hooks/use-lang-state';
 import { useWorkbench } from './hooks/use-workbench';
 import type { Lang } from './i18n';
@@ -19,7 +20,7 @@ import { FlagPanel } from './panels/FlagPanel';
 import { LangToggle } from './panels/LangToggle';
 import { ModeToggle } from './panels/ModeToggle';
 import { RegisterPanel } from './panels/RegisterPanel';
-import { Slot } from './panels/Slot';
+import { BoardMain, BoardPage, Slot, SlotRow } from './panels/Slot';
 
 /**
  * CP/M モードから標準モードへ戻るときに、標準モードで開くもの。
@@ -78,6 +79,7 @@ export function CpmApp({ workbench, initialLang, onLangChange, onLeave, startupH
   const snapshot = useWorkbench(workbench);
   const inPast = isInPast(snapshot.history);
   const langState = useLangState(initialLang, onLangChange);
+  const frame = useLayoutFrame('cpm');
   const [pending, setPending] = useState<PendingSwitch>();
   const [dropNotice, setDropNotice] = useState(false);
   const [sentNotice, setSentNotice] = useState(sent !== undefined);
@@ -144,11 +146,10 @@ export function CpmApp({ workbench, initialLang, onLangChange, onLeave, startupH
   return (
     <LangContext value={langState}>
       {/*
-        ページの入れ物。中身のあいだのすき間は、直接の中身（知らせの帯・main）の上の余白で取る。
-        ヘッダーは箱を作らず、中の 3 つの部分（題・残す部分・流れる部分）が、すき間なしで縦につながる
-        （残す部分が、ページ全体の高さの中で、画面の上に残る。docs/architecture.md SU1-3）。
+        ページの入れ物。縦に積む並びでは、ヘッダーの残す部分が、ページ全体の高さの中で、画面の上に残る
+        （docs/architecture.md SU1-3）。広くて高い画面では、1 画面の並びになる（SU2-3）。
       */}
-      <div className="mx-auto flex min-h-screen max-w-[112rem] flex-col p-3 [&>*+*]:mt-3">
+      <BoardPage frame={frame}>
         <header className="contents">
           <div
             data-control="title"
@@ -192,7 +193,7 @@ export function CpmApp({ workbench, initialLang, onLangChange, onLeave, startupH
           />
         ) : null}
 
-        <main className="flex flex-col gap-3">
+        <BoardMain>
           <Slot id="explain">
             <ExplainPanel snapshot={snapshot} />
           </Slot>
@@ -204,15 +205,15 @@ export function CpmApp({ workbench, initialLang, onLangChange, onLeave, startupH
             コードとレジスタ。xl 以上: 逆アセンブル | フラグとレジスタ。それより狭い画面: 縦に積む。
             逆アセンブルは、置かれた場所の高さいっぱいに広がるので、場所に最小の高さを与える。
           */}
-          <div className="grid gap-3 xl:grid-cols-[minmax(0,1fr)_39rem]">
+          <SlotRow className="grid gap-3 xl:grid-cols-[minmax(0,1fr)_39rem]">
             <Slot id="disassembly" className="min-h-[26rem] min-w-0">
               <DisassemblyPanel workbench={workbench} snapshot={snapshot} />
             </Slot>
-            <Slot id="cpu" className="grid min-w-0 content-start gap-3">
+            <Slot id="cpu" className="grid min-w-0 content-start gap-3" frameClassName="grid content-start gap-3">
               <FlagPanel snapshot={snapshot} />
               <RegisterPanel snapshot={snapshot} />
             </Slot>
-          </div>
+          </SlotRow>
 
           <DeviceRow workbench={workbench} snapshot={snapshot} inPast={inPast} />
           {/* ディスク。標準モードの「画面とキー」と同じ場所（デバイスの段のすぐ下・横いっぱい）。 */}
@@ -220,8 +221,8 @@ export function CpmApp({ workbench, initialLang, onLangChange, onLeave, startupH
             <DiskPanel workbench={workbench} disks={snapshot.disks} inPast={inPast} />
           </Slot>
           <MemoryRow workbench={workbench} snapshot={snapshot} />
-        </main>
-      </div>
+        </BoardMain>
+      </BoardPage>
     </LangContext>
   );
 }

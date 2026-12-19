@@ -5,6 +5,7 @@ import { formatCount } from '../model/format';
 import { MAX_WATCHPOINTS, describeWatchTarget, parseWatchDraft } from '../model/watchpoints';
 import type { WatchDraft, WatchDraftError, Watchpoint } from '../model/watchpoints';
 import type { Workbench, WorkbenchSnapshot } from '../model/workbench';
+import { useOneScreen } from './Slot';
 
 interface WatchpointListProps {
   readonly workbench: Workbench;
@@ -51,12 +52,16 @@ const INVALID_FIELDS: Readonly<Record<AddFailureReason, readonly ('start' | 'end
   full: [],
 };
 
+/** 一覧の枠。1 画面の並びでは、上の細い行の下に、横いっぱいに入る（docs/architecture.md SU2-3 (c)）。 */
+const LIST_CLASS = 'flex flex-col gap-2 rounded border border-line p-2';
+
 /**
  * Watchpoint の一覧（docs/architecture.md S2a-6 (b)）: 開閉のボタン、1 件 1 行の一覧（有効と無効、
  * 条件の文、消す）、足すための 1 行。当たって止まった行には印を付ける。
  */
 export function WatchpointList({ workbench, snapshot }: WatchpointListProps) {
   const t = useMessages();
+  const strip = useOneScreen();
   const text = t.watchpointList;
   const [open, setOpen] = useState(false);
   const [draft, setDraft] = useState<WatchDraft>(EMPTY_DRAFT);
@@ -116,20 +121,23 @@ export function WatchpointList({ workbench, snapshot }: WatchpointListProps) {
   };
 
   return (
-    <div data-watchpoints="" className="flex flex-col gap-2">
+    <div data-watchpoints="" className={strip ? 'contents' : 'flex flex-col gap-2'}>
       <button
         type="button"
         aria-expanded={open}
         aria-controls={open ? listId : undefined}
         onClick={() => setOpen((current) => !current)}
-        className="self-start rounded px-1 text-sm font-semibold text-ink hover:bg-raised"
+        className={`${strip ? 'col-start-2 row-start-1' : 'self-start'} rounded px-1 text-sm font-semibold text-ink hover:bg-raised`}
       >
         <span aria-hidden="true">{open ? '▾ ' : '▸ '}</span>
         {text.toggle(formatCount(watchpoints.length), formatCount(MAX_WATCHPOINTS))}
       </button>
 
       {open ? (
-        <div id={listId} className="flex flex-col gap-2 rounded border border-line p-2">
+        <div
+          id={listId}
+          className={strip ? `${LIST_CLASS} col-span-full` : LIST_CLASS}
+        >
           {watchpoints.length === 0 ? (
             <p className="m-0 text-sm text-muted">{text.empty}</p>
           ) : (

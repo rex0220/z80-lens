@@ -1,0 +1,606 @@
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { createAsm80Adapter } from '../../../src/assembler';
+import { CPM_PARTS } from '../../../src/roms/cpm';
+import { App } from '../../../src/ui/App';
+import { CpmApp } from '../../../src/ui/CpmApp';
+import { MESSAGES } from '../../../src/ui/i18n';
+import type { Lang } from '../../../src/ui/i18n';
+import { buildCpmKit } from '../../../src/ui/model/cpm-kit';
+import { DEBUG_LAYOUT, MODE_SLOTS, gridLines, regionOf } from '../../../src/ui/model/layout';
+import type { BoardMode, SlotId } from '../../../src/ui/model/layout';
+import { Workbench } from '../../../src/ui/model/workbench';
+import { FakeClock } from '../../helpers/fake-clock';
+import { FakeMedia, MEDIUM_QUERY, WIDE_QUERY } from '../../helpers/fake-media';
+
+// 1 画面の並びの枠（docs/architecture.md SU2-3 (a)〜(d)）。ブラウザへの問い合わせ（matchMedia）を偽って、
+// 画面の大きさを変えたことにする。happy-dom は、位置と大きさを計算しないので、ここでは、指定と属性、
+// 部品が作り直されないこと、切り替えの動きを確かめる。見た目と大きさは、実際のブラウザで見る。
+
+const KIT = buildCpmKit(CPM_PARTS);
+const WIDE = DEBUG_LAYOUT.shapes[0]!;
+const MODES: readonly BoardMode[] = ['standard', 'cpm'];
+
+/** 0x0000: XOR A / 0x0001: INC A / 0x0002: OUT (0x10),A / 0x0004: JR 0x0001 */
+const COUNTER = `
+        ORG  0x0000
+START:  XOR  A
+LOOP:   INC  A
+        OUT  (0x10),A
+        JR   LOOP
+`;
+
+const media = new FakeMedia();
+
+beforeEach(() => {
+  media.install();
+});
+
+afterEach(() => {
+  cleanup();
+  media.restore();
+});
+
+async function renderMode(mode: BoardMode, lang: Lang = 'ja'): Promise<Workbench> {
+  const clock = new FakeClock();
+  if (mode === 'cpm') {
+    const workbench = new Workbench({ clock, assembler: createAsm80Adapter(), cpm: KIT });
+    render(<CpmApp workbench={workbench} initialLang={lang} onLeave={() => undefined} />);
+    return workbench;
+  }
+  const workbench = new Workbench({ clock, assembler: createAsm80Adapter() });
+  expect((await workbench.loadSource(COUNTER)).status).toBe('loaded');
+  render(<App workbench={workbench} initialLang={lang} />);
+  return workbench;
+}
+
+function only<T extends Element>(selector: string): T {
+  const elements = document.querySelectorAll<T>(selector);
+  expect([selector, elements.length]).toEqual([selector, 1]);
+  return elements[0]!;
+}
+
+const page = (): HTMLElement => only('[data-layout]');
+const main = (): HTMLElement => only('main');
+const slot = (id: SlotId): HTMLElement => only(`[data-slot="${id}"]`);
+const tabLists = (): HTMLElement[] => screen.queryAllByRole('tablist');
+const tabList = (region: string): HTMLElement => only(`[data-slot-tabs="${region}"]`);
+const tab = (id: SlotId): HTMLElement => only(`[data-slot-tab="${id}"]`);
+
+function tabs(region: string): HTMLElement[] {
+  return within(tabList(region)).getAllByRole('tab');
+}
+
+/** 区画の切り替えの行で、選ばれているもの（`1`）と、いないもの（`0`）。 */
+function selected(region: string): string {
+  return tabs(region)
+    .map((button) => (button.getAttribute('aria-selected') === 'true' ? '1' : '0'))
+    .join('');
+}
+
+/** 見えなくしてある置き場所（画面の部品の順）。 */
+function hidden(mode: BoardMode): SlotId[] {
+  return MODE_SLOTS[mode].filter((id) => slot(id).hasAttribute('inert'));
+}
+
+function placement(element: HTMLElement): [string, string] {
+  return [element.style.gridColumn, element.style.gridRow];
+}
+
+const PAGE_STACKED = 'mx-auto flex min-h-screen max-w-[112rem] flex-col p-3 [&>*+*]:mt-3';
+const PAGE_FRAME = 'mx-auto flex h-dvh max-w-[112rem] flex-col overflow-hidden p-3 [&>*+*]:mt-3';
+const BASE = 'min-h-0 min-w-0 overflow-auto';
+const GROUP = `${BASE} grid content-start gap-3`;
+
+describe.each(MODES)('縦に積む並びのまま（%s）', (mode) => {
+  it('どの条件にも当てはまらなければ、縦に積む並び', async () => {
+    await renderMode(mode);
+    expect(page().getAttribute('data-layout')).toBe('stacked');
+    expect(page().getAttribute('class')).toBe(PAGE_STACKED);
+    expect(main().getAttribute('class')).toBe('flex flex-col gap-3');
+    expect(main().hasAttribute('style')).toBe(false);
+    expect(tabLists()).toHaveLength(0);
+    expect(document.querySelectorAll('[inert]')).toHaveLength(0);
+    expect(document.querySelectorAll('[role="tabpanel"]')).toHaveLength(0);
+  });
+
+  it('幅 1280〜1535 px の条件だけに当てはまる画面は、まだ、縦に積む並び（2 列の形は、ステップ 5）', async () => {
+    media.install([MEDIUM_QUERY]);
+    await renderMode(mode);
+    expect(page().getAttribute('data-layout')).toBe('stacked');
+    expect(tabLists()).toHaveLength(0);
+  });
+
+  it('問い合わせの口が無い環境では、縦に積む並び', async () => {
+    Object.defineProperty(window, 'matchMedia', { configurable: true, writable: true, value: undefined });
+    await renderMode(mode);
+    expect(page().getAttribute('data-layout')).toBe('stacked');
+    expect(page().getAttribute('class')).toBe(PAGE_STACKED);
+  });
+});
+
+interface Expected {
+  readonly id: SlotId;
+  readonly className: string;
+  /** 切り替えて見る区画なら、その区画の名前。 */
+  readonly tabbed?: string;
+}
+
+const EXPECTED: Readonly<Record<BoardMode, readonly Expected[]>> = {
+  standard: [
+    { id: 'explain', className: BASE },
+    { id: 'source', className: `${BASE} mt-10`, tabbed: 'main' },
+    { id: 'disassembly', className: BASE },
+    { id: 'cpu', className: GROUP },
+    { id: 'terminal', className: `${BASE} mt-10 invisible`, tabbed: 'main' },
+    { id: 'devices', className: `${GROUP} mt-10 invisible`, tabbed: 'side' },
+    { id: 'screen', className: `${BASE} mt-10 invisible`, tabbed: 'main' },
+    { id: 'memory', className: `${BASE} mt-10 invisible`, tabbed: 'main' },
+    { id: 'stack', className: `${BASE} mt-10`, tabbed: 'side' },
+  ],
+  cpm: [
+    { id: 'explain', className: BASE },
+    { id: 'source', className: `${BASE} mt-10 invisible`, tabbed: 'main' },
+    { id: 'disassembly', className: BASE },
+    { id: 'cpu', className: GROUP },
+    { id: 'terminal', className: `${BASE} mt-10`, tabbed: 'main' },
+    { id: 'devices', className: `${GROUP} mt-10 invisible`, tabbed: 'side' },
+    { id: 'disk', className: `${BASE} mt-10 invisible`, tabbed: 'main' },
+    { id: 'memory', className: `${BASE} mt-10 invisible`, tabbed: 'main' },
+    { id: 'stack', className: `${BASE} mt-10`, tabbed: 'side' },
+  ],
+};
+
+/** 置き場所の入る区画（3 列の形。設計の図のとおり）。 */
+const REGION: Readonly<Record<SlotId, string>> = {
+  explain: 'explain',
+  source: 'main',
+  disassembly: 'code',
+  cpu: 'cpu',
+  terminal: 'main',
+  devices: 'side',
+  screen: 'main',
+  disk: 'main',
+  memory: 'main',
+  stack: 'side',
+};
+
+/** 切り替えの行の文（日本語）。区画ごとに、表の順。 */
+const TAB_LABELS: Readonly<Record<BoardMode, Readonly<Record<string, readonly string[]>>>> = {
+  standard: { main: ['ソース', 'UART ターミナル', 'メモリ', '画面とキー'], side: ['スタック', 'デバイス'] },
+  cpm: { main: ['UART ターミナル', 'メモリ', 'ディスク', 'ソース'], side: ['スタック', 'デバイス'] },
+};
+
+/** 切り替えの行を、すぐ前に置く置き場所（画面の部品の順で、区画の初めのもの）。 */
+const LEADING: Readonly<Record<string, SlotId>> = { main: 'source', side: 'devices' };
+
+describe.each(MODES)('1 画面の並び: 3 列の形（%s）', (mode) => {
+  beforeEach(() => {
+    media.install([WIDE_QUERY]);
+  });
+
+  it('ページの入れ物は画面の高さ。<main> は、表の列と行を持つ格子', async () => {
+    await renderMode(mode);
+    expect(page().getAttribute('data-layout')).toBe('wide');
+    expect(page().getAttribute('class')).toBe(PAGE_FRAME);
+    expect(main().getAttribute('class')).toBe('grid min-h-0 flex-1 gap-3');
+    expect(main().style.gridTemplateColumns).toBe('minmax(0, 1fr) 22rem 39rem');
+    expect(main().style.gridTemplateRows).toBe('auto minmax(0, 1fr) minmax(0, 1fr)');
+    // ヘッダーと <main> は、今までどおり、ページの入れ物の直接の中身。
+    expect(Array.from(page().children, (child) => child.tagName)).toEqual(['HEADER', 'MAIN']);
+  });
+
+  it('段の入れ物は箱を作らず、置き場所が、表の区画に入る', async () => {
+    await renderMode(mode);
+    const rows = Array.from(main().children).filter(
+      (child) => !child.hasAttribute('data-slot') && !child.hasAttribute('data-slot-tabs'),
+    );
+    expect(rows).toHaveLength(3);
+    for (const row of rows) {
+      expect(row.getAttribute('class')).toBe('contents');
+    }
+    expect(EXPECTED[mode].map((expected) => expected.id)).toEqual(MODE_SLOTS[mode]);
+    for (const expected of EXPECTED[mode]) {
+      const element = slot(expected.id);
+      const region = regionOf(WIDE, mode, expected.id);
+      expect([expected.id, element.getAttribute('class')]).toEqual([expected.id, expected.className]);
+      expect([expected.id, region?.id]).toEqual([expected.id, REGION[expected.id]]);
+      expect([expected.id, ...placement(element)]).toEqual([
+        expected.id,
+        gridLines(region!.column),
+        gridLines(region!.row),
+      ]);
+    }
+    // 表から引いた値が、設計の図のとおりであること（左の列の下 2 行、中の列の上 2 行、右の列の全部）。
+    expect(placement(slot('explain'))).toEqual(['1 / 2', '1 / 2']);
+    expect(placement(slot('terminal'))).toEqual(['1 / 2', '2 / 4']);
+    expect(placement(slot('disassembly'))).toEqual(['2 / 3', '1 / 3']);
+    expect(placement(slot('stack'))).toEqual(['2 / 3', '3 / 4']);
+    expect(placement(slot('cpu'))).toEqual(['3 / 4', '1 / 4']);
+  });
+
+  it('切り替えて見る区画の置き場所は、タブの中身。選ばれていないものは、見えず、フォーカスが入らない', async () => {
+    await renderMode(mode);
+    for (const expected of EXPECTED[mode]) {
+      const element = slot(expected.id);
+      const shown = !expected.className.endsWith(' invisible');
+      expect([expected.id, element.hasAttribute('inert')]).toEqual([expected.id, !shown]);
+      if (expected.tabbed === undefined) {
+        expect([expected.id, element.getAttributeNames().sort()]).toEqual([expected.id, ['class', 'data-slot', 'style']]);
+        continue;
+      }
+      expect([expected.id, element.getAttribute('role')]).toEqual([expected.id, 'tabpanel']);
+      const button = tab(expected.id);
+      expect(tabList(expected.tabbed).contains(button)).toBe(true);
+      expect(element.getAttribute('aria-labelledby')).toBe(button.id);
+      expect(button.getAttribute('aria-controls')).toBe(element.id);
+      expect(document.getElementById(element.id)).toBe(element);
+      expect(document.getElementById(button.id)).toBe(button);
+      expect(button.getAttribute('aria-selected')).toBe(String(shown));
+      expect(button.tabIndex).toBe(shown ? 0 : -1);
+    }
+    const ids = Array.from(document.querySelectorAll('[id]'), (element) => element.id);
+    expect(new Set(ids).size).toBe(ids.length);
+  });
+
+  it('切り替えの行は 2 つ。区画の上に、区画の初めの置き場所のすぐ前に置く。文は、パネルの見出し', async () => {
+    await renderMode(mode);
+    expect(tabLists().map((list) => list.getAttribute('data-slot-tabs'))).toEqual(['main', 'side']);
+    for (const region of ['main', 'side']) {
+      const list = tabList(region);
+      const leading = slot(LEADING[region]!);
+      expect(list.getAttribute('aria-label')).toBe('パネルの切り替え');
+      expect(list.nextElementSibling).toBe(leading);
+      expect(placement(list)).toEqual(placement(leading));
+      expect(list.getAttribute('class')).toBe(
+        'flex h-8 min-w-0 gap-1 self-start overflow-x-auto rounded-lg border border-line bg-panel p-1',
+      );
+      expect(tabs(region).map((button) => button.textContent)).toEqual(TAB_LABELS[mode][region]);
+      expect(tabs(region).every((button) => button.tagName === 'BUTTON' && button.getAttribute('type') === 'button')).toBe(
+        true,
+      );
+    }
+    expect(selected('main')).toBe('1000');
+    expect(selected('side')).toBe('10');
+    // 選ばれているボタンと、いないボタンの見た目。
+    expect(tabs('side').map((button) => button.getAttribute('class'))).toEqual([
+      'shrink-0 rounded px-3 text-xs font-semibold whitespace-nowrap bg-raised text-ink shadow-[inset_0_-2px_0_var(--color-accent)]',
+      'shrink-0 rounded px-3 text-xs font-semibold whitespace-nowrap text-muted hover:bg-raised hover:text-ink',
+    ]);
+  });
+
+  it('英語の画面では、切り替えの行の名前と文も英語', async () => {
+    await renderMode(mode, 'en');
+    const en = MESSAGES.en;
+    expect(tabLists().map((list) => list.getAttribute('aria-label'))).toEqual(['Panels', 'Panels']);
+    expect(tabs('side').map((button) => button.textContent)).toEqual([en.stackPanel.title, 'Devices']);
+    expect(tabs('main').map((button) => button.textContent)).toEqual(
+      mode === 'standard'
+        ? [en.source.title, en.terminal.title, en.memoryPanel.title, en.screen.title]
+        : [en.terminal.title, en.memoryPanel.title, en.disk.title, en.source.title],
+    );
+  });
+
+  it('ボタンを押すと、その置き場所だけが見える（ほかの区画は、変わらない）', async () => {
+    await renderMode(mode);
+    const before = hidden(mode);
+    fireEvent.click(tab('memory'));
+    expect(slot('memory').hasAttribute('inert')).toBe(false);
+    expect(slot('memory').getAttribute('class')).toBe(`${BASE} mt-10`);
+    expect(hidden(mode)).toEqual(MODE_SLOTS[mode].filter((id) => (before.includes(id) || regionOf(WIDE, mode, id)?.id === 'main') && id !== 'memory'));
+    expect(selected('main')).toBe(mode === 'standard' ? '0010' : '0100');
+    expect(selected('side')).toBe('10');
+    expect(tab('memory').tabIndex).toBe(0);
+
+    fireEvent.click(tab('devices'));
+    expect(selected('side')).toBe('01');
+    expect(slot('devices').hasAttribute('inert')).toBe(false);
+    expect(slot('devices').getAttribute('class')).toBe(`${GROUP} mt-10`);
+    expect(slot('stack').hasAttribute('inert')).toBe(true);
+    expect(slot('stack').getAttribute('class')).toBe(`${BASE} mt-10 invisible`);
+    // 左の区画は、そのまま。
+    expect(slot('memory').hasAttribute('inert')).toBe(false);
+
+    // 選ばれているボタンを押しても、変わらない。
+    fireEvent.click(tab('memory'));
+    expect(selected('main')).toBe(mode === 'standard' ? '0010' : '0100');
+  });
+
+  it('左右の矢印・Home・End で、選ぶものとフォーカスが移る（端では、反対の端へ）', async () => {
+    await renderMode(mode);
+    const order = [...WIDE.regions.find((region) => region.id === 'main')!.slots[mode]];
+    const press = (key: string): boolean => fireEvent.keyDown(document.activeElement ?? document.body, { key });
+    const current = (): string | null | undefined => document.activeElement?.getAttribute('data-slot-tab');
+    act(() => tab(order[0]!).focus());
+
+    expect(press('ArrowRight')).toBe(false);
+    expect(current()).toBe(order[1]);
+    expect(selected('main')).toBe('0100');
+    expect(slot(order[1]!).hasAttribute('inert')).toBe(false);
+    expect(slot(order[0]!).hasAttribute('inert')).toBe(true);
+
+    press('End');
+    expect(current()).toBe(order[3]);
+    expect(selected('main')).toBe('0001');
+    press('ArrowRight');
+    expect(current()).toBe(order[0]);
+    expect(selected('main')).toBe('1000');
+    press('ArrowLeft');
+    expect(current()).toBe(order[3]);
+    press('ArrowLeft');
+    expect(current()).toBe(order[2]);
+    expect(selected('main')).toBe('0010');
+    press('Home');
+    expect(current()).toBe(order[0]);
+    expect(selected('main')).toBe('1000');
+    // ほかの区画は、動かない。
+    expect(selected('side')).toBe('10');
+  });
+
+  it('ほかのキーと、修飾キーを押しながらのキーは、何もしない', async () => {
+    await renderMode(mode);
+    const first = tabs('main')[0]!;
+    act(() => first.focus());
+    for (const init of [
+      { key: 'ArrowDown' },
+      { key: 'ArrowUp' },
+      { key: 'a' },
+      { key: 'ArrowRight', altKey: true },
+      { key: 'ArrowRight', ctrlKey: true },
+      { key: 'ArrowRight', metaKey: true },
+      { key: 'End', shiftKey: true },
+    ]) {
+      // 既定の動きを止めていない（true が返る）。
+      expect([init, fireEvent.keyDown(first, init)]).toEqual([init, true]);
+      expect(selected('main')).toBe('1000');
+      expect(document.activeElement).toBe(first);
+    }
+  });
+});
+
+describe.each(MODES)('並びが切り替わっても、部品は同じ（%s）', (mode) => {
+  it('縦に積む並び ⇔ 1 画面の並びで、置き場所とパネルが作り直されない', async () => {
+    await renderMode(mode);
+    const slots = MODE_SLOTS[mode].map(slot);
+    const sections = Array.from(main().querySelectorAll('section'));
+    const header = only('[data-layout] > header');
+    const rest = only('[data-control="rest"]');
+
+    media.set([WIDE_QUERY]);
+    expect(page().getAttribute('data-layout')).toBe('wide');
+    expect(MODE_SLOTS[mode].map(slot)).toEqual(slots);
+    expect(Array.from(main().querySelectorAll('section'))).toEqual(sections);
+    expect(only('[data-layout] > header')).toBe(header);
+    expect(only('[data-control="rest"]')).toBe(rest);
+
+    fireEvent.click(tab('memory'));
+    media.set([]);
+    expect(page().getAttribute('data-layout')).toBe('stacked');
+    expect(MODE_SLOTS[mode].map(slot)).toEqual(slots);
+    expect(Array.from(main().querySelectorAll('section'))).toEqual(sections);
+    expect(tabLists()).toHaveLength(0);
+    expect(document.querySelectorAll('[inert]')).toHaveLength(0);
+    // 縦に積む並びの指定に戻る（位置の指定も、消える）。
+    expect(slot('memory').getAttribute('class')).toBe('min-w-0');
+    expect(slot('memory').getAttributeNames().sort()).toEqual(['class', 'data-slot']);
+    expect(page().getAttribute('class')).toBe(PAGE_STACKED);
+    expect(main().getAttribute('class')).toBe('flex flex-col gap-3');
+    expect(main().style.gridTemplateColumns).toBe('');
+  });
+
+  it('パネルの表示の状態（メモリの番地の欄、解説の開閉、検索の欄）が残る。区画の中の選択も残る', async () => {
+    await renderMode(mode);
+    const t = MESSAGES.ja;
+    const address = within(slot('memory')).getAllByRole('textbox')[0] as HTMLInputElement;
+    fireEvent.change(address, { target: { value: '12AB' } });
+    const explain = within(slot('explain')).getByRole('button', { name: t.explainPanel.title });
+    fireEvent.click(explain);
+    expect(explain.getAttribute('aria-expanded')).toBe('false');
+    fireEvent.click(screen.getByRole('button', { name: t.historySearch.toggle }));
+    const searchField = within(only('[data-history="search"]')).getAllByRole('textbox')[0] as HTMLInputElement;
+    fireEvent.change(searchField, { target: { value: '0042' } });
+
+    media.set([WIDE_QUERY]);
+    // メモリは、見えていない置き場所の中。
+    expect(slot('memory').hasAttribute('inert')).toBe(true);
+    expect(address.isConnected).toBe(true);
+    expect(address.value).toBe('12AB');
+    expect(explain.getAttribute('aria-expanded')).toBe('false');
+    expect(searchField.isConnected).toBe(true);
+    expect(searchField.value).toBe('0042');
+
+    fireEvent.click(tab('memory'));
+    expect(address.value).toBe('12AB');
+    media.set([]);
+    expect(address.isConnected).toBe(true);
+    expect(address.value).toBe('12AB');
+    expect(searchField.value).toBe('0042');
+    // もう一度 1 画面の並びにすると、前に選んだメモリが、選ばれている。
+    media.set([WIDE_QUERY]);
+    expect(slot('memory').hasAttribute('inert')).toBe(false);
+    expect(tab('memory').getAttribute('aria-selected')).toBe('true');
+  });
+
+  it('フォーカスのあるものが、見えなくなる置き場所の中にあれば、その置き場所を選ぶ', async () => {
+    await renderMode(mode);
+    // 始めに選ばれない置き場所（左の区画のメモリ、中の列のデバイス）。
+    const address = within(slot('memory')).getAllByRole('textbox')[0] as HTMLInputElement;
+    act(() => address.focus());
+    media.set([WIDE_QUERY]);
+    expect(slot('memory').hasAttribute('inert')).toBe(false);
+    expect(tab('memory').getAttribute('aria-selected')).toBe('true');
+    expect(document.activeElement).toBe(address);
+    // ほかの区画は、始めの選択のまま。
+    expect(selected('side')).toBe('10');
+
+    media.set([]);
+    const dip = within(slot('devices')).getAllByRole('switch')[0]!;
+    act(() => dip.focus());
+    media.set([WIDE_QUERY]);
+    expect(slot('devices').hasAttribute('inert')).toBe(false);
+    expect(selected('side')).toBe('01');
+    expect(document.activeElement).toBe(dip);
+    // 前に選んだメモリも、そのまま。
+    expect(tab('memory').getAttribute('aria-selected')).toBe('true');
+  });
+
+  it('前に選んだものと同じ区画の、別の置き場所にフォーカスがあれば、フォーカスのある方を選ぶ', async () => {
+    media.install([WIDE_QUERY]);
+    await renderMode(mode);
+    fireEvent.click(tab('memory'));
+    media.set([]);
+    const input = within(slot('terminal')).getByLabelText(MESSAGES.ja.terminal.input);
+    act(() => input.focus());
+    media.set([WIDE_QUERY]);
+    expect(slot('terminal').hasAttribute('inert')).toBe(false);
+    expect(tab('terminal').getAttribute('aria-selected')).toBe('true');
+    expect(slot('memory').hasAttribute('inert')).toBe(true);
+    expect(document.activeElement).toBe(input);
+  });
+
+  it('そのモードにだけある置き場所（画面とキー / ディスク）でも、フォーカスのある置き場所を選ぶ', async () => {
+    await renderMode(mode);
+    const own: SlotId = mode === 'standard' ? 'screen' : 'disk';
+    const button = within(slot(own)).getAllByRole('button')[0]!;
+    act(() => button.focus());
+    media.set([WIDE_QUERY]);
+    expect(slot(own).hasAttribute('inert')).toBe(false);
+    expect(tab(own).getAttribute('aria-selected')).toBe('true');
+    expect(document.activeElement).toBe(button);
+  });
+
+  it('フォーカスが置き場所の外にあれば、選択は変えない', async () => {
+    await renderMode(mode);
+    const step = screen.getByRole('button', { name: 'Step' });
+    act(() => step.focus());
+    media.set([WIDE_QUERY]);
+    expect(selected('main')).toBe('1000');
+    expect(selected('side')).toBe('10');
+    expect(document.activeElement).toBe(step);
+  });
+
+  it('切り替えのボタンにフォーカスがあるまま、縦に積む並びになったら、その置き場所を選んだことにする', async () => {
+    media.install([WIDE_QUERY]);
+    await renderMode(mode);
+    // 選ばれていないボタンにも、プログラムからはフォーカスを置ける。
+    act(() => tab('memory').focus());
+    expect(tab('memory').getAttribute('aria-selected')).toBe('false');
+    media.set([]);
+    expect(tabLists()).toHaveLength(0);
+    media.set([WIDE_QUERY]);
+    expect(tab('memory').getAttribute('aria-selected')).toBe('true');
+    expect(slot('memory').hasAttribute('inert')).toBe(false);
+  });
+});
+
+describe('見えていない置き場所は、描き直さない', () => {
+  it('Step しても、見えていないデバイスは前のまま。選ぶと、その時の値になる', async () => {
+    media.install([WIDE_QUERY]);
+    const workbench = await renderMode('standard');
+    const devices = (): string => slot('devices').innerHTML;
+    const before = { devices: devices(), cpu: slot('cpu').innerHTML };
+    // XOR A / INC A / OUT (0x10),A で、LED が 0x01 になる。
+    for (let count = 0; count < 3; count += 1) {
+      act(() => {
+        workbench.step();
+      });
+    }
+    expect(workbench.getSnapshot().devices.leds).toBe(0x01);
+    expect(slot('cpu').innerHTML).not.toBe(before.cpu);
+    expect(devices()).toBe(before.devices);
+
+    fireEvent.click(tab('devices'));
+    const shown = devices();
+    expect(shown).not.toBe(before.devices);
+    // 見えているあいだは、今までどおり、Step のたびに変わる（INC A / OUT で、LED が 0x02）。
+    for (let count = 0; count < 3; count += 1) {
+      act(() => {
+        workbench.step();
+      });
+    }
+    expect(workbench.getSnapshot().devices.leds).toBe(0x02);
+    expect(devices()).not.toBe(shown);
+  });
+
+  it('縦に積む並びに戻ると、見えていなかった置き場所も、その時の値になる', async () => {
+    media.install([WIDE_QUERY]);
+    const workbench = await renderMode('standard');
+    const before = slot('devices').innerHTML;
+    for (let count = 0; count < 3; count += 1) {
+      act(() => {
+        workbench.step();
+      });
+    }
+    expect(slot('devices').innerHTML).toBe(before);
+    media.set([]);
+    expect(slot('devices').innerHTML).not.toBe(before);
+  });
+});
+
+describe.each(MODES)('上の部分（%s）', (mode) => {
+  const rest = (): HTMLElement => only('[data-control="rest"]');
+  const STRIP =
+    'grid grid-cols-[auto_auto_minmax(0,1fr)] items-center gap-x-4 gap-y-2 rounded-b-lg border border-t-0 border-line bg-panel px-4 py-1.5';
+  const STACKED_REST = 'flex flex-col gap-3 rounded-b-lg border border-t-0 border-line bg-panel px-4 py-3';
+  const t = MESSAGES.ja;
+
+  function parts() {
+    const searchToggle = within(rest()).getByRole('button', { name: t.historySearch.toggle });
+    const watch = only<HTMLElement>('[data-watchpoints]');
+    return {
+      search: searchToggle.parentElement!,
+      watch,
+      watchToggle: within(watch).getByRole('button', { name: /ウォッチポイント/ }),
+      status: only<HTMLElement>('[data-control="rest"] > dl'),
+    };
+  }
+
+  it('1 画面の並びでは、流れる部分を、細い 1 行に並べる（同じ部品のまま）', async () => {
+    await renderMode(mode);
+    const stacked = parts();
+    expect(rest().getAttribute('class')).toBe(STACKED_REST);
+    expect(stacked.search.hasAttribute('class')).toBe(false);
+    expect(stacked.watch.getAttribute('class')).toBe('flex flex-col gap-2');
+    expect(stacked.watchToggle.getAttribute('class')).toBe(
+      'self-start rounded px-1 text-sm font-semibold text-ink hover:bg-raised',
+    );
+    expect(stacked.status.getAttribute('class')).toBe('m-0 flex flex-wrap gap-x-6 gap-y-1');
+
+    media.set([WIDE_QUERY]);
+    const strip = parts();
+    expect(strip).toEqual(stacked);
+    expect(rest().getAttribute('class')).toBe(STRIP);
+    expect(Array.from(rest().children)).toEqual([strip.search, strip.watch, strip.status]);
+    expect(strip.search.getAttribute('class')).toBe('col-start-1 row-start-1');
+    // Watchpoint の一覧の入れ物は箱を作らず、開閉のボタンが、行の 2 つ目に入る。
+    expect(strip.watch.getAttribute('class')).toBe('contents');
+    expect(strip.watchToggle.getAttribute('class')).toBe(
+      'col-start-2 row-start-1 rounded px-1 text-sm font-semibold text-ink hover:bg-raised',
+    );
+    expect(strip.status.getAttribute('class')).toBe('m-0 flex flex-wrap gap-x-6 gap-y-1 col-start-3 row-start-1');
+  });
+
+  it('開いた検索の欄と Watchpoint の一覧は、行の下に、横いっぱいに入る', async () => {
+    await renderMode(mode);
+    const { watchToggle } = parts();
+    fireEvent.click(within(rest()).getByRole('button', { name: t.historySearch.toggle }));
+    fireEvent.click(watchToggle);
+    const form = only<HTMLElement>('[data-history="search"]');
+    const list = document.getElementById(watchToggle.getAttribute('aria-controls') ?? '')!;
+    const box = 'flex flex-col gap-2 rounded border border-line p-2';
+    expect(form.getAttribute('class')).toBe(box);
+    expect(list.getAttribute('class')).toBe(box);
+
+    media.set([WIDE_QUERY]);
+    expect(only('[data-history="search"]')).toBe(form);
+    expect(form.getAttribute('class')).toBe(`${box} col-span-full`);
+    expect(list.isConnected).toBe(true);
+    expect(list.getAttribute('class')).toBe(`${box} col-span-full`);
+    // 並ぶ順（文書の中の順）は、検索のボタン、検索の欄、Watchpoint、状態。
+    expect(Array.from(rest().children)).toEqual([parts().search, form, parts().watch, parts().status]);
+
+    media.set([]);
+    expect(form.getAttribute('class')).toBe(box);
+    expect(list.getAttribute('class')).toBe(box);
+  });
+});

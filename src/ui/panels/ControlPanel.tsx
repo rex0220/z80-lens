@@ -7,6 +7,7 @@ import { describeMeasuredSpeed, describeRunState, describeTotals } from '../mode
 import { SPEED_OPTIONS, speedLabel } from '../model/run-scheduler';
 import type { Workbench, WorkbenchSnapshot } from '../model/workbench';
 import { HistorySearchBar } from './HistorySearchBar';
+import { useOneScreen } from './Slot';
 import { WatchpointList } from './WatchpointList';
 
 interface ControlPanelProps {
@@ -70,6 +71,16 @@ const RUN_ROW_CLASS =
 const HISTORY_ROW_CLASS =
   'flex flex-wrap items-center gap-x-3 gap-y-2 max-lg:border-x max-lg:border-line max-lg:bg-panel max-lg:px-4 max-lg:pt-3';
 const REST_CLASS = 'flex flex-col gap-3 rounded-b-lg border border-t-0 border-line bg-panel px-4 py-3';
+/**
+ * 流れる部分の、1 画面の並びでの指定（docs/architecture.md SU2-3 (c)）。同じ部品を、細い 1 行に並べる:
+ * 「検索」のボタン｜Watchpoint の開閉のボタン｜状態。開いた検索の欄と Watchpoint の一覧は、
+ * その下の行に、横いっぱいに入る（開いた順ではなく、検索の欄が上）。
+ */
+const REST_STRIP_CLASS =
+  'grid grid-cols-[auto_auto_minmax(0,1fr)] items-center gap-x-4 gap-y-2 rounded-b-lg border border-t-0 border-line bg-panel px-4 py-1.5';
+const STRIP_SEARCH_CLASS = 'col-start-1 row-start-1';
+const STATUS_CLASS = 'm-0 flex flex-wrap gap-x-6 gap-y-1';
+const STRIP_STATUS_CLASS = `${STATUS_CLASS} col-start-3 row-start-1`;
 
 /**
  * 実行コントロール: Run / Pause / Step Back / Step / Reset、速度の選択、履歴の位置と検索の欄、
@@ -94,9 +105,11 @@ function ControlBar({ workbench, snapshot }: ControlPanelProps) {
   const t = useMessages();
   const controls = buildHistoryControls(history, running, t.history);
   // フォーカスの移った先が、残っている帯の下に隠れないように、帯の高さを、ページのスクロールの余白にする。
+  // 1 画面の並びでは、ページがスクロールせず、何も隠れないので、余白は入れない。
+  const oneScreen = useOneScreen();
   const bar = useRef<HTMLDivElement>(null);
   const runRow = useRef<HTMLDivElement>(null);
-  useScrollPadding(bar, runRow);
+  useScrollPadding(bar, runRow, !oneScreen);
 
   return (
     <div ref={bar} data-control="bar" className={BAR_CLASS}>
@@ -200,10 +213,11 @@ function ControlRest({ workbench, snapshot }: ControlPanelProps) {
   const t = useMessages();
   const [searchOpen, setSearchOpen] = useState(false);
   const searchId = useId();
+  const strip = useOneScreen();
 
   return (
-    <div data-control="rest" className={REST_CLASS}>
-      <div>
+    <div data-control="rest" className={strip ? REST_STRIP_CLASS : REST_CLASS}>
+      <div className={strip ? STRIP_SEARCH_CLASS : undefined}>
         <button
           type="button"
           aria-expanded={searchOpen}
@@ -220,7 +234,7 @@ function ControlRest({ workbench, snapshot }: ControlPanelProps) {
 
       <WatchpointList workbench={workbench} snapshot={snapshot} />
 
-      <dl className="m-0 flex flex-wrap gap-x-6 gap-y-1">
+      <dl className={strip ? STRIP_STATUS_CLASS : STATUS_CLASS}>
         <Status label={t.controls.status}>
           <span
             role="status"

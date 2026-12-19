@@ -15,11 +15,15 @@ const PROPERTY = 'scroll-padding-top';
  * - 高さは、折り返しで変わるので、`ResizeObserver` で測り直す。`ResizeObserver` の無い環境では、何もしない
  * - 画面を外すとき（モードの切り替えを含む）に、入れた余白を消す
  */
-export function useScrollPadding(bar: RefObject<HTMLElement | null>, row: RefObject<HTMLElement | null>): void {
+export function useScrollPadding(
+  bar: RefObject<HTMLElement | null>,
+  row: RefObject<HTMLElement | null>,
+  enabled: boolean,
+): void {
   useEffect(() => {
     const barElement = bar.current;
     const rowElement = row.current;
-    if (barElement === null || rowElement === null || typeof ResizeObserver === 'undefined') {
+    if (!enabled || barElement === null || rowElement === null || typeof ResizeObserver === 'undefined') {
       return undefined;
     }
     const root = document.documentElement;
@@ -40,5 +44,5 @@ export function useScrollPadding(bar: RefObject<HTMLElement | null>, row: RefObj
       observer.disconnect();
       root.style.removeProperty(PROPERTY);
     };
-  }, [bar, row]);
+  }, [bar, row, enabled]);
 }

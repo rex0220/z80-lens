@@ -15,6 +15,7 @@ import {
 import type { SearchDirection, SearchDraft, SearchDraftError } from '../model/history-search';
 import type { HistorySnapshot } from '../model/history-view';
 import type { Workbench, WorkbenchSnapshot } from '../model/workbench';
+import { useOneScreen } from './Slot';
 
 interface HistorySearchBarProps {
   readonly workbench: Workbench;
@@ -89,6 +90,9 @@ const INVALID_FIELDS: Readonly<Record<SearchDraftError, readonly (keyof SearchDr
   port: ['port'],
 };
 
+/** 検索の欄の枠。1 画面の並びでは、上の細い行の下に、横いっぱいに入る（docs/architecture.md SU2-3 (c)）。 */
+const FORM_CLASS = 'flex flex-col gap-2 rounded border border-line p-2';
+
 /**
  * 履歴の検索の欄（docs/architecture.md S2a-6 (a)）: 条件の種類 → 種類ごとの入力 →
  * 「◀ 前を探す」「次を探す ▶」。欄の中で Enter を押すと「前を探す」。
@@ -96,6 +100,7 @@ const INVALID_FIELDS: Readonly<Record<SearchDraftError, readonly (keyof SearchDr
  */
 export function HistorySearchBar({ workbench, snapshot, open, id }: HistorySearchBarProps) {
   const t = useMessages();
+  const strip = useOneScreen();
   const text = t.historySearch;
   const [draft, setDraft] = useState<SearchDraft>(EMPTY_DRAFT);
   const [failure, setFailure] = useState<DraftFailure>();
@@ -196,7 +201,7 @@ export function HistorySearchBar({ workbench, snapshot, open, id }: HistorySearc
       noValidate
       aria-label={text.formLabel}
       data-history="search"
-      className="flex flex-col gap-2 rounded border border-line p-2"
+      className={strip ? `${FORM_CLASS} col-span-full` : FORM_CLASS}
     >
       <div className="flex flex-wrap items-center gap-2 text-sm text-muted">
         <label className="flex items-center gap-1">

@@ -7,7 +7,8 @@ import { CPM_PARTS } from '../../../src/roms/cpm';
 import { App } from '../../../src/ui/App';
 import { CpmApp } from '../../../src/ui/CpmApp';
 import { buildCpmKit } from '../../../src/ui/model/cpm-kit';
-import { MODE_SLOTS } from '../../../src/ui/model/layout';
+import type { LayoutFrame } from '../../../src/ui/hooks/use-layout-frame';
+import { DEBUG_LAYOUT, MODE_SLOTS, placeSlots } from '../../../src/ui/model/layout';
 import type { BoardMode, SlotId } from '../../../src/ui/model/layout';
 import { Workbench } from '../../../src/ui/model/workbench';
 import { Slot, SlotFrameContext } from '../../../src/ui/panels/Slot';
@@ -18,6 +19,13 @@ import { FakeClock } from '../../helpers/fake-clock';
 // 見えていない置き場所の中身は、親が描き直しても、描き直さない。
 
 afterEach(cleanup);
+
+const WIDE = DEBUG_LAYOUT.shapes[0]!;
+
+/** 3 列の形の枠（選ぶ操作は、何もしない）。 */
+function wideFrame(mode: BoardMode, recent: readonly SlotId[]): LayoutFrame {
+  return { shape: WIDE, mode, placements: placeSlots(WIDE, mode, recent), select: () => undefined, idBase: 'f-' };
+}
 
 describe('置き場所の包み', () => {
   /** 中身を描いた回数。 */
@@ -49,10 +57,14 @@ describe('置き場所の包み', () => {
     );
   }
 
-  /** `visible` が undefined なら、並びの枠が無いとき（縦に積む並び）と同じ。 */
-  function frame(visible: readonly SlotId[] | undefined, value: number, word = 'first'): ReactNode {
+  /**
+   * `recent`（選んだ置き場所。新しい順）が undefined なら、並びの枠が無いとき（縦に積む並び）と同じ。
+   * 標準モードの 3 列の形では、メモリは、左の区画（ソース｜ターミナル｜メモリ｜画面とキー）に入る。
+   * 選んだ中にメモリがあれば見え、無ければ（ソースが選ばれていて）見えない。
+   */
+  function frame(recent: readonly SlotId[] | undefined, value: number, word = 'first'): ReactNode {
     return (
-      <SlotFrameContext value={visible === undefined ? undefined : { visible: new Set(visible) }}>
+      <SlotFrameContext value={recent === undefined ? undefined : wideFrame('standard', recent)}>
         <Word value={word}>
           <Slot id="memory" className="min-w-0">
             <Probe value={value} />

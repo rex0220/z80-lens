@@ -8,6 +8,7 @@ import { CpmApp } from '../../../src/ui/CpmApp';
 import { buildCpmKit } from '../../../src/ui/model/cpm-kit';
 import { Workbench } from '../../../src/ui/model/workbench';
 import { FakeClock } from '../../helpers/fake-clock';
+import { FakeMedia, WIDE_QUERY } from '../../helpers/fake-media';
 
 // 画面の上に残る帯の高さを、ページのスクロールの余白にする（docs/architecture.md SU1-3 (e)）。
 // フォーカスの移った先が、帯の下に隠れないようにするためのもの。happy-dom は大きさを計算しないので、
@@ -144,6 +145,39 @@ describe.each(MODES)('残る帯の高さを、ページのスクロールの余�
     vi.stubGlobal('ResizeObserver', undefined);
     render(screenOf(mode));
     expect(padding()).toBe('');
+  });
+});
+
+describe.each(MODES)('1 画面の並びでは、余白を入れない（%s）', (mode) => {
+  // ページがスクロールせず、何も帯の下に隠れないので（docs/architecture.md SU2-3 (c)）。
+  const media = new FakeMedia();
+
+  afterEach(() => {
+    media.restore();
+  });
+
+  it('始めから 1 画面の並びなら、余白を入れず、見張りもしない', () => {
+    media.install([WIDE_QUERY]);
+    render(screenOf(mode));
+    expect(padding()).toBe('');
+    expect(liveObservers()).toHaveLength(0);
+  });
+
+  it('1 画面の並びになったら、余白を消して、見張りをやめる。縦に積む並びに戻ったら、入れ直す', () => {
+    media.install();
+    render(screenOf(mode));
+    expect(padding()).toBe('94px');
+    const first = liveObservers()[0]!;
+
+    media.set([WIDE_QUERY]);
+    expect(padding()).toBe('');
+    expect(first.disconnected).toBe(true);
+    expect(liveObservers()).toHaveLength(0);
+
+    heights = { bar: 132, run: 72 };
+    media.set([]);
+    expect(padding()).toBe('132px');
+    expect(liveObservers()).toHaveLength(1);
   });
 });
 

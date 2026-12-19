@@ -196,6 +196,72 @@ export function visibleSlots(shape: ShapeDef, mode: BoardMode, recent: readonly 
   return new Set(shape.regions.map((region) => activeSlot(region, mode, recent)));
 }
 
+/** 置き場所の、今の置き方。 */
+export interface SlotPlacement {
+  /** 入っている区画。 */
+  readonly region: RegionDef;
+  /** 区画の中で切り替えて見るか（区画に、置き場所が 2 つ以上ある）。 */
+  readonly tabbed: boolean;
+  /** 区画の中で、今選ばれているか（見えているか）。 */
+  readonly active: boolean;
+  /**
+   * 画面の部品の順（`MODE_SLOTS`）で、区画の初めの置き場所か。切り替えの行は、この置き場所のすぐ前に置く
+   * （キーボードで進む順が、切り替えの行、区画の中身、の順になるように）。
+   */
+  readonly leading: boolean;
+}
+
+/** その形・そのモードの、置き場所ごとの置き方。 */
+export function placeSlots(
+  shape: ShapeDef,
+  mode: BoardMode,
+  recent: readonly SlotId[],
+): ReadonlyMap<SlotId, SlotPlacement> {
+  const placements = new Map<SlotId, SlotPlacement>();
+  for (const region of shape.regions) {
+    const slots = region.slots[mode];
+    const active = activeSlot(region, mode, recent);
+    const leading = MODE_SLOTS[mode].find((slot) => slots.includes(slot));
+    for (const slot of slots) {
+      placements.set(slot, {
+        region,
+        tabbed: slots.length > 1,
+        active: slot === active,
+        leading: slot === leading,
+      });
+    }
+  }
+  return placements;
+}
+
+/** 範囲（線の番号の組）を、CSS の格子の場所の値にする。 */
+export function gridLines(span: Span): string {
+  return `${String(span[0])} / ${String(span[1])}`;
+}
+
+/**
+ * 切り替えの行で、キーを押したときに選ぶ置き場所。左右の矢印は、隣へ（端では、反対の端へ回る）。
+ * `Home` / `End` は、初めと終わり。ほかのキーと、区画に無い置き場所は `undefined`。
+ */
+export function tabKeyTarget(slots: readonly SlotId[], current: SlotId, key: string): SlotId | undefined {
+  const index = slots.indexOf(current);
+  if (index < 0) {
+    return undefined;
+  }
+  switch (key) {
+    case 'ArrowRight':
+      return slots[(index + 1) % slots.length];
+    case 'ArrowLeft':
+      return slots[(index + slots.length - 1) % slots.length];
+    case 'Home':
+      return slots[0];
+    case 'End':
+      return slots[slots.length - 1];
+    default:
+      return undefined;
+  }
+}
+
 /** 2 つの範囲（線の番号の組）が重なるか。 */
 function overlaps(a: Span, b: Span): boolean {
   return a[0] < b[1] && b[0] < a[1];

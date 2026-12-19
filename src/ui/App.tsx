@@ -5,6 +5,7 @@ import type { HexFile } from './browser-file';
 import { readScreenOpen, rememberScreenOpen } from './browser-screen';
 import { useHashShare } from './hooks/use-hash-share';
 import { useHexLoad } from './hooks/use-hex-load';
+import { useLayoutFrame } from './hooks/use-layout-frame';
 import { LangContext } from './hooks/use-lang';
 import { useLangState } from './hooks/use-lang-state';
 import { useWorkbench } from './hooks/use-workbench';
@@ -22,7 +23,7 @@ import { LangToggle } from './panels/LangToggle';
 import { RegisterPanel } from './panels/RegisterPanel';
 import { SampleSelect } from './panels/SampleSelect';
 import { ScreenPanel } from './panels/ScreenPanel';
-import { Slot } from './panels/Slot';
+import { BoardMain, BoardPage, Slot, SlotRow } from './panels/Slot';
 import type { ComSendControl } from './panels/ComSendForm';
 import { SourcePanel } from './panels/SourcePanel';
 import { UrlConfirm } from './panels/UrlConfirm';
@@ -79,6 +80,7 @@ export function App({
   const snapshot = useWorkbench(workbench);
   const inPast = isInPast(snapshot.history);
   const langState = useLangState(initialLang, onLangChange);
+  const frame = useLayoutFrame('standard');
   const [notice, setNotice] = useState(startupNotice);
   // サンプルの選択の確かめ。URL のソースの確かめと、一度に 1 つだけ出す（docs/architecture.md S1-4 (g)）。
   const [pendingSampleId, setPendingSampleId] = useState(startupPendingSampleId);
@@ -122,11 +124,10 @@ export function App({
   return (
     <LangContext value={langState}>
       {/*
-        ページの入れ物。中身のあいだのすき間は、直接の中身（知らせの帯・main）の上の余白で取る。
-        ヘッダーは箱を作らず、中の 3 つの部分（題・残す部分・流れる部分）が、すき間なしで縦につながる
-        （残す部分が、ページ全体の高さの中で、画面の上に残る。docs/architecture.md SU1-3）。
+        ページの入れ物。縦に積む並びでは、ヘッダーの残す部分が、ページ全体の高さの中で、画面の上に残る
+        （docs/architecture.md SU1-3）。広くて高い画面では、1 画面の並びになる（SU2-3）。
       */}
-      <div className="mx-auto flex min-h-screen max-w-[112rem] flex-col p-3 [&>*+*]:mt-3">
+      <BoardPage frame={frame}>
         <header className="contents">
           <div
             data-control="title"
@@ -162,7 +163,7 @@ export function App({
           <UrlConfirm onOpen={hashShare.openPending} onCancel={hashShare.cancelPending} />
         )}
 
-        <main className="flex flex-col gap-3">
+        <BoardMain>
           {/* 命令の解説の帯。実行コントロールの下、ソースと逆アセンブルの上に、横いっぱいに置く（S2b-6）。 */}
           <Slot id="explain">
             <ExplainPanel snapshot={snapshot} />
@@ -175,7 +176,7 @@ export function App({
             - lg: ソース | 逆アセンブル。フラグとレジスタはその下
             - それより狭い画面: 縦に積む
           */}
-          <div className="grid gap-3 lg:grid-cols-[minmax(0,1fr)_22rem] xl:grid-cols-[minmax(0,1fr)_39rem] 2xl:grid-cols-[minmax(0,1fr)_22rem_39rem]">
+          <SlotRow className="grid gap-3 lg:grid-cols-[minmax(0,1fr)_22rem] xl:grid-cols-[minmax(0,1fr)_39rem] 2xl:grid-cols-[minmax(0,1fr)_22rem_39rem]">
             <Slot id="source" className="min-w-0 xl:col-start-1 xl:row-start-1">
               <SourcePanel workbench={workbench} snapshot={snapshot} comSend={comSend} />
             </Slot>
@@ -187,12 +188,13 @@ export function App({
             </Slot>
             <Slot
               id="cpu"
+              frameClassName="grid content-start gap-3"
               className="grid min-w-0 content-start gap-3 lg:col-span-2 xl:col-span-1 xl:col-start-2 xl:row-span-2 xl:row-start-1 2xl:col-start-3 2xl:row-span-1"
             >
               <FlagPanel snapshot={snapshot} />
               <RegisterPanel snapshot={snapshot} />
             </Slot>
-          </div>
+          </SlotRow>
 
           {/* デバイス（ターミナルと LED など）。プログラムの出力なので、コードのすぐ下に置く。 */}
           <DeviceRow workbench={workbench} snapshot={snapshot} inPast={inPast} />
@@ -209,8 +211,8 @@ export function App({
             />
           </Slot>
           <MemoryRow workbench={workbench} snapshot={snapshot} />
-        </main>
-      </div>
+        </BoardMain>
+      </BoardPage>
 
       {/*
         ファイルを運んでいるあいだの案内の枠（docs/architecture.md S2c1-5 (b)）。見た目だけのもので、読み上げない

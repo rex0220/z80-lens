@@ -145,3 +145,48 @@ describe('theme.css の色の名前', () => {
     expect(notComposed.filter((text) => matches(COMPOSED_CLASSES, text))).toEqual([]);
   });
 });
+
+/**
+ * クラスの指定のテンプレートで、名前に `${…}` がじかに付いているところ（docs/architecture.md SU2-7 のステップ 3）。
+ * Tailwind は、ソースを文字として読んで名前を拾うので、名前のすぐ後ろ（か、すぐ前）に `${…}` があると、
+ * その名前を拾えず、CSS に出ない。条件で指定を足すときは、あいだに空白を置くか、指定を定数に分ける。
+ */
+const GLUED = [/[\w\])]\$\{/, /\$\{[^}`]*\}[\w[]/];
+const CLASS_TEMPLATE = 'className={`';
+
+/** `text` の中の、クラスの指定のテンプレートの行のうち、名前に `${…}` が付いているもの。 */
+function gluedClasses(text: string): string[] {
+  return text
+    .split('\n')
+    .filter((line) => line.includes(CLASS_TEMPLATE))
+    .map((line) => line.slice(line.indexOf(CLASS_TEMPLATE) + CLASS_TEMPLATE.length).trim())
+    .filter((rest) => GLUED.some((pattern) => pattern.test(rest)));
+}
+
+describe('クラスの指定のテンプレート', () => {
+  it('名前に、${…} をじかに付けない（Tailwind が拾えない）', () => {
+    const found = sourceFiles(UI).flatMap((file) =>
+      gluedClasses(readFileSync(file, 'utf8')).map((rest) => `${file.slice(UI.length)}: ${rest}`),
+    );
+    expect(found).toEqual([]);
+  });
+
+  it('調べ方: 付いている形は見つけ、空白で分けた形は見つけない', () => {
+    const open = `<div ${CLASS_TEMPLATE}`;
+    const glued = [
+      `${open}box wide\${extra}\`}>`,
+      `${open}box name-[x]\${extra}\`}>`,
+      `${open}\${base}wide\`}>`,
+      `${open}box \${on ? 'a' : 'b'}wide\`}>`,
+    ];
+    const apart = [
+      `${open}box wide \${extra}\`}>`,
+      `${open}\${base} wide\`}>`,
+      `${open}\${base} \${on ? first : second}\`}>`,
+      `${open}box \${on ? 'a' : 'b'} wide\`}>`,
+      `const label = \`\${count}件\`;`,
+    ];
+    expect(glued.filter((line) => gluedClasses(line).length === 0)).toEqual([]);
+    expect(apart.filter((line) => gluedClasses(line).length > 0)).toEqual([]);
+  });
+});

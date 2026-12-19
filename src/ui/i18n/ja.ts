@@ -537,6 +537,11 @@ export const ja: Messages = {
     },
   },
 
+  layout: {
+    devices: 'デバイス',
+    tabs: 'パネルの切り替え',
+  },
+
   explainPanel: {
     title: '命令の解説',
     values: '実際の値',

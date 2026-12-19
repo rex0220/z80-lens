@@ -8,6 +8,9 @@ import {
   regionOf,
   selectSlot,
   shapeQuery,
+  gridLines,
+  placeSlots,
+  tabKeyTarget,
   visibleSlots,
 } from '../../../src/ui/model/layout';
 import type { BoardMode, LayoutDef, RegionDef, ShapeDef, SlotId } from '../../../src/ui/model/layout';
@@ -299,5 +302,134 @@ describe('区画の中の切り替え', () => {
     const empty: RegionDef = { id: 'none', column: [1, 2], row: [1, 2], slots: { standard: [], cpm: ['cpu'] } };
     expect(() => activeSlot(empty, 'standard', [])).toThrow('region none has no slot in standard mode');
     expect(activeSlot(empty, 'cpm', [])).toBe('cpu');
+  });
+});
+
+describe('置き場所ごとの置き方', () => {
+  const [wide, medium] = DEBUG_LAYOUT.shapes as [ShapeDef, ShapeDef];
+
+  /** 置き場所ごとに、区画の名前と、切り替えて見るか・選ばれているか・区画の初めか（`T` / `A` / `L`）。 */
+  function summary(shape: ShapeDef, mode: BoardMode, recent: readonly SlotId[]): Record<string, string> {
+    const placements = placeSlots(shape, mode, recent);
+    return Object.fromEntries(
+      [...placements].map(([slot, placement]) => [
+        slot,
+        `${placement.region.id}:${placement.tabbed ? 'T' : '-'}${placement.active ? 'A' : '-'}${placement.leading ? 'L' : '-'}`,
+      ]),
+    );
+  }
+
+  it('3 列の形・標準モード: 始めは、ソースとスタックが選ばれている', () => {
+    expect(summary(wide, 'standard', [])).toEqual({
+      explain: 'explain:-AL',
+      source: 'main:TAL',
+      terminal: 'main:T--',
+      memory: 'main:T--',
+      screen: 'main:T--',
+      disassembly: 'code:-AL',
+      stack: 'side:TA-',
+      devices: 'side:T-L',
+      cpu: 'cpu:-AL',
+    });
+  });
+
+  it('3 列の形・CP/M モード: 始めは、ターミナルが選ばれている。切り替えの行を前に置くのは、画面の部品の順で初めのソース', () => {
+    expect(summary(wide, 'cpm', [])).toEqual({
+      explain: 'explain:-AL',
+      terminal: 'main:TA-',
+      memory: 'main:T--',
+      disk: 'main:T--',
+      source: 'main:T-L',
+      disassembly: 'code:-AL',
+      stack: 'side:TA-',
+      devices: 'side:T-L',
+      cpu: 'cpu:-AL',
+    });
+  });
+
+  it('選んだ置き場所が、その区画で選ばれる（ほかの区画は、そのまま）', () => {
+    const chosen = summary(wide, 'standard', ['devices', 'memory']);
+    expect(chosen.memory).toBe('main:TA-');
+    expect(chosen.source).toBe('main:T-L');
+    expect(chosen.devices).toBe('side:TAL');
+    expect(chosen.stack).toBe('side:T--');
+    expect(chosen.disassembly).toBe('code:-AL');
+  });
+
+  it('2 列の形: 切り替えて見る区画は 1 つ。区画の初めは、画面の部品の順で初めのソース', () => {
+    for (const mode of MODES) {
+      const placements = summary(medium, mode, []);
+      expect(Object.keys(placements).sort()).toEqual([...MODE_SLOTS[mode]].sort());
+      expect(Object.values(placements).filter((value) => value.endsWith('L')).sort()).toEqual(
+        ['cpu:-AL', 'explain:-AL', mode === 'standard' ? 'main:TAL' : 'main:T-L'].sort(),
+      );
+      expect(placements.source).toBe(mode === 'standard' ? 'main:TAL' : 'main:T-L');
+      expect(placements.terminal).toBe(mode === 'standard' ? 'main:T--' : 'main:TA-');
+    }
+  });
+
+  it('どの形・どのモードでも、すべての置き場所に置き方がある。区画ごとに、選ばれているものと、初めのものは 1 つずつ', () => {
+    for (const shape of DEBUG_LAYOUT.shapes) {
+      for (const mode of MODES) {
+        for (const recent of [[], ['memory'], ['stack', 'screen', 'disk']] as const) {
+          const placements = placeSlots(shape, mode, recent);
+          expect([...placements.keys()].sort()).toEqual([...MODE_SLOTS[mode]].sort());
+          for (const region of shape.regions) {
+            const inRegion = [...placements.values()].filter((placement) => placement.region === region);
+            expect(inRegion).toHaveLength(region.slots[mode].length);
+            expect(inRegion.filter((placement) => placement.active)).toHaveLength(1);
+            expect(inRegion.filter((placement) => placement.leading)).toHaveLength(1);
+            expect(inRegion.every((placement) => placement.tabbed === region.slots[mode].length > 1)).toBe(true);
+          }
+          expect(new Set([...placements].filter(([, placement]) => placement.active).map(([slot]) => slot))).toEqual(
+            visibleSlots(shape, mode, recent),
+          );
+        }
+      }
+    }
+  });
+});
+
+describe('格子の場所の値', () => {
+  it('線の番号の組を、「始め / 終わり」にする', () => {
+    expect(gridLines([1, 2])).toBe('1 / 2');
+    expect(gridLines([2, 4])).toBe('2 / 4');
+    expect(gridLines([3, 10])).toBe('3 / 10');
+  });
+});
+
+describe('切り替えの行のキー', () => {
+  const slots: readonly SlotId[] = ['source', 'terminal', 'memory', 'screen'];
+
+  it('左右の矢印は隣へ。端では、反対の端へ回る', () => {
+    expect(tabKeyTarget(slots, 'source', 'ArrowRight')).toBe('terminal');
+    expect(tabKeyTarget(slots, 'memory', 'ArrowRight')).toBe('screen');
+    expect(tabKeyTarget(slots, 'screen', 'ArrowRight')).toBe('source');
+    expect(tabKeyTarget(slots, 'screen', 'ArrowLeft')).toBe('memory');
+    expect(tabKeyTarget(slots, 'terminal', 'ArrowLeft')).toBe('source');
+    expect(tabKeyTarget(slots, 'source', 'ArrowLeft')).toBe('screen');
+  });
+
+  it('Home と End は、初めと終わり', () => {
+    for (const current of slots) {
+      expect(tabKeyTarget(slots, current, 'Home')).toBe('source');
+      expect(tabKeyTarget(slots, current, 'End')).toBe('screen');
+    }
+  });
+
+  it('ほかのキーと、区画に無い置き場所は、何も選ばない', () => {
+    for (const key of ['ArrowUp', 'ArrowDown', 'Enter', ' ', 'a', 'home', 'PageDown', '']) {
+      expect([key, tabKeyTarget(slots, 'terminal', key)]).toEqual([key, undefined]);
+    }
+    for (const key of ['ArrowRight', 'ArrowLeft', 'Home', 'End']) {
+      expect([key, tabKeyTarget(slots, 'stack', key)]).toEqual([key, undefined]);
+      expect([key, tabKeyTarget([], 'stack', key)]).toEqual([key, undefined]);
+    }
+  });
+
+  it('置き場所が 1 つなら、どのキーでも、その 1 つ', () => {
+    for (const key of ['ArrowRight', 'ArrowLeft', 'Home', 'End']) {
+      expect(tabKeyTarget(['cpu'], 'cpu', key)).toBe('cpu');
+    }
   });
 });

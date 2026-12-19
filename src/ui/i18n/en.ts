@@ -698,6 +698,14 @@ export const en = {
     },
   },
 
+  /** 1 画面の並び（docs/architecture.md SU2-3 (b)）。 */
+  layout: {
+    /** LED・DIP スイッチ・7 セグメント LED をまとめた置き場所の名前（切り替えの行）。 */
+    devices: 'Devices',
+    /** 切り替えの行の名前（読み上げ）。 */
+    tabs: 'Panels',
+  },
+
   /** 命令の解説の帯の、画面の文（docs/architecture.md S2b-6）。 */
   explainPanel: {
     /** 帯の名前。見出しの開閉のボタンの文でもある。 */
