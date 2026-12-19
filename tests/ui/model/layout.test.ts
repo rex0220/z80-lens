@@ -64,9 +64,9 @@ describe('デバッグ用の並びの表', () => {
   });
 
   it('行は、解説の高さの 1 行と、残り（3 列は 2 つに分ける）', () => {
-    expect(shape('wide').rows).toBe('auto minmax(0, 1fr) minmax(0, 1fr)');
+    expect(shape('wide').rows).toBe('fit-content(45%) minmax(0, 1fr) minmax(0, 1fr)');
     expect(shape('wide').rowCount).toBe(3);
-    expect(shape('medium').rows).toBe('auto minmax(0, 1fr)');
+    expect(shape('medium').rows).toBe('fit-content(45%) minmax(0, 1fr)');
     expect(shape('medium').rowCount).toBe(2);
   });
 

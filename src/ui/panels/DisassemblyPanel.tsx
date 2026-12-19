@@ -12,6 +12,7 @@ import { formatByteList, hex16 } from '../model/format';
 import { scrollDeltaToReveal } from '../model/scroll';
 import type { Workbench, WorkbenchSnapshot } from '../model/workbench';
 import { Panel } from './Panel';
+import { useOneScreen } from './Slot';
 
 interface DisassemblyPanelProps {
   readonly workbench: Workbench;
@@ -110,6 +111,10 @@ function SpacerRow({ lines }: { readonly lines: number }) {
   );
 }
 
+// 行を出す枠。1 画面の並びでは、幅ごとの最小の高さをやめて、区画の高さに合わせる（docs/architecture.md SU2-3 (e)）。
+const LIST_BOX_CLASS = 'relative min-h-80 flex-1 lg:min-h-0 xl:min-h-80 2xl:min-h-0';
+const FRAME_LIST_BOX_CLASS = 'relative min-h-40 flex-1';
+
 /**
  * 逆アセンブル: メモリの内容を命令として表示し、次に実行する行を強調する。
  * 行の左端をクリックすると、アドレス単位のブレークポイントを置ける。
@@ -121,6 +126,7 @@ export function DisassemblyPanel({ workbench, snapshot }: DisassemblyPanelProps)
   const [viewportHeight, setViewportHeight] = useState(0);
   const { program, cpu } = snapshot;
   const t = useMessages();
+  const oneScreen = useOneScreen();
 
   // メモリは実行で書き換わることがあるので、スナップショットごとに読み直す。
   // スクロールだけで描き直すとき（スナップショットは同じ）は、作り直さない。
@@ -199,7 +205,7 @@ export function DisassemblyPanel({ workbench, snapshot }: DisassemblyPanelProps)
         ) : undefined
       }
     >
-      <div className="relative min-h-80 flex-1 lg:min-h-0 xl:min-h-80 2xl:min-h-0">
+      <div className={oneScreen ? FRAME_LIST_BOX_CLASS : LIST_BOX_CLASS}>
         <div
           ref={scrollRef}
           onScroll={(event) => setScrollTop(event.currentTarget.scrollTop)}

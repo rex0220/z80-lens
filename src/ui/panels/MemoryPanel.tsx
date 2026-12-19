@@ -31,6 +31,7 @@ import { MAX_WATCHPOINTS, sameWatchTarget } from '../model/watchpoints';
 import type { AddWatchpointResult, Watchpoint } from '../model/watchpoints';
 import type { Workbench, WorkbenchSnapshot } from '../model/workbench';
 import { Panel } from './Panel';
+import { useOneScreen } from './Slot';
 import { accessClass } from './access-style';
 
 interface MemoryPanelProps {
@@ -134,6 +135,13 @@ function JumpButton({ label, address, onJump }: JumpButtonProps) {
   );
 }
 
+// 1 画面の並びでは、パネルを区画の高さいっぱいに広げ、行を出す枠が、残りの高さを取る
+// （docs/architecture.md SU2-3 (e)）。区画が低くても、枠は数行ぶんの高さ（10rem）を保つ。
+const BODY_CLASS = 'flex flex-col gap-2';
+const FRAME_BODY_CLASS = 'flex min-h-0 flex-1 flex-col gap-2';
+const TABLE_BOX_CLASS = 'h-[23.5rem] overflow-auto rounded border border-line';
+const FRAME_TABLE_BOX_CLASS = 'min-h-40 flex-1 overflow-auto rounded border border-line';
+
 /**
  * メモリダンプ: 64KB を 16 進と ASCII で表示する。
  * 見えている行だけを描き、ROM / RAM を区別し、直前の命令が読み書きしたバイトを強調する。
@@ -166,6 +174,7 @@ export function MemoryPanel({ workbench, snapshot }: MemoryPanelProps) {
   const accessMap = useMemo(() => buildAccessMap(lastStep), [lastStep]);
   const summary = useMemo(() => summarizeAccesses(accessMap), [accessMap]);
   const t = useMessages();
+  const oneScreen = useOneScreen();
   const writes = useMemo(() => buildWriteDetails(lastStep, t.writeDetail), [lastStep, t]);
 
   // 行が見えている部分の高さ（見出しの行を除く）を測る。枠の大きさが変わったら測り直す。
@@ -283,8 +292,8 @@ export function MemoryPanel({ workbench, snapshot }: MemoryPanelProps) {
   const lineLayout = running ? 'h-5 flex-nowrap overflow-hidden whitespace-nowrap' : 'flex-wrap';
 
   return (
-    <Panel title={t.memoryPanel.title}>
-      <div className="flex flex-col gap-2">
+    <Panel title={t.memoryPanel.title} fill={oneScreen}>
+      <div className={oneScreen ? FRAME_BODY_CLASS : BODY_CLASS}>
         <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
           <form onSubmit={submit} className="flex items-center gap-2" noValidate>
             <label className="flex items-center gap-2 text-sm text-muted">
@@ -376,7 +385,7 @@ export function MemoryPanel({ workbench, snapshot }: MemoryPanelProps) {
           aria-label={t.memoryPanel.contents}
           tabIndex={0}
           onScroll={(event) => setScrollTop(event.currentTarget.scrollTop)}
-          className="h-[23.5rem] overflow-auto rounded border border-line"
+          className={oneScreen ? FRAME_TABLE_BOX_CLASS : TABLE_BOX_CLASS}
         >
           <table
             aria-rowcount={MEMORY_ROW_COUNT + 1}

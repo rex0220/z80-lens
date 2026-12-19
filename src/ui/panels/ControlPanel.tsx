@@ -75,9 +75,13 @@ const REST_CLASS = 'flex flex-col gap-3 rounded-b-lg border border-t-0 border-li
  * 流れる部分の、1 画面の並びでの指定（docs/architecture.md SU2-3 (c)）。同じ部品を、細い 1 行に並べる:
  * 「検索」のボタン｜Watchpoint の開閉のボタン｜状態。開いた検索の欄と Watchpoint の一覧は、
  * その下の行に、横いっぱいに入る（開いた順ではなく、検索の欄が上）。
+ *
+ * 下に伸びる高さには、上限がある（全体で 13.75rem。1 行目の 2.75rem を除いて、11rem = 176 px）。
+ * 1 行目は中身の高さのまま、下の行は、上限を越えるぶんだけ縮み、その中でスクロールする
+ * （Watchpoint を足しても、下の区画は、それ以上は押されない）。
  */
 const REST_STRIP_CLASS =
-  'grid grid-cols-[auto_auto_minmax(0,1fr)] items-center gap-x-4 gap-y-2 rounded-b-lg border border-t-0 border-line bg-panel px-4 py-1.5';
+  'grid max-h-[13.75rem] auto-rows-[minmax(0,auto)] grid-cols-[auto_auto_minmax(0,1fr)] grid-rows-[auto] items-center gap-x-4 gap-y-2 rounded-b-lg border border-t-0 border-line bg-panel px-4 py-1.5';
 const STRIP_SEARCH_CLASS = 'col-start-1 row-start-1';
 const STATUS_CLASS = 'm-0 flex flex-wrap gap-x-6 gap-y-1';
 const STRIP_STATUS_CLASS = `${STATUS_CLASS} col-start-3 row-start-1`;

@@ -21,6 +21,12 @@ import type { RegionDef, SlotId } from '../model/layout';
  */
 export const SlotFrameContext = createContext<LayoutFrame | undefined>(undefined);
 
+/**
+ * 上の細い行の下に伸びる部分（開いた検索の欄と Watchpoint の一覧）の指定。横いっぱいに入り、
+ * 高さの上限を越えるぶんは縮んで、その中でスクロールする（docs/architecture.md SU2-3 (c)）。
+ */
+export const STRIP_ROW_CLASS = 'col-span-full min-h-0 self-stretch overflow-auto';
+
 /** 1 画面の並びか（縦に積む並びなら false）。 */
 export function useOneScreen(): boolean {
   return useContext(SlotFrameContext) !== undefined;

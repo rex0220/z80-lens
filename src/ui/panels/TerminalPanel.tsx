@@ -8,6 +8,7 @@ import { ENTER_KEY_MODES, NEWLINE_MODES, TERMINAL_LINE_HEIGHT, visibleLineWindow
 import type { EnterKeyMode, NewlineMode, TerminalScreen, TerminalSettings } from '../model/terminal';
 import type { Workbench } from '../model/workbench';
 import { Panel } from './Panel';
+import { useOneScreen } from './Slot';
 
 interface TerminalPanelProps {
   readonly workbench: Workbench;
@@ -67,6 +68,16 @@ function CursorLine({ text, column }: CursorLineProps) {
   );
 }
 
+// 1 画面の並びでは、パネルを区画の高さいっぱいに広げ、行を出す枠が、残りの高さを取る
+// （docs/architecture.md SU2-3 (e)）。区画が低くても、枠は数行ぶんの高さ（10rem）を保つ。
+const BODY_CLASS = 'flex flex-col gap-2';
+const FRAME_BODY_CLASS = 'flex min-h-0 flex-1 flex-col gap-2';
+const SCREEN_BOX_CLASS =
+  'group relative rounded border border-line bg-canvas focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-accent';
+const FRAME_SCREEN_BOX_CLASS = `flex min-h-40 flex-1 flex-col ${SCREEN_BOX_CLASS}`;
+const SCREEN_SIZE_CLASS = 'h-72';
+const FRAME_SCREEN_SIZE_CLASS = 'min-h-0 flex-1';
+
 /**
  * UART ターミナル: CPU が UART へ送った文字を表示し、キー入力と貼り付けを UART へ送る。
  * 画面の内容と改行の扱いは `model/terminal.ts`、送受信は Workbench が受け持つ。
@@ -81,6 +92,7 @@ export const TerminalPanel = memo(function TerminalPanel({
   // 入力できない理由の文を、Break のボタンと入力欄から参照する（読み上げで、一緒に伝わる）。
   const noticeId = useId();
   const t = useMessages();
+  const oneScreen = useOneScreen();
   const scrollRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
   /** 日本語入力などで、変換の途中か。 */
@@ -178,8 +190,8 @@ export const TerminalPanel = memo(function TerminalPanel({
   const dropWarning = describeUartDrops(uart, t.devices);
 
   return (
-    <Panel title={t.terminal.title}>
-      <div className="flex flex-col gap-2">
+    <Panel title={t.terminal.title} fill={oneScreen}>
+      <div className={oneScreen ? FRAME_BODY_CLASS : BODY_CLASS}>
         <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-sm text-muted">
           <label className="flex items-center gap-2">
             {t.terminal.enterKey}
@@ -244,7 +256,7 @@ export const TerminalPanel = memo(function TerminalPanel({
         </div>
 
         {/* 画面と、キー入力を受ける入力欄。入力欄は見えないが、画面を押すとここにフォーカスが入る。 */}
-        <div className="group relative rounded border border-line bg-canvas focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-accent">
+        <div className={oneScreen ? FRAME_SCREEN_BOX_CLASS : SCREEN_BOX_CLASS}>
           <div
             ref={scrollRef}
             role="log"
@@ -258,7 +270,7 @@ export const TerminalPanel = memo(function TerminalPanel({
                 target.scrollHeight - target.scrollTop - target.clientHeight <= STICK_TO_BOTTOM_MARGIN,
               );
             }}
-            className={`h-72 overflow-auto px-2 py-1 font-mono text-sm leading-5 text-ink ${
+            className={`${oneScreen ? FRAME_SCREEN_SIZE_CLASS : SCREEN_SIZE_CLASS} overflow-auto px-2 py-1 font-mono text-sm leading-5 text-ink ${
               inPast ? 'cursor-not-allowed' : 'cursor-text'
             }`}
           >

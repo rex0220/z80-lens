@@ -185,7 +185,8 @@ describe.each(MODES)('1 画面の並び: 3 列の形（%s）', (mode) => {
     expect(page().getAttribute('class')).toBe(PAGE_FRAME);
     expect(main().getAttribute('class')).toBe('grid min-h-0 flex-1 gap-3');
     expect(main().style.gridTemplateColumns).toBe('minmax(0, 1fr) 22rem 39rem');
-    expect(main().style.gridTemplateRows).toBe('auto minmax(0, 1fr) minmax(0, 1fr)');
+    // 解説の行は、中身の高さ。ただし、区画全体の 45% まで。
+    expect(main().style.gridTemplateRows).toBe('fit-content(45%) minmax(0, 1fr) minmax(0, 1fr)');
     // ヘッダーと <main> は、今までどおり、ページの入れ物の直接の中身。
     expect(Array.from(page().children, (child) => child.tagName)).toEqual(['HEADER', 'MAIN']);
   });
@@ -540,7 +541,7 @@ describe('見えていない置き場所は、描き直さない', () => {
 describe.each(MODES)('上の部分（%s）', (mode) => {
   const rest = (): HTMLElement => only('[data-control="rest"]');
   const STRIP =
-    'grid grid-cols-[auto_auto_minmax(0,1fr)] items-center gap-x-4 gap-y-2 rounded-b-lg border border-t-0 border-line bg-panel px-4 py-1.5';
+    'grid max-h-[13.75rem] auto-rows-[minmax(0,auto)] grid-cols-[auto_auto_minmax(0,1fr)] grid-rows-[auto] items-center gap-x-4 gap-y-2 rounded-b-lg border border-t-0 border-line bg-panel px-4 py-1.5';
   const STACKED_REST = 'flex flex-col gap-3 rounded-b-lg border border-t-0 border-line bg-panel px-4 py-3';
   const t = MESSAGES.ja;
 
@@ -580,7 +581,7 @@ describe.each(MODES)('上の部分（%s）', (mode) => {
     expect(strip.status.getAttribute('class')).toBe('m-0 flex flex-wrap gap-x-6 gap-y-1 col-start-3 row-start-1');
   });
 
-  it('開いた検索の欄と Watchpoint の一覧は、行の下に、横いっぱいに入る', async () => {
+  it('開いた検索の欄と Watchpoint の一覧は、行の下に、横いっぱいに入る。高さの上限を越えるぶんは、中でスクロールする', async () => {
     await renderMode(mode);
     const { watchToggle } = parts();
     fireEvent.click(within(rest()).getByRole('button', { name: t.historySearch.toggle }));
@@ -593,14 +594,132 @@ describe.each(MODES)('上の部分（%s）', (mode) => {
 
     media.set([WIDE_QUERY]);
     expect(only('[data-history="search"]')).toBe(form);
-    expect(form.getAttribute('class')).toBe(`${box} col-span-full`);
+    // 行の高さに合わせて伸び縮みし（上限を越えると縮む）、はみ出したぶんは、中でスクロールする。
+    const row = 'col-span-full min-h-0 self-stretch overflow-auto';
+    expect(form.getAttribute('class')).toBe(`${box} ${row}`);
     expect(list.isConnected).toBe(true);
-    expect(list.getAttribute('class')).toBe(`${box} col-span-full`);
+    expect(list.getAttribute('class')).toBe(`${box} ${row}`);
     // 並ぶ順（文書の中の順）は、検索のボタン、検索の欄、Watchpoint、状態。
     expect(Array.from(rest().children)).toEqual([parts().search, form, parts().watch, parts().status]);
 
     media.set([]);
     expect(form.getAttribute('class')).toBe(box);
     expect(list.getAttribute('class')).toBe(box);
+  });
+});
+
+describe.each(MODES)('パネルの高さを、区画に合わせる（%s）', (mode) => {
+  // docs/architecture.md SU2-3 (e)。1 画面の並びのあいだだけ、行を出す枠の「決まった高さ」と
+  // 「最小の高さ」を外して、区画の残りの高さを取らせる。縦に積む並びの指定は、v1.8.0 と同じ。
+  const PANEL = ['rounded-lg', 'border', 'border-line', 'bg-panel'];
+  const FILL = [...PANEL, 'flex', 'h-full', 'min-w-0', 'flex-col'];
+  const BODY = 'p-3';
+  const FILL_BODY = 'flex min-h-0 flex-1 flex-col gap-2 p-3';
+
+  function panel(id: SlotId) {
+    const section = only<HTMLElement>(`[data-slot="${id}"] > section`);
+    const body = section.children[1] as HTMLElement;
+    return { section: Array.from(section.classList), body: body.getAttribute('class'), bodyElement: body };
+  }
+
+  function terminal() {
+    const screenBox = only<HTMLElement>('[data-terminal="screen"]');
+    return {
+      ...panel('terminal'),
+      inner: screenBox.parentElement!.parentElement!.getAttribute('class'),
+      box: screenBox.parentElement!.getAttribute('class'),
+      screen: screenBox.getAttribute('class'),
+    };
+  }
+
+  function memory() {
+    const table = within(slot('memory')).getByRole('group', { name: MESSAGES.ja.memoryPanel.contents });
+    return { ...panel('memory'), inner: table.parentElement!.getAttribute('class'), table: table.getAttribute('class') };
+  }
+
+  /** 逆アセンブルとソースの、行を出す枠（パネルの中身の、位置の基準になる入れ物）。 */
+  function listBox(id: SlotId): string | null {
+    const boxes = Array.from(panel(id).bodyElement.children).filter((child) => child.classList.contains('relative'));
+    expect([id, boxes.length]).toEqual([id, 1]);
+    return boxes[0]!.getAttribute('class');
+  }
+
+  const SCREEN_BOX =
+    'group relative rounded border border-line bg-canvas focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-accent';
+  const SCREEN_REST = 'overflow-auto px-2 py-1 font-mono text-sm leading-5 text-ink cursor-text';
+
+  const STACKED = {
+    terminal: { section: PANEL, body: BODY, inner: 'flex flex-col gap-2', box: SCREEN_BOX, screen: `h-72 ${SCREEN_REST}` },
+    memory: {
+      section: PANEL,
+      body: BODY,
+      inner: 'flex flex-col gap-2',
+      table: 'h-[23.5rem] overflow-auto rounded border border-line',
+    },
+    disassembly: 'relative min-h-80 flex-1 lg:min-h-0 xl:min-h-80 2xl:min-h-0',
+    source: 'relative min-h-[26rem] flex-1',
+  };
+  const FRAMED = {
+    terminal: {
+      section: FILL,
+      body: FILL_BODY,
+      inner: 'flex min-h-0 flex-1 flex-col gap-2',
+      box: `flex min-h-40 flex-1 flex-col ${SCREEN_BOX}`,
+      screen: `min-h-0 flex-1 ${SCREEN_REST}`,
+    },
+    memory: {
+      section: FILL,
+      body: FILL_BODY,
+      inner: 'flex min-h-0 flex-1 flex-col gap-2',
+      table: 'min-h-40 flex-1 overflow-auto rounded border border-line',
+    },
+    disassembly: 'relative min-h-40 flex-1',
+    source: 'relative min-h-40 flex-1',
+  };
+
+  function current() {
+    const { bodyElement: _terminalBody, ...terminalClasses } = terminal();
+    const { bodyElement: _memoryBody, ...memoryClasses } = memory();
+    return {
+      terminal: terminalClasses,
+      memory: memoryClasses,
+      disassembly: listBox('disassembly'),
+      // CP/M モードの「ソース」は、エディタの代わりの案内（枠は無い）。
+      source: mode === 'standard' ? listBox('source') : undefined,
+    };
+  }
+
+  function expected(layout: typeof STACKED) {
+    return { ...layout, source: mode === 'standard' ? layout.source : undefined };
+  }
+
+  it('縦に積む並びでは、今までの高さの指定のまま', async () => {
+    await renderMode(mode);
+    expect(current()).toEqual(expected(STACKED));
+  });
+
+  it('1 画面の並びでは、ターミナル・メモリ・逆アセンブル・ソースが、区画の高さいっぱいに広がる', async () => {
+    media.install([WIDE_QUERY]);
+    await renderMode(mode);
+    expect(current()).toEqual(expected(FRAMED));
+    // 逆アセンブルとソースのパネルは、もとから、置かれた場所の高さいっぱいに広がる。
+    expect(panel('disassembly').section).toEqual(FILL);
+    if (mode === 'standard') {
+      expect(panel('source').section).toEqual(FILL);
+    }
+    // ほかのパネルは、中身の高さのまま（区画より高ければ、区画の中でスクロールする）。
+    expect(Array.from(only(`[data-slot="stack"] > section`).classList)).toEqual(PANEL);
+  });
+
+  it('並びが切り替わると、指定だけが替わる（行を出す枠の要素は同じ）', async () => {
+    await renderMode(mode);
+    const screenBox = only('[data-terminal="screen"]');
+    const table = within(slot('memory')).getByRole('group', { name: MESSAGES.ja.memoryPanel.contents });
+    media.set([WIDE_QUERY]);
+    expect(current()).toEqual(expected(FRAMED));
+    expect(only('[data-terminal="screen"]')).toBe(screenBox);
+    expect(within(slot('memory')).getByRole('group', { name: MESSAGES.ja.memoryPanel.contents })).toBe(table);
+    media.set([]);
+    expect(current()).toEqual(expected(STACKED));
   });
 });

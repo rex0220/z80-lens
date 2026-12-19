@@ -15,7 +15,7 @@ import {
 import type { SearchDirection, SearchDraft, SearchDraftError } from '../model/history-search';
 import type { HistorySnapshot } from '../model/history-view';
 import type { Workbench, WorkbenchSnapshot } from '../model/workbench';
-import { useOneScreen } from './Slot';
+import { STRIP_ROW_CLASS, useOneScreen } from './Slot';
 
 interface HistorySearchBarProps {
   readonly workbench: Workbench;
@@ -201,7 +201,7 @@ export function HistorySearchBar({ workbench, snapshot, open, id }: HistorySearc
       noValidate
       aria-label={text.formLabel}
       data-history="search"
-      className={strip ? `${FORM_CLASS} col-span-full` : FORM_CLASS}
+      className={strip ? `${FORM_CLASS} ${STRIP_ROW_CLASS}` : FORM_CLASS}
     >
       <div className="flex flex-wrap items-center gap-2 text-sm text-muted">
         <label className="flex items-center gap-1">

@@ -78,6 +78,11 @@ export interface LayoutDef {
 
 /** 1 画面の並びを使う、画面の最小の高さ（rem。16 px で 800 px）。 */
 const MIN_HEIGHT_REM = 50;
+/**
+ * 解説の行の高さ: 中身の高さ。ただし、区画全体の高さの 45% まで（越えたら、解説の中でスクロールする。
+ * docs/architecture.md SU2-3 (e)）。
+ */
+const EXPLAIN_ROW = 'fit-content(45%)';
 
 /**
  * デバッグ用の並び（docs/architecture.md SU2-3 (d)）。
@@ -99,7 +104,7 @@ export const DEBUG_LAYOUT: LayoutDef = {
       columns: 'minmax(0, 1fr) 22rem 39rem',
       columnCount: 3,
       // 1 行目は、解説の中身の高さ。残りを、2 つに分ける。
-      rows: 'auto minmax(0, 1fr) minmax(0, 1fr)',
+      rows: `${EXPLAIN_ROW} minmax(0, 1fr) minmax(0, 1fr)`,
       rowCount: 3,
       regions: [
         { id: 'explain', column: [1, 2], row: [1, 2], slots: { standard: ['explain'], cpm: ['explain'] } },
@@ -128,7 +133,7 @@ export const DEBUG_LAYOUT: LayoutDef = {
       minHeightRem: MIN_HEIGHT_REM,
       columns: 'minmax(0, 1fr) 39rem',
       columnCount: 2,
-      rows: 'auto minmax(0, 1fr)',
+      rows: `${EXPLAIN_ROW} minmax(0, 1fr)`,
       rowCount: 2,
       regions: [
         { id: 'explain', column: [1, 2], row: [1, 2], slots: { standard: ['explain'], cpm: ['explain'] } },

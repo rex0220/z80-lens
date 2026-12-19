@@ -9,6 +9,7 @@ import type { Workbench, WorkbenchSnapshot } from '../model/workbench';
 import { ComSendForm } from './ComSendForm';
 import type { ComSendControl } from './ComSendForm';
 import { Panel } from './Panel';
+import { useOneScreen } from './Slot';
 import { ShareButton } from './ShareButton';
 
 interface SourcePanelProps {
@@ -20,6 +21,10 @@ interface SourcePanelProps {
 
 /** ソースのパネルの状態の表示の種類（`data-source-state`）。 */
 type SourceState = 'clean' | 'dirty' | 'hex' | 'hexOnBoard';
+
+// エディタの枠。1 画面の並びでは、最小の高さを小さくして、区画の高さに合わせる（docs/architecture.md SU2-3 (e)）。
+const EDITOR_BOX_CLASS = 'relative min-h-[26rem] flex-1';
+const FRAME_EDITOR_BOX_CLASS = 'relative min-h-40 flex-1';
 
 /**
  * ソース: アセンブリの編集、Assemble、エラーの表示、共有の URL のコピー。
@@ -42,6 +47,7 @@ export function SourcePanel({ workbench, snapshot, comSend }: SourcePanelProps) 
   const { program, dirty, cpu, breakpoints, assembleErrors, sourceView } = snapshot;
   const t = useMessages();
   const hintId = useId();
+  const oneScreen = useOneScreen();
   const hex = program?.kind === 'hex' ? program : undefined;
   const showingHex = hex !== undefined && sourceView === 'hex';
   if (sendOpen && showingHex) {
@@ -134,7 +140,7 @@ export function SourcePanel({ workbench, snapshot, comSend }: SourcePanelProps) 
       ) : null}
 
       {/* 中身の行数でパネルが伸びないよう、枠を決めてから、その中にエディタを置く。 */}
-      <div className="relative min-h-[26rem] flex-1">
+      <div className={oneScreen ? FRAME_EDITOR_BOX_CLASS : EDITOR_BOX_CLASS}>
         <div className="absolute inset-0" hidden={showingHex}>
           <SourceEditor
             ref={editorRef}

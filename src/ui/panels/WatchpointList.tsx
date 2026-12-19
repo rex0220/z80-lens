@@ -5,7 +5,7 @@ import { formatCount } from '../model/format';
 import { MAX_WATCHPOINTS, describeWatchTarget, parseWatchDraft } from '../model/watchpoints';
 import type { WatchDraft, WatchDraftError, Watchpoint } from '../model/watchpoints';
 import type { Workbench, WorkbenchSnapshot } from '../model/workbench';
-import { useOneScreen } from './Slot';
+import { STRIP_ROW_CLASS, useOneScreen } from './Slot';
 
 interface WatchpointListProps {
   readonly workbench: Workbench;
@@ -136,7 +136,7 @@ export function WatchpointList({ workbench, snapshot }: WatchpointListProps) {
       {open ? (
         <div
           id={listId}
-          className={strip ? `${LIST_CLASS} col-span-full` : LIST_CLASS}
+          className={strip ? `${LIST_CLASS} ${STRIP_ROW_CLASS}` : LIST_CLASS}
         >
           {watchpoints.length === 0 ? (
             <p className="m-0 text-sm text-muted">{text.empty}</p>
