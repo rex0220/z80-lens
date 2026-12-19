@@ -36,8 +36,7 @@ import {
   Uart,
   Z80Cpu,
 } from '../../src/core';
-import type { DeviceChange } from '../../src/core';
-import { GatedDevice } from '../../src/core/devices/device';
+import type { Device, DeviceChange } from '../../src/core';
 import type { DeviceInternal } from '../../src/core/devices/device';
 import { BoardGate } from '../../src/core/gate';
 import type { Gated } from '../../src/core/gate';
@@ -97,6 +96,61 @@ function memberNames(type: { readonly prototype: object }): string[] {
   return [...names].sort();
 }
 
+/** 読み書きを、そのまま渡す `Proxy`。`trip` は、読み書きのたびに呼ぶ。 */
+function forwardingProxy<T extends object>(target: T, trip: () => void): T {
+  return new Proxy(target, {
+    get(inner, key, receiver): unknown {
+      trip();
+      return Reflect.get(inner, key, receiver);
+    },
+    set(inner, key, value, receiver): boolean {
+      trip();
+      return Reflect.set(inner, key, value, receiver);
+    },
+  });
+}
+
+/**
+ * 読んだ値（オブジェクトと関数）も、同じ種類の `Proxy` で包んで返す `Proxy`（同じ値には、同じ `Proxy`）。
+ * 並び（配列と、型付きの配列）と、凍結した値は、そのまま返す。
+ */
+function wrappingProxy<T extends object>(target: T, trip: () => void, cache = new WeakMap<object, object>()): T {
+  const known = cache.get(target);
+  if (known !== undefined) {
+    return known as T;
+  }
+  const wrapValue = (value: unknown): unknown => {
+    if ((typeof value !== 'object' && typeof value !== 'function') || value === null) {
+      return value;
+    }
+    if (Array.isArray(value) || ArrayBuffer.isView(value) || Object.isFrozen(value)) {
+      return value;
+    }
+    return wrappingProxy(value, trip, cache);
+  };
+  const proxy = new Proxy(target, {
+    get(inner, key, receiver): unknown {
+      trip();
+      return wrapValue(Reflect.get(inner, key, receiver));
+    },
+    set(inner, key, value, receiver): boolean {
+      trip();
+      return Reflect.set(inner, key, value, receiver);
+    },
+    apply(inner, thisArg, args): unknown {
+      trip();
+      return wrapValue(Reflect.apply(inner as (...given: unknown[]) => unknown, thisArg, args));
+    },
+  });
+  cache.set(target, proxy);
+  return proxy;
+}
+
+const PROXY_KINDS: readonly { label: string; wrap: <T extends object>(target: T, trip: () => void) => T }[] = [
+  { label: 'そのまま渡す', wrap: (target, trip) => forwardingProxy(target, trip) },
+  { label: '読んだ値も包む', wrap: (target, trip) => wrappingProxy(target, trip) },
+];
+
 /** 部品の入口の表を、門の 2 つの閉じた状態で確かめるテストを作る。 */
 function describePart<Part extends object, Internal>(partCase: PartCase<Part, Internal>): void {
   describe(partCase.label, () => {
@@ -108,6 +162,13 @@ function describePart<Part extends object, Internal>(partCase: PartCase<Part, In
       const known = new Set(memberNames(partCase.type));
       const stale = [...listed].filter((name) => !known.has(name) && name !== 'ports');
       expect(stale).toEqual([]);
+      // インスタンス自身のフィールドに置いた関数（プロトタイプに出ない入口）が、無い（Codex S2-m01）。
+      // 入口は、メソッドで書く（フィールドに置いた関数は、上の数え方に出ず、表への書き忘れに気づけない）。
+      const instance = partCase.create(BoardGate.create().gate).part;
+      const ownFunctions = Object.getOwnPropertyNames(instance).filter(
+        (name) => typeof (instance as Record<string, unknown>)[name] === 'function',
+      );
+      expect(ownFunctions).toEqual([]);
     });
 
     for (const state of CLOSED_STATES) {
@@ -153,6 +214,50 @@ function describePart<Part extends object, Internal>(partCase: PartCase<Part, In
         expect(() => entry.call(part), entry.name).not.toThrow();
       }
     });
+
+    // 受け手（`this`）を `Proxy` で包んで呼ぶ。`Proxy` は、部品のメンバーが読まれる・書かれるたびに、
+    // 呼び出し元のコードを動かせる。そこで門が閉じても、閉じた後には、何も変わらないこと
+    // （Codex の再レビュー R1-C01・R1-C02。S4a-3 (c) の「本物のインスタンスで動かす」）。
+    // `Proxy` は 2 種類: 読み書きを、そのまま渡すもの。読んだ値（オブジェクトと関数）も、同じ `Proxy` で
+    // 包んで返すもの（部品自身を指す値は、包んだものになる）。
+    describe.each(PROXY_KINDS)('受け手を Proxy で包み、読み書きの途中で門を閉じる（$label）', ({ wrap }) => {
+      for (const entry of partCase.entries) {
+        if (entry.kind !== 'change') {
+          continue;
+        }
+        it(`${entry.name} は、門が閉じた後には、何も変えない`, () => {
+          let tried = 0;
+          // `at` 番目の読み書きで、門を閉じる。閉じる前に呼び出しが終わるようになったら、やめる。
+          for (let at = 1; at <= 500; at++) {
+            const { gate, control } = BoardGate.create();
+            const { part } = partCase.create(gate);
+            let count = 0;
+            let atClose: unknown;
+            let closed = false;
+            const trip = (): void => {
+              count++;
+              if (count === at) {
+                control.set('past');
+                closed = true;
+                atClose = partCase.snapshot(part);
+              }
+            };
+            const proxy = wrap(part, trip);
+            try {
+              entry.call(proxy);
+            } catch {
+              // 拒否の例外は、ここでは見ない（門が閉じた後に、何も変わらないことだけを見る）。
+            }
+            if (!closed) {
+              break;
+            }
+            tried++;
+            expect(partCase.snapshot(part), `${at} 番目の読み書きで閉じた`).toEqual(atClose);
+          }
+          expect(tried).toBeGreaterThan(0);
+        });
+      }
+    });
   });
 }
 
@@ -160,7 +265,7 @@ function describePart<Part extends object, Internal>(partCase: PartCase<Part, In
 // デバイス
 // ---------------------------------------------------------------------------
 
-/** デバイスに共通の入口（`GatedDevice` と `Device`）。 */
+/** デバイスに共通の入口（`Device`）。 */
 function deviceEntries<D extends { changeListener: unknown; getState(): unknown; reset(): void; ports: readonly number[] }>(
   label: string,
 ): Entry<D>[] {
@@ -177,7 +282,7 @@ function deviceEntries<D extends { changeListener: unknown; getState(): unknown;
   ];
 }
 
-const DEVICE_HIDDEN = ['resetState'];
+const DEVICE_HIDDEN = ['resetState', 'resetNow'];
 
 describePart<Uart, DeviceInternal>({
   label: 'Uart',
@@ -190,7 +295,7 @@ describePart<Uart, DeviceInternal>({
     return gated;
   },
   snapshot: (uart) => ({ state: uart.getState(), received: uart.peekReceived() }),
-  hidden: [...DEVICE_HIDDEN, 'status', 'readData', 'writeControl'],
+  hidden: [...DEVICE_HIDDEN, 'status', 'readData', 'writeControl', 'readNow', 'writeNow', 'receiveNow', 'sendBreakNow'],
   entries: [
     ...deviceEntries<Uart>('Uart'),
     { name: 'Uart.read（データ）', member: 'read', kind: 'change', call: (uart) => uart.read(PORT_UART_DATA) },
@@ -222,7 +327,7 @@ describePart<LedArray, DeviceInternal>({
     return gated;
   },
   snapshot: (leds) => leds.getState(),
-  hidden: DEVICE_HIDDEN,
+  hidden: [...DEVICE_HIDDEN, 'writeNow'],
   entries: [
     ...deviceEntries<LedArray>('LedArray'),
     { name: 'LedArray.write', member: 'write', kind: 'change', call: (leds) => leds.write(PORT_LED, 0x01) },
@@ -241,7 +346,7 @@ describePart<SevenSegmentDisplay, DeviceInternal>({
     return gated;
   },
   snapshot: (display) => display.getState(),
-  hidden: DEVICE_HIDDEN,
+  hidden: [...DEVICE_HIDDEN, 'writeNow'],
   entries: [
     ...deviceEntries<SevenSegmentDisplay>('SevenSegmentDisplay'),
     {
@@ -269,7 +374,7 @@ describePart<DipSwitch, DeviceInternal>({
     return gated;
   },
   snapshot: (dip) => dip.getState(),
-  hidden: [...DEVICE_HIDDEN, 'change'],
+  hidden: [...DEVICE_HIDDEN, 'change', 'setValueNow', 'toggleNow'],
   entries: [
     ...deviceEntries<DipSwitch>('DipSwitch'),
     { name: 'DipSwitch.setValue', member: 'setValue', kind: 'change', call: (dip) => dip.setValue(0xF0) },
@@ -291,7 +396,7 @@ describePart<KeyInput, DeviceInternal>({
     return gated;
   },
   snapshot: (keys) => keys.getState(),
-  hidden: [...DEVICE_HIDDEN, 'change'],
+  hidden: [...DEVICE_HIDDEN, 'change', 'setValueNow', 'setKeyNow'],
   entries: [
     ...deviceEntries<KeyInput>('KeyInput'),
     { name: 'KeyInput.setValue', member: 'setValue', kind: 'change', call: (keys) => keys.setValue(0x22) },
@@ -331,6 +436,9 @@ describePart<DiskController, DeviceInternal>({
   }),
   hidden: [
     ...DEVICE_HIDDEN,
+    'readNow',
+    'writeNow',
+    'setMediumNow',
     'setRegister',
     'readData',
     'writeData',
@@ -359,8 +467,40 @@ describePart<DiskController, DeviceInternal>({
   ],
 });
 
+describe('DiskController.setMedium の検査の時点（門に従うディスク）', () => {
+  for (const state of CLOSED_STATES) {
+    it(`渡された並びを読む途中で門が ${state} になったら、何も置かない`, () => {
+      // 長さは 2 度読まれる（長さの検査と、写すとき）。何度目の読み出しで閉じても、同じ。
+      for (const closeAt of [1, 2]) {
+        const { gate, control } = BoardGate.create();
+        const { part } = DiskController.gated({}, gate);
+        part.setMedium(0, medium(0x11));
+        const before = { bytes: [...part.readMedium(0).slice(0, 4)], version: part.mediumVersion(0), state: part.getState() };
+        let lengthReads = 0;
+        const bytes = new Proxy(medium(0x22), {
+          get(target, key): unknown {
+            if (key === 'length') {
+              lengthReads++;
+              if (lengthReads === closeAt) {
+                control.set(state);
+              }
+            }
+            return Reflect.get(target, key) as unknown;
+          },
+        });
+        expect(() => part.setMedium(0, bytes), `${closeAt}`).toThrow(ERROR_OF[state]);
+        expect(lengthReads, `${closeAt}`).toBeGreaterThanOrEqual(closeAt);
+        expect(
+          { bytes: [...part.readMedium(0).slice(0, 4)], version: part.mediumVersion(0), state: part.getState() },
+          `${closeAt}`,
+        ).toEqual(before);
+      }
+    });
+  }
+});
+
 describe('デバイスの内部の道と、変化の届け先', () => {
-  const makers: readonly { label: string; make: (gate: BoardGate) => Gated<GatedDevice & { getState(): unknown; reset(): void }, DeviceInternal>; dirty: (device: never) => void }[] = [
+  const makers: readonly { label: string; make: (gate: BoardGate) => Gated<Device<unknown>, DeviceInternal>; dirty: (device: never) => void }[] = [
     { label: 'Uart', make: (gate) => Uart.gated({}, gate), dirty: (device: Uart) => device.receive(0x41) },
     { label: 'LedArray', make: (gate) => LedArray.gated({}, gate), dirty: (device: LedArray) => device.write(PORT_LED, 0xFF) },
     {
@@ -435,7 +575,7 @@ describe('デバイスの内部の道と、変化の届け先', () => {
     it(`${label}: 公開のコンストラクターで作ったデバイスは、ほかの門を閉じても動く`, () => {
       const { control } = BoardGate.create();
       control.set('past');
-      const Type = make(BoardGate.create().gate).part.constructor as new () => GatedDevice & { reset(): void };
+      const Type = make(BoardGate.create().gate).part.constructor as new () => Device<unknown>;
       const device = new Type();
       expect(() => dirty(device as never)).not.toThrow();
       expect(() => device.reset()).not.toThrow();
@@ -446,9 +586,10 @@ describe('デバイスの内部の道と、変化の届け先', () => {
     const { gate, control } = BoardGate.create();
     const { part } = Uart.gated({}, gate);
     control.set('past');
-    // `link` は `protected` だが、実行時には呼べる。呼ばれても、付け替えないことを確かめる。
-    const link = (Uart as unknown as { link(device: Uart, gate: BoardGate): unknown }).link;
-    expect(() => link(part, BoardGate.create().gate)).toThrow('Device is already linked to a gate');
+    // 門と届け先は、デバイスの `private` のフィールド（`core`）にある。型の上では届かないが、
+    // 実行時に取り出されても、付け替えないことを確かめる。
+    const core = (part as unknown as { core: { link(gate: BoardGate, entries: unknown, reset: () => void): unknown } }).core;
+    expect(() => core.link(BoardGate.create().gate, {}, () => {})).toThrow('Device is already linked to a gate');
     expect(() => part.receive(0x41)).toThrow(PastPositionError);
   });
 
@@ -486,7 +627,7 @@ describePart<MappedMemory, unknown>({
     return gated;
   },
   snapshot: (memory) => [memory.peek(0x0000), memory.peek(0x0001), memory.peek(0x4000), memory.peek(0x4001), memory.peek(0x8000)],
-  hidden: ['poke', 'checkLoad', 'place', 'wipe'],
+  hidden: ['poke', 'checkLoad', 'place', 'wipe', 'writeGuarded', 'loadNow', 'clearNow'],
   entries: [
     { name: 'MappedMemory.write（RAM）', member: 'write', kind: 'change', call: (memory) => memory.write(0x4001, 0x44) },
     { name: 'MappedMemory.write（今と同じ値）', member: 'write', kind: 'change', call: (memory) => memory.write(0x4000, 0x33) },
@@ -553,7 +694,7 @@ describe('MappedMemory の内部の道と、検査の時点', () => {
 
 describe('PortIOBus', () => {
   it('入口の表が、公開のメンバーをすべて持つ（書き忘れを見つける）', () => {
-    expect(memberNames(PortIOBus)).toEqual(['attach', 'read', 'write']);
+    expect(memberNames(PortIOBus)).toEqual(['attach', 'attachNow', 'read', 'write']);
   });
 
   for (const state of CLOSED_STATES) {
@@ -669,6 +810,13 @@ describePart<Z80Cpu, unknown>({
     'resetState',
     'applyState',
     'restorePackedState',
+    'advanceGuarded',
+    'loadPackedStateGuarded',
+    'resetNow',
+    'requestNmiNow',
+    'setStateNow',
+    'refuseAdvance',
+    'run',
     'advancePrefixed',
     'executePrefixed',
     'stopAtUnimplemented',
@@ -795,6 +943,9 @@ function historyMachine() {
     memoryInternal: memory.internal,
     deviceInternals: [leds.internal, uart.internal],
     gate,
+    gateControl: control,
+    // 門の切り替えは、このテストが手で行う（`'forbid'` の履歴の動きは、ボードのテストで確かめる）。
+    branchPolicy: 'truncate',
   });
   const snapshot = () => ({
     cpu: cpu.part.getState(),
@@ -827,11 +978,29 @@ describe('History.forBoard', () => {
       'abandon',
       'discard',
       'resetRecords',
+      'assertIdle',
+      'requireReset',
+      'advanceUnrecorded',
+      'closeForPast',
+      'reopenAtLatest',
+      'assertNoBreach',
+      'advancePlain',
+      'advanceGuarded',
+      'setRecordingNow',
+      'resetNow',
+      'clearNow',
+      'stepBackNow',
+      'stepForwardNow',
+      'seekNow',
+      'resultAtNow',
+      'traceAtNow',
+      'drop',
     ];
     const publicNames = memberNames(History).filter((name) => !hidden.includes(name));
     expect(publicNames).toEqual(
       [
         'advance',
+        'branchPolicy',
         'clear',
         'find',
         'isAtLatest',
@@ -906,8 +1075,8 @@ describe('History.forBoard', () => {
       expect(() => history.part.reset()).toThrow(ERROR_OF[state]);
       expect(() => history.part.setRecording(false)).toThrow(ERROR_OF[state]);
       expect(machine.snapshot()).toEqual(before);
-      // 今と同じ設定を渡したときは、何もしない（今までどおり。変えるものが無い）。
-      expect(() => history.part.setRecording(true)).not.toThrow();
+      // 今と同じ設定を渡したときも、拒否する（拒否は、操作の種類で決める。ステップ 2 で変えた）。
+      expect(() => history.part.setRecording(true)).toThrow(ERROR_OF[state]);
       expect(machine.snapshot()).toEqual(before);
     });
 
@@ -945,7 +1114,7 @@ describe('History.forBoard', () => {
   });
 
   it('capacity の誤りは、公開のコンストラクターと同じに知らせる', () => {
-    const { gate } = BoardGate.create();
+    const { gate, control } = BoardGate.create();
     const memory = MappedMemory.gated(STANDARD_MEMORY_MAP, gate);
     const cpu = Z80Cpu.gated(memory.part, PortIOBus.gated(gate).part, {}, gate);
     expect(() =>
@@ -956,6 +1125,8 @@ describe('History.forBoard', () => {
         memoryInternal: memory.internal,
         deviceInternals: [],
         gate,
+        gateControl: control,
+        branchPolicy: 'truncate',
         capacity: 0,
       }),
     ).toThrow(RangeError);

@@ -1,8 +1,11 @@
 import type { BoardMode } from '../../core';
 import { useMessages } from '../hooks/use-lang';
 
-/** 切り替えに並べる順（ヘッダーの「標準 / CP/M」）。 */
-export const BOARD_MODES: readonly BoardMode[] = Object.freeze(['standard', 'cpm']);
+/**
+ * 切り替えに並べる順（ヘッダーの「標準 / CP/M」）。画面から選べるモードだけを並べる。lrexos モードは、
+ * まだ選べない（Stage 4b。docs/architecture.md S4a-6 の 2）。
+ */
+export const BOARD_MODES: readonly Exclude<BoardMode, 'lrexos'>[] = Object.freeze(['standard', 'cpm']);
 
 /** CP/M モードのボタンの表示。言語によらず同じ。 */
 export const CPM_MODE_LABEL = 'CP/M';

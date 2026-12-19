@@ -80,6 +80,13 @@ export interface MappedMemoryInternal {
 export class MappedMemory implements MemoryBus {
   /** 状態を変える公開の入口が、変える前に確かめる門。単体で作ったメモリでは、いつも開いている。 */
   private gate: BoardGate = OPEN_GATE;
+  /**
+   * `gated()` で作ったメモリの、状態を変える公開の入口の中身（本物のインスタンスを閉じ込めた関数の組）。
+   * 単体で作ったメモリでは、undefined。門に従うメモリの公開の入口は、受け手（`this`）を使わず、この関数で
+   * 動かす（`Proxy` で包んで呼ばれても、門を確かめた後に、受け手を通して呼び出し元のコードが動くことが
+   * 無い。docs/architecture.md S4a-3 (c) の「本物のインスタンスで動かす」）。
+   */
+  private entries: Pick<MappedMemory, 'write' | 'load' | 'clear'> | undefined = undefined;
 
   /**
    * メモリの内容。未割り当てのアドレスには構築時に 0xFF を入れ、以後は書き換えない
@@ -144,6 +151,15 @@ export class MappedMemory implements MemoryBus {
   ): Gated<MappedMemory, MappedMemoryInternal> {
     const memory = new MappedMemory(regions);
     memory.gate = gate;
+    memory.entries = {
+      write: (address, value) => memory.writeGuarded(address, value),
+      load: (address, data) => {
+        memory.loadNow(address, data);
+      },
+      clear: () => {
+        memory.clearNow();
+      },
+    };
     return {
       part: memory,
       internal: {
@@ -168,11 +184,27 @@ export class MappedMemory implements MemoryBus {
   }
 
   write(address: number, value: number): MemoryWriteStatus {
-    // 書き込みのたびに通る。開いていれば、何も呼ばない。
+    // 書き込みのたびに通る。単体で作ったメモリ（門は、いつも開いている）は、Stage 4a の前と同じ道。
+    // 門に従うメモリは、本物のインスタンスで動かす（門の後で、受け手を通して、呼び出し元のコードが
+    // 動かないように）。
+    const entries = this.entries;
+    if (entries !== undefined) {
+      return entries.write(address, value);
+    }
+    return this.poke(address, value);
+  }
+
+  /**
+   * 門に従うメモリの `write`。番地と値を、先に数にしてから（`valueOf` を持つ値を渡されると、
+   * ここで呼び出し元のコードが動きうる）、門を確かめる。門の後は、数だけを使う。
+   */
+  private writeGuarded(address: number, value: number): MemoryWriteStatus {
+    const index = address & 0xFFFF;
+    const byte = value & 0xFF;
     if (this.gate.code !== GATE_OPEN_CODE) {
       this.gate.assertOpen('MappedMemory.write');
     }
-    return this.poke(address, value);
+    return this.poke(index, byte);
   }
 
   private poke(address: number, value: number): MemoryWriteStatus {
@@ -198,6 +230,16 @@ export class MappedMemory implements MemoryBus {
    * @throws アドレス・長さ・値が範囲外、0xFFFF を越える、未割り当て領域にかかる場合。
    */
   load(address: number, data: ArrayLike<number>): void {
+    const entries = this.entries;
+    if (entries !== undefined) {
+      entries.load(address, data);
+      return;
+    }
+    this.loadNow(address, data);
+  }
+
+  /** `load` の中身（受け手は、単体で作ったメモリか、門に従うメモリの本物のインスタンス）。 */
+  private loadNow(address: number, data: ArrayLike<number>): void {
     // 先に、渡された値を読み終える（読むときに、呼び出し元のコードが動きうる）。門は、その後で確かめる。
     const checked = this.checkLoad(address, data);
     this.gate.assertOpen('MappedMemory.load');
@@ -244,6 +286,16 @@ export class MappedMemory implements MemoryBus {
    * `MemoryBus` には含まれない（CPU からは呼べない）。
    */
   clear(): void {
+    const entries = this.entries;
+    if (entries !== undefined) {
+      entries.clear();
+      return;
+    }
+    this.clearNow();
+  }
+
+  /** `clear` の中身（受け手は、単体で作ったメモリか、門に従うメモリの本物のインスタンス）。 */
+  private clearNow(): void {
     this.gate.assertOpen('MappedMemory.clear');
     this.wipe();
   }

@@ -5,6 +5,7 @@
 
 import { decodeInstruction } from '../cpu/decode';
 import type { StepResult } from '../cpu/step-result';
+import { ResetRequiredError } from '../gate';
 import type { Board } from './board';
 import type { WatchHit, WatchSet } from './watch';
 
@@ -178,6 +179,9 @@ function validateLimits(maxSteps: number | undefined, maxTStates: number | undef
  * 履歴の過去の位置から呼んだ場合は、記録を当てながら同じ確認をして進み、最新の位置に着いたら
  * そのまま実行を続ける（`Board.advance()`）。確認に使う `PC` と停止状態は、その位置のもの。
  *
+ * lrexos モードのボードが、Reset が要る状態のときは、何も進めずに `ResetRequiredError` を投げる
+ * （`Board.gateState`。docs/architecture.md S4a-3 (e)）。
+ *
  * @throws 上限が 1 つも指定されていない、または上限の値が不正な場合
  *         （無限ループで戻ってこない呼び出しを作らないため、上限は必須）。
  */
@@ -196,6 +200,12 @@ export function runBatch(board: Board, limits: RunLimits): RunSummary {
   const givenWatchpoints = limits.watchpoints;
   const watchpoints = givenWatchpoints !== undefined && givenWatchpoints.size > 0 ? givenWatchpoints : undefined;
   const cpu = board.cpu;
+
+  // Reset が要るボード（lrexos モードで、記録の再生に失敗した後など）は、止まった理由
+  // （HALT・ブレークポイント）を返す前に断る。
+  if (board.gateState === 'reset-required') {
+    throw new ResetRequiredError('runBatch');
+  }
 
   let steps = 0;
   let tStates = 0;

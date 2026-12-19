@@ -114,10 +114,18 @@ export type {
 } from './devices/seven-segment-display';
 
 export { DEFAULT_HISTORY_CAPACITY, History } from './history/history';
-export type { HistoryOptions } from './history/history';
+export type { HistoryBranchPolicy, HistoryOptions } from './history/history';
 export type { HistoryQuery, RegisterTarget } from './history/search';
 
-export { Board, CPM_MEMORY_MAP, INTERRUPT_BUS_VALUE, STANDARD_MEMORY_MAP, memoryMapOf } from './board/board';
+export {
+  Board,
+  CPM_MEMORY_MAP,
+  INTERRUPT_BUS_VALUE,
+  LREXOS_MEMORY_MAP,
+  STANDARD_MEMORY_MAP,
+  branchPolicyOf,
+  memoryMapOf,
+} from './board/board';
 export type { BoardMode, BoardOptions, ProgramImage, ProgramSegment } from './board/board';
 export {
   DISK_BLANK_BYTE,

@@ -104,11 +104,30 @@ export interface Z80CpuInternal {
   reset(): void;
   setState(patch: Partial<CpuState>): void;
   loadPackedState(source: Uint16Array, offset: number): void;
+  /** 門も、実行の入口の固定も見ない `advance()`（履歴が、命令を実行するために使う）。 */
+  advance(): number;
+  /**
+   * 公開の `step()`・`advance()` を固定する（門が開いていても、拒否する）。元には戻せない。
+   * 履歴の分岐を禁止するボードの履歴が呼ぶ: 命令を実行できるのは、その履歴だけになる
+   * （命令の途中の例外と、再入を、履歴が 1 か所で見るため。docs/architecture.md S4a-3 (d)）。
+   */
+  lockExecution(): void;
 }
 
 export class Z80Cpu {
   /** 状態を変える公開の入口が、変える前に確かめる門。単体で作った CPU では、いつも開いている。 */
   private gate: BoardGate = OPEN_GATE;
+  /**
+   * `gated()` で作った CPU の、状態を変える公開の入口の中身（本物のインスタンスを閉じ込めた関数の組）。
+   * 単体で作った CPU では、undefined。門に従う CPU の公開の入口は、受け手（`this`）を使わず、この関数で
+   * 動かす（`Proxy` で包んで呼ばれても、門を確かめた後に、受け手を通して呼び出し元のコードが動くことが
+   * 無い。docs/architecture.md S4a-3 (c) の「本物のインスタンスで動かす」）。
+   */
+  private entries:
+    | Pick<Z80Cpu, 'reset' | 'requestNmi' | 'setState' | 'advance' | 'loadPackedState'>
+    | undefined = undefined;
+  /** 公開の `step()`・`advance()` を固定したか（`Z80CpuInternal.lockExecution`）。 */
+  private executionLocked = false;
 
   /** 現在の状態。`context` と同じオブジェクトを共有するので、作り直さず中身を書き換える。 */
   private readonly state: CpuState = createResetState();
@@ -171,6 +190,21 @@ export class Z80Cpu {
   ): Gated<Z80Cpu, Z80CpuInternal> {
     const cpu = new Z80Cpu(memory, io, options);
     cpu.gate = gate;
+    cpu.entries = {
+      reset: () => {
+        cpu.resetNow();
+      },
+      requestNmi: () => {
+        cpu.requestNmiNow();
+      },
+      setState: (patch) => {
+        cpu.setStateNow(patch);
+      },
+      advance: () => cpu.advanceGuarded(),
+      loadPackedState: (source, offset) => {
+        cpu.loadPackedStateGuarded(source, offset);
+      },
+    };
     return {
       part: cpu,
       internal: {
@@ -184,12 +218,26 @@ export class Z80Cpu {
           assertPackedStateRange(source, offset);
           cpu.restorePackedState(source, offset);
         },
+        advance: () => cpu.run(),
+        lockExecution: () => {
+          cpu.executionLocked = true;
+        },
       },
     };
   }
 
   /** CPU の状態をリセット直後の値に戻す。メモリと I/O には触れない。 */
   reset(): void {
+    const entries = this.entries;
+    if (entries !== undefined) {
+      entries.reset();
+      return;
+    }
+    this.resetNow();
+  }
+
+  /** `reset` の中身（受け手は、単体で作った CPU か、門に従う CPU の本物のインスタンス）。 */
+  private resetNow(): void {
     this.gate.assertOpen('Z80Cpu.reset');
     this.resetState();
   }
@@ -246,6 +294,16 @@ export class Z80Cpu {
    * 記録（`lastResult()`）は無効になる。
    */
   requestNmi(): void {
+    const entries = this.entries;
+    if (entries !== undefined) {
+      entries.requestNmi();
+      return;
+    }
+    this.requestNmiNow();
+  }
+
+  /** `requestNmi` の中身（受け手は、単体で作った CPU か、門に従う CPU の本物のインスタンス）。 */
+  private requestNmiNow(): void {
     this.gate.assertOpen('Z80Cpu.requestNmi');
     this.state.nmiPending = true;
     this.traceIsCurrent = false;
@@ -260,6 +318,16 @@ export class Z80Cpu {
    * @throws フィールド名が存在しない、型が違う、範囲外の場合。
    */
   setState(patch: Partial<CpuState>): void {
+    const entries = this.entries;
+    if (entries !== undefined) {
+      entries.setState(patch);
+      return;
+    }
+    this.setStateNow(patch);
+  }
+
+  /** `setState` の中身（受け手は、単体で作った CPU か、門に従う CPU の本物のインスタンス）。 */
+  private setStateNow(patch: Partial<CpuState>): void {
     // 先に、渡された値を読み終える（読むときに、呼び出し元のコードが動きうる）。門は、その後で確かめる。
     const validated = checkStatePatch(patch);
     this.gate.assertOpen('Z80Cpu.setState');
@@ -297,10 +365,31 @@ export class Z80Cpu {
    *          実行した場合・停止中の 1 サイクル・割り込みの受け付けは、必ず 4 以上になる。
    */
   advance(): number {
-    // 1 命令ごとに通る。開いていれば、何も呼ばない。
-    if (this.gate.code !== GATE_OPEN_CODE) {
-      this.gate.assertOpen('Z80Cpu.advance');
+    // 1 命令ごとに通る。単体で作った CPU（門は、いつも開いていて、固定も無い）は、そのまま実行する。
+    // 門に従う CPU は、本物のインスタンスで、門と固定を確かめる。
+    const entries = this.entries;
+    return entries === undefined ? this.run() : entries.advance();
+  }
+
+  /** 門に従う CPU の `advance()`。開いていて、固定もしていなければ、実行する。 */
+  private advanceGuarded(): number {
+    if (this.executionLocked || this.gate.code !== GATE_OPEN_CODE) {
+      this.refuseAdvance();
     }
+    return this.run();
+  }
+
+  /**
+   * 公開の `advance()` を断る。門が閉じていれば、門の例外（過去の位置・Reset が要る）。
+   * 門が開いていれば、実行の入口を固定した CPU なので、その旨の例外。
+   */
+  private refuseAdvance(): never {
+    this.gate.assertOpen('Z80Cpu.advance');
+    throw new Error('Z80Cpu.advance is not allowed: this CPU is driven by its board (use Board.step or Board.advance)');
+  }
+
+  /** `advance()` の中身（門も、固定も見ない）。 */
+  private run(): number {
     const state = this.state;
     const trace = this.trace;
 
@@ -548,9 +637,28 @@ export class Z80Cpu {
    *         （状態は変わらない。足りない分を 0 として読み込むことはしない）。
    */
   loadPackedState(source: Uint16Array, offset: number): void {
+    const entries = this.entries;
+    if (entries !== undefined) {
+      entries.loadPackedState(source, offset);
+      return;
+    }
+    // 単体で作った CPU（門は、いつも開いている）は、Stage 4a の前と同じ道（履歴の再生が、1 件ごとに通る）。
     assertPackedStateRange(source, offset);
-    this.gate.assertOpen('Z80Cpu.loadPackedState');
     this.restorePackedState(source, offset);
+  }
+
+  /**
+   * 門に従う CPU の `loadPackedState`。先に、渡された値を読み終える（読むときに、呼び出し元のコードが
+   * 動きうる）。門は、その後で確かめ、入れるのは、写しだけ。
+   */
+  private loadPackedStateGuarded(source: Uint16Array, offset: number): void {
+    assertPackedStateRange(source, offset);
+    const copy = new Uint16Array(PACKED_STATE_LENGTH);
+    for (let index = 0; index < PACKED_STATE_LENGTH; index++) {
+      copy[index] = source[offset + index] ?? 0;
+    }
+    this.gate.assertOpen('Z80Cpu.loadPackedState');
+    this.restorePackedState(copy, 0);
   }
 
   private restorePackedState(source: Uint16Array, offset: number): void {

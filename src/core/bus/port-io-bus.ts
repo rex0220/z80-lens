@@ -41,6 +41,13 @@ export class PortIOBus implements IOBus {
   private gate: BoardGate = OPEN_GATE;
   /** 割り当てを固定したか。 */
   private sealed = false;
+  /**
+   * `gated()` で作ったバスの、状態を変える公開の入口の中身（本物のインスタンスを閉じ込めた関数の組）。
+   * 単体で作ったバスでは、undefined。門に従うバスの公開の入口は、受け手（`this`）を使わず、この関数で
+   * 動かす（`Proxy` で包んで呼ばれても、門を確かめた後に、受け手を通して呼び出し元のコードが動くことが
+   * 無い。docs/architecture.md S4a-3 (c) の「本物のインスタンスで動かす」）。
+   */
+  private entries: Pick<PortIOBus, 'attach'> | undefined = undefined;
 
   /**
    * 門に従うバスと、その内部の道を作る（ボードの組み立て用）。
@@ -52,6 +59,11 @@ export class PortIOBus implements IOBus {
   static gated(gate: BoardGate): Gated<PortIOBus, PortIOBusInternal> {
     const bus = new PortIOBus();
     bus.gate = gate;
+    bus.entries = {
+      attach: (ports, device) => {
+        bus.attachNow(ports, device);
+      },
+    };
     return {
       part: bus,
       internal: {
@@ -75,6 +87,16 @@ export class PortIOBus implements IOBus {
    *         すでに別のデバイスが割り当て済みの場合。割り当てを固定したバスの場合。
    */
   attach(ports: number | readonly number[], device: IODevice): void {
+    const entries = this.entries;
+    if (entries !== undefined) {
+      entries.attach(ports, device);
+      return;
+    }
+    this.attachNow(ports, device);
+  }
+
+  /** `attach` の中身（受け手は、単体で作ったバスか、門に従うバスの本物のインスタンス）。 */
+  private attachNow(ports: number | readonly number[], device: IODevice): void {
     const portList = typeof ports === 'number' ? [ports] : [...ports];
     if (portList.length === 0) {
       throw new RangeError('At least one I/O port is required');

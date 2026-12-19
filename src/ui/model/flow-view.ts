@@ -137,6 +137,9 @@ export type MemoryRanges = Readonly<Record<'rom' | 'ram', string>>;
 const MEMORY_RANGES_BY_MODE: Readonly<Record<BoardMode, MemoryRanges>> = {
   standard: { rom: memoryRange('standard', 'rom'), ram: memoryRange('standard', 'ram') },
   cpm: { rom: memoryRange('cpm', 'rom'), ram: memoryRange('cpm', 'ram') },
+  // lrexos モードは、画面からは、まだ選べない（Stage 4b）。型をそろえるための項目で、値は、ほかの
+  // モードと同じに、ボードのメモリの割り当てから作る（docs/architecture.md S4a-6 の 2）。
+  lrexos: { rom: memoryRange('lrexos', 'rom'), ram: memoryRange('lrexos', 'ram') },
 };
 
 /** 標準モードの、ROM・RAM の箱に書く番地の範囲。 */

@@ -1,8 +1,8 @@
 // 7 セグメント LED 4 桁（既定のポートは 0x12〜0x15、書き込み専用）。
 
 import type { BoardGate, Gated } from '../gate';
-import { GatedDevice, assertValidPort } from './device';
-import type { Device, DeviceInternal } from './device';
+import { DeviceCore, assertValidPort } from './device';
+import type { Device, DeviceChangeListener, DeviceInternal } from './device';
 import { PORT_SEVEN_SEGMENT_BASE, SEVEN_SEGMENT_DIGIT_COUNT } from './ports';
 
 /** セグメントのビット割り当て（1 で点灯）。 */
@@ -37,18 +37,26 @@ export interface SevenSegmentDisplayOptions {
 }
 
 /**
+ * 門に従う `SevenSegmentDisplay` の、状態を変える公開の入口の中身。本物のインスタンスを閉じ込めた関数の組
+ * （docs/architecture.md S4a-3 (c) の「本物のインスタンスで動かす」）。
+ */
+type SevenSegmentDisplayEntries = Pick<SevenSegmentDisplay, 'write' | 'reset'>;
+
+/**
  * 1 ポートが 1 桁に対応する出力デバイス。書かれた値をセグメントビットとしてそのまま保持する
  * （数字への変換はしない。数字の形はプログラム側が表で持つ）。
  *
  * `read` を持たないので、CPU がこのポートを読むと `PortIOBus` が 0xFF を返す。
  */
-export class SevenSegmentDisplay extends GatedDevice implements Device<SevenSegmentDisplayState> {
+export class SevenSegmentDisplay implements Device<SevenSegmentDisplayState> {
+  /** 門と、変化の届け先。このクラスの中からしか、届かない。 */
+  private readonly core = new DeviceCore<SevenSegmentDisplayEntries>();
+
   readonly ports: readonly number[];
   private readonly basePort: number;
   private readonly segments = new Uint8Array(SEVEN_SEGMENT_DIGIT_COUNT);
 
   constructor(options: SevenSegmentDisplayOptions = {}) {
-    super();
     const basePort = options.basePort ?? PORT_SEVEN_SEGMENT_BASE;
     assertValidPort(basePort, '7-segment base port');
     assertValidPort(basePort + SEVEN_SEGMENT_DIGIT_COUNT - 1, '7-segment last port');
@@ -64,21 +72,61 @@ export class SevenSegmentDisplay extends GatedDevice implements Device<SevenSegm
    * 状態を変える公開の入口は、`gate` が開いていなければ、何も変えずに例外を投げる。
    */
   static gated(options: SevenSegmentDisplayOptions, gate: BoardGate): Gated<SevenSegmentDisplay, DeviceInternal> {
-    return GatedDevice.link(new SevenSegmentDisplay(options), gate);
+    const device = new SevenSegmentDisplay(options);
+    return {
+      part: device,
+      internal: device.core.link(
+        gate,
+        {
+          write: (port, value) => {
+            device.writeNow(port, value);
+          },
+          reset: () => {
+            device.resetNow();
+          },
+        },
+        () => {
+          device.resetState();
+        },
+      ),
+    };
+  }
+
+  get changeListener(): DeviceChangeListener | undefined {
+    return this.core.publicListener;
+  }
+
+  /**
+   * @throws 届け先を固定したデバイスの場合（何も変わらない）。
+   */
+  set changeListener(listener: DeviceChangeListener | undefined) {
+    this.core.setPublicListener(listener);
   }
 
   write(port: number, value: number): void {
+    // 門に従うデバイスは、本物のインスタンスで動かす（S4a-3 (c)）。
+    const entries = this.core.entries;
+    if (entries === undefined) {
+      this.writeNow(port, value);
+    } else {
+      entries.write(port, value);
+    }
+  }
+
+  /** `write` の中身（受け手は、単体で作ったデバイスか、門に従うデバイスの本物のインスタンス）。 */
+  private writeNow(port: number, value: number): void {
     const digit = port - this.basePort;
     if (digit < 0 || digit >= SEVEN_SEGMENT_DIGIT_COUNT) {
       return;
     }
-    this.gate.assertOpen('SevenSegmentDisplay.write');
+    // 数への変換（呼び出し元のコードが動きうる）を先に済ませ、門は、その後で確かめる。
+    const newValue = value & 0xFF;
+    this.core.gate.assertOpen('SevenSegmentDisplay.write');
     const segments = this.segments;
     const oldValue = segments[digit] ?? 0;
-    const newValue = value & 0xFF;
     segments[digit] = newValue;
 
-    const listener = this.listener;
+    const listener = this.core.listener;
     if (listener !== undefined && newValue !== oldValue) {
       listener({
         undo: () => {
@@ -105,11 +153,22 @@ export class SevenSegmentDisplay extends GatedDevice implements Device<SevenSegm
 
   /** すべての桁を消灯（0x00）に戻す。 */
   reset(): void {
-    this.gate.assertOpen('SevenSegmentDisplay.reset');
+    // 門に従うデバイスは、本物のインスタンスで動かす（S4a-3 (c)）。
+    const entries = this.core.entries;
+    if (entries === undefined) {
+      this.resetNow();
+    } else {
+      entries.reset();
+    }
+  }
+
+  /** `reset` の中身（受け手は、単体で作ったデバイスか、門に従うデバイスの本物のインスタンス）。 */
+  private resetNow(): void {
+    this.core.gate.assertOpen('SevenSegmentDisplay.reset');
     this.resetState();
   }
 
-  protected resetState(): void {
+  private resetState(): void {
     this.segments.fill(0x00);
   }
 

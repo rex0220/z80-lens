@@ -28,7 +28,7 @@ import type { Z80Cpu, Z80CpuInternal } from '../cpu/z80';
 import { describeValue } from '../describe-value';
 import type { Device, DeviceChange, DeviceInternal } from '../devices/device';
 import { OPEN_GATE } from '../gate';
-import type { BoardGate, Gated } from '../gate';
+import type { BoardGate, GateControl, Gated } from '../gate';
 import { checkHistoryQuery, registerFieldOf } from './search';
 import type { HistoryQuery, RegisterField } from './search';
 
@@ -56,6 +56,20 @@ interface HistoryPaths {
   setListeners(listener: ((change: DeviceChange) => void) | undefined): void;
 }
 
+/**
+ * 履歴の過去の位置で、ボードの状態を変える操作が来たときの扱い（docs/architecture.md S4a-3 (a)）。
+ *
+ * - `'truncate'`: そこから先の記録を捨て、今の位置を最新にする（標準モード・CP/M モード）
+ * - `'forbid'`: 状態を変える前に拒否する（lrexos モード。巻き戻らない HostFS と食い違わないように）
+ */
+export type HistoryBranchPolicy = 'truncate' | 'forbid';
+
+/**
+ * 門が開いているときの `BoardGate.code` の値（`gate.ts` の `GATE_OPEN` と同じ。テストが確かめる）。
+ * 1 命令ごとに比べるので、import した定数ではなく、このファイルの定数にする（S4a-9）。
+ */
+const GATE_OPEN_CODE = 0;
+
 /** `History.forBoard` に渡す、ボードの部品と、その内部の道。 */
 export interface HistoryBoardParts {
   readonly cpu: Z80Cpu;
@@ -66,6 +80,10 @@ export interface HistoryBoardParts {
   readonly deviceInternals: readonly DeviceInternal[];
   /** ボードの門。 */
   readonly gate: BoardGate;
+  /** 門の状態を変える操作。`'forbid'` の履歴が、位置に合わせて門を切り替える。 */
+  readonly gateControl: GateControl;
+  /** 分岐の扱い。 */
+  readonly branchPolicy: HistoryBranchPolicy;
   /** 持つ命令数の上限。省くと、既定の値。 */
   readonly capacity?: number;
 }
@@ -74,6 +92,16 @@ export interface HistoryBoardParts {
 export interface HistoryInternal {
   /** 門を見ない `reset()`（ボードの Reset・プログラムの配置のとき）。 */
   reset(): void;
+  /** 命令の実行中か、記録を当てている途中か（この間は、ボードの Reset も行わない）。 */
+  isBusy(): boolean;
+  /**
+   * ボードの立て直し（Reset・プログラムの配置）の間の印を、立てる・下ろす。立っている間は、履歴を動かす
+   * 公開の入口を、すべて断る（デバイスの初期化が呼ぶ、外のコードから、位置を動かされないように。
+   * docs/architecture.md S4a-3 (e)）。内部の道（`reset()`）は、通る。
+   */
+  setRebuilding(active: boolean): void;
+  /** 立て直しの間か。 */
+  isRebuilding(): boolean;
 }
 
 /** 記録の種類（`StepStatus` のうち、記録するもの。割り込みの受け付けは、種類ごとに分ける）。 */
@@ -157,6 +185,49 @@ export class History {
   /** 履歴の消去と記録の切り替えが、行う前に確かめる門。単体で作った履歴では、いつも開いている。 */
   private gate: BoardGate = OPEN_GATE;
 
+  /** 分岐を禁止するか（`'forbid'`）。`forBoard` で作った履歴だけが、真になる。 */
+  private forbid = false;
+  /** 門の状態を変える操作。`'forbid'` の履歴だけが持つ。 */
+  private gateControl: GateControl | undefined = undefined;
+  /** 記録を当てている途中か（`'forbid'` の履歴が、再入を断るために見る）。 */
+  private replaying = false;
+  /** 公開のコンストラクターで作ったままの履歴か（`forBoard` で作った履歴は、偽）。 */
+  private plain = true;
+  /** ボードが、立て直し（Reset・プログラムの配置）をしている間か（`forBoard` の内部の道が立てる）。 */
+  private rebuilding = false;
+  /**
+   * `forBoard` で作った履歴の、状態を変える公開の入口と、`resultAt`・`traceAt`（履歴の中の領域に書き
+   * ながら読む）の中身（本物のインスタンスを閉じ込めた関数の組）。
+   * 公開のコンストラクターで作った履歴では、undefined。`forBoard` で作った履歴の公開の入口は、受け手
+   * （`this`）を使わず、この関数で動かす（`Proxy` で包んで呼ばれても、位置と門を確かめた後に、受け手を
+   * 通して呼び出し元のコードが動くことが無い。docs/architecture.md S4a-3 (c) の「本物のインスタンスで
+   * 動かす」）。
+   */
+  private entries:
+    | Pick<
+        History,
+        | 'setRecording'
+        | 'reset'
+        | 'clear'
+        | 'advance'
+        | 'stepBack'
+        | 'stepForward'
+        | 'seek'
+        | 'resultAt'
+        | 'traceAt'
+      >
+    | undefined = undefined;
+  /**
+   * 記録を当てている途中に、最後の守りが投げた例外（`'forbid'` だけ）。当てている `DeviceChange` が
+   * 例外を握りつぶしても、当てる側が、失敗として扱えるようにする。
+   */
+  private breach: Error | undefined = undefined;
+  /**
+   * 命令を 1 つ実行する道。`'forbid'` の履歴は、CPU の内部の道（公開の `advance()` は、固定して
+   * あるので使えない）。ほかは、公開の `advance()`。
+   */
+  private runCpu: () => number;
+
   /**
    * @throws `capacity` が 1 以上の整数でない場合。
    */
@@ -192,6 +263,7 @@ export class History {
       },
     };
     this.paths.setListeners(this.listener);
+    this.runCpu = () => cpu.advance();
   }
 
   /**
@@ -212,6 +284,26 @@ export class History {
       capacity === undefined ? {} : { capacity },
     );
     const { cpuInternal, memoryInternal, deviceInternals } = parts;
+    history.plain = false;
+    history.entries = {
+      setRecording: (recording) => {
+        history.setRecordingNow(recording);
+      },
+      reset: () => {
+        history.resetNow();
+      },
+      clear: () => {
+        history.clearNow();
+      },
+      advance: () => history.advanceGuarded(),
+      stepBack: () => history.stepBackNow(),
+      stepForward: () => history.stepForwardNow(),
+      seek: (position) => {
+        history.seekNow(position);
+      },
+      resultAt: (position) => history.resultAtNow(position),
+      traceAt: (position) => history.traceAtNow(position),
+    };
     history.gate = parts.gate;
     history.paths = {
       writeMemory: (address, value) => memoryInternal.write(address, value),
@@ -225,14 +317,94 @@ export class History {
       },
     };
     history.paths.setListeners(history.listener);
+    if (parts.branchPolicy === 'forbid') {
+      history.forbid = true;
+      history.gateControl = parts.gateControl;
+      // 届け先を、この履歴に固定する（外からの代入も、別の履歴を作って渡すことも、届け先を変えない）。
+      for (const device of deviceInternals) {
+        device.lockChangeListener();
+      }
+      // 命令を実行できるのを、この履歴だけにする（CPU の公開の `step()`・`advance()` を固定する）。
+      // 命令の途中の例外と、実行中の印を、履歴が 1 か所で見るため。
+      history.runCpu = cpuInternal.advance;
+      cpuInternal.lockExecution();
+    } else if (parts.branchPolicy !== 'truncate') {
+      throw new RangeError(`Unknown history branch policy: ${describeValue(parts.branchPolicy)}`);
+    }
     return {
       part: history,
       internal: {
         reset: () => {
           history.resetRecords();
         },
+        isBusy: () => history.inStep || history.replaying,
+        setRebuilding: (active) => {
+          history.rebuilding = active;
+        },
+        isRebuilding: () => history.rebuilding,
       },
     };
+  }
+
+  /** 分岐の扱い。公開のコンストラクターで作った履歴は、`'truncate'`。 */
+  get branchPolicy(): HistoryBranchPolicy {
+    return this.forbid ? 'forbid' : 'truncate';
+  }
+
+  /**
+   * `'forbid'` の履歴で、命令の実行中、記録を当てている途中、ボードの立て直しの間に、履歴を動かす操作を
+   * 断る（デバイスや、その先のサービスの中から、位置を動かされないようにする）。
+   */
+  private assertIdle(entry: string): void {
+    if (!this.forbid) {
+      return;
+    }
+    if (this.rebuilding) {
+      throw new Error(`${entry} is not allowed while the board is being rebuilt`);
+    }
+    if (this.inStep || this.replaying) {
+      throw new Error(`${entry} is not allowed while a step is in progress`);
+    }
+  }
+
+  /** 門を「Reset が要る」にする（`'forbid'` だけ。記録の無い状態から、新しく実行させない）。 */
+  private requireReset(): void {
+    this.gateControl?.set('reset-required');
+  }
+
+  /**
+   * 最新の位置を離れるときに、門を「過去位置」にする（`'forbid'` だけ）。
+   * 開いているときだけ（「Reset が要る」を、位置の移動で上書きしない）。
+   */
+  private closeForPast(): void {
+    if (this.forbid && this.gate.code === GATE_OPEN_CODE) {
+      this.gateControl?.set('past');
+    }
+  }
+
+  /**
+   * 最新の位置に着いたときに、門を「開」にする（`'forbid'` だけ）。
+   * 「過去位置」のときだけ（「Reset が要る」は、ボードの立て直しでしか開かない）。
+   */
+  private reopenAtLatest(): void {
+    if (this.forbid && this.cursor === this.count && this.gate.state === 'past') {
+      this.gateControl?.set('open');
+    }
+  }
+
+  /**
+   * 履歴の中の後始末で、記録を捨てる。
+   *
+   * 公開のコンストラクターで作った履歴は、Stage 4a の前と同じに、公開の `clear()` を呼ぶ
+   * （`clear()` を差し替えた・継承したコードから見える呼び出しを、変えないため）。
+   * `forBoard` で作った履歴は、門を見ない `discard()`。
+   */
+  private drop(): void {
+    if (this.plain) {
+      this.clear();
+    } else {
+      this.discard();
+    }
   }
 
   // -------------------------------------------------------------------------
@@ -284,12 +456,24 @@ export class History {
    * 過去の位置で切った場合、ボードはその位置の状態のまま、そこが新しい出発点になる。
    */
   setRecording(recording: boolean): void {
+    const entries = this.entries;
+    if (entries !== undefined) {
+      entries.setRecording(recording);
+      return;
+    }
+    this.setRecordingNow(recording);
+  }
+
+  /** `setRecording` の中身（受け手は、単体で作った履歴か、門に従う履歴の本物のインスタンス）。 */
+  private setRecordingNow(recording: boolean): void {
+    // 拒否は、操作の種類で決める（今と同じ設定でも、門が閉じていれば断る）。
+    this.assertIdle('History.setRecording');
+    this.gate.assertOpen('History.setRecording');
     if (recording === this.isRecording) {
       return;
     }
-    this.gate.assertOpen('History.setRecording');
     this.isRecording = recording;
-    this.discard();
+    this.drop();
     this.paths.setListeners(recording ? this.listener : undefined);
   }
 
@@ -298,12 +482,23 @@ export class History {
    * 記録するかどうかの設定は変えない。
    */
   reset(): void {
+    const entries = this.entries;
+    if (entries !== undefined) {
+      entries.reset();
+      return;
+    }
+    this.resetNow();
+  }
+
+  /** `reset` の中身（受け手は、単体で作った履歴か、門に従う履歴の本物のインスタンス）。 */
+  private resetNow(): void {
+    this.assertIdle('History.reset');
     this.gate.assertOpen('History.reset');
     this.resetRecords();
   }
 
   private resetRecords(): void {
-    this.discard();
+    this.drop();
     this.stepTotal = 0;
     this.tStateTotal = 0;
   }
@@ -312,6 +507,17 @@ export class History {
    * 持っている記録をすべて捨てる。ボードの状態と累計は変えない（今の状態が新しい出発点になる）。
    */
   clear(): void {
+    const entries = this.entries;
+    if (entries !== undefined) {
+      entries.clear();
+      return;
+    }
+    this.clearNow();
+  }
+
+  /** `clear` の中身（受け手は、単体で作った履歴か、門に従う履歴の本物のインスタンス）。 */
+  private clearNow(): void {
+    this.assertIdle('History.clear');
     this.gate.assertOpen('History.clear');
     this.discard();
   }
@@ -342,6 +548,32 @@ export class History {
    *         履歴は消してから投げ直す。過去の位置で記録を当てられなかった場合は、`seek` と同じ。
    */
   advance(): number {
+    // `forBoard` で作った履歴は、本物のインスタンスで動かす（位置と門を確かめた後で、受け手を通して、
+    // 呼び出し元のコードが動かないように）。
+    const entries = this.entries;
+    if (entries !== undefined) {
+      return entries.advance();
+    }
+    // ここから下は、公開のコンストラクターで作った履歴（`'truncate'`）。Stage 4a の前と同じ動きで、
+    // 受け手も、呼ぶメソッドも、前のまま。1 命令ごとに通るので、記録を切っているときの道（最新の位置で、
+    // 実行するだけ）を、ここに置く。残りは `advancePlain`（この分け方は、速さを測って選んだ。
+    // docs/architecture.md S4a-11）。
+    if (this.cursor >= this.count && !this.isRecording) {
+      const consumed = this.cpu.advance();
+      if (consumed > 0) {
+        this.stepTotal++;
+        this.tStateTotal += consumed;
+      }
+      return consumed;
+    }
+    return this.advancePlain();
+  }
+
+  /**
+   * 公開のコンストラクターで作った履歴の `advance` の残り: 過去の位置なら、次の記録を当てる。
+   * 最新の位置で、記録しているなら、実行して、記録を足す。
+   */
+  private advancePlain(): number {
     if (this.cursor < this.count) {
       // 連続実行が過去の位置から進むときに、1 命令ごとに通る。関数を作って渡す形にしない。
       const slot = this.slotOf(this.cursor);
@@ -357,21 +589,13 @@ export class History {
       }
       return this.tStates[slot] ?? 0;
     }
-    if (!this.isRecording) {
-      const consumed = this.cpu.advance();
-      if (consumed > 0) {
-        this.stepTotal++;
-        this.tStateTotal += consumed;
-      }
-      return consumed;
-    }
 
     this.inStep = true;
     let consumed = 0;
     try {
       consumed = this.cpu.advance();
     } catch (error) {
-      this.discard();
+      this.clear();
       throw error;
     } finally {
       this.inStep = false;
@@ -384,6 +608,87 @@ export class History {
     return consumed;
   }
 
+  /**
+   * `forBoard` で作った履歴の `advance()`。`'forbid'` は、再入の拒否、門の切り替え、Reset が要る間の
+   * 拒否、例外のときの「Reset が要る」を行う。
+   */
+  private advanceGuarded(): number {
+    const forbid = this.forbid;
+    if (forbid) {
+      this.assertIdle('History.advance');
+    }
+    if (this.cursor < this.count) {
+      // 連続実行が過去の位置から進むときに、1 命令ごとに通る。関数を作って渡す形にしない。
+      const slot = this.slotOf(this.cursor);
+      const stepTotal = this.stepTotal;
+      const tStateTotal = this.tStateTotal;
+      this.replaying = true;
+      try {
+        this.redoRecord(slot);
+        this.cursor++;
+        this.restoreCpu();
+      } catch (error) {
+        this.abandon(stepTotal, tStateTotal);
+        throw error;
+      } finally {
+        this.replaying = false;
+        this.breach = undefined;
+      }
+      if (forbid) {
+        // 最後の記録を当て終え、CPU の状態を入れ終えていたら、ここで初めて、門を開く。
+        this.reopenAtLatest();
+      }
+      return this.tStates[slot] ?? 0;
+    }
+    // ここから下は、新しい実行。`'forbid'` では、門が開いているときだけ（Reset が要る間は、拒否する）。
+    if (forbid && this.gate.code !== GATE_OPEN_CODE) {
+      this.gate.assertOpen('History.advance');
+    }
+    if (!this.isRecording) {
+      // `forBoard` で作った `'truncate'` の履歴は、CPU の公開の `advance()` を呼ぶだけ（try を置かない）。
+      const consumed = forbid ? this.advanceUnrecorded() : this.cpu.advance();
+      if (consumed > 0) {
+        this.stepTotal++;
+        this.tStateTotal += consumed;
+      }
+      return consumed;
+    }
+
+    this.inStep = true;
+    let consumed = 0;
+    try {
+      consumed = forbid ? this.runCpu() : this.cpu.advance();
+    } catch (error) {
+      this.drop();
+      this.requireReset();
+      throw error;
+    } finally {
+      this.inStep = false;
+    }
+    if (consumed > 0) {
+      this.append();
+      this.stepTotal++;
+      this.tStateTotal += consumed;
+    }
+    return consumed;
+  }
+
+  /**
+   * 記録を切っているときの、`'forbid'` の 1 命令。実行中の印を立て（再入を断るため）、途中で例外が
+   * 出たら、門を「Reset が要る」にする（命令が途中まで進んだ状態から、続けて実行させない）。
+   */
+  private advanceUnrecorded(): number {
+    this.inStep = true;
+    try {
+      return this.runCpu();
+    } catch (error) {
+      this.requireReset();
+      throw error;
+    } finally {
+      this.inStep = false;
+    }
+  }
+
   // -------------------------------------------------------------------------
   // 位置を動かす
   // -------------------------------------------------------------------------
@@ -394,6 +699,13 @@ export class History {
    * @returns 戻せたら true。位置 0（それより前の記録が無い）なら false で、何も変わらない。
    */
   stepBack(): boolean {
+    const entries = this.entries;
+    return entries === undefined ? this.stepBackNow() : entries.stepBack();
+  }
+
+  /** `stepBack` の中身（受け手は、単体で作った履歴か、門に従う履歴の本物のインスタンス）。 */
+  private stepBackNow(): boolean {
+    this.assertIdle('History.stepBack');
     if (this.cursor === 0) {
       return false;
     }
@@ -407,6 +719,13 @@ export class History {
    * @returns 進められたら true。最新の位置なら false で、何も変わらない。
    */
   stepForward(): boolean {
+    const entries = this.entries;
+    return entries === undefined ? this.stepForwardNow() : entries.stepForward();
+  }
+
+  /** `stepForward` の中身（受け手は、単体で作った履歴か、門に従う履歴の本物のインスタンス）。 */
+  private stepForwardNow(): boolean {
+    this.assertIdle('History.stepForward');
     if (this.cursor === this.count) {
       return false;
     }
@@ -424,18 +743,33 @@ export class History {
    *         ボードを Reset する。
    */
   seek(position: number): void {
+    const entries = this.entries;
+    if (entries !== undefined) {
+      entries.seek(position);
+      return;
+    }
+    this.seekNow(position);
+  }
+
+  /** `seek` の中身（受け手は、単体で作った履歴か、門に従う履歴の本物のインスタンス）。 */
+  private seekNow(position: number): void {
     if (!Number.isInteger(position) || position < 0 || position > this.count) {
       throw new RangeError(`History position must be an integer in 0-${this.count}: ${position}`);
     }
+    // 再入は、動かない移動（同じ位置）でも、操作の種類で断る。
+    this.assertIdle('History.seek');
     if (position === this.cursor) {
       return;
     }
     if (this.cursor === this.count) {
       // 最新の位置を離れる。最後の記録の「実行後の状態」は、ここにしか無い。
       this.cpu.savePackedState(this.latestState, 0);
+      // 最初の記録を戻す前に、門を閉じる（`'forbid'` だけ）。
+      this.closeForPast();
     }
     const stepTotal = this.stepTotal;
     const tStateTotal = this.tStateTotal;
+    this.replaying = true;
     try {
       while (this.cursor > position) {
         this.undoRecord(this.slotOf(this.cursor - 1));
@@ -449,7 +783,12 @@ export class History {
     } catch (error) {
       this.abandon(stepTotal, tStateTotal);
       throw error;
+    } finally {
+      this.replaying = false;
+      this.breach = undefined;
     }
+    // 最後の記録を当て終え、CPU の状態を入れ終えた。最新の位置なら、ここで初めて、門を開く。
+    this.reopenAtLatest();
   }
 
   // -------------------------------------------------------------------------
@@ -463,6 +802,14 @@ export class History {
    * @returns 位置 0（着いた命令の記録が無い）と、0〜`length` の整数でない位置では undefined。
    */
   resultAt(position: number): StepResult | undefined {
+    // `forBoard` で作った履歴は、本物のインスタンスで動かす（位置を確かめた後で、受け手を通して、
+    // 呼び出し元のコードが位置を動かすと、読んだ中身が、別の位置のものになる）。
+    const entries = this.entries;
+    return entries === undefined ? this.resultAtNow(position) : entries.resultAt(position);
+  }
+
+  /** `resultAt` の中身（受け手は、公開のコンストラクターで作った履歴か、`forBoard` の履歴の本物）。 */
+  private resultAtNow(position: number): StepResult | undefined {
     const scratch = this.traceAt(position);
     if (scratch === undefined) {
       return undefined;
@@ -473,10 +820,12 @@ export class History {
     if (position < this.count) {
       const afterBase = this.slotOf(position) * PACKED_STATE_LENGTH;
       after.set(this.states.subarray(afterBase, afterBase + PACKED_STATE_LENGTH));
+    } else if (this.cursor === this.count) {
+      // 最新の位置にいる。CPU の今の状態を、結果を作るための領域へ、じかに写す。最新の位置へ戻るための
+      // 控え（`latestState`）には、書かない（読み出しが、履歴を戻すための中身を変えないように。
+      // 控えを書くのは、最新の位置を離れるときの `seek` だけ）。
+      this.cpu.savePackedState(after, 0);
     } else {
-      if (this.cursor === this.count) {
-        this.cpu.savePackedState(this.latestState, 0);
-      }
       after.set(this.latestState);
     }
     // どのステップも、実行した直後の NMI の控えは 0（控えがあれば、そのステップは NMI の
@@ -497,6 +846,14 @@ export class History {
    * @returns 位置 0（着いたステップの記録が無い）と、1〜`length` の整数でない位置では undefined。
    */
   traceAt(position: number): StepTrace | undefined {
+    // `forBoard` で作った履歴は、本物のインスタンスで動かす（使い回しの領域を埋めている途中に、受け手を
+    // 通して、呼び出し元のコードが別の読み出しを行うと、2 つの記録が混ざる）。
+    const entries = this.entries;
+    return entries === undefined ? this.traceAtNow(position) : entries.traceAt(position);
+  }
+
+  /** `traceAt` の中身（受け手は、公開のコンストラクターで作った履歴か、`forBoard` の履歴の本物）。 */
+  private traceAtNow(position: number): StepTrace | undefined {
     if (!Number.isInteger(position) || position < 1 || position > this.count) {
       return undefined;
     }
@@ -667,6 +1024,33 @@ export class History {
     }
 
     // 命令の実行の外で届いた変化は、人の入力。
+    if (this.forbid && this.gate.code !== GATE_OPEN_CODE) {
+      // 最後の守り: `'forbid'` では、門が閉じている間の入力は、デバイスの入口が拒否している。
+      // ここに届いたのは、門を確かめ忘れたデバイスがあるということ。変化を戻して、知らせる。
+      let failure: unknown;
+      let undone = false;
+      try {
+        change.undo();
+        undone = true;
+      } catch (error) {
+        failure = error;
+      }
+      if (!undone) {
+        // 戻せなかった。デバイスが、記録と食い違ったままになるので、履歴を捨て、Reset まで実行させない。
+        this.discard();
+        this.requireReset();
+      }
+      const breach = new Error(
+        'History: a device changed its state while the board gate was closed',
+        undone ? undefined : { cause: failure },
+      );
+      if (this.replaying) {
+        // 記録を当てている途中。当てている `DeviceChange` が、この例外を握りつぶしても、
+        // 当てる側（`undoRecord`・`redoRecord`）が、失敗として投げ直す。
+        this.breach = breach;
+      }
+      throw breach;
+    }
     // 過去の位置で入った場合、そこから先の記録は「この入力が無かった場合」のものなので、捨てる。
     if (this.cursor < this.count) {
       this.truncate();
@@ -747,6 +1131,7 @@ export class History {
       for (let index = changes.length - 1; index >= 0; index--) {
         changes[index]?.undo();
       }
+      this.assertNoBreach();
     }
 
     const base = slot * MAX_STEP_ACCESSES;
@@ -778,6 +1163,19 @@ export class History {
       for (const change of changes) {
         change.redo();
       }
+      this.assertNoBreach();
+    }
+  }
+
+  /**
+   * 記録のデバイスの変化を当てた後に、当てている途中で最後の守りが働いていなかったかを確かめる。
+   * 働いていたら、その例外を投げ直す（当てている側の後始末 `abandon` が、履歴を捨て、門を
+   * 「Reset が要る」にする）。`'truncate'` の履歴では、`breach` は、いつも undefined。
+   */
+  private assertNoBreach(): void {
+    const breach = this.breach;
+    if (breach !== undefined) {
+      throw breach;
     }
   }
 
@@ -815,6 +1213,8 @@ export class History {
   private abandon(stepTotal: number, tStateTotal: number): void {
     this.stepTotal = stepTotal;
     this.tStateTotal = tStateTotal;
-    this.discard();
+    this.drop();
+    // `'forbid'` は、Reset まで、新しく実行させない（記録の無い状態から、新しく実行しない）。
+    this.requireReset();
   }
 }

@@ -2,7 +2,7 @@
 
 import type { IODevice } from '../bus/port-io-bus';
 import { OPEN_GATE } from '../gate';
-import type { BoardGate, Gated } from '../gate';
+import type { BoardGate } from '../gate';
 
 /**
  * デバイスの状態の変化 1 つ。履歴（Phase 3）が、巻き戻しとやり直しに使う。
@@ -69,60 +69,73 @@ export interface DeviceInternal {
 }
 
 /**
- * ボードに載るデバイスの土台: 門と、変化の届け先を持つ。
+ * デバイス 1 つが持つ、門と、変化の届け先。
  *
- * 状態を変える公開の入口は、変える前に `this.gate.assertOpen(...)` を呼ぶ。状態を変えない読み出しは
- * 呼ばない。変化を届けるときは、公開の `changeListener` ではなく、`this.listener` を使う
+ * 各デバイスは、これを `private` のフィールドに持つ。デバイスのクラスを継承したクラスからも、
+ * 外からも、届かない（門を見ない初期化と、届け先の関数を、取り出させないため。Codex のレビュー P1-C02）。
+ *
+ * デバイスの、状態を変える公開の入口は、変える前に `core.gate.assertOpen(...)` を呼ぶ。状態を変えない
+ * 読み出しは呼ばない。変化を届けるときは、公開の `changeListener` ではなく、`core.listener` を使う
  * （固定したデバイスの `changeListener` は、undefined を返すため）。
+ *
+ * 門に従うデバイスの、状態を変える公開の入口は、中身を、`core.entries` の関数で動かす。この関数は、
+ * 作ったときの本物のインスタンスを閉じ込めていて、受け手（`this`）を使わない。デバイスを `Proxy` で
+ * 包んで呼ばれても、門を確かめた後に、受け手を通して呼び出し元のコードが動くことが無い
+ * （docs/architecture.md S4a-3 (c) の「本物のインスタンスで動かす」）。
+ *
+ * @typeParam E 入口の中身の、関数の組の型。
  */
-export abstract class GatedDevice {
+export class DeviceCore<E> {
   /** 単体で作ったデバイスでは、いつも開いている。 */
-  protected gate: BoardGate = OPEN_GATE;
+  gate: BoardGate = OPEN_GATE;
   /** 変化の届け先。 */
-  protected listener: DeviceChangeListener | undefined = undefined;
+  listener: DeviceChangeListener | undefined = undefined;
+  /**
+   * 門に従うデバイスの、状態を変える公開の入口の中身（本物のインスタンスを閉じ込めた関数の組）。
+   * 単体で作ったデバイスでは、undefined（公開の入口は、Stage 4a の前と同じに、渡された受け手のまま動く）。
+   */
+  entries: E | undefined = undefined;
   private listenerLocked = false;
   private linked = false;
 
-  get changeListener(): DeviceChangeListener | undefined {
+  /** 公開の `changeListener` を読んだときの値（固定したデバイスでは、undefined）。 */
+  get publicListener(): DeviceChangeListener | undefined {
     return this.listenerLocked ? undefined : this.listener;
   }
 
   /**
+   * 公開の `changeListener` への代入。
+   *
    * @throws 届け先を固定したデバイスの場合（何も変わらない）。
    */
-  set changeListener(listener: DeviceChangeListener | undefined) {
+  setPublicListener(listener: DeviceChangeListener | undefined): void {
     if (this.listenerLocked) {
       throw new Error('The change listener of this device is fixed by its board');
     }
     this.listener = listener;
   }
 
-  /** 門を見ずに、電源投入時の状態に戻す（公開の `reset()` と、内部の道が使う）。 */
-  protected abstract resetState(): void;
-
   /**
    * 作ったばかりのデバイスに門を付け、内部の道を返す（各デバイスの `gated()` が使う）。
    *
+   * @param entries 状態を変える公開の入口の中身（作ったばかりの、本物のインスタンスを閉じ込めた関数の組）。
+   * @param resetState 門を見ずに、電源投入時の状態に戻す関数（デバイスの `private` のメソッド）。
    * @throws すでに門を付けたデバイスの場合（ボードのデバイスの門を、付け替えさせない）。
    */
-  protected static link<D extends GatedDevice>(device: D, gate: BoardGate): Gated<D, DeviceInternal> {
-    if (device.linked) {
+  link(gate: BoardGate, entries: E, resetState: () => void): DeviceInternal {
+    if (this.linked) {
       throw new Error('Device is already linked to a gate');
     }
-    device.linked = true;
-    device.gate = gate;
+    this.linked = true;
+    this.gate = gate;
+    this.entries = entries;
     return {
-      part: device,
-      internal: {
-        reset: () => {
-          device.resetState();
-        },
-        setChangeListener: (listener) => {
-          device.listener = listener;
-        },
-        lockChangeListener: () => {
-          device.listenerLocked = true;
-        },
+      reset: resetState,
+      setChangeListener: (listener) => {
+        this.listener = listener;
+      },
+      lockChangeListener: () => {
+        this.listenerLocked = true;
       },
     };
   }

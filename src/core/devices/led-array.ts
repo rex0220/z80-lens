@@ -1,8 +1,8 @@
 // 8bit LED アレイ（既定のポートは 0x10、書き込み専用）。
 
 import type { BoardGate, Gated } from '../gate';
-import { GatedDevice, assertValidPort } from './device';
-import type { Device, DeviceInternal } from './device';
+import { DeviceCore, assertValidPort } from './device';
+import type { Device, DeviceChangeListener, DeviceInternal } from './device';
 import { PORT_LED } from './ports';
 
 export interface LedArrayState {
@@ -16,16 +16,24 @@ export interface LedArrayOptions {
 }
 
 /**
+ * 門に従う `LedArray` の、状態を変える公開の入口の中身。本物のインスタンスを閉じ込めた関数の組
+ * （docs/architecture.md S4a-3 (c) の「本物のインスタンスで動かす」）。
+ */
+type LedArrayEntries = Pick<LedArray, 'write' | 'reset'>;
+
+/**
  * 書き込まれた 8bit 値を保持する出力デバイス。
  *
  * `read` を持たないので、CPU がこのポートを読むと `PortIOBus` が 0xFF を返す。
  */
-export class LedArray extends GatedDevice implements Device<LedArrayState> {
+export class LedArray implements Device<LedArrayState> {
+  /** 門と、変化の届け先。このクラスの中からしか、届かない。 */
+  private readonly core = new DeviceCore<LedArrayEntries>();
+
   readonly ports: readonly number[];
   private latch = 0x00;
 
   constructor(options: LedArrayOptions = {}) {
-    super();
     const port = options.port ?? PORT_LED;
     assertValidPort(port, 'LED port');
     this.ports = Object.freeze([port]);
@@ -36,16 +44,56 @@ export class LedArray extends GatedDevice implements Device<LedArrayState> {
    * 状態を変える公開の入口は、`gate` が開いていなければ、何も変えずに例外を投げる。
    */
   static gated(options: LedArrayOptions, gate: BoardGate): Gated<LedArray, DeviceInternal> {
-    return GatedDevice.link(new LedArray(options), gate);
+    const device = new LedArray(options);
+    return {
+      part: device,
+      internal: device.core.link(
+        gate,
+        {
+          write: (_port, value) => {
+            device.writeNow(_port, value);
+          },
+          reset: () => {
+            device.resetNow();
+          },
+        },
+        () => {
+          device.resetState();
+        },
+      ),
+    };
+  }
+
+  get changeListener(): DeviceChangeListener | undefined {
+    return this.core.publicListener;
+  }
+
+  /**
+   * @throws 届け先を固定したデバイスの場合（何も変わらない）。
+   */
+  set changeListener(listener: DeviceChangeListener | undefined) {
+    this.core.setPublicListener(listener);
   }
 
   write(_port: number, value: number): void {
-    this.gate.assertOpen('LedArray.write');
-    const oldValue = this.latch;
+    // 門に従うデバイスは、本物のインスタンスで動かす（S4a-3 (c)）。
+    const entries = this.core.entries;
+    if (entries === undefined) {
+      this.writeNow(_port, value);
+    } else {
+      entries.write(_port, value);
+    }
+  }
+
+  /** `write` の中身（受け手は、単体で作ったデバイスか、門に従うデバイスの本物のインスタンス）。 */
+  private writeNow(_port: number, value: number): void {
+    // 数への変換（呼び出し元のコードが動きうる）を先に済ませ、門は、その後で確かめる。
     const newValue = value & 0xFF;
+    this.core.gate.assertOpen('LedArray.write');
+    const oldValue = this.latch;
     this.latch = newValue;
 
-    const listener = this.listener;
+    const listener = this.core.listener;
     if (listener !== undefined && newValue !== oldValue) {
       listener({
         undo: () => {
@@ -70,11 +118,22 @@ export class LedArray extends GatedDevice implements Device<LedArrayState> {
 
   /** すべて消灯（0x00）に戻す。 */
   reset(): void {
-    this.gate.assertOpen('LedArray.reset');
+    // 門に従うデバイスは、本物のインスタンスで動かす（S4a-3 (c)）。
+    const entries = this.core.entries;
+    if (entries === undefined) {
+      this.resetNow();
+    } else {
+      entries.reset();
+    }
+  }
+
+  /** `reset` の中身（受け手は、単体で作ったデバイスか、門に従うデバイスの本物のインスタンス）。 */
+  private resetNow(): void {
+    this.core.gate.assertOpen('LedArray.reset');
     this.resetState();
   }
 
-  protected resetState(): void {
+  private resetState(): void {
     this.latch = 0x00;
   }
 

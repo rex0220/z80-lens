@@ -5,8 +5,8 @@
 
 import { ByteQueue } from './byte-queue';
 import type { BoardGate, Gated } from '../gate';
-import { GatedDevice, assertValidByte, assertValidPort } from './device';
-import type { Device, DeviceInternal } from './device';
+import { DeviceCore, assertValidByte, assertValidPort } from './device';
+import type { Device, DeviceChangeListener, DeviceInternal } from './device';
 import { PORT_UART_DATA, PORT_UART_STATUS } from './ports';
 
 /** ステータス（0x01 の読み出し）bit0: 受信データあり（受信 FIFO が空でない）。 */
@@ -84,6 +84,12 @@ export interface UartOptions {
 }
 
 /**
+ * 門に従う `Uart` の、状態を変える公開の入口の中身。本物のインスタンスを閉じ込めた関数の組
+ * （docs/architecture.md S4a-3 (c) の「本物のインスタンスで動かす」）。
+ */
+type UartEntries = Pick<Uart, 'read' | 'write' | 'receive' | 'sendBreak' | 'reset'>;
+
+/**
  * 受信 FIFO と送信バッファを持つ UART。
  *
  * CPU から見た動作:
@@ -102,7 +108,10 @@ export interface UartOptions {
  * `rxDroppedCount` の変化。送信バッファと `txDroppedCount` は届けない: 送った文字は
  * ボードの外（ターミナル）へ出ていくものなので、巻き戻しの対象にしない。
  */
-export class Uart extends GatedDevice implements Device<UartState> {
+export class Uart implements Device<UartState> {
+  /** 門と、変化の届け先。このクラスの中からしか、届かない。 */
+  private readonly core = new DeviceCore<UartEntries>();
+
   readonly ports: readonly number[];
   private readonly dataPort: number;
   private readonly statusPort: number;
@@ -118,7 +127,6 @@ export class Uart extends GatedDevice implements Device<UartState> {
    *         容量が 1 以上の整数でない場合。
    */
   constructor(options: UartOptions = {}) {
-    super();
     const dataPort = options.dataPort ?? PORT_UART_DATA;
     const statusPort = options.statusPort ?? PORT_UART_STATUS;
     assertValidPort(dataPort, 'UART data port');
@@ -139,7 +147,40 @@ export class Uart extends GatedDevice implements Device<UartState> {
    * 状態を変える公開の入口は、`gate` が開いていなければ、何も変えずに例外を投げる。
    */
   static gated(options: UartOptions, gate: BoardGate): Gated<Uart, DeviceInternal> {
-    return GatedDevice.link(new Uart(options), gate);
+    const device = new Uart(options);
+    return {
+      part: device,
+      internal: device.core.link(
+        gate,
+        {
+          read: (port) => device.readNow(port),
+          write: (port, value) => {
+            device.writeNow(port, value);
+          },
+          receive: (data) => device.receiveNow(data),
+          sendBreak: () => {
+            device.sendBreakNow();
+          },
+          reset: () => {
+            device.resetNow();
+          },
+        },
+        () => {
+          device.resetState();
+        },
+      ),
+    };
+  }
+
+  get changeListener(): DeviceChangeListener | undefined {
+    return this.core.publicListener;
+  }
+
+  /**
+   * @throws 届け先を固定したデバイスの場合（何も変わらない）。
+   */
+  set changeListener(listener: DeviceChangeListener | undefined) {
+    this.core.setPublicListener(listener);
   }
 
   // -------------------------------------------------------------------------
@@ -160,9 +201,16 @@ export class Uart extends GatedDevice implements Device<UartState> {
   }
 
   read(port: number): number {
+    // 門に従うデバイスは、本物のインスタンスで動かす（S4a-3 (c)）。
+    const entries = this.core.entries;
+    return entries === undefined ? this.readNow(port) : entries.read(port);
+  }
+
+  /** `read` の中身（受け手は、単体で作ったデバイスか、門に従うデバイスの本物のインスタンス）。 */
+  private readNow(port: number): number {
     if (port === this.dataPort) {
       // データの読み出しは、受信 FIFO を 1 つ減らす（空のときも、同じ種類の操作として扱う）。
-      this.gate.assertOpen('Uart.read');
+      this.core.gate.assertOpen('Uart.read');
       return this.readData();
     }
     if (port === this.statusPort) {
@@ -172,14 +220,28 @@ export class Uart extends GatedDevice implements Device<UartState> {
   }
 
   write(port: number, value: number): void {
+    // 門に従うデバイスは、本物のインスタンスで動かす（S4a-3 (c)）。
+    const entries = this.core.entries;
+    if (entries === undefined) {
+      this.writeNow(port, value);
+    } else {
+      entries.write(port, value);
+    }
+  }
+
+  /** `write` の中身（受け手は、単体で作ったデバイスか、門に従うデバイスの本物のインスタンス）。 */
+  private writeNow(port: number, value: number): void {
+    // どちらのポートも、数への変換（呼び出し元のコードが動きうる）を先に済ませ、門は、その後で確かめる。
     if (port === this.dataPort) {
-      this.gate.assertOpen('Uart.write');
-      if (this.tx.pushOverwriting(value)) {
+      const byte = value & 0xFF;
+      this.core.gate.assertOpen('Uart.write');
+      if (this.tx.pushOverwriting(byte)) {
         this.txDroppedCount++;
       }
     } else if (port === this.statusPort) {
-      this.gate.assertOpen('Uart.write');
-      this.writeControl(value & 0xFF);
+      const control = value & 0xFF;
+      this.core.gate.assertOpen('Uart.write');
+      this.writeControl(control);
     }
   }
 
@@ -200,14 +262,19 @@ export class Uart extends GatedDevice implements Device<UartState> {
       return EMPTY_RX_VALUE;
     }
 
-    this.listener?.({
-      undo: () => {
-        assertApplied(rx.unshift(value));
-      },
-      redo: () => {
-        assertApplied(rx.shift() !== undefined);
-      },
-    });
+    const listener = this.core.listener;
+    if (listener !== undefined) {
+      Reflect.apply(listener, this, [
+        {
+          undo: () => {
+            assertApplied(rx.unshift(value));
+          },
+          redo: () => {
+            assertApplied(rx.shift() !== undefined);
+          },
+        },
+      ]);
+    }
     return value;
   }
 
@@ -217,7 +284,7 @@ export class Uart extends GatedDevice implements Device<UartState> {
     const oldInterruptEnabled = this.rxInterruptEnabled;
     // 変化を届けるときだけ、消す前の中身を控える（戻すときに入れ直す）。
     const clearsRx = (value & UART_CONTROL_CLEAR_RX) !== 0 && !rx.isEmpty;
-    const cleared = clearsRx && this.listener !== undefined ? rx.toArray() : NO_BYTES;
+    const cleared = clearsRx && this.core.listener !== undefined ? rx.toArray() : NO_BYTES;
 
     // bit0 / bit1 は 1 を書いたときだけ作用する。0 は何もしない。
     if ((value & UART_CONTROL_CLEAR_RX) !== 0) {
@@ -232,7 +299,7 @@ export class Uart extends GatedDevice implements Device<UartState> {
 
     const newBreak = this.breakDetected;
     const newInterruptEnabled = this.rxInterruptEnabled;
-    const listener = this.listener;
+    const listener = this.core.listener;
     if (
       listener !== undefined &&
       (clearsRx || newBreak !== oldBreak || newInterruptEnabled !== oldInterruptEnabled)
@@ -271,12 +338,19 @@ export class Uart extends GatedDevice implements Device<UartState> {
    * @throws 0x00–0xFF の整数でない値が含まれる場合（1 バイトも入れない）。
    */
   receive(data: number | ArrayLike<number>): number {
+    // 門に従うデバイスは、本物のインスタンスで動かす（S4a-3 (c)）。
+    const entries = this.core.entries;
+    return entries === undefined ? this.receiveNow(data) : entries.receive(data);
+  }
+
+  /** `receive` の中身（受け手は、単体で作ったデバイスか、門に従うデバイスの本物のインスタンス）。 */
+  private receiveNow(data: number | ArrayLike<number>): number {
     const bytes = typeof data === 'number' ? [data] : Array.from(data);
     for (const [index, value] of bytes.entries()) {
       assertValidByte(value, `UART receive data[${index}]`);
     }
     // 渡された値は、ここまでに読み終えた。門は、状態を変える直前に確かめる。
-    this.gate.assertOpen('Uart.receive');
+    this.core.gate.assertOpen('Uart.receive');
 
     const rx = this.rx;
     let accepted = 0;
@@ -289,7 +363,7 @@ export class Uart extends GatedDevice implements Device<UartState> {
     const dropped = bytes.length - accepted;
     this.rxDroppedCount += dropped;
 
-    const listener = this.listener;
+    const listener = this.core.listener;
     if (listener !== undefined && bytes.length > 0) {
       // やり直すときに入れ直すのは、入った分だけ。入りきらなかった分（大きな貼り付けの残り）まで
       // 履歴に持たせない。
@@ -321,11 +395,22 @@ export class Uart extends GatedDevice implements Device<UartState> {
    * （`rxDroppedCount` に数える）、フラグは必ず立つ。
    */
   sendBreak(): void {
-    this.gate.assertOpen('Uart.sendBreak');
+    // 門に従うデバイスは、本物のインスタンスで動かす（S4a-3 (c)）。
+    const entries = this.core.entries;
+    if (entries === undefined) {
+      this.sendBreakNow();
+    } else {
+      entries.sendBreak();
+    }
+  }
+
+  /** `sendBreak` の中身（受け手は、単体で作ったデバイスか、門に従うデバイスの本物のインスタンス）。 */
+  private sendBreakNow(): void {
+    this.core.gate.assertOpen('Uart.sendBreak');
     // ほかの変化と同じく、状態を変えてから届ける（届いた側が見る UART は、変化の後のもの）。
     const wasDetected = this.breakDetected;
     this.breakDetected = true;
-    const listener = this.listener;
+    const listener = this.core.listener;
     if (listener !== undefined && !wasDetected) {
       listener({
         undo: () => {
@@ -361,11 +446,22 @@ export class Uart extends GatedDevice implements Device<UartState> {
    * 変化は届けない。
    */
   reset(): void {
-    this.gate.assertOpen('Uart.reset');
+    // 門に従うデバイスは、本物のインスタンスで動かす（S4a-3 (c)）。
+    const entries = this.core.entries;
+    if (entries === undefined) {
+      this.resetNow();
+    } else {
+      entries.reset();
+    }
+  }
+
+  /** `reset` の中身（受け手は、単体で作ったデバイスか、門に従うデバイスの本物のインスタンス）。 */
+  private resetNow(): void {
+    this.core.gate.assertOpen('Uart.reset');
     this.resetState();
   }
 
-  protected resetState(): void {
+  private resetState(): void {
     this.rx.clear();
     this.tx.clear();
     this.breakDetected = false;
