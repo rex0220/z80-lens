@@ -1,10 +1,17 @@
 import { describe, expect, it } from 'vitest';
 import {
   DEBUG_LAYOUT,
+  DEFAULT_LAYOUT_CHOICE,
+  LAYOUTS,
+  LEARN_LAYOUT,
   MODE_SLOTS,
+  OS_LAYOUT,
   activeSlot,
   chooseShape,
+  layoutChoices,
+  layoutOf,
   layoutProblems,
+  parseLayoutChoice,
   regionOf,
   selectSlot,
   shapeQuery,
@@ -15,12 +22,12 @@ import {
 } from '../../../src/ui/model/layout';
 import type { BoardMode, LayoutDef, RegionDef, ShapeDef, SlotId } from '../../../src/ui/model/layout';
 
-// 画面の並びの定義の表と、どの並びを使うかの判定（docs/architecture.md SU2-3 (g)・(h)）。
+// 画面の並びの定義の表と、どの並びを使うかの判定（docs/architecture.md SU2-3 (g)・(h)、SU3-3）。
 
 const MODES: readonly BoardMode[] = ['standard', 'cpm'];
 
-function shape(id: 'wide' | 'medium'): ShapeDef {
-  const found = DEBUG_LAYOUT.shapes.find((candidate) => candidate.id === id);
+function shape(id: 'wide' | 'medium', layout: LayoutDef = DEBUG_LAYOUT): ShapeDef {
+  const found = layout.shapes.find((candidate) => candidate.id === id);
   if (found === undefined) {
     throw new Error(`no shape ${id}`);
   }
@@ -36,8 +43,8 @@ function region(of: ShapeDef, id: string): RegionDef {
 }
 
 /** 表の写しを、少し変えたものを作る（もとの表は変えない）。 */
-function changed(edit: (shapes: ShapeDef[]) => ShapeDef[]): LayoutDef {
-  return { id: DEBUG_LAYOUT.id, shapes: edit(DEBUG_LAYOUT.shapes.map((each) => ({ ...each }))) };
+function changed(edit: (shapes: ShapeDef[]) => ShapeDef[], layout: LayoutDef = DEBUG_LAYOUT): LayoutDef {
+  return { ...layout, shapes: edit(layout.shapes.map((each) => ({ ...each }))) };
 }
 
 function withRegions(id: 'wide' | 'medium', edit: (regions: RegionDef[]) => RegionDef[]): LayoutDef {
@@ -115,6 +122,147 @@ describe('デバッグ用の並びの表', () => {
       cpm: ['terminal', 'disassembly', 'memory', 'stack', 'devices', 'disk', 'source'],
     });
   });
+
+  it('両方のモードで選べる。切り替えの区画の読み上げの名前は、左が main、中の列の下が other', () => {
+    expect(DEBUG_LAYOUT.modes).toEqual(['standard', 'cpm']);
+    expect(shape('wide').regions.map((r) => [r.id, r.label])).toEqual([
+      ['explain', undefined],
+      ['main', 'main'],
+      ['code', undefined],
+      ['side', 'other'],
+      ['cpu', undefined],
+    ]);
+    expect(shape('medium').regions.map((r) => [r.id, r.label])).toEqual([
+      ['explain', undefined],
+      ['main', 'main'],
+      ['cpu', undefined],
+    ]);
+  });
+});
+
+describe('CPU の学習用の並びの表', () => {
+  const wide = shape('wide', LEARN_LAYOUT);
+
+  it('表に誤りは無い。両方のモードで選べる', () => {
+    expect(layoutProblems(LEARN_LAYOUT)).toEqual([]);
+    expect(LEARN_LAYOUT.id).toBe('learn');
+    expect(LEARN_LAYOUT.modes).toEqual(['standard', 'cpm']);
+  });
+
+  it('形は 3 列（幅 96rem 以上・高さ 50rem 以上）の 1 つだけ', () => {
+    expect(LEARN_LAYOUT.shapes.map((each) => [each.id, each.minWidthRem, each.minHeightRem, each.columnCount])).toEqual([
+      ['wide', 96, 50, 3],
+    ]);
+  });
+
+  it('列は、コード（残り）・解説 37rem・フラグとレジスタ 35rem。行は、解説の高さ（65% まで）と、残り', () => {
+    expect(wide.columns).toBe('minmax(0, 1fr) 37rem 35rem');
+    expect(wide.rows).toBe('fit-content(65%) minmax(0, 1fr)');
+    expect(wide.rowCount).toBe(2);
+  });
+
+  it('区画の場所と、割り当てと、読み上げの名前', () => {
+    expect(wide.regions.map((r) => [r.id, r.column, r.row, r.label])).toEqual([
+      ['code', [1, 2], [1, 3], 'main'],
+      ['explain', [2, 3], [1, 2], undefined],
+      ['side', [2, 3], [2, 3], 'other'],
+      ['cpu', [3, 4], [1, 3], undefined],
+    ]);
+    expect(region(wide, 'code').slots).toEqual({
+      standard: ['source', 'disassembly', 'memory', 'terminal'],
+      cpm: ['disassembly', 'source', 'memory', 'terminal'],
+    });
+    expect(region(wide, 'explain').slots).toEqual({ standard: ['explain'], cpm: ['explain'] });
+    expect(region(wide, 'side').slots).toEqual({ standard: ['stack', 'devices', 'screen'], cpm: ['stack', 'devices', 'disk'] });
+    expect(region(wide, 'cpu').slots).toEqual({ standard: ['cpu'], cpm: ['cpu'] });
+  });
+});
+
+describe('OS の操作用の並びの表', () => {
+  const wide = shape('wide', OS_LAYOUT);
+
+  it('表に誤りは無い。CP/M モードだけで選べる', () => {
+    expect(layoutProblems(OS_LAYOUT)).toEqual([]);
+    expect(OS_LAYOUT.id).toBe('os');
+    expect(OS_LAYOUT.modes).toEqual(['cpm']);
+  });
+
+  it('形は 2 列（幅 90rem 以上・高さ 50rem 以上）の 1 つだけ', () => {
+    expect(OS_LAYOUT.shapes.map((each) => [each.id, each.minWidthRem, each.minHeightRem, each.columnCount])).toEqual([
+      ['wide', 90, 50, 2],
+    ]);
+  });
+
+  it('列は、ターミナル（残り）と 39rem。行は、ディスクの高さ（60% まで）と、残り', () => {
+    expect(wide.columns).toBe('minmax(0, 1fr) 39rem');
+    expect(wide.rows).toBe('fit-content(60%) minmax(0, 1fr)');
+    expect(wide.rowCount).toBe(2);
+  });
+
+  it('区画の場所と、割り当てと、読み上げの名前。標準モードの割り当ては無い', () => {
+    expect(wide.regions.map((r) => [r.id, r.column, r.row, r.label])).toEqual([
+      ['terminal', [1, 2], [1, 3], 'main'],
+      ['disk', [2, 3], [1, 2], undefined],
+      ['side', [2, 3], [2, 3], 'other'],
+    ]);
+    expect(region(wide, 'terminal').slots).toEqual({ standard: [], cpm: ['terminal', 'explain', 'source'] });
+    expect(region(wide, 'disk').slots).toEqual({ standard: [], cpm: ['disk'] });
+    expect(region(wide, 'side').slots).toEqual({
+      standard: [],
+      cpm: ['disassembly', 'cpu', 'memory', 'stack', 'devices'],
+    });
+  });
+
+  it('標準モードでも選べることにすると、表の誤り（置き場所が割り当てられていない）', () => {
+    const both: LayoutDef = { ...OS_LAYOUT, modes: ['standard', 'cpm'] };
+    const problems = layoutProblems(both);
+    expect(problems).toContain('os/wide: explain is assigned 0 times in standard mode');
+    expect(problems).toContain('os/wide/terminal: empty in standard mode');
+    expect(problems.filter((problem) => problem.includes('cpm mode'))).toEqual([]);
+  });
+});
+
+describe('選べる並び', () => {
+  it('並びの表は、デバッグ用・CPU の学習用・OS の操作用の順。どれも誤りは無い', () => {
+    expect(LAYOUTS.map((layout) => layout.id)).toEqual(['debug', 'learn', 'os']);
+    expect(LAYOUTS).toEqual([DEBUG_LAYOUT, LEARN_LAYOUT, OS_LAYOUT]);
+    for (const layout of LAYOUTS) {
+      expect(layoutProblems(layout)).toEqual([]);
+    }
+  });
+
+  it('標準モードは OS の操作用を出さない。縦に積む並びは、いつも最後', () => {
+    expect(layoutChoices('standard')).toEqual(['debug', 'learn', 'stacked']);
+    expect(layoutChoices('cpm')).toEqual(['debug', 'learn', 'os', 'stacked']);
+  });
+
+  it('覚えた値が無いときは、デバッグ用', () => {
+    expect(DEFAULT_LAYOUT_CHOICE).toBe('debug');
+  });
+
+  it.each([
+    ['standard', 'debug', 'debug'],
+    ['standard', 'learn', 'learn'],
+    ['standard', 'stacked', 'stacked'],
+    ['standard', 'os', undefined],
+    ['cpm', 'os', 'os'],
+    ['cpm', 'learn', 'learn'],
+    ['cpm', 'stacked', 'stacked'],
+    ['standard', null, undefined],
+    ['cpm', '', undefined],
+    ['cpm', 'Debug', undefined],
+    ['cpm', 'wide', undefined],
+    ['standard', ' debug', undefined],
+  ] as const)('%s モードで %j → %s', (mode, value, expected) => {
+    expect(parseLayoutChoice(mode, value)).toBe(expected);
+  });
+
+  it('選んだ並びの表。縦に積む並びは、表を持たない', () => {
+    expect(layoutOf('debug')).toBe(DEBUG_LAYOUT);
+    expect(layoutOf('learn')).toBe(LEARN_LAYOUT);
+    expect(layoutOf('os')).toBe(OS_LAYOUT);
+    expect(layoutOf('stacked')).toBeUndefined();
+  });
 });
 
 describe('表を確かめる関数', () => {
@@ -129,7 +277,11 @@ describe('表を確かめる関数', () => {
     const broken = withRegions('medium', (regions) =>
       regions.map((r) => (r.id === 'cpu' ? { ...r, slots: { standard: ['cpu'], cpm: ['cpu', 'stack'] } } : r)),
     );
-    expect(layoutProblems(broken)).toEqual(['debug/medium: stack is assigned 2 times in cpm mode']);
+    // 区画に置き場所が 2 つになるので、読み上げの名前が無いことも、誤り。
+    expect(layoutProblems(broken)).toEqual([
+      'debug/medium: stack is assigned 2 times in cpm mode',
+      'debug/medium/cpu: no label in cpm mode',
+    ]);
   });
 
   it('ほかのモードの置き場所があったら、誤り', () => {
@@ -175,6 +327,43 @@ describe('表を確かめる関数', () => {
   it('同じ名前の区画が 2 つあったら、誤り', () => {
     const broken = withRegions('medium', (regions) => regions.map((r) => (r.id === 'cpu' ? { ...r, id: 'main' } : r)));
     expect(layoutProblems(broken)).toEqual(['debug/medium/main: same id twice']);
+  });
+
+  it('切り替えの区画に、読み上げの名前が無ければ、誤り（置き場所が 1 つの区画には、要らない）', () => {
+    const broken = withRegions('medium', (regions) =>
+      regions.map((r) => (r.id === 'main' ? { id: r.id, column: r.column, row: r.row, slots: r.slots } : r)),
+    );
+    expect(layoutProblems(broken)).toEqual([
+      'debug/medium/main: no label in standard mode',
+      'debug/medium/main: no label in cpm mode',
+    ]);
+    // 1 つのモードでだけ切り替えるなら、そのモードだけ。
+    const one = withRegions('wide', (regions) =>
+      regions.map((r): RegionDef => {
+        if (r.id === 'side') {
+          return { id: r.id, column: r.column, row: r.row, slots: { standard: ['stack', 'devices'], cpm: ['stack'] } };
+        }
+        return r.id === 'cpu' ? { ...r, slots: { standard: ['cpu'], cpm: ['cpu', 'devices'] }, label: 'other' } : r;
+      }),
+    );
+    expect(layoutProblems(one)).toEqual(['debug/wide/side: no label in standard mode']);
+  });
+
+  it('同じ形の中で、読み上げの名前が重なったら、誤り', () => {
+    const broken = withRegions('wide', (regions) =>
+      regions.map((r) => (r.id === 'side' ? { ...r, label: 'main' as const } : r)),
+    );
+    expect(layoutProblems(broken)).toEqual([
+      'debug/wide/side: label main twice in standard mode',
+      'debug/wide/side: label main twice in cpm mode',
+    ]);
+  });
+
+  it('置き場所が 1 つの区画どうしは、名前が無くても、同じでも、誤りではない', () => {
+    const same = withRegions('wide', (regions) =>
+      regions.map((r) => (r.id === 'explain' || r.id === 'code' ? { ...r, label: 'main' as const } : r)),
+    );
+    expect(layoutProblems(same)).toEqual([]);
   });
 
   it('空の区画があったら、誤り', () => {
@@ -228,6 +417,26 @@ describe('画面の大きさから、形を選ぶ', () => {
   it('CSS の問い合わせの文', () => {
     expect(shapeQuery(shape('wide'))).toBe('(min-width: 96rem) and (min-height: 50rem)');
     expect(shapeQuery(shape('medium'))).toBe('(min-width: 80rem) and (min-height: 50rem)');
+    expect(shapeQuery(shape('wide', OS_LAYOUT))).toBe('(min-width: 90rem) and (min-height: 50rem)');
+  });
+
+  it.each([
+    [96, 50, 'wide'],
+    [95.9375, 50, undefined], // 1535 px
+    [96, 49.9375, undefined], // 高さ 799 px
+    [120, 67.5, 'wide'],
+  ])('CPU の学習用: 幅 %f rem・高さ %f rem → %s', (width, height, expected) => {
+    expect(chooseShape(LEARN_LAYOUT, width, height)?.id).toBe(expected);
+  });
+
+  it.each([
+    [90, 50, 'wide'],
+    [89.9375, 50, undefined], // 1439 px
+    [90, 49.9375, undefined], // 高さ 799 px
+    [80, 60, undefined],
+    [120, 67.5, 'wide'],
+  ])('OS の操作用: 幅 %f rem・高さ %f rem → %s', (width, height, expected) => {
+    expect(chooseShape(OS_LAYOUT, width, height)?.id).toBe(expected);
   });
 });
 
@@ -368,13 +577,55 @@ describe('置き場所ごとの置き方', () => {
     }
   });
 
-  it('どの形・どのモードでも、すべての置き場所に置き方がある。区画ごとに、選ばれているものと、初めのものは 1 つずつ', () => {
-    for (const shape of DEBUG_LAYOUT.shapes) {
-      for (const mode of MODES) {
-        for (const recent of [[], ['memory'], ['stack', 'screen', 'disk']] as const) {
-          const placements = placeSlots(shape, mode, recent);
+  it('CPU の学習用・標準モード: 始めは、ソースとスタック。切り替えの行は、ソースとデバイスの前', () => {
+    expect(summary(shape('wide', LEARN_LAYOUT), 'standard', [])).toEqual({
+      source: 'code:TAL',
+      disassembly: 'code:T--',
+      memory: 'code:T--',
+      terminal: 'code:T--',
+      explain: 'explain:-AL',
+      stack: 'side:TA-',
+      devices: 'side:T-L',
+      screen: 'side:T--',
+      cpu: 'cpu:-AL',
+    });
+  });
+
+  it('CPU の学習用・CP/M モード: 始めは、逆アセンブルとスタック', () => {
+    expect(summary(shape('wide', LEARN_LAYOUT), 'cpm', [])).toEqual({
+      disassembly: 'code:TA-',
+      source: 'code:T-L',
+      memory: 'code:T--',
+      terminal: 'code:T--',
+      explain: 'explain:-AL',
+      stack: 'side:TA-',
+      devices: 'side:T-L',
+      disk: 'side:T--',
+      cpu: 'cpu:-AL',
+    });
+  });
+
+  it('OS の操作用: 始めは、ターミナルと逆アセンブル。切り替えの行は、解説と逆アセンブルの前', () => {
+    expect(summary(shape('wide', OS_LAYOUT), 'cpm', [])).toEqual({
+      terminal: 'terminal:TA-',
+      explain: 'terminal:T-L',
+      source: 'terminal:T--',
+      disk: 'disk:-AL',
+      disassembly: 'side:TAL',
+      cpu: 'side:T--',
+      memory: 'side:T--',
+      stack: 'side:T--',
+      devices: 'side:T--',
+    });
+  });
+
+  it('どの並び・どの形・選べるモードでも、すべての置き場所に置き方がある。区画ごとに、選ばれているものと、初めのものは 1 つずつ', () => {
+    for (const shape of LAYOUTS.flatMap((layout) => layout.shapes.map((each) => [each, layout.modes] as const))) {
+      for (const mode of shape[1]) {
+        for (const recent of [[], ['memory'], ['stack', 'screen', 'disk'], ['devices', 'source', 'cpu']] as const) {
+          const placements = placeSlots(shape[0], mode, recent);
           expect([...placements.keys()].sort()).toEqual([...MODE_SLOTS[mode]].sort());
-          for (const region of shape.regions) {
+          for (const region of shape[0].regions) {
             const inRegion = [...placements.values()].filter((placement) => placement.region === region);
             expect(inRegion).toHaveLength(region.slots[mode].length);
             expect(inRegion.filter((placement) => placement.active)).toHaveLength(1);
@@ -382,7 +633,7 @@ describe('置き場所ごとの置き方', () => {
             expect(inRegion.every((placement) => placement.tabbed === region.slots[mode].length > 1)).toBe(true);
           }
           expect(new Set([...placements].filter(([, placement]) => placement.active).map(([slot]) => slot))).toEqual(
-            visibleSlots(shape, mode, recent),
+            visibleSlots(shape[0], mode, recent),
           );
         }
       }

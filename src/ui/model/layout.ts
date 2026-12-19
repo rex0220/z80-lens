@@ -1,4 +1,4 @@
-// 画面の並びの定義の表と、どの並びを使うかの判定（docs/architecture.md SU2-3 (g)・(h)）。
+// 画面の並びの定義の表と、どの並びを使うかの判定（docs/architecture.md SU2-3 (g)・(h)、SU3-3）。
 //
 // React も DOM も使わない。データと、純粋な関数だけ。
 //
@@ -6,7 +6,8 @@
 // - **区画**（region）: 1 画面の並びの、格子のマス。置き場所を 1 つ以上割り当てる。複数を割り当てた区画は、
 //   1 つずつ切り替えて見る
 // - **形**（shape）: 画面の大きさで決まる、区画の組。どの形にも当てはまらない画面は、縦に積む並び
-// - **並び**（layout）: 形の組。今は、デバッグ用の 1 つ
+// - **並び**（layout）: 形の組。デバッグ用・CPU の学習用・OS の操作用の 3 つ。利用者は、これと「縦に積む」から
+//   選ぶ（縦に積む並びは、表を持たない）
 
 /** ボードのモード。 */
 export type BoardMode = 'standard' | 'cpm';
@@ -41,9 +42,19 @@ export const MODE_SLOTS: Readonly<Record<BoardMode, readonly SlotId[]>> = {
 /** 格子の線の番号の組（始まりの線、終わりの線。1 から数える。終わりは含まない）。 */
 export type Span = readonly [start: number, end: number];
 
+/**
+ * 区画の切り替えの行の、読み上げの名前（文言の鍵。docs/architecture.md SU3-3 (e)）。
+ *
+ * - `main`: 主なパネルの切り替え（左の列の、切り替えの区画）
+ * - `other`: ほかのパネルの切り替え
+ */
+export type RegionLabel = 'main' | 'other';
+
 /** 区画。 */
 export interface RegionDef {
   readonly id: string;
+  /** 切り替えの行の、読み上げの名前。置き場所が 2 つ以上ある区画には、必ず付ける（形の中で重ならない）。 */
+  readonly label?: RegionLabel;
   /** 格子の列（線の番号）。 */
   readonly column: Span;
   /** 格子の行（線の番号）。 */
@@ -70,9 +81,17 @@ export interface ShapeDef {
   readonly regions: readonly RegionDef[];
 }
 
+/** 表を持つ並びの名前（ブラウザに覚える値でもある）。 */
+export type LayoutId = 'debug' | 'learn' | 'os';
+
+/** 利用者が選ぶ並び。表を持つ並びと、縦に積む並び（`stacked`）。 */
+export type LayoutChoice = LayoutId | 'stacked';
+
 /** 並び。形は、条件のきびしい（広い）ものから並べる。 */
 export interface LayoutDef {
-  readonly id: string;
+  readonly id: LayoutId;
+  /** この並びを選べるモード。区画の割り当ては、このモードのものだけを使う。 */
+  readonly modes: readonly BoardMode[];
   readonly shapes: readonly ShapeDef[];
 }
 
@@ -95,6 +114,7 @@ const EXPLAIN_ROW = 'fit-content(45%)';
  */
 export const DEBUG_LAYOUT: LayoutDef = {
   id: 'debug',
+  modes: ['standard', 'cpm'],
   shapes: [
     {
       id: 'wide',
@@ -110,6 +130,7 @@ export const DEBUG_LAYOUT: LayoutDef = {
         { id: 'explain', column: [1, 2], row: [1, 2], slots: { standard: ['explain'], cpm: ['explain'] } },
         {
           id: 'main',
+          label: 'main',
           column: [1, 2],
           row: [2, 4],
           slots: {
@@ -120,6 +141,7 @@ export const DEBUG_LAYOUT: LayoutDef = {
         { id: 'code', column: [2, 3], row: [1, 3], slots: { standard: ['disassembly'], cpm: ['disassembly'] } },
         {
           id: 'side',
+          label: 'other',
           column: [2, 3],
           row: [3, 4],
           slots: { standard: ['stack', 'devices'], cpm: ['stack', 'devices'] },
@@ -139,6 +161,7 @@ export const DEBUG_LAYOUT: LayoutDef = {
         { id: 'explain', column: [1, 2], row: [1, 2], slots: { standard: ['explain'], cpm: ['explain'] } },
         {
           id: 'main',
+          label: 'main',
           column: [1, 2],
           row: [2, 3],
           slots: {
@@ -151,6 +174,120 @@ export const DEBUG_LAYOUT: LayoutDef = {
     },
   ],
 };
+
+/**
+ * CPU の学習用の並びの、解説の行の高さ: 中身の高さ。ただし、区画全体の高さの 65% まで（下の区画に、
+ * スタックの数行を残す。docs/architecture.md SU3-3 (b)）。
+ */
+const LEARN_EXPLAIN_ROW = 'fit-content(65%)';
+
+/**
+ * CPU の学習用の並び（docs/architecture.md SU3-3 (b)）。3 列の形（幅 1536 px 以上）だけ。
+ *
+ * 左にコード（標準モードはソース、CP/M モードは逆アセンブルから）、中に解説と、スタックほか、
+ * 右にフラグとレジスタ（幅 35rem でも、レジスタは 2 列のまま）。解説とコードを横に並べる。
+ */
+export const LEARN_LAYOUT: LayoutDef = {
+  id: 'learn',
+  modes: ['standard', 'cpm'],
+  shapes: [
+    {
+      id: 'wide',
+      minWidthRem: 96,
+      minHeightRem: MIN_HEIGHT_REM,
+      columns: 'minmax(0, 1fr) 37rem 35rem',
+      columnCount: 3,
+      rows: `${LEARN_EXPLAIN_ROW} minmax(0, 1fr)`,
+      rowCount: 2,
+      regions: [
+        {
+          id: 'code',
+          label: 'main',
+          column: [1, 2],
+          row: [1, 3],
+          slots: {
+            standard: ['source', 'disassembly', 'memory', 'terminal'],
+            cpm: ['disassembly', 'source', 'memory', 'terminal'],
+          },
+        },
+        { id: 'explain', column: [2, 3], row: [1, 2], slots: { standard: ['explain'], cpm: ['explain'] } },
+        {
+          id: 'side',
+          label: 'other',
+          column: [2, 3],
+          row: [2, 3],
+          slots: { standard: ['stack', 'devices', 'screen'], cpm: ['stack', 'devices', 'disk'] },
+        },
+        { id: 'cpu', column: [3, 4], row: [1, 3], slots: { standard: ['cpu'], cpm: ['cpu'] } },
+      ],
+    },
+  ],
+};
+
+/**
+ * OS の操作用の並びの、ディスクの行の高さ: 中身の高さ。ただし、区画全体の高さの 60% まで
+ * （docs/architecture.md SU3-3 (c)）。
+ */
+const OS_DISK_ROW = 'fit-content(60%)';
+
+/**
+ * OS の操作用の並び（CP/M モードだけ。docs/architecture.md SU3-3 (c)）。2 列の形（幅 1440 px 以上）だけ。
+ *
+ * 左にターミナル（80 桁が、横にスクロールせずに入る幅）、右にディスクと、ほかのパネル。
+ */
+export const OS_LAYOUT: LayoutDef = {
+  id: 'os',
+  modes: ['cpm'],
+  shapes: [
+    {
+      id: 'wide',
+      minWidthRem: 90,
+      minHeightRem: MIN_HEIGHT_REM,
+      columns: 'minmax(0, 1fr) 39rem',
+      columnCount: 2,
+      rows: `${OS_DISK_ROW} minmax(0, 1fr)`,
+      rowCount: 2,
+      regions: [
+        {
+          id: 'terminal',
+          label: 'main',
+          column: [1, 2],
+          row: [1, 3],
+          slots: { standard: [], cpm: ['terminal', 'explain', 'source'] },
+        },
+        { id: 'disk', column: [2, 3], row: [1, 2], slots: { standard: [], cpm: ['disk'] } },
+        {
+          id: 'side',
+          label: 'other',
+          column: [2, 3],
+          row: [2, 3],
+          slots: { standard: [], cpm: ['disassembly', 'cpu', 'memory', 'stack', 'devices'] },
+        },
+      ],
+    },
+  ],
+};
+
+/** 表を持つ並び（選ぶ欄に出す順）。 */
+export const LAYOUTS: readonly LayoutDef[] = [DEBUG_LAYOUT, LEARN_LAYOUT, OS_LAYOUT];
+
+/** 覚えた値が無いときの並び（v1.9.0 と同じ。docs/architecture.md SU3-6 の 7）。 */
+export const DEFAULT_LAYOUT_CHOICE: LayoutChoice = 'debug';
+
+/** そのモードで選べる並び（選ぶ欄に出す順。縦に積む並びは、いつも最後）。 */
+export function layoutChoices(mode: BoardMode): readonly LayoutChoice[] {
+  return [...LAYOUTS.filter((layout) => layout.modes.includes(mode)).map((layout) => layout.id), 'stacked'];
+}
+
+/** 文字列が、そのモードで選べる並びの名前なら、その名前。そうでなければ `undefined`。 */
+export function parseLayoutChoice(mode: BoardMode, value: string | null): LayoutChoice | undefined {
+  return layoutChoices(mode).find((choice) => choice === value);
+}
+
+/** 選んだ並びの表。縦に積む並びは `undefined`（表を持たない）。 */
+export function layoutOf(choice: LayoutChoice): LayoutDef | undefined {
+  return LAYOUTS.find((layout) => layout.id === choice);
+}
 
 /**
  * 画面の大きさから、使う形を選ぶ。どの形にも当てはまらなければ `undefined`（縦に積む並び）。
@@ -277,7 +414,9 @@ function overlaps(a: Span, b: Span): boolean {
  *
  * - 形は、条件のきびしいものから並んでいる（後ろの形が、前の形に隠れない）
  * - 区画は、格子の中に収まり、重ならない
- * - どのモードでも、そのモードの置き場所が、ちょうど 1 回ずつ割り当てられている（ほかのモードの置き場所は無い）
+ * - 並びを選べるモードでは、そのモードの置き場所が、ちょうど 1 回ずつ割り当てられている（ほかのモードの置き場所は
+ *   無い）。選べないモード（OS の操作用の標準モード）は見ない
+ * - 置き場所が 2 つ以上ある区画（切り替えの行を出す区画）には、読み上げの名前があり、形の中で重ならない
  */
 export function layoutProblems(layout: LayoutDef): readonly string[] {
   const problems: string[] = [];
@@ -307,7 +446,7 @@ export function layoutProblems(layout: LayoutDef): readonly string[] {
         }
       }
     });
-    for (const mode of ['standard', 'cpm'] as const) {
+    for (const mode of layout.modes) {
       const assigned = shape.regions.flatMap((region) => region.slots[mode]);
       for (const slot of MODE_SLOTS[mode]) {
         const count = assigned.filter((other) => other === slot).length;
@@ -320,9 +459,20 @@ export function layoutProblems(layout: LayoutDef): readonly string[] {
           problems.push(`${name}: ${slot} does not exist in ${mode} mode`);
         }
       }
+      const labels: RegionLabel[] = [];
       for (const region of shape.regions) {
         if (region.slots[mode].length === 0) {
           problems.push(`${name}/${region.id}: empty in ${mode} mode`);
+        }
+        if (region.slots[mode].length < 2) {
+          continue;
+        }
+        if (region.label === undefined) {
+          problems.push(`${name}/${region.id}: no label in ${mode} mode`);
+        } else if (labels.includes(region.label)) {
+          problems.push(`${name}/${region.id}: label ${region.label} twice in ${mode} mode`);
+        } else {
+          labels.push(region.label);
         }
       }
     }
