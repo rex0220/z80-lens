@@ -418,7 +418,7 @@ const MEDIUM_TAB_LABELS: Readonly<Record<BoardMode, readonly string[]>> = {
 };
 
 describe.each(MODES)('1 画面の並び: 2 列の形（%s）', (mode) => {
-  // 幅 1280〜1535 px の画面（3 列の条件には当てはまらず、2 列の条件にだけ当てはまる）。
+  // 幅 1280〜1439 px の画面（デバッグ用の 2 列の条件にだけ当てはまる。1440 px からは、OS 用の条件にも当てはまる）。
   beforeEach(() => {
     media.install([MEDIUM_QUERY]);
   });
@@ -1305,7 +1305,7 @@ describe('CP/M モード: OS の操作用を覚えていれば（docs/architectu
 
   it('OS 用の表の格子と区画。始めは、ターミナルと逆アセンブル', async () => {
     storeChoice('cpm', 'os');
-    // 幅 1440〜1535 px の画面（OS 用の条件にだけ当てはまる）。
+    // 幅 1440〜1535 px の画面（OS 用と、デバッグ用の 2 列の条件に当てはまる。学習用の条件には当てはまらない）。
     media.install([OS_QUERY, MEDIUM_QUERY]);
     await renderMode('cpm');
     expect(page().getAttribute('data-layout-choice')).toBe('os');

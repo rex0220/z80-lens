@@ -83,8 +83,14 @@ const select = (name = '並び'): HTMLSelectElement => screen.getByRole('combobo
 const note = (): HTMLElement | null => document.querySelector('[data-layout-note]');
 const tab = (id: string): HTMLElement => only(`[data-slot-tab="${id}"]`);
 
+/** 選ぶ欄で選ぶ。値を入れるだけでは、選べない選択肢でも入ってしまうので、先に、選べる状態かを確かめる。 */
 function choose(value: LayoutChoice): void {
-  fireEvent.change(select(), { target: { value } });
+  const box = select();
+  expect(box.disabled).toBe(false);
+  expect(Array.from(box.options, (option) => [option.value, option.disabled]).filter(([name]) => name === value)).toEqual([
+    [value, false],
+  ]);
+  fireEvent.change(box, { target: { value } });
 }
 
 /** 区画の切り替えの行で、選ばれているもの（`1`）と、いないもの（`0`）。 */
@@ -199,7 +205,7 @@ describe.each(MODES)('並びの選ぶ欄（%s）', (mode) => {
   });
 
   it('入らない画面では、縦に積み、隣に文を出して、選ぶ欄の説明にする。選ぶ欄は、選んだまま', async () => {
-    // 幅 1280〜1535 px（デバッグ用の 2 列にだけ入る）。
+    // 幅 1280〜1439 px（デバッグ用の 2 列にだけ入る）。
     media.install([MEDIUM_QUERY]);
     await renderMode(mode);
     expect(layout()).toEqual(['debug', 'medium', DEBUG_LAYOUT.shapes[1]!.columns]);
@@ -240,21 +246,56 @@ describe.each(MODES)('並びの選ぶ欄（%s）', (mode) => {
     expect(select('Layout').getAttribute('aria-describedby')).toBe(note()?.id);
   });
 
-  it('連続実行のあいだも、並びを替えられる（止まらない）', async () => {
+  it('連続実行のあいだも、並びを替えられる（止まらず、替えた後も命令が進む。選ぶだけでは、進めない）', async () => {
     const { workbench, clock } = await renderMode(mode);
     act(() => {
       workbench.run();
       clock.frames(3);
     });
     expect(workbench.getSnapshot().running).toBe(true);
-    choose('learn');
-    act(() => clock.frames(3));
-    expect(workbench.getSnapshot().running).toBe(true);
-    expect(layout()).toEqual(['learn', 'wide', LEARN_LAYOUT.shapes[0]!.columns]);
-    choose('stacked');
-    act(() => clock.frames(3));
-    expect(workbench.getSnapshot().running).toBe(true);
+    // デバッグ用で始まるので、ほかの並びを順に選んでから、デバッグ用に戻す。
+    const order: readonly LayoutChoice[] = [...OPTIONS[mode].filter((choice) => choice !== 'debug'), 'debug'];
+    for (const next of order) {
+      const before = workbench.getSnapshot();
+      choose(next);
+      expect(page().getAttribute('data-layout-choice')).toBe(next);
+      expect(workbench.getSnapshot().totalSteps).toBe(before.totalSteps);
+      act(() => clock.frames(3));
+      const after = workbench.getSnapshot();
+      expect([next, after.running, after.totalSteps > before.totalSteps]).toEqual([next, true, true]);
+    }
+    expect(layout()).toEqual(['debug', 'wide', DEBUG_LAYOUT.shapes[0]!.columns]);
     act(() => workbench.pause());
+  });
+
+  it('覚えた並びが入らなくなっても、また入っても、書かない（同じ値も書き直さない）', async () => {
+    const key = LAYOUT_STORAGE_KEYS[mode];
+    const cases: readonly [LayoutChoice, readonly string[], readonly string[]][] =
+      mode === 'cpm'
+        ? [
+            ['learn', ALL, [MEDIUM_QUERY, OS_QUERY]],
+            ['os', [MEDIUM_QUERY, OS_QUERY], [MEDIUM_QUERY]],
+          ]
+        : [['learn', ALL, [MEDIUM_QUERY, OS_QUERY]]];
+    for (const [stored, fits, tooSmall] of cases) {
+      cleanup();
+      localStorage.setItem(key, stored);
+      media.install(fits);
+      const setItem = vi.spyOn(localStorage, 'setItem');
+      const writes = (): unknown[] => setItem.mock.calls.filter(([name]) => name.startsWith('z80-lens.layout'));
+      await renderMode(mode);
+      expect(layout()[0]).toBe(stored);
+      expect(layout()[1]).toBe('wide');
+      media.set(tooSmall);
+      expect(layout()[1]).toBe('stacked');
+      expect(note()).not.toBeNull();
+      media.set([]);
+      media.set(fits);
+      expect(layout()[1]).toBe('wide');
+      expect(note()).toBeNull();
+      expect([stored, writes()]).toEqual([stored, []]);
+      setItem.mockRestore();
+    }
   });
 });
 

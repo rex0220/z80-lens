@@ -11,7 +11,7 @@ import type { BoardMode, LayoutChoice, SlotId } from '../../../src/ui/model/layo
 import { BoardMain, BoardPage, Slot } from '../../../src/ui/panels/Slot';
 import { FakeMedia, MEDIUM_QUERY, OS_QUERY, WIDE_QUERY } from '../../helpers/fake-media';
 
-// 選んだ並びで、枠を作ること（docs/architecture.md SU3-3 (a)・(f)）。選ぶ欄は、まだ無いので、並びを外から渡す
+// 選んだ並びで、枠を作ること（docs/architecture.md SU3-3 (a)・(f)）。選ぶ欄とは別に、並びを外から渡す
 // 小さな画面で、枠のフックと置き場所を確かめる（中身は、置き場所ごとのボタン 1 つ）。
 
 const MODES: readonly BoardMode[] = ['standard', 'cpm'];
@@ -273,6 +273,45 @@ describe('選んだ並びを覚えること（useLayoutChoice）', () => {
     view.unmount();
     render(<Probe mode={mode} />);
     expect(current()).toBe('debug');
+  });
+
+  it.each(MODES)('覚えた値を読むのは、画面を作る時だけ（選ぶ・描き直す・画面の大きさが変わる時は、読まない）（%s）', (mode) => {
+    function ChoiceBoard() {
+      const [choice, choose] = useLayoutChoice(mode);
+      return (
+        <>
+          <Board mode={mode} choice={choice} />
+          <button type="button" data-choose="learn" onClick={() => choose('learn')}>
+            learn
+          </button>
+        </>
+      );
+    }
+    const key = LAYOUT_STORAGE_KEYS[mode];
+    localStorage.setItem(key, 'stacked');
+    const getItem = vi.spyOn(localStorage, 'getItem');
+    const reads = (): number => getItem.mock.calls.filter(([name]) => name === key).length;
+    const view = render(<ChoiceBoard />);
+    expect(page().getAttribute('data-layout-choice')).toBe('stacked');
+    expect(reads()).toBe(1);
+
+    view.rerender(<ChoiceBoard />);
+    fireEvent.click(only('[data-choose="learn"]'));
+    expect(page().getAttribute('data-layout-choice')).toBe('learn');
+    expect(page().getAttribute('data-layout')).toBe('wide');
+    // 学習用の形が入らなくなって、また入る。
+    media.set([MEDIUM_QUERY]);
+    expect(page().getAttribute('data-layout')).toBe('stacked');
+    media.set(ALL);
+    expect(page().getAttribute('data-layout')).toBe('wide');
+    view.rerender(<ChoiceBoard />);
+    expect(reads()).toBe(1);
+
+    // 作り直せば、読む。
+    view.unmount();
+    render(<ChoiceBoard />);
+    expect(reads()).toBe(2);
+    expect(page().getAttribute('data-layout-choice')).toBe('learn');
   });
 
   it('書けなくても、その画面のあいだは、選んだ並びのまま', () => {

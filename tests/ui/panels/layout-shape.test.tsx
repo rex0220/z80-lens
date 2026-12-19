@@ -305,8 +305,11 @@ describe('並びが無いとき・並びを替えたとき（docs/architecture.m
     expect(shown()).toBe('wide');
     expect(columns()).toBe(LEARN_LAYOUT.shapes[0]!.columns);
     expect(columns()).not.toBe(DEBUG_LAYOUT.shapes[0]!.columns);
-    expect(lists.map((list) => list.media)).toHaveLength(3);
-    expect(listening().map((list) => list.media)).toEqual([WIDE]);
+    expect(lists.map((list) => list.media)).toEqual([WIDE, MEDIUM, WIDE]);
+    // 聞くのは、学習用の新しい問い合わせ（同じ条件の、デバッグ用の古い問い合わせではない）。
+    expect(listening()).toHaveLength(1);
+    expect(listening()[0]).toBe(lists[2]);
+    expect(lists.map((list) => list.listeners.size)).toEqual([0, 0, 1]);
 
     view.rerender(<LayoutProbe layout={undefined} />);
     expect(shown()).toBe('stacked');
@@ -317,6 +320,7 @@ describe('並びが無いとき・並びを替えたとき（docs/architecture.m
     view.rerender(<LayoutProbe layout={OS_LAYOUT} />);
     expect(shown()).toBe('stacked');
     expect(listening().map((list) => list.media)).toEqual([OS_WIDE]);
+    expect(listening()[0]).toBe(lists[3]);
     setMatching([OS_WIDE]);
     expect(shown()).toBe('wide');
     expect(columns()).toBe(OS_LAYOUT.shapes[0]!.columns);
@@ -346,5 +350,7 @@ describe('並びが無いとき・並びを替えたとき（docs/architecture.m
     expect(shown()).toBe('medium');
     expect(lists).toHaveLength(5);
     expect(listening().map((list) => list.media).sort()).toEqual([MEDIUM, WIDE].sort());
+    // 聞くのは、作り直した 2 つ（学習用の、同じ条件の問い合わせではない）。
+    expect(lists.map((list) => list.listeners.size)).toEqual([0, 0, 0, 1, 1]);
   });
 });

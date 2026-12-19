@@ -9,24 +9,32 @@ import type { BoardMode } from '../../src/ui/model/layout';
 
 interface FakeBrowser extends LayoutBrowser {
   readonly stored: Map<string, string>;
+  /** localStorage を呼んだ順（`get キー`・`set キー 値`）。例外を出した呼び出しも入る。 */
+  readonly calls: string[];
 }
 
 function fakeBrowser(stored: Readonly<Record<string, string>> = {}, mode: 'ok' | 'access' | 'calls' = 'ok'): FakeBrowser {
   const map = new Map(Object.entries(stored));
+  const calls: string[] = [];
   const fail = (): never => {
     throw new Error('SecurityError: storage is disabled');
   };
-  const storage: Pick<Storage, 'getItem' | 'setItem'> =
-    mode === 'calls'
-      ? { getItem: fail, setItem: fail }
-      : {
-          getItem: (key) => map.get(key) ?? null,
-          setItem: (key, value) => {
-            map.set(key, value);
-          },
-        };
+  const storage: Pick<Storage, 'getItem' | 'setItem'> = {
+    getItem: (key) => {
+      calls.push(`get ${key}`);
+      return mode === 'calls' ? fail() : (map.get(key) ?? null);
+    },
+    setItem: (key, value) => {
+      calls.push(`set ${key} ${value}`);
+      if (mode === 'calls') {
+        fail();
+      }
+      map.set(key, value);
+    },
+  };
   return {
     stored: map,
+    calls,
     get localStorage(): Pick<Storage, 'getItem' | 'setItem'> {
       return mode === 'access' ? fail() : storage;
     },
@@ -73,13 +81,33 @@ describe('readLayoutChoice', () => {
     const browser = fakeBrowser({ [LAYOUT_STORAGE_KEYS.cpm]: 'learn', [LAYOUT_STORAGE_KEYS.standard]: 'stacked' });
     expect(readLayoutChoice('standard', browser)).toBe('stacked');
     expect(readLayoutChoice('cpm', browser)).toBe('learn');
+    expect(browser.calls).toEqual([`get ${LAYOUT_STORAGE_KEYS.standard}`, `get ${LAYOUT_STORAGE_KEYS.cpm}`]);
     expect(readLayoutChoice('standard', fakeBrowser({ [LAYOUT_STORAGE_KEYS.cpm]: 'learn' }))).toBe('debug');
     expect(readLayoutChoice('cpm', fakeBrowser({ [LAYOUT_STORAGE_KEYS.standard]: 'learn' }))).toBe('debug');
   });
 
-  it.each(MODES)('localStorage が例外を出したら、デバッグ用（%s）', (mode) => {
-    expect(readLayoutChoice(mode, fakeBrowser({}, 'access'))).toBe('debug');
-    expect(readLayoutChoice(mode, fakeBrowser({ [LAYOUT_STORAGE_KEYS[mode]]: 'learn' }, 'calls'))).toBe('debug');
+  it.each(MODES)('読むのは、そのモードのキーを 1 回だけ。読むだけでは、書かない（直さない）（%s）', (mode) => {
+    const key = LAYOUT_STORAGE_KEYS[mode];
+    const other = LAYOUT_STORAGE_KEYS[mode === 'standard' ? 'cpm' : 'standard'];
+    for (const value of [undefined, 'learn', 'stacked', 'os', 'Learn', '']) {
+      const initial: Record<string, string> = { [other]: 'learn' };
+      if (value !== undefined) {
+        initial[key] = value;
+      }
+      const browser = fakeBrowser(initial);
+      readLayoutChoice(mode, browser);
+      expect([value, browser.calls]).toEqual([value, [`get ${key}`]]);
+      expect(Object.fromEntries(browser.stored)).toEqual(initial);
+    }
+  });
+
+  it.each(MODES)('localStorage が例外を出したら、デバッグ用。やり直さず、ほかのキーも読まない（%s）', (mode) => {
+    const access = fakeBrowser({}, 'access');
+    expect(readLayoutChoice(mode, access)).toBe('debug');
+    expect(access.calls).toEqual([]);
+    const calls = fakeBrowser({ [LAYOUT_STORAGE_KEYS.standard]: 'learn', [LAYOUT_STORAGE_KEYS.cpm]: 'learn' }, 'calls');
+    expect(readLayoutChoice(mode, calls)).toBe('debug');
+    expect(calls.calls).toEqual([`get ${LAYOUT_STORAGE_KEYS[mode]}`]);
   });
 });
 
@@ -93,6 +121,14 @@ describe('rememberLayoutChoice', () => {
     }
   });
 
+  it.each(MODES)('覚える時は、そのモードのキーに 1 回書くだけ（前の値を読まない。同じ値でも書く）（%s）', (mode) => {
+    const key = LAYOUT_STORAGE_KEYS[mode];
+    const browser = fakeBrowser({ [key]: 'learn' });
+    rememberLayoutChoice(mode, 'learn', browser);
+    rememberLayoutChoice(mode, 'stacked', browser);
+    expect(browser.calls).toEqual([`set ${key} learn`, `set ${key} stacked`]);
+  });
+
   it('ほかのモードの値は、変えない', () => {
     const browser = fakeBrowser({ [LAYOUT_STORAGE_KEYS.cpm]: 'os' });
     rememberLayoutChoice('standard', 'learn', browser);
@@ -100,8 +136,10 @@ describe('rememberLayoutChoice', () => {
     expect(browser.stored.get(LAYOUT_STORAGE_KEYS.standard)).toBe('learn');
   });
 
-  it('localStorage が例外を出しても落ちない', () => {
+  it('localStorage が例外を出しても落ちない。やり直さない', () => {
     expect(() => rememberLayoutChoice('standard', 'learn', fakeBrowser({}, 'access'))).not.toThrow();
-    expect(() => rememberLayoutChoice('cpm', 'os', fakeBrowser({}, 'calls'))).not.toThrow();
+    const browser = fakeBrowser({}, 'calls');
+    expect(() => rememberLayoutChoice('cpm', 'os', browser)).not.toThrow();
+    expect(browser.calls).toEqual([`set ${LAYOUT_STORAGE_KEYS.cpm} os`]);
   });
 });
