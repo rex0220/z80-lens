@@ -743,6 +743,35 @@ describe('言語', () => {
   });
 });
 
+describe('並び（docs/architecture.md SU3-3 (f)）', () => {
+  const layoutSelect = (): HTMLSelectElement => screen.getByRole('combobox', { name: '並び' }) as HTMLSelectElement;
+  const choice = (): string | null | undefined =>
+    document.querySelector('[data-layout]')?.getAttribute('data-layout-choice');
+
+  it('モードごとに覚える。モードを切り替えると、切り替えた先のモードで覚えた並び', async () => {
+    localStorage.setItem('z80-lens.layout.cpm', 'os');
+    await renderShell();
+    expect(layoutSelect().value).toBe('debug');
+    fireEvent.change(layoutSelect(), { target: { value: 'learn' } });
+    expect(choice()).toBe('learn');
+
+    await enterCpm();
+    expect(layoutSelect().value).toBe('os');
+    expect(choice()).toBe('os');
+    fireEvent.change(layoutSelect(), { target: { value: 'stacked' } });
+
+    fireEvent.click(modeButton('標準'));
+    expect(pressedMode()).toEqual(['標準']);
+    expect(layoutSelect().value).toBe('learn');
+    expect(choice()).toBe('learn');
+    expect(localStorage.getItem('z80-lens.layout.standard')).toBe('learn');
+    expect(localStorage.getItem('z80-lens.layout.cpm')).toBe('stacked');
+
+    await enterCpm();
+    expect(layoutSelect().value).toBe('stacked');
+  });
+});
+
 describe('CP/M モードでサンプルを選ぶ', () => {
   it('どのサンプルも選んでいない。選ぶと、切り替えるかを確かめる（まだ何も変えない）', async () => {
     const { standard } = await renderShell({ source: EDITED });

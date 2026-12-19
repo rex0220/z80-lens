@@ -21,6 +21,7 @@ import { FlagPanel } from './panels/FlagPanel';
 import { HexLoadNotice } from './panels/HexLoadNotice';
 import { HexOpenButton } from './panels/HexOpenButton';
 import { LangToggle } from './panels/LangToggle';
+import { LayoutSelect } from './panels/LayoutSelect';
 import { RegisterPanel } from './panels/RegisterPanel';
 import { SampleSelect } from './panels/SampleSelect';
 import { ScreenPanel } from './panels/ScreenPanel';
@@ -81,7 +82,7 @@ export function App({
   const snapshot = useWorkbench(workbench);
   const inPast = isInPast(snapshot.history);
   const langState = useLangState(initialLang, onLangChange);
-  const [layoutChoice] = useLayoutChoice('standard');
+  const [layoutChoice, chooseLayout] = useLayoutChoice('standard');
   const frame = useLayoutFrame('standard', layoutChoice);
   const [notice, setNotice] = useState(startupNotice);
   // サンプルの選択の確かめ。URL のソースの確かめと、一度に 1 つだけ出す（docs/architecture.md S1-4 (g)）。
@@ -149,6 +150,7 @@ export function App({
                 onScreenSample={openScreenForSample}
               />
               <HexOpenButton onFiles={loadHexFiles} />
+              <LayoutSelect mode="standard" choice={layoutChoice} onChoose={chooseLayout} />
               {modeControl}
               <LangToggle />
             </div>

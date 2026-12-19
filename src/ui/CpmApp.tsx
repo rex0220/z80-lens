@@ -19,6 +19,7 @@ import { DiskPanel } from './panels/DiskPanel';
 import { ExplainPanel } from './panels/ExplainPanel';
 import { FlagPanel } from './panels/FlagPanel';
 import { LangToggle } from './panels/LangToggle';
+import { LayoutSelect } from './panels/LayoutSelect';
 import { ModeToggle } from './panels/ModeToggle';
 import { RegisterPanel } from './panels/RegisterPanel';
 import { BoardMain, BoardPage, Slot, SlotRow } from './panels/Slot';
@@ -80,7 +81,7 @@ export function CpmApp({ workbench, initialLang, onLangChange, onLeave, startupH
   const snapshot = useWorkbench(workbench);
   const inPast = isInPast(snapshot.history);
   const langState = useLangState(initialLang, onLangChange);
-  const [layoutChoice] = useLayoutChoice('cpm');
+  const [layoutChoice, chooseLayout] = useLayoutChoice('cpm');
   const frame = useLayoutFrame('cpm', layoutChoice);
   const [pending, setPending] = useState<PendingSwitch>();
   const [dropNotice, setDropNotice] = useState(false);
@@ -168,6 +169,7 @@ export function CpmApp({ workbench, initialLang, onLangChange, onLeave, startupH
                 onOpen={(id) => onLeave({ kind: 'sample', id })}
                 diskDirty={diskDirty}
               />
+              <LayoutSelect mode="cpm" choice={layoutChoice} onChoose={chooseLayout} />
               <ModeToggle mode="cpm" onSelect={(_mode, opener) => leave(opener)} />
               <LangToggle />
             </div>

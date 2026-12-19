@@ -709,6 +709,20 @@ export const en = {
       /** もう 1 つの、切り替えの区画。 */
       other: 'Other panels',
     },
+    /** 並びの選ぶ欄（docs/architecture.md SU3-3 (g)）。 */
+    choice: {
+      /** 選ぶ欄の、見える名前。 */
+      label: 'Layout',
+      /** 選べる並びの名前（並びの名前ごと）。 */
+      options: {
+        debug: 'Debug',
+        learn: 'CPU learning',
+        os: 'OS',
+        stacked: 'Stacked',
+      },
+      /** 選んだ並びが画面に入らず、縦に積んでいるときの文（選ぶ欄の説明）。 */
+      tooSmall: 'Stacked: the window is too small',
+    },
   },
 
   /** 命令の解説の帯の、画面の文（docs/architecture.md S2b-6）。 */

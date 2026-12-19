@@ -162,12 +162,13 @@ describe.each(MODES)('操作の帯の骨組み（%s）', (mode) => {
       '検索',
       'ウォッチポイント',
     ]);
-    // 題の部分のもの（サンプル・HEX・モード・言語）は、この順で、すべて、実行の操作より前。
-    // （`input:file` は、「Intel HEX を開く…」のボタンが開く、見えない入力。）
+    // 題の部分のもの（サンプル・HEX・並び・モード・言語）は、この順で、すべて、実行の操作より前。
+    // （`input:file` は、「Intel HEX を開く…」のボタンが開く、見えない入力。並びの選ぶ欄は、モードの
+    // 切り替えのすぐ前。docs/architecture.md SU3-3 (a)。）
     expect(order.slice(0, start)).toEqual(
       mode === 'cpm'
-        ? ['select', '標準', 'CP/M', 'JA', 'EN']
-        : ['select', 'Intel HEX を開く…', 'input:file', '標準', 'CP/M', 'JA', 'EN'],
+        ? ['select', 'select', '標準', 'CP/M', 'JA', 'EN']
+        : ['select', 'Intel HEX を開く…', 'input:file', 'select', '標準', 'CP/M', 'JA', 'EN'],
     );
     const title = part('title');
     for (const element of Array.from(title.querySelectorAll('button, select, input'))) {

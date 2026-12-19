@@ -543,6 +543,16 @@ export const ja: Messages = {
       main: '主なパネルの切り替え',
       other: 'ほかのパネルの切り替え',
     },
+    choice: {
+      label: '並び',
+      options: {
+        debug: 'デバッグ',
+        learn: 'CPU の学習',
+        os: 'OS の操作',
+        stacked: '縦に積む',
+      },
+      tooSmall: '画面が小さいので、縦に積んでいます',
+    },
   },
 
   explainPanel: {
