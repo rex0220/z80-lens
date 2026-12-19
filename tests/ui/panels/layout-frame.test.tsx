@@ -19,6 +19,7 @@ import { FakeMedia, MEDIUM_QUERY, WIDE_QUERY } from '../../helpers/fake-media';
 
 const KIT = buildCpmKit(CPM_PARTS);
 const WIDE = DEBUG_LAYOUT.shapes[0]!;
+const MEDIUM = DEBUG_LAYOUT.shapes[1]!;
 const MODES: readonly BoardMode[] = ['standard', 'cpm'];
 
 /** 0x0000: XOR A / 0x0001: INC A / 0x0002: OUT (0x10),A / 0x0004: JR 0x0001 */
@@ -102,13 +103,6 @@ describe.each(MODES)('縦に積む並びのまま（%s）', (mode) => {
     expect(tabLists()).toHaveLength(0);
     expect(document.querySelectorAll('[inert]')).toHaveLength(0);
     expect(document.querySelectorAll('[role="tabpanel"]')).toHaveLength(0);
-  });
-
-  it('幅 1280〜1535 px の条件だけに当てはまる画面は、まだ、縦に積む並び（2 列の形は、ステップ 5）', async () => {
-    media.install([MEDIUM_QUERY]);
-    await renderMode(mode);
-    expect(page().getAttribute('data-layout')).toBe('stacked');
-    expect(tabLists()).toHaveLength(0);
   });
 
   it('問い合わせの口が無い環境では、縦に積む並び', async () => {
@@ -356,6 +350,151 @@ describe.each(MODES)('1 画面の並び: 3 列の形（%s）', (mode) => {
       expect(selected('main')).toBe('1000');
       expect(document.activeElement).toBe(first);
     }
+  });
+});
+
+/** 2 列の形の、切り替えの行の文（日本語）。表の順。 */
+const MEDIUM_TAB_LABELS: Readonly<Record<BoardMode, readonly string[]>> = {
+  standard: ['ソース', '逆アセンブル', 'UART ターミナル', 'メモリ', 'スタック', 'デバイス', '画面とキー'],
+  cpm: ['UART ターミナル', '逆アセンブル', 'メモリ', 'スタック', 'デバイス', 'ディスク', 'ソース'],
+};
+
+describe.each(MODES)('1 画面の並び: 2 列の形（%s）', (mode) => {
+  // 幅 1280〜1535 px の画面（3 列の条件には当てはまらず、2 列の条件にだけ当てはまる）。
+  beforeEach(() => {
+    media.install([MEDIUM_QUERY]);
+  });
+
+  /** 始めに選ばれている置き場所（標準モードはソース、CP/M モードはターミナル）。 */
+  const first: SlotId = mode === 'standard' ? 'source' : 'terminal';
+
+  it('<main> は 2 列の格子。左の列に、解説と、切り替えて見る区画。右の列に、フラグとレジスタ', async () => {
+    await renderMode(mode);
+    expect(page().getAttribute('data-layout')).toBe('medium');
+    expect(page().getAttribute('class')).toBe(PAGE_FRAME);
+    expect(main().getAttribute('class')).toBe('grid min-h-0 flex-1 gap-3');
+    expect(main().style.gridTemplateColumns).toBe('minmax(0, 1fr) 39rem');
+    expect(main().style.gridTemplateRows).toBe('fit-content(45%) minmax(0, 1fr)');
+    for (const id of MODE_SLOTS[mode]) {
+      const element = slot(id);
+      const region = regionOf(MEDIUM, mode, id)!;
+      const expected =
+        id === 'explain' ? ['explain', '1 / 2', '1 / 2'] : id === 'cpu' ? ['cpu', '2 / 3', '1 / 3'] : ['main', '1 / 2', '2 / 3'];
+      expect([id, region.id, ...placement(element)]).toEqual([id, ...expected]);
+      const group = id === 'cpu' || id === 'devices' ? GROUP : BASE;
+      const className =
+        region.id === 'main' ? `${group} mt-10${id === first ? '' : ' invisible'}` : group;
+      expect([id, element.getAttribute('class')]).toEqual([id, className]);
+      expect([id, element.hasAttribute('inert')]).toEqual([id, region.id === 'main' && id !== first]);
+      expect([id, element.getAttribute('role')]).toEqual([id, region.id === 'main' ? 'tabpanel' : null]);
+    }
+  });
+
+  it('切り替えの行は 1 つ（7 つの置き場所）。ソースの置き場所のすぐ前に置く', async () => {
+    await renderMode(mode);
+    expect(tabLists().map((list) => list.getAttribute('data-slot-tabs'))).toEqual(['main']);
+    const list = tabList('main');
+    expect(list.nextElementSibling).toBe(slot('source'));
+    expect(placement(list)).toEqual(['1 / 2', '2 / 3']);
+    expect(tabs('main').map((button) => button.textContent)).toEqual(MEDIUM_TAB_LABELS[mode]);
+    expect(selected('main')).toBe('1000000');
+    for (const id of MEDIUM.regions.find((region) => region.id === 'main')!.slots[mode]) {
+      expect(tab(id).getAttribute('aria-controls')).toBe(slot(id).id);
+      expect(slot(id).getAttribute('aria-labelledby')).toBe(tab(id).id);
+    }
+  });
+
+  it('ボタンとキーで、7 つのどれでも選べる', async () => {
+    await renderMode(mode);
+    fireEvent.click(tab('stack'));
+    expect(hidden(mode)).toEqual(MODE_SLOTS[mode].filter((id) => !['explain', 'cpu', 'stack'].includes(id)));
+    act(() => tab('stack').focus());
+    fireEvent.keyDown(tab('stack'), { key: 'End' });
+    const last = MEDIUM.regions.find((region) => region.id === 'main')!.slots[mode][6]!;
+    expect(document.activeElement).toBe(tab(last));
+    expect(selected('main')).toBe('0000001');
+    fireEvent.keyDown(tab(last), { key: 'ArrowRight' });
+    expect(document.activeElement).toBe(tab(first));
+    expect(selected('main')).toBe('1000000');
+  });
+
+  it('見えていない逆アセンブルは、Step しても前のまま。選ぶと、その時の値になる', async () => {
+    const workbench = await renderMode(mode);
+    // 始めに選ばれていない置き場所のうち、Step で変わるもの（次に実行する行の印）。
+    const before = slot('disassembly').innerHTML;
+    act(() => {
+      workbench.step();
+    });
+    expect(slot('disassembly').innerHTML).toBe(before);
+    fireEvent.click(tab('disassembly'));
+    expect(slot('disassembly').innerHTML).not.toBe(before);
+  });
+});
+
+describe.each(MODES)('3 列の形 ⇔ 2 列の形（%s）', (mode) => {
+  const both = [WIDE_QUERY, MEDIUM_QUERY];
+
+  it('形が変わっても、部品は同じ。区画の中で選んだものは、新しい形でも選ばれている', async () => {
+    media.install(both);
+    await renderMode(mode);
+    expect(page().getAttribute('data-layout')).toBe('wide');
+    const slots = MODE_SLOTS[mode].map(slot);
+    const sections = Array.from(main().querySelectorAll('section'));
+    fireEvent.click(tab('memory'));
+    fireEvent.click(tab('devices'));
+
+    media.set([MEDIUM_QUERY]);
+    expect(page().getAttribute('data-layout')).toBe('medium');
+    expect(MODE_SLOTS[mode].map(slot)).toEqual(slots);
+    expect(Array.from(main().querySelectorAll('section'))).toEqual(sections);
+    // 2 列の形では、区画は 1 つ。後から選んだデバイスが、選ばれている。
+    expect(tab('devices').getAttribute('aria-selected')).toBe('true');
+    expect(hidden(mode)).toEqual(MODE_SLOTS[mode].filter((id) => !['explain', 'cpu', 'devices'].includes(id)));
+
+    media.set(both);
+    expect(page().getAttribute('data-layout')).toBe('wide');
+    expect(MODE_SLOTS[mode].map(slot)).toEqual(slots);
+    // 3 列の形に戻ると、左の区画はメモリ、中の列の下の区画はデバイス。
+    expect(tab('memory').getAttribute('aria-selected')).toBe('true');
+    expect(tab('devices').getAttribute('aria-selected')).toBe('true');
+    expect(slot('memory').hasAttribute('inert')).toBe(false);
+    expect(slot('devices').hasAttribute('inert')).toBe(false);
+  });
+
+  it('3 列の形で、いつも見えている逆アセンブルにフォーカスがあれば、2 列の形でも、逆アセンブルを選ぶ', async () => {
+    media.install(both);
+    await renderMode(mode);
+    const button = within(slot('disassembly')).getAllByRole('button')[0]!;
+    act(() => button.focus());
+    media.set([MEDIUM_QUERY]);
+    expect(slot('disassembly').hasAttribute('inert')).toBe(false);
+    expect(tab('disassembly').getAttribute('aria-selected')).toBe('true');
+    expect(document.activeElement).toBe(button);
+  });
+
+  it('切り替えのボタンにあったフォーカスは、新しい形の、同じ置き場所のボタンへ移る', async () => {
+    media.install(both);
+    await renderMode(mode);
+    // 3 列の形の、中の列の下の区画（スタック｜デバイス）のボタン。2 列の形では、左の区画の行に入る。
+    fireEvent.click(tab('devices'));
+    act(() => tab('devices').focus());
+    const wideTab = tab('devices');
+    expect(tabList('side').contains(wideTab)).toBe(true);
+
+    media.set([MEDIUM_QUERY]);
+    const mediumTab = tab('devices');
+    expect(mediumTab).not.toBe(wideTab);
+    expect(tabList('main').contains(mediumTab)).toBe(true);
+    expect(document.activeElement).toBe(mediumTab);
+    expect(mediumTab.getAttribute('aria-selected')).toBe('true');
+
+    // 逆の向き。2 列の形でスタックを選んで、3 列の形へ。
+    fireEvent.keyDown(mediumTab, { key: 'ArrowLeft' });
+    expect(document.activeElement).toBe(tab('stack'));
+    media.set(both);
+    expect(tabList('side').contains(tab('stack'))).toBe(true);
+    expect(document.activeElement).toBe(tab('stack'));
+    expect(tab('stack').getAttribute('aria-selected')).toBe('true');
   });
 });
 

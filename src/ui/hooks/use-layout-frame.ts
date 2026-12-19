@@ -1,6 +1,6 @@
 import { useCallback, useId, useLayoutEffect, useMemo, useState } from 'react';
 import { DEBUG_LAYOUT, MODE_SLOTS, placeSlots, selectSlot } from '../model/layout';
-import type { BoardMode, LayoutDef, ShapeDef, SlotId, SlotPlacement } from '../model/layout';
+import type { BoardMode, ShapeDef, SlotId, SlotPlacement } from '../model/layout';
 import { useLayoutShape } from './use-layout-shape';
 
 /** 1 画面の並びの枠が、画面の部品に伝えること（docs/architecture.md SU2-3）。 */
@@ -16,15 +16,6 @@ export interface LayoutFrame {
   readonly idBase: string;
 }
 
-/**
- * 今、1 画面の並びとして使う形。3 列の形だけ（2 列の形は、表にはあるが、まだ使わない。
- * docs/architecture.md SU2-5 のステップ 5）。
- */
-const ONE_SCREEN: LayoutDef = {
-  id: DEBUG_LAYOUT.id,
-  shapes: DEBUG_LAYOUT.shapes.filter((shape) => shape.id === 'wide'),
-};
-
 /** 切り替えのボタンに付ける属性（値は、置き場所の名前）。 */
 export const TAB_ATTRIBUTE = 'data-slot-tab';
 
@@ -33,7 +24,8 @@ function slotNamed(mode: BoardMode, name: string | null | undefined): SlotId | u
 }
 
 /**
- * 画面の並びの枠。1 画面の並びを使う画面の大きさなら、その枠。そうでなければ `undefined`（縦に積む並び）。
+ * 画面の並びの枠。1 画面の並び（デバッグ用の並びの、3 列の形か 2 列の形）を使う画面の大きさなら、その枠。
+ * そうでなければ `undefined`（縦に積む並び）。
  *
  * - 区画の中で選んだ置き場所は、新しい順に 1 本の並びとして持つ。形が変わっても、同じ並びから決める
  * - **フォーカスを失わない**: 形が変わる時に、フォーカスのあるものが置き場所の中（か、切り替えのボタン）に
@@ -41,7 +33,7 @@ function slotNamed(mode: BoardMode, name: string | null | undefined): SlotId | u
  *   切り替えのボタンにあったフォーカスは、新しい形の、同じ置き場所のボタンへ移す
  */
 export function useLayoutFrame(mode: BoardMode): LayoutFrame | undefined {
-  const shape = useLayoutShape(ONE_SCREEN);
+  const shape = useLayoutShape(DEBUG_LAYOUT);
   const idBase = useId();
   const [recent, setRecent] = useState<readonly SlotId[]>([]);
   const [seenShape, setSeenShape] = useState(shape?.id);

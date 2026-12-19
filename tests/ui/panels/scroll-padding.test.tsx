@@ -8,7 +8,7 @@ import { CpmApp } from '../../../src/ui/CpmApp';
 import { buildCpmKit } from '../../../src/ui/model/cpm-kit';
 import { Workbench } from '../../../src/ui/model/workbench';
 import { FakeClock } from '../../helpers/fake-clock';
-import { FakeMedia, WIDE_QUERY } from '../../helpers/fake-media';
+import { FakeMedia, MEDIUM_QUERY, WIDE_QUERY } from '../../helpers/fake-media';
 
 // 画面の上に残る帯の高さを、ページのスクロールの余白にする（docs/architecture.md SU1-3 (e)）。
 // フォーカスの移った先が、帯の下に隠れないようにするためのもの。happy-dom は大きさを計算しないので、
@@ -156,8 +156,11 @@ describe.each(MODES)('1 画面の並びでは、余白を入れない（%s）', 
     media.restore();
   });
 
-  it('始めから 1 画面の並びなら、余白を入れず、見張りもしない', () => {
-    media.install([WIDE_QUERY]);
+  it.each([
+    ['3 列の形', [WIDE_QUERY, MEDIUM_QUERY]],
+    ['2 列の形', [MEDIUM_QUERY]],
+  ])('始めから 1 画面の並び（%s）なら、余白を入れず、見張りもしない', (_name, queries) => {
+    media.install(queries);
     render(screenOf(mode));
     expect(padding()).toBe('');
     expect(liveObservers()).toHaveLength(0);
