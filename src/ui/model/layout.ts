@@ -1,0 +1,260 @@
+// 画面の並びの定義の表と、どの並びを使うかの判定（docs/architecture.md SU2-3 (g)・(h)）。
+//
+// React も DOM も使わない。データと、純粋な関数だけ。
+//
+// - **置き場所**（slot）: パネル、またはパネルの組を包む、画面の入れ物。モードごとに 9 つ
+// - **区画**（region）: 1 画面の並びの、格子のマス。置き場所を 1 つ以上割り当てる。複数を割り当てた区画は、
+//   1 つずつ切り替えて見る
+// - **形**（shape）: 画面の大きさで決まる、区画の組。どの形にも当てはまらない画面は、縦に積む並び
+// - **並び**（layout）: 形の組。今は、デバッグ用の 1 つ
+
+/** ボードのモード。 */
+export type BoardMode = 'standard' | 'cpm';
+
+/**
+ * 置き場所。
+ *
+ * - `source`: ソースのパネル（CP/M モードでは、エディタの代わりの案内）
+ * - `cpu`: フラグとレジスタ
+ * - `devices`: LED・DIP スイッチ・7 セグメント LED
+ * - `screen`: 画面とキー（標準モードだけ）
+ * - `disk`: ディスク（CP/M モードだけ）
+ */
+export type SlotId =
+  | 'explain'
+  | 'source'
+  | 'disassembly'
+  | 'cpu'
+  | 'terminal'
+  | 'devices'
+  | 'screen'
+  | 'disk'
+  | 'memory'
+  | 'stack';
+
+/** モードごとの、置き場所の一覧（縦に積む並びでの、上からの順）。 */
+export const MODE_SLOTS: Readonly<Record<BoardMode, readonly SlotId[]>> = {
+  standard: ['explain', 'source', 'disassembly', 'cpu', 'terminal', 'devices', 'screen', 'memory', 'stack'],
+  cpm: ['explain', 'source', 'disassembly', 'cpu', 'terminal', 'devices', 'disk', 'memory', 'stack'],
+};
+
+/** 格子の線の番号の組（始まりの線、終わりの線。1 から数える。終わりは含まない）。 */
+export type Span = readonly [start: number, end: number];
+
+/** 区画。 */
+export interface RegionDef {
+  readonly id: string;
+  /** 格子の列（線の番号）。 */
+  readonly column: Span;
+  /** 格子の行（線の番号）。 */
+  readonly row: Span;
+  /** 割り当てる置き場所（モードごと。切り替えの行に出す順）。 */
+  readonly slots: Readonly<Record<BoardMode, readonly SlotId[]>>;
+}
+
+/** 形の名前。 */
+export type ShapeId = 'wide' | 'medium';
+
+/** 形。 */
+export interface ShapeDef {
+  readonly id: ShapeId;
+  /** この形を使う、画面の最小の幅と高さ（rem。ブラウザの既定の文字の大きさ 16 px で、16 倍が px）。 */
+  readonly minWidthRem: number;
+  readonly minHeightRem: number;
+  /** 列の幅（CSS の `grid-template-columns` の値）と、列の数。 */
+  readonly columns: string;
+  readonly columnCount: number;
+  /** 行の高さ（CSS の `grid-template-rows` の値）と、行の数。 */
+  readonly rows: string;
+  readonly rowCount: number;
+  readonly regions: readonly RegionDef[];
+}
+
+/** 並び。形は、条件のきびしい（広い）ものから並べる。 */
+export interface LayoutDef {
+  readonly id: string;
+  readonly shapes: readonly ShapeDef[];
+}
+
+/** 1 画面の並びを使う、画面の最小の高さ（rem。16 px で 800 px）。 */
+const MIN_HEIGHT_REM = 50;
+
+/**
+ * デバッグ用の並び（docs/architecture.md SU2-3 (d)）。
+ *
+ * - `wide`（幅 1536 px 以上）: 3 列。左に解説と、切り替えの区画。中に逆アセンブルと、スタック・デバイス。
+ *   右にフラグとレジスタ
+ * - `medium`（幅 1280〜1535 px）: 2 列。左に解説と、切り替えの区画。右にフラグとレジスタ
+ *
+ * 切り替えの区画で、始めに選ばれるのは、区画の初めの置き場所（標準モードはソース、CP/M モードはターミナル）。
+ */
+export const DEBUG_LAYOUT: LayoutDef = {
+  id: 'debug',
+  shapes: [
+    {
+      id: 'wide',
+      minWidthRem: 96,
+      minHeightRem: MIN_HEIGHT_REM,
+      // 列の幅は、縦に積む並びのコードの段と同じ（残り | 22rem | 39rem）。
+      columns: 'minmax(0, 1fr) 22rem 39rem',
+      columnCount: 3,
+      // 1 行目は、解説の中身の高さ。残りを、2 つに分ける。
+      rows: 'auto minmax(0, 1fr) minmax(0, 1fr)',
+      rowCount: 3,
+      regions: [
+        { id: 'explain', column: [1, 2], row: [1, 2], slots: { standard: ['explain'], cpm: ['explain'] } },
+        {
+          id: 'main',
+          column: [1, 2],
+          row: [2, 4],
+          slots: {
+            standard: ['source', 'terminal', 'memory', 'screen'],
+            cpm: ['terminal', 'memory', 'disk', 'source'],
+          },
+        },
+        { id: 'code', column: [2, 3], row: [1, 3], slots: { standard: ['disassembly'], cpm: ['disassembly'] } },
+        {
+          id: 'side',
+          column: [2, 3],
+          row: [3, 4],
+          slots: { standard: ['stack', 'devices'], cpm: ['stack', 'devices'] },
+        },
+        { id: 'cpu', column: [3, 4], row: [1, 4], slots: { standard: ['cpu'], cpm: ['cpu'] } },
+      ],
+    },
+    {
+      id: 'medium',
+      minWidthRem: 80,
+      minHeightRem: MIN_HEIGHT_REM,
+      columns: 'minmax(0, 1fr) 39rem',
+      columnCount: 2,
+      rows: 'auto minmax(0, 1fr)',
+      rowCount: 2,
+      regions: [
+        { id: 'explain', column: [1, 2], row: [1, 2], slots: { standard: ['explain'], cpm: ['explain'] } },
+        {
+          id: 'main',
+          column: [1, 2],
+          row: [2, 3],
+          slots: {
+            standard: ['source', 'disassembly', 'terminal', 'memory', 'stack', 'devices', 'screen'],
+            cpm: ['terminal', 'disassembly', 'memory', 'stack', 'devices', 'disk', 'source'],
+          },
+        },
+        { id: 'cpu', column: [2, 3], row: [1, 3], slots: { standard: ['cpu'], cpm: ['cpu'] } },
+      ],
+    },
+  ],
+};
+
+/**
+ * 画面の大きさから、使う形を選ぶ。どの形にも当てはまらなければ `undefined`（縦に積む並び）。
+ *
+ * 幅と高さは rem（画面の px を、ブラウザの既定の文字の大きさで割った値）。形は、表に並べた順に見て、
+ * 初めに当てはまったものを返す。
+ */
+export function chooseShape(layout: LayoutDef, widthRem: number, heightRem: number): ShapeDef | undefined {
+  return layout.shapes.find((shape) => widthRem >= shape.minWidthRem && heightRem >= shape.minHeightRem);
+}
+
+/** 形を使う条件を、CSS の問い合わせ（`matchMedia` に渡す文）にする。 */
+export function shapeQuery(shape: ShapeDef): string {
+  return `(min-width: ${String(shape.minWidthRem)}rem) and (min-height: ${String(shape.minHeightRem)}rem)`;
+}
+
+/** 置き場所が入っている区画。その形・そのモードに無ければ `undefined`。 */
+export function regionOf(shape: ShapeDef, mode: BoardMode, slot: SlotId): RegionDef | undefined {
+  return shape.regions.find((region) => region.slots[mode].includes(slot));
+}
+
+/**
+ * 区画で、今選ばれている置き場所。
+ *
+ * `recent` は、利用者が選んだ置き場所を、新しい順に並べたもの。その中で、この区画に入っている初めのものを返す。
+ * 無ければ、区画の初めの置き場所。形が変わっても、同じ並び（`recent`）から決めるので、見ていたものが残る。
+ */
+export function activeSlot(region: RegionDef, mode: BoardMode, recent: readonly SlotId[]): SlotId {
+  const slots = region.slots[mode];
+  const chosen = recent.find((slot) => slots.includes(slot));
+  const first = slots[0];
+  if (chosen !== undefined) {
+    return chosen;
+  }
+  if (first === undefined) {
+    throw new Error(`region ${region.id} has no slot in ${mode} mode`);
+  }
+  return first;
+}
+
+/** 置き場所を選んだことを、`recent` に入れる（先頭へ。同じものは 1 つだけ）。 */
+export function selectSlot(recent: readonly SlotId[], slot: SlotId): readonly SlotId[] {
+  return recent[0] === slot ? recent : [slot, ...recent.filter((other) => other !== slot)];
+}
+
+/** その形・そのモードで、見えている置き場所（区画ごとに、選ばれている 1 つ）。 */
+export function visibleSlots(shape: ShapeDef, mode: BoardMode, recent: readonly SlotId[]): ReadonlySet<SlotId> {
+  return new Set(shape.regions.map((region) => activeSlot(region, mode, recent)));
+}
+
+/** 2 つの範囲（線の番号の組）が重なるか。 */
+function overlaps(a: Span, b: Span): boolean {
+  return a[0] < b[1] && b[0] < a[1];
+}
+
+/**
+ * 並びの表を確かめる。誤りを、文の一覧で返す（空なら、誤りは無い）。
+ *
+ * - 形は、条件のきびしいものから並んでいる（後ろの形が、前の形に隠れない）
+ * - 区画は、格子の中に収まり、重ならない
+ * - どのモードでも、そのモードの置き場所が、ちょうど 1 回ずつ割り当てられている（ほかのモードの置き場所は無い）
+ */
+export function layoutProblems(layout: LayoutDef): readonly string[] {
+  const problems: string[] = [];
+  layout.shapes.forEach((shape, index) => {
+    const name = `${layout.id}/${shape.id}`;
+    for (const earlier of layout.shapes.slice(0, index)) {
+      if (earlier.minWidthRem <= shape.minWidthRem && earlier.minHeightRem <= shape.minHeightRem) {
+        problems.push(`${name}: never chosen (${earlier.id} comes first)`);
+      }
+    }
+    shape.regions.forEach((region, regionIndex) => {
+      const where = `${name}/${region.id}`;
+      const [columnStart, columnEnd] = region.column;
+      const [rowStart, rowEnd] = region.row;
+      if (columnStart < 1 || columnEnd <= columnStart || columnEnd > shape.columnCount + 1) {
+        problems.push(`${where}: column out of the grid`);
+      }
+      if (rowStart < 1 || rowEnd <= rowStart || rowEnd > shape.rowCount + 1) {
+        problems.push(`${where}: row out of the grid`);
+      }
+      for (const other of shape.regions.slice(0, regionIndex)) {
+        if (other.id === region.id) {
+          problems.push(`${where}: same id twice`);
+        }
+        if (overlaps(other.column, region.column) && overlaps(other.row, region.row)) {
+          problems.push(`${where}: overlaps ${other.id}`);
+        }
+      }
+    });
+    for (const mode of ['standard', 'cpm'] as const) {
+      const assigned = shape.regions.flatMap((region) => region.slots[mode]);
+      for (const slot of MODE_SLOTS[mode]) {
+        const count = assigned.filter((other) => other === slot).length;
+        if (count !== 1) {
+          problems.push(`${name}: ${slot} is assigned ${String(count)} times in ${mode} mode`);
+        }
+      }
+      for (const slot of assigned) {
+        if (!MODE_SLOTS[mode].includes(slot)) {
+          problems.push(`${name}: ${slot} does not exist in ${mode} mode`);
+        }
+      }
+      for (const region of shape.regions) {
+        if (region.slots[mode].length === 0) {
+          problems.push(`${name}/${region.id}: empty in ${mode} mode`);
+        }
+      }
+    }
+  });
+  return problems;
+}
