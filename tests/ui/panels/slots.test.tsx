@@ -22,9 +22,16 @@ afterEach(cleanup);
 
 const WIDE = DEBUG_LAYOUT.shapes[0]!;
 
-/** 3 列の形の枠（選ぶ操作は、何もしない）。 */
+/** 3 列の形の枠（選ぶ操作と、フォーカスを戻す操作は、何もしない）。 */
 function wideFrame(mode: BoardMode, recent: readonly SlotId[]): LayoutFrame {
-  return { shape: WIDE, mode, placements: placeSlots(WIDE, mode, recent), select: () => undefined, idBase: 'f-' };
+  return {
+    shape: WIDE,
+    mode,
+    placements: placeSlots(WIDE, mode, recent),
+    select: () => undefined,
+    focusInSlot: () => undefined,
+    idBase: 'f-',
+  };
 }
 
 describe('置き場所の包み', () => {

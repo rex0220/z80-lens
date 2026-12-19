@@ -216,10 +216,22 @@ export function MemoryPanel({ workbench, snapshot }: MemoryPanelProps) {
   );
 
   // 直前の命令が読み書きした場所が見えていなければ、そこへ移動する。
+  // 命令も追いかけの設定も変わらず、枠の高さだけが変わったとき（1 画面の並びで、区画の高さが変わった。
+  // docs/architecture.md SU2-7）は、前の高さで、その場所が見えていた時だけ、見え続けるように動かす。
+  // 見えていなければ（番地の欄や、スクロールで、利用者が動かした）、そのままにする。
+  const followed = useRef<{ readonly lastStep: typeof lastStep; readonly follow: boolean; readonly height: number }>(
+    undefined,
+  );
   useEffect(() => {
+    const previous = followed.current;
+    followed.current = { lastStep, follow, height: viewportHeight };
     const address = follow ? followTarget(lastStep) : undefined;
     const container = scrollRef.current;
     if (address === undefined || container === null) {
+      return;
+    }
+    const sameStep = previous !== undefined && previous.lastStep === lastStep && previous.follow === follow;
+    if (sameStep && scrollTopToReveal(address, container.scrollTop, previous.height) !== undefined) {
       return;
     }
     const top = scrollTopToReveal(address, container.scrollTop, viewportHeight);

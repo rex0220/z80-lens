@@ -230,6 +230,11 @@ interface SlotProps {
   readonly className?: string;
   /** 1 画面の並びのときに、置き場所の決まった指定に足す指定（中のパネルの並べ方）。 */
   readonly frameClassName?: string;
+  /**
+   * 1 画面の並びで、置き場所そのものを、Tab の順に入れるか。中に Tab で入るもの（ボタン・入力）が無い
+   * パネルに付ける（区画の中でスクロールするとき、キーボードで動かせるように。docs/architecture.md SU2-7）。
+   */
+  readonly focusable?: boolean;
   readonly children: ReactNode;
 }
 
@@ -239,8 +244,11 @@ interface SlotProps {
  * 1 画面の並びでは、表で決めた区画に入る。切り替えて見る区画では、タブの中身として伝え、
  * 選ばれていなければ、見えない・押せない・フォーカスが入らない・読み上げないようにする。
  * 区画の初めの置き場所は、すぐ前に、切り替えの行を出す。
+ *
+ * 1 画面の並びの置き場所は、フォーカスを受けられる（Tab の順には入らない。`focusable` なら入る）。
+ * 形が変わって、切り替えのボタンが無くなった時や、見えていなかった置き場所の中へ戻す時の、移し先にする。
  */
-export function Slot({ id, className, frameClassName, children }: SlotProps) {
+export function Slot({ id, className, frameClassName, focusable = false, children }: SlotProps) {
   const frame = useContext(SlotFrameContext);
   const placement = frame?.placements.get(id);
   if (frame === undefined || placement === undefined) {
@@ -265,6 +273,7 @@ export function Slot({ id, className, frameClassName, children }: SlotProps) {
         id={tabbed ? panelId(frame, id) : undefined}
         role={tabbed ? 'tabpanel' : undefined}
         aria-labelledby={tabbed ? tabId(frame, id) : undefined}
+        tabIndex={focusable && active ? 0 : -1}
         inert={!active}
       >
         <SlotBody active={active}>{children}</SlotBody>

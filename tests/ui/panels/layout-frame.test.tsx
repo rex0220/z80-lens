@@ -7,6 +7,7 @@ import { CpmApp } from '../../../src/ui/CpmApp';
 import { MESSAGES } from '../../../src/ui/i18n';
 import type { Lang } from '../../../src/ui/i18n';
 import { buildCpmKit } from '../../../src/ui/model/cpm-kit';
+import { hex16 } from '../../../src/ui/model/format';
 import { DEBUG_LAYOUT, MODE_SLOTS, gridLines, regionOf } from '../../../src/ui/model/layout';
 import type { BoardMode, SlotId } from '../../../src/ui/model/layout';
 import { Workbench } from '../../../src/ui/model/workbench';
@@ -87,6 +88,38 @@ function hidden(mode: BoardMode): SlotId[] {
 function placement(element: HTMLElement): [string, string] {
   return [element.style.gridColumn, element.style.gridRow];
 }
+
+/**
+ * 要素が、前と同じもの（作り直されていない）であること。`toEqual` は、DOM の要素を中身で比べる
+ * （同じ形の別の要素でも通る）ので、1 つずつ `toBe` で比べる。
+ */
+function expectSame(after: readonly Element[], before: readonly Element[]): void {
+  expect(after).toHaveLength(before.length);
+  after.forEach((element, index) => {
+    expect(element).toBe(before[index]);
+  });
+}
+
+/** 逆アセンブルの、次に実行する行の番地。 */
+function currentRow(): string | null {
+  return only('[data-slot="disassembly"] tr[data-current="true"]').getAttribute('data-address');
+}
+
+/** LED の点き方（ビット 0〜7）を、値にする。 */
+function ledValue(): number {
+  let value = 0;
+  for (let bit = 0; bit < 8; bit += 1) {
+    const on = only(`[data-slot="devices"] [data-led="${String(bit)}"]`).getAttribute('data-on');
+    expect(['true', 'false']).toContain(on);
+    if (on === 'true') {
+      value |= 1 << bit;
+    }
+  }
+  return value;
+}
+
+/** 中に Tab で入るもの（ボタン・入力）が無い置き場所。1 画面の並びで、見えているあいだ、Tab の順に入る。 */
+const FOCUSABLE: ReadonlySet<SlotId> = new Set<SlotId>(['cpu', 'stack']);
 
 const PAGE_STACKED = 'mx-auto flex min-h-screen max-w-[112rem] flex-col p-3 [&>*+*]:mt-3';
 const PAGE_FRAME = 'relative mx-auto flex h-dvh max-w-[112rem] flex-col overflow-hidden p-3 [&>*+*]:mt-3';
@@ -221,8 +254,14 @@ describe.each(MODES)('1 画面の並び: 3 列の形（%s）', (mode) => {
       const element = slot(expected.id);
       const shown = !expected.className.endsWith(' invisible');
       expect([expected.id, element.hasAttribute('inert')]).toEqual([expected.id, !shown]);
+      // 置き場所は、フォーカスを受けられる（形が変わった時の、フォーカスの移し先）。中に Tab で入るものの
+      // 無い置き場所は、見えているあいだ、Tab の順にも入る。
+      expect([expected.id, element.tabIndex]).toEqual([expected.id, FOCUSABLE.has(expected.id) && shown ? 0 : -1]);
       if (expected.tabbed === undefined) {
-        expect([expected.id, element.getAttributeNames().sort()]).toEqual([expected.id, ['class', 'data-slot', 'style']]);
+        expect([expected.id, element.getAttributeNames().sort()]).toEqual([
+          expected.id,
+          ['class', 'data-slot', 'style', 'tabindex'],
+        ]);
         continue;
       }
       expect([expected.id, element.getAttribute('role')]).toEqual([expected.id, 'tabpanel']);
@@ -423,12 +462,19 @@ describe.each(MODES)('1 画面の並び: 2 列の形（%s）', (mode) => {
     const workbench = await renderMode(mode);
     // 始めに選ばれていない置き場所のうち、Step で変わるもの（次に実行する行の印）。
     const before = slot('disassembly').innerHTML;
+    const pcBefore = hex16(workbench.getSnapshot().cpu.PC);
+    expect(currentRow()).toBe(pcBefore);
     act(() => {
       workbench.step();
     });
     expect(slot('disassembly').innerHTML).toBe(before);
+    expect(currentRow()).toBe(pcBefore);
     fireEvent.click(tab('disassembly'));
     expect(slot('disassembly').innerHTML).not.toBe(before);
+    // 選んだ時の値（次に実行する行の印は、今の PC の行）。
+    const pc = hex16(workbench.getSnapshot().cpu.PC);
+    expect(pc).not.toBe(pcBefore);
+    expect(currentRow()).toBe(pc);
   });
 });
 
@@ -446,15 +492,15 @@ describe.each(MODES)('3 列の形 ⇔ 2 列の形（%s）', (mode) => {
 
     media.set([MEDIUM_QUERY]);
     expect(page().getAttribute('data-layout')).toBe('medium');
-    expect(MODE_SLOTS[mode].map(slot)).toEqual(slots);
-    expect(Array.from(main().querySelectorAll('section'))).toEqual(sections);
+    expectSame(MODE_SLOTS[mode].map(slot), slots);
+    expectSame(Array.from(main().querySelectorAll('section')), sections);
     // 2 列の形では、区画は 1 つ。後から選んだデバイスが、選ばれている。
     expect(tab('devices').getAttribute('aria-selected')).toBe('true');
     expect(hidden(mode)).toEqual(MODE_SLOTS[mode].filter((id) => !['explain', 'cpu', 'devices'].includes(id)));
 
     media.set(both);
     expect(page().getAttribute('data-layout')).toBe('wide');
-    expect(MODE_SLOTS[mode].map(slot)).toEqual(slots);
+    expectSame(MODE_SLOTS[mode].map(slot), slots);
     // 3 列の形に戻ると、左の区画はメモリ、中の列の下の区画はデバイス。
     expect(tab('memory').getAttribute('aria-selected')).toBe('true');
     expect(tab('devices').getAttribute('aria-selected')).toBe('true');
@@ -497,6 +543,49 @@ describe.each(MODES)('3 列の形 ⇔ 2 列の形（%s）', (mode) => {
     expect(document.activeElement).toBe(tab('stack'));
     expect(tab('stack').getAttribute('aria-selected')).toBe('true');
   });
+
+  it('新しい形に、同じ置き場所のボタンが無ければ（1 つだけの区画）、置き場所そのものへ移す。後から、奪い返さない', async () => {
+    media.install([MEDIUM_QUERY]);
+    const workbench = await renderMode(mode);
+    // 2 列の形では、逆アセンブルは、左の区画の切り替えの中。3 列の形では、1 つだけの区画。
+    fireEvent.click(tab('disassembly'));
+    act(() => tab('disassembly').focus());
+    const target = slot('disassembly');
+
+    media.set(both);
+    expect(document.querySelector('[data-slot-tab="disassembly"]')).toBeNull();
+    expect(slot('disassembly')).toBe(target);
+    expect(target.hasAttribute('inert')).toBe(false);
+    expect(document.activeElement).toBe(target);
+
+    // 利用者が、別の所へ移したフォーカスは、描き直しや、選び直しで、奪い返さない。
+    act(() => tab('memory').focus());
+    fireEvent.click(tab('memory'));
+    act(() => {
+      workbench.step();
+    });
+    expect(document.activeElement).toBe(tab('memory'));
+    media.set(both);
+    expect(document.activeElement).toBe(tab('memory'));
+  });
+
+  it('中に Tab で入るものの無い置き場所（フラグとレジスタ、スタック）は、見えているあいだ、Tab の順に入る', async () => {
+    media.install([MEDIUM_QUERY]);
+    await renderMode(mode);
+    expect(slot('cpu').tabIndex).toBe(0);
+    expect(slot('stack').tabIndex).toBe(-1);
+    fireEvent.click(tab('stack'));
+    expect(slot('stack').tabIndex).toBe(0);
+    expect(slot('stack').getAttribute('role')).toBe('tabpanel');
+    for (const id of MODE_SLOTS[mode].filter((name) => !FOCUSABLE.has(name))) {
+      expect([id, slot(id).tabIndex]).toEqual([id, -1]);
+    }
+    // 縦に積む並びでは、置き場所にフォーカスは入らない（v1.8.0 と同じ）。
+    media.set([]);
+    for (const id of MODE_SLOTS[mode]) {
+      expect([id, slot(id).hasAttribute('tabindex')]).toEqual([id, false]);
+    }
+  });
 });
 
 describe.each(MODES)('並びが切り替わっても、部品は同じ（%s）', (mode) => {
@@ -509,16 +598,16 @@ describe.each(MODES)('並びが切り替わっても、部品は同じ（%s）',
 
     media.set([WIDE_QUERY]);
     expect(page().getAttribute('data-layout')).toBe('wide');
-    expect(MODE_SLOTS[mode].map(slot)).toEqual(slots);
-    expect(Array.from(main().querySelectorAll('section'))).toEqual(sections);
+    expectSame(MODE_SLOTS[mode].map(slot), slots);
+    expectSame(Array.from(main().querySelectorAll('section')), sections);
     expect(only('[data-layout] > header')).toBe(header);
     expect(only('[data-control="rest"]')).toBe(rest);
 
     fireEvent.click(tab('memory'));
     media.set([]);
     expect(page().getAttribute('data-layout')).toBe('stacked');
-    expect(MODE_SLOTS[mode].map(slot)).toEqual(slots);
-    expect(Array.from(main().querySelectorAll('section'))).toEqual(sections);
+    expectSame(MODE_SLOTS[mode].map(slot), slots);
+    expectSame(Array.from(main().querySelectorAll('section')), sections);
     expect(tabLists()).toHaveLength(0);
     expect(document.querySelectorAll('[inert]')).toHaveLength(0);
     // 縦に積む並びの指定に戻る（位置の指定も、消える）。
@@ -534,6 +623,10 @@ describe.each(MODES)('並びが切り替わっても、部品は同じ（%s）',
     const t = MESSAGES.ja;
     const address = within(slot('memory')).getAllByRole('textbox')[0] as HTMLInputElement;
     fireEvent.change(address, { target: { value: '12AB' } });
+    const follow = within(slot('memory')).getByRole('checkbox', { name: t.memoryPanel.follow }) as HTMLInputElement;
+    expect(follow.checked).toBe(true);
+    fireEvent.click(follow);
+    expect(follow.checked).toBe(false);
     const explain = within(slot('explain')).getByRole('button', { name: t.explainPanel.title });
     fireEvent.click(explain);
     expect(explain.getAttribute('aria-expanded')).toBe('false');
@@ -546,15 +639,22 @@ describe.each(MODES)('並びが切り替わっても、部品は同じ（%s）',
     expect(slot('memory').hasAttribute('inert')).toBe(true);
     expect(address.isConnected).toBe(true);
     expect(address.value).toBe('12AB');
+    expect(follow.isConnected).toBe(true);
+    expect(follow.checked).toBe(false);
     expect(explain.getAttribute('aria-expanded')).toBe('false');
     expect(searchField.isConnected).toBe(true);
     expect(searchField.value).toBe('0042');
 
     fireEvent.click(tab('memory'));
     expect(address.value).toBe('12AB');
+    media.set([MEDIUM_QUERY]);
+    expect(within(slot('memory')).getAllByRole('textbox')[0]).toBe(address);
+    expect(follow.checked).toBe(false);
     media.set([]);
     expect(address.isConnected).toBe(true);
     expect(address.value).toBe('12AB');
+    expect(within(slot('memory')).getByRole('checkbox', { name: t.memoryPanel.follow })).toBe(follow);
+    expect(follow.checked).toBe(false);
     expect(searchField.value).toBe('0042');
     // もう一度 1 画面の並びにすると、前に選んだメモリが、選ばれている。
     media.set([WIDE_QUERY]);
@@ -634,6 +734,67 @@ describe.each(MODES)('並びが切り替わっても、部品は同じ（%s）',
   });
 });
 
+describe('CP/M モード: 戻る前の確かめを、やめたとき', () => {
+  /** ディスクに、保存していない変更を作る（戻る前に、確かめを出すように）。 */
+  function makeDirty(workbench: Workbench): void {
+    act(() => {
+      expect(workbench.addDiskFile(1, 'mine.txt', Uint8Array.from([0x41]))).toMatchObject({ ok: true });
+    });
+  }
+  const back = (): HTMLElement => within(slot('source')).getByRole('button', { name: '標準モードへ戻る' });
+  const confirm = (): HTMLElement | null =>
+    screen.queryByRole('alertdialog', { name: /標準モードへ切り替える前の確認/ });
+  const cancel = (): HTMLElement => within(confirm()!).getByRole('button', { name: 'やめる' });
+
+  it('帯を出した後に、別のタブを選んでいても、押したボタンの置き場所を選んで、フォーカスを戻す', async () => {
+    media.install([WIDE_QUERY]);
+    const workbench = await renderMode('cpm');
+    makeDirty(workbench);
+    fireEvent.click(tab('source'));
+    const opener = back();
+    act(() => opener.focus());
+    fireEvent.click(opener);
+    expect(document.activeElement).toBe(cancel());
+    fireEvent.click(tab('memory'));
+    expect(slot('source').hasAttribute('inert')).toBe(true);
+
+    fireEvent.click(cancel());
+    expect(confirm()).toBeNull();
+    expect(slot('source').hasAttribute('inert')).toBe(false);
+    expect(tab('source').getAttribute('aria-selected')).toBe('true');
+    expect(document.activeElement).toBe(opener);
+    expect(workbench.getSnapshot().disks[1]?.dirty).toBe(true);
+  });
+
+  it('縦に積む並びで帯を出して、1 画面の並びになってから、やめても、フォーカスを戻す', async () => {
+    const workbench = await renderMode('cpm');
+    makeDirty(workbench);
+    const opener = back();
+    act(() => opener.focus());
+    fireEvent.click(opener);
+    // フォーカスは帯の中（置き場所の外）なので、形が変わっても、始めの選択（ターミナル）のまま。
+    media.set([WIDE_QUERY]);
+    expect(slot('source').hasAttribute('inert')).toBe(true);
+
+    fireEvent.click(cancel());
+    expect(slot('source').hasAttribute('inert')).toBe(false);
+    expect(document.activeElement).toBe(opener);
+  });
+
+  it('ヘッダーの「標準」から出した帯なら、区画の選択は変えずに、フォーカスを戻す', async () => {
+    media.install([WIDE_QUERY]);
+    const workbench = await renderMode('cpm');
+    makeDirty(workbench);
+    const opener = within(screen.getByRole('group', { name: 'ボードのモード' })).getByRole('button', { name: '標準' });
+    act(() => opener.focus());
+    fireEvent.click(opener);
+    fireEvent.click(cancel());
+    expect(confirm()).toBeNull();
+    expect(document.activeElement).toBe(opener);
+    expect(selected('main')).toBe('1000');
+  });
+});
+
 describe('見えていない置き場所は、描き直さない', () => {
   it('Step しても、見えていないデバイスは前のまま。選ぶと、その時の値になる', async () => {
     media.install([WIDE_QUERY]);
@@ -649,10 +810,12 @@ describe('見えていない置き場所は、描き直さない', () => {
     expect(workbench.getSnapshot().devices.leds).toBe(0x01);
     expect(slot('cpu').innerHTML).not.toBe(before.cpu);
     expect(devices()).toBe(before.devices);
+    expect(ledValue()).toBe(0x00);
 
     fireEvent.click(tab('devices'));
     const shown = devices();
     expect(shown).not.toBe(before.devices);
+    expect(ledValue()).toBe(0x01);
     // 見えているあいだは、今までどおり、Step のたびに変わる（INC A / OUT で、LED が 0x02）。
     for (let count = 0; count < 3; count += 1) {
       act(() => {
@@ -661,6 +824,19 @@ describe('見えていない置き場所は、描き直さない', () => {
     }
     expect(workbench.getSnapshot().devices.leds).toBe(0x02);
     expect(devices()).not.toBe(shown);
+    expect(ledValue()).toBe(0x02);
+
+    // 見えていないあいだに何度も変わっても、選んだ時は、いちばん新しい値。
+    fireEvent.click(tab('stack'));
+    for (let count = 0; count < 6; count += 1) {
+      act(() => {
+        workbench.step();
+      });
+    }
+    expect(workbench.getSnapshot().devices.leds).toBe(0x04);
+    expect(ledValue()).toBe(0x02);
+    fireEvent.click(tab('devices'));
+    expect(ledValue()).toBe(0x04);
   });
 
   it('縦に積む並びに戻ると、見えていなかった置き場所も、その時の値になる', async () => {
@@ -673,8 +849,10 @@ describe('見えていない置き場所は、描き直さない', () => {
       });
     }
     expect(slot('devices').innerHTML).toBe(before);
+    expect(ledValue()).toBe(0x00);
     media.set([]);
     expect(slot('devices').innerHTML).not.toBe(before);
+    expect(ledValue()).toBe(0x01);
   });
 });
 

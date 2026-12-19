@@ -56,7 +56,7 @@ export function MemoryRow({ workbench, snapshot }: BoardRowProps) {
       <Slot id="memory" className="min-w-0">
         <MemoryPanel workbench={workbench} snapshot={snapshot} />
       </Slot>
-      <Slot id="stack" className="min-w-0">
+      <Slot id="stack" className="min-w-0" focusable>
         <StackPanel workbench={workbench} snapshot={snapshot} />
       </Slot>
     </SlotRow>

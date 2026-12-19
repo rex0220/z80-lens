@@ -1,5 +1,5 @@
 import { act, cleanup, render } from '@testing-library/react';
-import { Profiler, StrictMode } from 'react';
+import { Profiler, StrictMode, useLayoutEffect } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { useLayoutShape } from '../../../src/ui/hooks/use-layout-shape';
 import { DEBUG_LAYOUT } from '../../../src/ui/model/layout';
@@ -16,6 +16,7 @@ class FakeQueryList {
     this.media = media;
   }
   get matches(): boolean {
+    reads += 1;
     return matching.has(this.media);
   }
   addEventListener(type: string, listener: () => void): void {
@@ -34,6 +35,10 @@ let matching: Set<string>;
 let lists: FakeQueryList[];
 /** 描いた回数。 */
 let renders: number;
+/** 問い合わせの答え（`matches`）を読んだ回数。 */
+let reads: number;
+/** 画面に出した（コミットした）時の形。 */
+let committed: string[];
 
 function listening(): FakeQueryList[] {
   return lists.filter((list) => list.listeners.size > 0);
@@ -54,6 +59,26 @@ function setMatching(queries: readonly string[]): void {
 function Probe() {
   const shape = useLayoutShape(DEBUG_LAYOUT);
   return <p data-shape={shape?.id ?? 'stacked'} />;
+}
+
+/**
+ * 画面に出した直後（聞き始める前）に、当てはまる条件を、知らせずに変える（描いてから聞き始めるまでの
+ * あいだに、ウィンドウの大きさが変わった。その知らせは、まだ誰も聞いていないので、届かない）。
+ */
+function ResizeBeforeSubscribe() {
+  useLayoutEffect(() => {
+    matching = new Set([WIDE, MEDIUM]);
+  }, []);
+  return null;
+}
+
+/** 画面に出すたびに、その時の形を書き留める。 */
+function Recorder() {
+  const shape = useLayoutShape(DEBUG_LAYOUT);
+  useLayoutEffect(() => {
+    committed.push(shape?.id ?? 'stacked');
+  });
+  return null;
 }
 
 /** Probe を、描いた回数を数えながら出す。 */
@@ -80,6 +105,8 @@ beforeEach(() => {
   matching = new Set();
   lists = [];
   renders = 0;
+  reads = 0;
+  committed = [];
   Object.defineProperty(window, 'matchMedia', {
     configurable: true,
     writable: true,
@@ -148,6 +175,49 @@ describe('今の画面の大きさで使う形', () => {
     // 形が変われば、描き直す（数え方が効いていることの確かめ）。
     setMatching([MEDIUM]);
     expect(renders).toBe(before + 1);
+  });
+
+  it.each([
+    [[WIDE, MEDIUM], 'wide'],
+    [[MEDIUM], 'medium'],
+    [[], 'stacked'],
+  ] as const)('初めの描画から、今の形で描く（%j → %s。縦に積む並びで描いてから、切り替えない）', (queries, expected) => {
+    matching = new Set(queries);
+    render(
+      <StrictMode>
+        <Recorder />
+      </StrictMode>,
+    );
+    expect(committed.length).toBeGreaterThan(0);
+    expect(new Set(committed)).toEqual(new Set([expected]));
+  });
+
+  it('親が描き直しても、問い合わせを作り直さず、答えも読まない（調べ直すのは、知らせを受けた時だけ）', () => {
+    matching = new Set([MEDIUM]);
+    const view = render(<Counted />);
+    expect(shown()).toBe('medium');
+    const before = { lists: lists.length, reads, renders };
+    for (let count = 0; count < 5; count += 1) {
+      view.rerender(<Counted />);
+    }
+    expect(renders).toBeGreaterThan(before.renders);
+    expect(lists.length).toBe(before.lists);
+    expect(reads).toBe(before.reads);
+    // 知らせは、今までどおり受ける。
+    setMatching([WIDE, MEDIUM]);
+    expect(shown()).toBe('wide');
+    setMatching([]);
+    expect(shown()).toBe('stacked');
+  });
+
+  it('描いてから聞き始めるまでのあいだに条件が変わっても、取りこぼさない', () => {
+    render(
+      <>
+        <Probe />
+        <ResizeBeforeSubscribe />
+      </>,
+    );
+    expect(shown()).toBe('wide');
   });
 
   it('外したら、聞くのをやめる', () => {

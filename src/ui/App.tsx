@@ -189,6 +189,7 @@ export function App({
             <Slot
               id="cpu"
               frameClassName="grid content-start gap-3"
+              focusable
               className="grid min-w-0 content-start gap-3 lg:col-span-2 xl:col-span-1 xl:col-start-2 xl:row-span-2 xl:row-start-1 2xl:col-start-3 2xl:row-span-1"
             >
               <FlagPanel snapshot={snapshot} />

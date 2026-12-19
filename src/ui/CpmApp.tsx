@@ -185,9 +185,15 @@ export function CpmApp({ workbench, initialLang, onLangChange, onLeave, startupH
             onOpen={() => onLeave({ kind: pending.kind === 'code' ? 'code' : 'plain' })}
             onCancel={() => {
               setPending(undefined);
-              // 利用者が押して出した帯をやめたら、押したボタンへフォーカスを戻す。
-              if (pending.kind === 'leave') {
-                leaveOpener.current?.focus();
+              // 利用者が押して出した帯をやめたら、押したボタンへフォーカスを戻す。1 画面の並びで、ボタンが
+              // 見えていない置き場所の中にあれば（帯を出した後に、別のタブを選んだ）、その置き場所を選んでから戻す。
+              const opener = leaveOpener.current;
+              if (pending.kind === 'leave' && opener !== null) {
+                if (frame === undefined) {
+                  opener.focus();
+                } else {
+                  frame.focusInSlot(opener);
+                }
               }
             }}
           />
@@ -209,7 +215,7 @@ export function CpmApp({ workbench, initialLang, onLangChange, onLeave, startupH
             <Slot id="disassembly" className="min-h-[26rem] min-w-0">
               <DisassemblyPanel workbench={workbench} snapshot={snapshot} />
             </Slot>
-            <Slot id="cpu" className="grid min-w-0 content-start gap-3" frameClassName="grid content-start gap-3">
+            <Slot id="cpu" className="grid min-w-0 content-start gap-3" frameClassName="grid content-start gap-3" focusable>
               <FlagPanel snapshot={snapshot} />
               <RegisterPanel snapshot={snapshot} />
             </Slot>

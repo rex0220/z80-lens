@@ -175,20 +175,38 @@ export function DisassemblyPanel({ workbench, snapshot }: DisassemblyPanelProps)
   // 動かさなかったときも、描く範囲を決めるスクロール位置（state）を、枠の今の位置に合わせる。
   // スクロールのイベントは急がない更新として後で反映されるので、連続実行のスナップショットが
   // 先に描かれると、state だけが古いままになり、見えている行（実行中の行も）を描かないことがある。
+  // 次に実行する行が変わらず、枠の高さだけが変わったとき（1 画面の並びで、区画の高さが変わった。
+  // docs/architecture.md SU2-7）は、前の高さで、その行が見えていた時だけ、見え続けるように動かす
+  // （利用者がスクロールで動かしていれば、そのままにする）。
   const pc = cpu.PC;
+  const followed = useRef<{
+    readonly pc: number;
+    readonly program: typeof program;
+    readonly currentIndex: number;
+    readonly height: number;
+  }>(undefined);
   useLayoutEffect(() => {
+    const previous = followed.current;
+    followed.current = { pc, program, currentIndex, height: viewportHeight };
     const container = scrollRef.current;
     if (container === null || currentIndex < 0) {
       return;
     }
     const top = currentIndex * DISASSEMBLY_ROW_HEIGHT;
-    const delta = scrollDeltaToReveal(
-      top,
-      top + DISASSEMBLY_ROW_HEIGHT,
-      container.scrollTop,
-      container.scrollTop + viewportHeight,
-      DISASSEMBLY_ROW_HEIGHT,
-    );
+    const deltaFor = (height: number): number =>
+      scrollDeltaToReveal(
+        top,
+        top + DISASSEMBLY_ROW_HEIGHT,
+        container.scrollTop,
+        container.scrollTop + height,
+        DISASSEMBLY_ROW_HEIGHT,
+      );
+    const sameLine =
+      previous !== undefined &&
+      previous.pc === pc &&
+      previous.program === program &&
+      previous.currentIndex === currentIndex;
+    const delta = sameLine && deltaFor(previous.height) !== 0 ? 0 : deltaFor(viewportHeight);
     if (delta !== 0) {
       container.scrollTop += delta;
     }
