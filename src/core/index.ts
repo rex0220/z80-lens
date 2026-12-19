@@ -5,6 +5,8 @@
 
 export { IO_PORT_COUNT, MEMORY_SIZE, UNMAPPED_READ_VALUE } from './bus/types';
 export type { InterruptSource, IOBus, MemoryBus, MemoryWriteStatus } from './bus/types';
+export { PastPositionError, ResetRequiredError } from './gate';
+export type { GateState } from './gate';
 export { MappedMemory } from './bus/mapped-memory';
 export type { MemoryRegion, MemoryRegionKind } from './bus/mapped-memory';
 export { PortIOBus } from './bus/port-io-bus';

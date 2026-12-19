@@ -1,3 +1,5 @@
+import { OPEN_GATE } from '../gate';
+import type { BoardGate, Gated } from '../gate';
 import { IO_PORT_COUNT, UNMAPPED_READ_VALUE } from './types';
 import type { IOBus } from './types';
 
@@ -26,7 +28,40 @@ function hex(value: number): string {
  *
  * Z80 は I/O のときに 16bit のアドレスを出すが、このバスは下位 8bit だけをポート番号として使う。
  */
+/**
+ * I/O のバスの内部の道。`PortIOBus.gated()` で作った側だけが持つ（docs/architecture.md S4a-3 (c)）。
+ */
+export interface PortIOBusInternal {
+  /** ポートの割り当てを固定する。この後の `attach` は、例外になる。元には戻せない。 */
+  seal(): void;
+}
+
 export class PortIOBus implements IOBus {
+  /** `attach` が、割り当てる前に確かめる門。単体で作ったバスでは、いつも開いている。 */
+  private gate: BoardGate = OPEN_GATE;
+  /** 割り当てを固定したか。 */
+  private sealed = false;
+
+  /**
+   * 門に従うバスと、その内部の道を作る（ボードの組み立て用）。
+   *
+   * `attach` は、`gate` が開いていなければ、何も変えずに例外を投げる。`read`・`write` は、そのまま
+   * デバイスへ渡す（拒否するかどうかは、デバイスが、ポートごとに決める。状態を変えない読み出しを
+   * 止めないため）。
+   */
+  static gated(gate: BoardGate): Gated<PortIOBus, PortIOBusInternal> {
+    const bus = new PortIOBus();
+    bus.gate = gate;
+    return {
+      part: bus,
+      internal: {
+        seal: () => {
+          bus.sealed = true;
+        },
+      },
+    };
+  }
+
   private readonly devices: (IODevice | undefined)[] = new Array<IODevice | undefined>(
     IO_PORT_COUNT,
   ).fill(undefined);
@@ -37,7 +72,7 @@ export class PortIOBus implements IOBus {
    * 例外を投げた場合、どのポートにも割り当てられていない。
    *
    * @throws ポート番号が 0x00–0xFF の整数でない、指定が空、同じ番号が重複している、
-   *         すでに別のデバイスが割り当て済みの場合。
+   *         すでに別のデバイスが割り当て済みの場合。割り当てを固定したバスの場合。
    */
   attach(ports: number | readonly number[], device: IODevice): void {
     const portList = typeof ports === 'number' ? [ports] : [...ports];
@@ -57,6 +92,12 @@ export class PortIOBus implements IOBus {
         throw new Error(`I/O port ${hex(port)} already has a device attached`);
       }
       seen.add(port);
+    }
+
+    // 渡された並びは、ここまでに読み終えた。門は、状態を変える直前に確かめる。
+    this.gate.assertOpen('PortIOBus.attach');
+    if (this.sealed) {
+      throw new Error('I/O ports of this board are fixed: attach is not allowed');
     }
 
     for (const port of portList) {

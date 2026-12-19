@@ -1,7 +1,8 @@
 // 7 セグメント LED 4 桁（既定のポートは 0x12〜0x15、書き込み専用）。
 
-import { assertValidPort } from './device';
-import type { Device, DeviceChangeListener } from './device';
+import type { BoardGate, Gated } from '../gate';
+import { GatedDevice, assertValidPort } from './device';
+import type { Device, DeviceInternal } from './device';
 import { PORT_SEVEN_SEGMENT_BASE, SEVEN_SEGMENT_DIGIT_COUNT } from './ports';
 
 /** セグメントのビット割り当て（1 で点灯）。 */
@@ -41,13 +42,13 @@ export interface SevenSegmentDisplayOptions {
  *
  * `read` を持たないので、CPU がこのポートを読むと `PortIOBus` が 0xFF を返す。
  */
-export class SevenSegmentDisplay implements Device<SevenSegmentDisplayState> {
+export class SevenSegmentDisplay extends GatedDevice implements Device<SevenSegmentDisplayState> {
   readonly ports: readonly number[];
-  changeListener: DeviceChangeListener | undefined;
   private readonly basePort: number;
   private readonly segments = new Uint8Array(SEVEN_SEGMENT_DIGIT_COUNT);
 
   constructor(options: SevenSegmentDisplayOptions = {}) {
+    super();
     const basePort = options.basePort ?? PORT_SEVEN_SEGMENT_BASE;
     assertValidPort(basePort, '7-segment base port');
     assertValidPort(basePort + SEVEN_SEGMENT_DIGIT_COUNT - 1, '7-segment last port');
@@ -58,17 +59,26 @@ export class SevenSegmentDisplay implements Device<SevenSegmentDisplayState> {
     );
   }
 
+  /**
+   * 門に従う 7 セグメントと、その内部の道を作る（ボードの組み立て用）。`options` は、コンストラクターと同じ。
+   * 状態を変える公開の入口は、`gate` が開いていなければ、何も変えずに例外を投げる。
+   */
+  static gated(options: SevenSegmentDisplayOptions, gate: BoardGate): Gated<SevenSegmentDisplay, DeviceInternal> {
+    return GatedDevice.link(new SevenSegmentDisplay(options), gate);
+  }
+
   write(port: number, value: number): void {
     const digit = port - this.basePort;
     if (digit < 0 || digit >= SEVEN_SEGMENT_DIGIT_COUNT) {
       return;
     }
+    this.gate.assertOpen('SevenSegmentDisplay.write');
     const segments = this.segments;
     const oldValue = segments[digit] ?? 0;
     const newValue = value & 0xFF;
     segments[digit] = newValue;
 
-    const listener = this.changeListener;
+    const listener = this.listener;
     if (listener !== undefined && newValue !== oldValue) {
       listener({
         undo: () => {
@@ -95,6 +105,11 @@ export class SevenSegmentDisplay implements Device<SevenSegmentDisplayState> {
 
   /** すべての桁を消灯（0x00）に戻す。 */
   reset(): void {
+    this.gate.assertOpen('SevenSegmentDisplay.reset');
+    this.resetState();
+  }
+
+  protected resetState(): void {
     this.segments.fill(0x00);
   }
 

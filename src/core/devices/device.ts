@@ -1,6 +1,8 @@
 // 仮想デバイスに共通の形。
 
 import type { IODevice } from '../bus/port-io-bus';
+import { OPEN_GATE } from '../gate';
+import type { BoardGate, Gated } from '../gate';
 
 /**
  * デバイスの状態の変化 1 つ。履歴（Phase 3）が、巻き戻しとやり直しに使う。
@@ -36,6 +38,9 @@ export interface Device<State> extends IODevice {
    *
    * undefined のあいだは、変化を作らない（履歴を記録しないときの負担を無くす）。
    * 状態が変わらない操作（同じ値の書き込みなど）と `reset()` は、変化を届けない。
+   *
+   * 履歴の分岐を禁止するボード（lrexos モード）のデバイスでは、届け先は、そのボードの履歴に
+   * 固定してある。代入すると例外になり、読むと undefined が返る（docs/architecture.md S4a-3 (d)）。
    */
   changeListener: DeviceChangeListener | undefined;
 
@@ -48,6 +53,79 @@ export interface Device<State> extends IODevice {
    * 返したオブジェクトを書き換えても、デバイスには影響しない。
    */
   getState(): State;
+}
+
+/**
+ * デバイスの内部の道（門を見ない操作）。デバイスの `gated()` で作った側だけが持つ
+ * （ボードの Reset と、履歴の記録の切り替え。docs/architecture.md S4a-3 (c)）。
+ */
+export interface DeviceInternal {
+  /** 門を見ない `reset()`。 */
+  reset(): void;
+  /** 変化の届け先を入れる（固定した後も使える）。 */
+  setChangeListener(listener: DeviceChangeListener | undefined): void;
+  /** 公開の `changeListener` を固定する（代入は例外、読むと undefined）。元には戻せない。 */
+  lockChangeListener(): void;
+}
+
+/**
+ * ボードに載るデバイスの土台: 門と、変化の届け先を持つ。
+ *
+ * 状態を変える公開の入口は、変える前に `this.gate.assertOpen(...)` を呼ぶ。状態を変えない読み出しは
+ * 呼ばない。変化を届けるときは、公開の `changeListener` ではなく、`this.listener` を使う
+ * （固定したデバイスの `changeListener` は、undefined を返すため）。
+ */
+export abstract class GatedDevice {
+  /** 単体で作ったデバイスでは、いつも開いている。 */
+  protected gate: BoardGate = OPEN_GATE;
+  /** 変化の届け先。 */
+  protected listener: DeviceChangeListener | undefined = undefined;
+  private listenerLocked = false;
+  private linked = false;
+
+  get changeListener(): DeviceChangeListener | undefined {
+    return this.listenerLocked ? undefined : this.listener;
+  }
+
+  /**
+   * @throws 届け先を固定したデバイスの場合（何も変わらない）。
+   */
+  set changeListener(listener: DeviceChangeListener | undefined) {
+    if (this.listenerLocked) {
+      throw new Error('The change listener of this device is fixed by its board');
+    }
+    this.listener = listener;
+  }
+
+  /** 門を見ずに、電源投入時の状態に戻す（公開の `reset()` と、内部の道が使う）。 */
+  protected abstract resetState(): void;
+
+  /**
+   * 作ったばかりのデバイスに門を付け、内部の道を返す（各デバイスの `gated()` が使う）。
+   *
+   * @throws すでに門を付けたデバイスの場合（ボードのデバイスの門を、付け替えさせない）。
+   */
+  protected static link<D extends GatedDevice>(device: D, gate: BoardGate): Gated<D, DeviceInternal> {
+    if (device.linked) {
+      throw new Error('Device is already linked to a gate');
+    }
+    device.linked = true;
+    device.gate = gate;
+    return {
+      part: device,
+      internal: {
+        reset: () => {
+          device.resetState();
+        },
+        setChangeListener: (listener) => {
+          device.listener = listener;
+        },
+        lockChangeListener: () => {
+          device.listenerLocked = true;
+        },
+      },
+    };
+  }
 }
 
 /**

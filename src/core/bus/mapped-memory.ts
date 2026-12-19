@@ -1,4 +1,6 @@
 import { describeValue } from '../describe-value';
+import { OPEN_GATE } from '../gate';
+import type { BoardGate, Gated } from '../gate';
 import { MEMORY_SIZE, UNMAPPED_READ_VALUE } from './types';
 import type { MemoryBus, MemoryWriteStatus } from './types';
 
@@ -14,6 +16,14 @@ export interface MemoryRegion {
   /** 表示用の名前（例: `'BASIC ROM'`）。 */
   readonly name?: string;
 }
+
+/**
+ * 門が開いているときの `BoardGate.code` の値（`gate.ts` の `GATE_OPEN` と同じ。テストが、同じ値で
+ * あることを確かめる）。1 命令ごとに比べるので、import した定数ではなく、このファイルの定数にする
+ * （import した定数は、テストの実行環境では、読むたびにモジュールをたどるので遅い。
+ * docs/architecture.md S4a-9）。
+ */
+const GATE_OPEN_CODE = 0;
 
 // アドレスごとの種別表（kinds）に入れる値。
 const KIND_UNMAPPED = 0;
@@ -57,7 +67,20 @@ function validateRegion(region: MemoryRegion): void {
  *
  * RAM と ROM の初期内容は 0x00。
  */
+/**
+ * メモリの内部の道（門を見ない操作）。`MappedMemory.gated()` で作った側だけが持つ
+ * （履歴の記録の書き戻しと、ボードのプログラムの配置。docs/architecture.md S4a-3 (c)）。
+ */
+export interface MappedMemoryInternal {
+  write(address: number, value: number): MemoryWriteStatus;
+  load(address: number, data: ArrayLike<number>): void;
+  clear(): void;
+}
+
 export class MappedMemory implements MemoryBus {
+  /** 状態を変える公開の入口が、変える前に確かめる門。単体で作ったメモリでは、いつも開いている。 */
+  private gate: BoardGate = OPEN_GATE;
+
   /**
    * メモリの内容。未割り当てのアドレスには構築時に 0xFF を入れ、以後は書き換えない
    * （`write` も `load` も未割り当てには書かない）。そのため読み出しは種別を見ずに済む。
@@ -109,6 +132,32 @@ export class MappedMemory implements MemoryBus {
     this.regionList = Object.freeze(sorted);
   }
 
+  /**
+   * 門に従うメモリと、その内部の道を作る（ボードの組み立て用）。`regions` は、コンストラクターと同じ。
+   *
+   * 状態を変える公開の入口（`write`・`load`・`clear`）は、`gate` が開いていなければ、何も変えずに
+   * 例外を投げる。内部の道は、門を見ない。
+   */
+  static gated(
+    regions: readonly MemoryRegion[],
+    gate: BoardGate,
+  ): Gated<MappedMemory, MappedMemoryInternal> {
+    const memory = new MappedMemory(regions);
+    memory.gate = gate;
+    return {
+      part: memory,
+      internal: {
+        write: (address, value) => memory.poke(address, value),
+        load: (address, data) => {
+          memory.place(address, memory.checkLoad(address, data));
+        },
+        clear: () => {
+          memory.wipe();
+        },
+      },
+    };
+  }
+
   read(address: number): number {
     return this.peek(address);
   }
@@ -119,6 +168,14 @@ export class MappedMemory implements MemoryBus {
   }
 
   write(address: number, value: number): MemoryWriteStatus {
+    // 書き込みのたびに通る。開いていれば、何も呼ばない。
+    if (this.gate.code !== GATE_OPEN_CODE) {
+      this.gate.assertOpen('MappedMemory.write');
+    }
+    return this.poke(address, value);
+  }
+
+  private poke(address: number, value: number): MemoryWriteStatus {
     const index = address & 0xFFFF;
     const kind = this.kinds[index];
     if (kind === KIND_RAM) {
@@ -141,6 +198,14 @@ export class MappedMemory implements MemoryBus {
    * @throws アドレス・長さ・値が範囲外、0xFFFF を越える、未割り当て領域にかかる場合。
    */
   load(address: number, data: ArrayLike<number>): void {
+    // 先に、渡された値を読み終える（読むときに、呼び出し元のコードが動きうる）。門は、その後で確かめる。
+    const checked = this.checkLoad(address, data);
+    this.gate.assertOpen('MappedMemory.load');
+    this.place(address, checked);
+  }
+
+  /** `load` の引数を検査し、置く値の写しを返す（メモリには触れない）。 */
+  private checkLoad(address: number, data: ArrayLike<number>): Uint8Array {
     if (!Number.isInteger(address) || address < 0 || address >= MEMORY_SIZE) {
       throw new RangeError(`Load address must be an integer in 0x0000-0xFFFF: ${address}`);
     }
@@ -165,6 +230,10 @@ export class MappedMemory implements MemoryBus {
       }
       checked[offset] = value;
     }
+    return checked;
+  }
+
+  private place(address: number, checked: Uint8Array): void {
     this.bytes.set(checked, address);
   }
 
@@ -175,6 +244,11 @@ export class MappedMemory implements MemoryBus {
    * `MemoryBus` には含まれない（CPU からは呼べない）。
    */
   clear(): void {
+    this.gate.assertOpen('MappedMemory.clear');
+    this.wipe();
+  }
+
+  private wipe(): void {
     for (const region of this.regionList) {
       this.bytes.fill(0x00, region.start, region.start + region.size);
     }

@@ -1,7 +1,8 @@
 // 8bit DIP スイッチ（既定のポートは 0x11、読み出し専用）。
 
-import { assertValidByte, assertValidPort } from './device';
-import type { Device, DeviceChangeListener } from './device';
+import type { BoardGate, Gated } from '../gate';
+import { GatedDevice, assertValidByte, assertValidPort } from './device';
+import type { Device, DeviceInternal } from './device';
 import { PORT_DIP_SWITCH } from './ports';
 
 export interface DipSwitchState {
@@ -21,13 +22,13 @@ export interface DipSwitchOptions {
  *
  * `write` を持たないので、CPU がこのポートへ書いても何も起きない。
  */
-export class DipSwitch implements Device<DipSwitchState> {
+export class DipSwitch extends GatedDevice implements Device<DipSwitchState> {
   readonly ports: readonly number[];
-  changeListener: DeviceChangeListener | undefined;
   private readonly initialValue: number;
   private current: number;
 
   constructor(options: DipSwitchOptions = {}) {
+    super();
     const port = options.port ?? PORT_DIP_SWITCH;
     assertValidPort(port, 'DIP switch port');
     const initialValue = options.initialValue ?? 0x00;
@@ -36,6 +37,14 @@ export class DipSwitch implements Device<DipSwitchState> {
     this.ports = Object.freeze([port]);
     this.initialValue = initialValue;
     this.current = initialValue;
+  }
+
+  /**
+   * 門に従う DIP スイッチと、その内部の道を作る（ボードの組み立て用）。`options` は、コンストラクターと同じ。
+   * 状態を変える公開の入口は、`gate` が開いていなければ、何も変えずに例外を投げる。
+   */
+  static gated(options: DipSwitchOptions, gate: BoardGate): Gated<DipSwitch, DeviceInternal> {
+    return GatedDevice.link(new DipSwitch(options), gate);
   }
 
   read(): number {
@@ -54,6 +63,8 @@ export class DipSwitch implements Device<DipSwitchState> {
    */
   setValue(value: number): void {
     assertValidByte(value, 'DIP switch value');
+    // 今と同じ値を置く（状態が変わらない）ときも、同じ種類の操作として門を確かめる。
+    this.gate.assertOpen('DipSwitch.setValue');
     this.change(value);
   }
 
@@ -64,6 +75,7 @@ export class DipSwitch implements Device<DipSwitchState> {
    */
   toggle(bit: number): void {
     assertValidSwitch(bit);
+    this.gate.assertOpen('DipSwitch.toggle');
     this.change(this.current ^ (1 << bit));
   }
 
@@ -72,7 +84,7 @@ export class DipSwitch implements Device<DipSwitchState> {
     const oldValue = this.current;
     this.current = newValue;
 
-    const listener = this.changeListener;
+    const listener = this.listener;
     if (listener !== undefined && newValue !== oldValue) {
       listener({
         undo: () => {
@@ -101,6 +113,11 @@ export class DipSwitch implements Device<DipSwitchState> {
    * 物理スイッチは人が動かすまで変わらないので、ボードの Reset はこれを呼ばない。
    */
   reset(): void {
+    this.gate.assertOpen('DipSwitch.reset');
+    this.resetState();
+  }
+
+  protected resetState(): void {
     this.current = this.initialValue;
   }
 

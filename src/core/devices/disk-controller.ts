@@ -4,8 +4,9 @@
 // ディスクとバッファの間で写し、バッファを、データのポートで 1 バイトずつ読み書きする
 // （docs/architecture.md S3b-4）。コマンドは、すぐに終わる（待ちも割り込みも無い）。
 
-import { assertValidPort } from './device';
-import type { Device, DeviceChangeListener } from './device';
+import type { BoardGate, Gated } from '../gate';
+import { GatedDevice, assertValidPort } from './device';
+import type { Device, DeviceInternal } from './device';
 import { PORT_DISK_BASE } from './ports';
 
 /** ドライブの数（0 = A:、1 = B:）。 */
@@ -96,9 +97,8 @@ export interface DiskControllerOptions {
  * ディスクは書いたまま）。履歴は 1 本道で、過去の位置では実行し直さないので、最新の位置では、
  * ディスクの中身とボードの状態は食い違わない。
  */
-export class DiskController implements Device<DiskControllerState> {
+export class DiskController extends GatedDevice implements Device<DiskControllerState> {
   readonly ports: readonly number[];
-  changeListener: DeviceChangeListener | undefined;
 
   private readonly basePort: number;
   private drive = 0;
@@ -112,6 +112,7 @@ export class DiskController implements Device<DiskControllerState> {
   private readonly changed: boolean[] = [];
 
   constructor(options: DiskControllerOptions = {}) {
+    super();
     const basePort = options.basePort ?? PORT_DISK_BASE;
     assertValidPort(basePort, 'Disk base port');
     assertValidPort(basePort + DISK_PORT_COUNT - 1, 'Disk last port');
@@ -122,6 +123,14 @@ export class DiskController implements Device<DiskControllerState> {
       this.versions.push(0);
       this.changed.push(false);
     }
+  }
+
+  /**
+   * 門に従う仮想ディスクと、その内部の道を作る（ボードの組み立て用）。`options` は、コンストラクターと同じ。
+   * 状態を変える公開の入口は、`gate` が開いていなければ、何も変えずに例外を投げる。
+   */
+  static gated(options: DiskControllerOptions, gate: BoardGate): Gated<DiskController, DeviceInternal> {
+    return GatedDevice.link(new DiskController(options), gate);
   }
 
   // ---- CPU の側 ----
@@ -137,6 +146,8 @@ export class DiskController implements Device<DiskControllerState> {
       case DISK_PORT_OFFSET_COMMAND:
         return this.status;
       case DISK_PORT_OFFSET_DATA:
+        // データの読み出しは、バッファの位置を 1 つ進める。
+        this.gate.assertOpen('DiskController.read');
         return this.readData();
       default:
         return 0xFF;
@@ -145,7 +156,11 @@ export class DiskController implements Device<DiskControllerState> {
 
   write(port: number, value: number): void {
     const byte = value & 0xFF;
-    switch (port - this.basePort) {
+    const offset = port - this.basePort;
+    if (offset >= 0 && offset < DISK_PORT_COUNT) {
+      this.gate.assertOpen('DiskController.write');
+    }
+    switch (offset) {
       case DISK_PORT_OFFSET_DRIVE:
         this.setRegister('drive', byte);
         break;
@@ -178,7 +193,7 @@ export class DiskController implements Device<DiskControllerState> {
       return;
     }
     this[name] = newValue;
-    this.changeListener?.({
+    this.listener?.({
       undo: () => {
         this[name] = oldValue;
       },
@@ -192,7 +207,7 @@ export class DiskController implements Device<DiskControllerState> {
     const position = this.position;
     const next = (position + 1) & POSITION_MASK;
     this.position = next;
-    this.changeListener?.({
+    this.listener?.({
       undo: () => {
         this.position = position;
       },
@@ -209,7 +224,7 @@ export class DiskController implements Device<DiskControllerState> {
     const oldValue = this.buffer[position] ?? 0x00;
     this.buffer[position] = newValue;
     this.position = next;
-    this.changeListener?.({
+    this.listener?.({
       undo: () => {
         this.buffer[position] = oldValue;
         this.position = position;
@@ -269,7 +284,7 @@ export class DiskController implements Device<DiskControllerState> {
         break;
     }
 
-    const listener = this.changeListener;
+    const listener = this.listener;
     if (listener === undefined) {
       return;
     }
@@ -338,13 +353,19 @@ export class DiskController implements Device<DiskControllerState> {
     if (bytes.length !== DISK_MEDIUM_SIZE) {
       throw new RangeError(`Disk image must be ${DISK_MEDIUM_SIZE} bytes: ${bytes.length}`);
     }
-    this.mediumOf(drive).set(bytes);
+    // 先に写しを取り、門は、その後（状態を変える直前）に確かめる。置くのは、写しだけ。
+    const copy = new Uint8Array(bytes);
+    if (copy.length !== DISK_MEDIUM_SIZE) {
+      throw new RangeError(`Disk image must be ${DISK_MEDIUM_SIZE} bytes: ${copy.length}`);
+    }
+    this.gate.assertOpen('DiskController.setMedium');
+    this.mediumOf(drive).set(copy);
     this.versions[drive] = (this.versions[drive] ?? 0) + 1;
 
     const wasChanged = this.changed[drive] === true;
     this.changed[drive] = true;
     if (!wasChanged) {
-      this.changeListener?.({
+      this.listener?.({
         undo: () => {
           this.changed[drive] = false;
         },
@@ -385,6 +406,11 @@ export class DiskController implements Device<DiskControllerState> {
    * ディスクの中身と版の番号は変えない（ディスクは、人が入れ替えるまで変わらない）。
    */
   reset(): void {
+    this.gate.assertOpen('DiskController.reset');
+    this.resetState();
+  }
+
+  protected resetState(): void {
     this.drive = 0;
     this.track = 0;
     this.sector = INITIAL_SECTOR;

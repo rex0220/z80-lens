@@ -1,7 +1,8 @@
 // 8bit LED アレイ（既定のポートは 0x10、書き込み専用）。
 
-import { assertValidPort } from './device';
-import type { Device, DeviceChangeListener } from './device';
+import type { BoardGate, Gated } from '../gate';
+import { GatedDevice, assertValidPort } from './device';
+import type { Device, DeviceInternal } from './device';
 import { PORT_LED } from './ports';
 
 export interface LedArrayState {
@@ -19,23 +20,32 @@ export interface LedArrayOptions {
  *
  * `read` を持たないので、CPU がこのポートを読むと `PortIOBus` が 0xFF を返す。
  */
-export class LedArray implements Device<LedArrayState> {
+export class LedArray extends GatedDevice implements Device<LedArrayState> {
   readonly ports: readonly number[];
-  changeListener: DeviceChangeListener | undefined;
   private latch = 0x00;
 
   constructor(options: LedArrayOptions = {}) {
+    super();
     const port = options.port ?? PORT_LED;
     assertValidPort(port, 'LED port');
     this.ports = Object.freeze([port]);
   }
 
+  /**
+   * 門に従う LED と、その内部の道を作る（ボードの組み立て用）。`options` は、コンストラクターと同じ。
+   * 状態を変える公開の入口は、`gate` が開いていなければ、何も変えずに例外を投げる。
+   */
+  static gated(options: LedArrayOptions, gate: BoardGate): Gated<LedArray, DeviceInternal> {
+    return GatedDevice.link(new LedArray(options), gate);
+  }
+
   write(_port: number, value: number): void {
+    this.gate.assertOpen('LedArray.write');
     const oldValue = this.latch;
     const newValue = value & 0xFF;
     this.latch = newValue;
 
-    const listener = this.changeListener;
+    const listener = this.listener;
     if (listener !== undefined && newValue !== oldValue) {
       listener({
         undo: () => {
@@ -60,6 +70,11 @@ export class LedArray implements Device<LedArrayState> {
 
   /** すべて消灯（0x00）に戻す。 */
   reset(): void {
+    this.gate.assertOpen('LedArray.reset');
+    this.resetState();
+  }
+
+  protected resetState(): void {
     this.latch = 0x00;
   }
 

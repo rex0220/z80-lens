@@ -10,7 +10,8 @@
 // 割り込みの受け付けも、命令と同じ 1 件の記録になる（戻り先を積む書き込みを持つ）。
 // 戻すときは記録の旧値を当て、進めるときは新値を当てる（命令を実行し直さない）。
 
-import type { MemoryBus } from '../bus/types';
+import type { MappedMemoryInternal } from '../bus/mapped-memory';
+import type { MemoryBus, MemoryWriteStatus } from '../bus/types';
 import { CPU_STATE_KEYS, PACKED_STATE_LENGTH } from '../cpu/state';
 import type { StepResult } from '../cpu/step-result';
 import {
@@ -23,9 +24,11 @@ import {
   StepTrace,
   buildStepResult,
 } from '../cpu/step-trace';
-import type { Z80Cpu } from '../cpu/z80';
+import type { Z80Cpu, Z80CpuInternal } from '../cpu/z80';
 import { describeValue } from '../describe-value';
-import type { Device, DeviceChange } from '../devices/device';
+import type { Device, DeviceChange, DeviceInternal } from '../devices/device';
+import { OPEN_GATE } from '../gate';
+import type { BoardGate, Gated } from '../gate';
 import { checkHistoryQuery, registerFieldOf } from './search';
 import type { HistoryQuery, RegisterField } from './search';
 
@@ -39,6 +42,38 @@ export const DEFAULT_HISTORY_CAPACITY = 10_000;
 export interface HistoryOptions {
   /** 持つ命令数の上限。既定は 10,000。越えたら古い記録から捨てる。 */
   capacity?: number;
+}
+
+/**
+ * 履歴が、記録を当てるために使う道（メモリへの書き戻し、CPU の状態の入れ直し、変化の届け先）。
+ *
+ * 公開のコンストラクターで作った履歴は、部品の公開の入口を使う。`History.forBoard` で作った履歴は、
+ * 部品の内部の道（門を見ない）を使う（docs/architecture.md S4a-3 (d)）。
+ */
+interface HistoryPaths {
+  writeMemory(address: number, value: number): MemoryWriteStatus;
+  loadCpuState(source: Uint16Array, offset: number): void;
+  setListeners(listener: ((change: DeviceChange) => void) | undefined): void;
+}
+
+/** `History.forBoard` に渡す、ボードの部品と、その内部の道。 */
+export interface HistoryBoardParts {
+  readonly cpu: Z80Cpu;
+  readonly cpuInternal: Z80CpuInternal;
+  readonly memory: MemoryBus;
+  readonly memoryInternal: MappedMemoryInternal;
+  /** 履歴が巻き戻すデバイスの、内部の道。 */
+  readonly deviceInternals: readonly DeviceInternal[];
+  /** ボードの門。 */
+  readonly gate: BoardGate;
+  /** 持つ命令数の上限。省くと、既定の値。 */
+  readonly capacity?: number;
+}
+
+/** 履歴の内部の道（門を見ない操作）。`History.forBoard` で作った側（`Board`）だけが持つ。 */
+export interface HistoryInternal {
+  /** 門を見ない `reset()`（ボードの Reset・プログラムの配置のとき）。 */
+  reset(): void;
 }
 
 /** 記録の種類（`StepStatus` のうち、記録するもの。割り込みの受け付けは、種類ごとに分ける）。 */
@@ -116,13 +151,19 @@ export class History {
     this.handleDeviceChange(change);
   };
 
+  /** 記録を当てるために使う道。 */
+  private paths: HistoryPaths;
+
+  /** 履歴の消去と記録の切り替えが、行う前に確かめる門。単体で作った履歴では、いつも開いている。 */
+  private gate: BoardGate = OPEN_GATE;
+
   /**
    * @throws `capacity` が 1 以上の整数でない場合。
    */
   constructor(
     private readonly cpu: Z80Cpu,
-    private readonly memory: MemoryBus,
-    private readonly devices: readonly Device<unknown>[],
+    memory: MemoryBus,
+    devices: readonly Device<unknown>[],
     options: HistoryOptions = {},
   ) {
     const capacity = options.capacity ?? DEFAULT_HISTORY_CAPACITY;
@@ -139,7 +180,59 @@ export class History {
     this.statuses = new Uint8Array(capacity);
     this.tStates = new Uint8Array(capacity);
     this.deviceChanges = new Array<DeviceChange[] | undefined>(capacity).fill(undefined);
-    this.attachListeners(this.listener);
+    this.paths = {
+      writeMemory: (address, value) => memory.write(address, value),
+      loadCpuState: (source, offset) => {
+        cpu.loadPackedState(source, offset);
+      },
+      setListeners: (listener) => {
+        for (const device of devices) {
+          device.changeListener = listener;
+        }
+      },
+    };
+    this.paths.setListeners(this.listener);
+  }
+
+  /**
+   * ボードの履歴と、その内部の道を作る（ボードの組み立て用）。
+   *
+   * 記録を当てるときに、部品の内部の道（門を見ない）を使う。公開の `clear()`・`reset()`・
+   * `setRecording()` は、`gate` が開いていなければ、何も変えずに例外を投げる。
+   *
+   * @throws `capacity` が 1 以上の整数でない場合。
+   */
+  static forBoard(parts: HistoryBoardParts): Gated<History, HistoryInternal> {
+    const capacity = parts.capacity;
+    // 公開のコンストラクターには、デバイスを渡さない（届け先は、すぐ下で、内部の道で入れる）。
+    const history = new History(
+      parts.cpu,
+      parts.memory,
+      [],
+      capacity === undefined ? {} : { capacity },
+    );
+    const { cpuInternal, memoryInternal, deviceInternals } = parts;
+    history.gate = parts.gate;
+    history.paths = {
+      writeMemory: (address, value) => memoryInternal.write(address, value),
+      loadCpuState: (source, offset) => {
+        cpuInternal.loadPackedState(source, offset);
+      },
+      setListeners: (listener) => {
+        for (const device of deviceInternals) {
+          device.setChangeListener(listener);
+        }
+      },
+    };
+    history.paths.setListeners(history.listener);
+    return {
+      part: history,
+      internal: {
+        reset: () => {
+          history.resetRecords();
+        },
+      },
+    };
   }
 
   // -------------------------------------------------------------------------
@@ -194,9 +287,10 @@ export class History {
     if (recording === this.isRecording) {
       return;
     }
+    this.gate.assertOpen('History.setRecording');
     this.isRecording = recording;
-    this.clear();
-    this.attachListeners(recording ? this.listener : undefined);
+    this.discard();
+    this.paths.setListeners(recording ? this.listener : undefined);
   }
 
   /**
@@ -204,7 +298,12 @@ export class History {
    * 記録するかどうかの設定は変えない。
    */
   reset(): void {
-    this.clear();
+    this.gate.assertOpen('History.reset');
+    this.resetRecords();
+  }
+
+  private resetRecords(): void {
+    this.discard();
     this.stepTotal = 0;
     this.tStateTotal = 0;
   }
@@ -213,6 +312,12 @@ export class History {
    * 持っている記録をすべて捨てる。ボードの状態と累計は変えない（今の状態が新しい出発点になる）。
    */
   clear(): void {
+    this.gate.assertOpen('History.clear');
+    this.discard();
+  }
+
+  /** 記録を捨てる（門を見ない。公開の `clear()` と、履歴の中の後始末が使う）。 */
+  private discard(): void {
     this.deviceChanges.fill(undefined);
     this.start = 0;
     this.count = 0;
@@ -266,7 +371,7 @@ export class History {
     try {
       consumed = this.cpu.advance();
     } catch (error) {
-      this.clear();
+      this.discard();
       throw error;
     } finally {
       this.inStep = false;
@@ -554,12 +659,6 @@ export class History {
     return (this.start + index) % this.capacity;
   }
 
-  private attachListeners(listener: ((change: DeviceChange) => void) | undefined): void {
-    for (const device of this.devices) {
-      device.changeListener = listener;
-    }
-  }
-
   /** デバイスから届いた変化を、命令の記録か、いちばん新しい記録の後ろに付ける。 */
   private handleDeviceChange(change: DeviceChange): void {
     if (this.inStep) {
@@ -689,7 +788,7 @@ export class History {
    *         変わったことになる。
    */
   private writeMemory(address: number, value: number): void {
-    const status = this.memory.write(address, value);
+    const status = this.paths.writeMemory(address, value);
     if (status !== 'written') {
       throw new Error(
         `History is out of sync with memory: write to 0x${address.toString(16).toUpperCase().padStart(4, '0')} was ${status}`,
@@ -700,9 +799,9 @@ export class History {
   /** CPU の状態を、今の位置のものにする。 */
   private restoreCpu(): void {
     if (this.cursor < this.count) {
-      this.cpu.loadPackedState(this.states, this.slotOf(this.cursor) * PACKED_STATE_LENGTH);
+      this.paths.loadCpuState(this.states, this.slotOf(this.cursor) * PACKED_STATE_LENGTH);
     } else {
-      this.cpu.loadPackedState(this.latestState, 0);
+      this.paths.loadCpuState(this.latestState, 0);
     }
   }
 
@@ -716,6 +815,6 @@ export class History {
   private abandon(stepTotal: number, tStateTotal: number): void {
     this.stepTotal = stepTotal;
     this.tStateTotal = tStateTotal;
-    this.clear();
+    this.discard();
   }
 }

@@ -1,7 +1,8 @@
 // 8bit のキー入力（既定のポートは 0x20、読み出し専用。Stage 3a）。
 
-import { assertValidByte, assertValidPort } from './device';
-import type { Device, DeviceChangeListener } from './device';
+import type { BoardGate, Gated } from '../gate';
+import { GatedDevice, assertValidByte, assertValidPort } from './device';
+import type { Device, DeviceInternal } from './device';
 import { PORT_KEY_INPUT } from './ports';
 
 /** キーのビット。押されている間、そのビットが 1 になる。 */
@@ -33,15 +34,23 @@ export interface KeyInputOptions {
  * 押している間だけビットが 1 になる（押した出来事を溜めない。読むのは、その時の状態）。割り込みは出さない。
  * `write` を持たないので、CPU がこのポートへ書いても何も起きない。
  */
-export class KeyInput implements Device<KeyInputState> {
+export class KeyInput extends GatedDevice implements Device<KeyInputState> {
   readonly ports: readonly number[];
-  changeListener: DeviceChangeListener | undefined;
   private current = 0x00;
 
   constructor(options: KeyInputOptions = {}) {
+    super();
     const port = options.port ?? PORT_KEY_INPUT;
     assertValidPort(port, 'Key input port');
     this.ports = Object.freeze([port]);
+  }
+
+  /**
+   * 門に従うキー入力と、その内部の道を作る（ボードの組み立て用）。`options` は、コンストラクターと同じ。
+   * 状態を変える公開の入口は、`gate` が開いていなければ、何も変えずに例外を投げる。
+   */
+  static gated(options: KeyInputOptions, gate: BoardGate): Gated<KeyInput, DeviceInternal> {
+    return GatedDevice.link(new KeyInput(options), gate);
   }
 
   read(): number {
@@ -60,6 +69,7 @@ export class KeyInput implements Device<KeyInputState> {
    */
   setValue(value: number): void {
     assertValidByte(value, 'Key input value');
+    this.gate.assertOpen('KeyInput.setValue');
     this.change(value);
   }
 
@@ -70,6 +80,7 @@ export class KeyInput implements Device<KeyInputState> {
    */
   setKey(bit: number, pressed: boolean): void {
     assertValidKey(bit);
+    this.gate.assertOpen('KeyInput.setKey');
     const mask = 1 << bit;
     this.change(pressed ? this.current | mask : this.current & ~mask & 0xFF);
   }
@@ -89,7 +100,7 @@ export class KeyInput implements Device<KeyInputState> {
     const oldValue = this.current;
     this.current = newValue;
 
-    const listener = this.changeListener;
+    const listener = this.listener;
     if (listener !== undefined && newValue !== oldValue) {
       listener({
         undo: () => {
@@ -108,6 +119,11 @@ export class KeyInput implements Device<KeyInputState> {
    * キーは人が押しているものなので、ボードの Reset はこれを呼ばない（DIP スイッチと同じ）。
    */
   reset(): void {
+    this.gate.assertOpen('KeyInput.reset');
+    this.resetState();
+  }
+
+  protected resetState(): void {
     this.current = 0x00;
   }
 

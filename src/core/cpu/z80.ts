@@ -3,6 +3,8 @@
 // メモリと I/O には MemoryBus / IOBus だけを通して触れ、具体的な実装を知らない。
 
 import type { InterruptSource, IOBus, MemoryBus } from '../bus/types';
+import { OPEN_GATE } from '../gate';
+import type { BoardGate, Gated } from '../gate';
 import { ExecutionContext } from './context';
 import {
   INSTRUCTION_SET,
@@ -25,6 +27,14 @@ import {
 import type { CpuState } from './state';
 import type { InterruptKind, StepResult } from './step-result';
 import { StepTrace, buildStepResult } from './step-trace';
+
+/**
+ * 門が開いているときの `BoardGate.code` の値（`gate.ts` の `GATE_OPEN` と同じ。テストが、同じ値で
+ * あることを確かめる）。1 命令ごとに比べるので、import した定数ではなく、このファイルの定数にする
+ * （import した定数は、テストの実行環境では、読むたびにモジュールをたどるので遅い。
+ * docs/architecture.md S4a-9）。
+ */
+const GATE_OPEN_CODE = 0;
 
 /** 停止中（HALT）の 1 サイクルで消費する T ステート数。実機は NOP を実行し続ける。 */
 const HALT_CYCLE_T_STATES = 4;
@@ -53,6 +63,23 @@ function assertPackedStateRange(buffer: Uint16Array, offset: number): void {
   }
 }
 
+/**
+ * `setState` に渡された値を検査し、写しを返す（状態に触れる前に、すべての誤りを見つけるため）。
+ *
+ * @throws フィールド名が存在しない、型が違う、範囲外の場合。
+ */
+function checkStatePatch(patch: Partial<CpuState>): Record<string, number | boolean> {
+  const validated: Record<string, number | boolean> = {};
+  for (const [key, value] of Object.entries(patch)) {
+    if (value === undefined) {
+      continue;
+    }
+    assertValidStateValue(key, value);
+    validated[key] = value;
+  }
+  return validated;
+}
+
 /** 詰めた状態（`packState` の形）の中での、`PC` の位置。 */
 const PACKED_PC = CPU_STATE_KEYS.indexOf('PC');
 
@@ -69,7 +96,20 @@ export interface Z80CpuOptions {
   readonly interrupts?: InterruptSource;
 }
 
+/**
+ * CPU の内部の道（門を見ない操作）。`Z80Cpu.gated()` で作った側だけが持つ
+ * （ボードの Reset と、履歴が記録を当てた後の状態の入れ直し。docs/architecture.md S4a-3 (c)）。
+ */
+export interface Z80CpuInternal {
+  reset(): void;
+  setState(patch: Partial<CpuState>): void;
+  loadPackedState(source: Uint16Array, offset: number): void;
+}
+
 export class Z80Cpu {
+  /** 状態を変える公開の入口が、変える前に確かめる門。単体で作った CPU では、いつも開いている。 */
+  private gate: BoardGate = OPEN_GATE;
+
   /** 現在の状態。`context` と同じオブジェクトを共有するので、作り直さず中身を書き換える。 */
   private readonly state: CpuState = createResetState();
 
@@ -117,8 +157,44 @@ export class Z80Cpu {
     this.context = new ExecutionContext(this.state, memory, io, this.trace);
   }
 
+  /**
+   * 門に従う CPU と、その内部の道を作る（ボードの組み立て用）。引数は、コンストラクターと同じ。
+   *
+   * 状態を変える公開の入口（`reset`・`setState`・`requestNmi`・`step`・`advance`・`loadPackedState`）は、
+   * `gate` が開いていなければ、何も変えずに例外を投げる。内部の道は、門を見ない。
+   */
+  static gated(
+    memory: MemoryBus,
+    io: IOBus,
+    options: Z80CpuOptions,
+    gate: BoardGate,
+  ): Gated<Z80Cpu, Z80CpuInternal> {
+    const cpu = new Z80Cpu(memory, io, options);
+    cpu.gate = gate;
+    return {
+      part: cpu,
+      internal: {
+        reset: () => {
+          cpu.resetState();
+        },
+        setState: (patch) => {
+          cpu.applyState(checkStatePatch(patch));
+        },
+        loadPackedState: (source, offset) => {
+          assertPackedStateRange(source, offset);
+          cpu.restorePackedState(source, offset);
+        },
+      },
+    };
+  }
+
   /** CPU の状態をリセット直後の値に戻す。メモリと I/O には触れない。 */
   reset(): void {
+    this.gate.assertOpen('Z80Cpu.reset');
+    this.resetState();
+  }
+
+  private resetState(): void {
     Object.assign(this.state, createResetState());
     this.traceIsCurrent = false;
   }
@@ -170,6 +246,7 @@ export class Z80Cpu {
    * 記録（`lastResult()`）は無効になる。
    */
   requestNmi(): void {
+    this.gate.assertOpen('Z80Cpu.requestNmi');
     this.state.nmiPending = true;
     this.traceIsCurrent = false;
   }
@@ -183,14 +260,13 @@ export class Z80Cpu {
    * @throws フィールド名が存在しない、型が違う、範囲外の場合。
    */
   setState(patch: Partial<CpuState>): void {
-    const validated: Record<string, number | boolean> = {};
-    for (const [key, value] of Object.entries(patch)) {
-      if (value === undefined) {
-        continue;
-      }
-      assertValidStateValue(key, value);
-      validated[key] = value;
-    }
+    // 先に、渡された値を読み終える（読むときに、呼び出し元のコードが動きうる）。門は、その後で確かめる。
+    const validated = checkStatePatch(patch);
+    this.gate.assertOpen('Z80Cpu.setState');
+    this.applyState(validated);
+  }
+
+  private applyState(validated: Record<string, number | boolean>): void {
     Object.assign(this.state, validated);
     this.traceIsCurrent = false;
   }
@@ -221,6 +297,10 @@ export class Z80Cpu {
    *          実行した場合・停止中の 1 サイクル・割り込みの受け付けは、必ず 4 以上になる。
    */
   advance(): number {
+    // 1 命令ごとに通る。開いていれば、何も呼ばない。
+    if (this.gate.code !== GATE_OPEN_CODE) {
+      this.gate.assertOpen('Z80Cpu.advance');
+    }
     const state = this.state;
     const trace = this.trace;
 
@@ -469,6 +549,11 @@ export class Z80Cpu {
    */
   loadPackedState(source: Uint16Array, offset: number): void {
     assertPackedStateRange(source, offset);
+    this.gate.assertOpen('Z80Cpu.loadPackedState');
+    this.restorePackedState(source, offset);
+  }
+
+  private restorePackedState(source: Uint16Array, offset: number): void {
     unpackState(source, offset, this.state);
     this.traceIsCurrent = false;
   }
