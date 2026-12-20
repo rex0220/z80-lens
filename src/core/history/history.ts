@@ -70,6 +70,25 @@ export type HistoryBranchPolicy = 'truncate' | 'forbid';
  */
 const GATE_OPEN_CODE = 0;
 
+/** 履歴を動かす操作を止めておく理由（`History` の `holds` のビット）: ボードが、立て直しをしている間。 */
+const HOLD_REBUILDING = 1;
+/** 同じく: ボードのデバイスが、core の外のコード（HostFS のサービス）を呼んでいる間。 */
+const HOLD_OUTSIDE_CALL = 2;
+
+/**
+ * 止めておく理由があるときの拒否（めったに通らない道。`History` の `assertIdle` から分けてある）。
+ * 確かめる順は、立て直しの間 → 命令の実行中・記録を当てている途中 → 外のコードを呼んでいる間。
+ */
+function refuseHeld(entry: string, holds: number, stepping: boolean): never {
+  if ((holds & HOLD_REBUILDING) !== 0) {
+    throw new Error(`${entry} is not allowed while the board is being rebuilt`);
+  }
+  if (stepping) {
+    throw new Error(`${entry} is not allowed while a step is in progress`);
+  }
+  throw new Error(`${entry} is not allowed while a HostFS command is in progress`);
+}
+
 /** `History.forBoard` に渡す、ボードの部品と、その内部の道。 */
 export interface HistoryBoardParts {
   readonly cpu: Z80Cpu;
@@ -86,6 +105,18 @@ export interface HistoryBoardParts {
   readonly branchPolicy: HistoryBranchPolicy;
   /** 持つ命令数の上限。省くと、既定の値。 */
   readonly capacity?: number;
+  /**
+   * 新しい命令を実行する直前に、`frame.serial` を `mark.executedIn` へ写す（`'forbid'` の履歴だけ。記録の再生
+   * では、写さない）。HostFS をつないだボードが、連続実行の呼び出しの中で、命令を実行したことを残すため
+   * （docs/architecture.md S4a-21 の 1）。省くと、何もしない。
+   */
+  readonly executionStamp?: ExecutionStamp;
+}
+
+/** 新しい命令を実行したことを、写す先と、写す番号（`HistoryBoardParts.executionStamp`）。 */
+export interface ExecutionStamp {
+  readonly mark: { executedIn: number };
+  readonly frame: { readonly serial: number };
 }
 
 /** 履歴の内部の道（門を見ない操作）。`History.forBoard` で作った側（`Board`）だけが持つ。 */
@@ -102,6 +133,14 @@ export interface HistoryInternal {
   setRebuilding(active: boolean): void;
   /** 立て直しの間か。 */
   isRebuilding(): boolean;
+  /**
+   * ボードのデバイスが、core の外のコード（HostFS のサービス）を呼ぶ間の印を、立てる。立っている間は、
+   * 履歴を動かす公開の入口を、すべて断る（利用者が、最新の位置でデバイスを直接操作したときに、サービスの
+   * 中から、位置を動かされないように。docs/architecture.md S4a-8 (g)）。内部の道は、通る。
+   */
+  beginOutsideCall(): void;
+  /** 上の印を、下ろす。 */
+  endOutsideCall(): void;
 }
 
 /** 記録の種類（`StepStatus` のうち、記録するもの。割り込みの受け付けは、種類ごとに分ける）。 */
@@ -193,8 +232,13 @@ export class History {
   private replaying = false;
   /** 公開のコンストラクターで作ったままの履歴か（`forBoard` で作った履歴は、偽）。 */
   private plain = true;
-  /** ボードが、立て直し（Reset・プログラムの配置）をしている間か（`forBoard` の内部の道が立てる）。 */
-  private rebuilding = false;
+  /**
+   * 履歴を動かす操作を止めておく理由（`HOLD_REBUILDING`・`HOLD_OUTSIDE_CALL` のビットの和。無ければ 0）。
+   * `forBoard` の内部の道が立てる。2 つを 1 つの値に持つのは、1 命令ごとに通る `assertIdle` の読み出しを
+   * 増やさないため（別々の印にすると、lrexos モードの、記録を切った連続実行が約 6% 遅くなった。
+   * docs/architecture.md S4a-9 のステップ 4）。
+   */
+  private holds = 0;
   /**
    * `forBoard` で作った履歴の、状態を変える公開の入口と、`resultAt`・`traceAt`（履歴の中の領域に書き
    * ながら読む）の中身（本物のインスタンスを閉じ込めた関数の組）。
@@ -227,6 +271,8 @@ export class History {
    * あるので使えない）。ほかは、公開の `advance()`。
    */
   private runCpu: () => number;
+  /** 新しい命令を実行する直前に、番号を写す先（`'forbid'` の履歴で、渡されたときだけ。S4a-21 の 1）。 */
+  private executionStamp: ExecutionStamp | undefined = undefined;
 
   /**
    * @throws `capacity` が 1 以上の整数でない場合。
@@ -327,6 +373,7 @@ export class History {
       // 命令を実行できるのを、この履歴だけにする（CPU の公開の `step()`・`advance()` を固定する）。
       // 命令の途中の例外と、実行中の印を、履歴が 1 か所で見るため。
       history.runCpu = cpuInternal.advance;
+      history.executionStamp = parts.executionStamp;
       cpuInternal.lockExecution();
     } else if (parts.branchPolicy !== 'truncate') {
       throw new RangeError(`Unknown history branch policy: ${describeValue(parts.branchPolicy)}`);
@@ -339,9 +386,15 @@ export class History {
         },
         isBusy: () => history.inStep || history.replaying,
         setRebuilding: (active) => {
-          history.rebuilding = active;
+          history.holds = active ? history.holds | HOLD_REBUILDING : history.holds & ~HOLD_REBUILDING;
         },
-        isRebuilding: () => history.rebuilding,
+        isRebuilding: () => (history.holds & HOLD_REBUILDING) !== 0,
+        beginOutsideCall: () => {
+          history.holds |= HOLD_OUTSIDE_CALL;
+        },
+        endOutsideCall: () => {
+          history.holds &= ~HOLD_OUTSIDE_CALL;
+        },
       },
     };
   }
@@ -352,17 +405,20 @@ export class History {
   }
 
   /**
-   * `'forbid'` の履歴で、命令の実行中、記録を当てている途中、ボードの立て直しの間に、履歴を動かす操作を
-   * 断る（デバイスや、その先のサービスの中から、位置を動かされないようにする）。
+   * `'forbid'` の履歴で、命令の実行中、記録を当てている途中、ボードの立て直しの間、ボードのデバイスが
+   * 外のコードを呼んでいる間に、履歴を動かす操作を断る（デバイスや、その先のサービスの中から、位置を
+   * 動かされないようにする）。
    */
   private assertIdle(entry: string): void {
     if (!this.forbid) {
       return;
     }
-    if (this.rebuilding) {
-      throw new Error(`${entry} is not allowed while the board is being rebuilt`);
+    const holds = this.holds;
+    const stepping = this.inStep || this.replaying;
+    if (holds !== 0) {
+      refuseHeld(entry, holds, stepping);
     }
-    if (this.inStep || this.replaying) {
+    if (stepping) {
       throw new Error(`${entry} is not allowed while a step is in progress`);
     }
   }
@@ -657,7 +713,7 @@ export class History {
     this.inStep = true;
     let consumed = 0;
     try {
-      consumed = forbid ? this.runCpu() : this.cpu.advance();
+      consumed = forbid ? this.runForbid() : this.cpu.advance();
     } catch (error) {
       this.drop();
       this.requireReset();
@@ -674,13 +730,26 @@ export class History {
   }
 
   /**
+   * `'forbid'` の新しい命令を 1 つ実行する。HostFS をつないだボードでは、その前に、今の連続実行の呼び出しの
+   * 枠の番号を、ボードの印へ写す（docs/architecture.md S4a-21 の 1）。1 命令ごとに通る `advanceGuarded` は、
+   * 大きくしない（大きくすると、`'forbid'` の履歴の、記録を切った連続実行が、1 割ほど遅くなった）。
+   */
+  private runForbid(): number {
+    const stamp = this.executionStamp;
+    if (stamp !== undefined) {
+      stamp.mark.executedIn = stamp.frame.serial;
+    }
+    return this.runCpu();
+  }
+
+  /**
    * 記録を切っているときの、`'forbid'` の 1 命令。実行中の印を立て（再入を断るため）、途中で例外が
    * 出たら、門を「Reset が要る」にする（命令が途中まで進んだ状態から、続けて実行させない）。
    */
   private advanceUnrecorded(): number {
     this.inStep = true;
     try {
-      return this.runCpu();
+      return this.runForbid();
     } catch (error) {
       this.requireReset();
       throw error;

@@ -919,19 +919,31 @@ describe('lrexos モードのボード: 入口の棚卸し（S4a-3 (h)）', () =
   });
 
   it('Board の公開のメンバーが、設計の表と同じ', () => {
-    const hidden = ['constructor', 'assertMayRebuild', 'rebuild', 'resetParts', 'resetNow', 'loadProgramNow', 'stepNow'];
+    const hidden = [
+      'constructor',
+      'assertMayRebuild',
+      'rebuild',
+      'resetParts',
+      'resetNow',
+      'loadProgramNow',
+      'stepNow',
+      'hostChangeRefusalNow',
+    ];
     const names = Object.getOwnPropertyNames(Board.prototype)
       .filter((name) => !hidden.includes(name))
       .sort();
     expect(names).toEqual(
       [
         'advance',
+        'cpuRunning',
         'entry',
         'gateState',
+        'hostFsChangeRefusal',
         'lastStep',
         'lastTrace',
         'loadProgram',
         'reset',
+        'setCpuRunning',
         'step',
         'totalSteps',
         'totalTStates',
@@ -939,11 +951,38 @@ describe('lrexos モードのボード: 入口の棚卸し（S4a-3 (h)）', () =
     );
     // 作ったときに入るフィールド（部品と、モード・方針。`private` のものを除く）。
     const fields = Object.keys(new Board({ mode: 'lrexos' }))
-      .filter((name) => !['entryAddress', 'gate', 'entries'].includes(name))
+      .filter((name) => !['entryAddress', 'gate', 'entries', 'cpuRunningFlag', 'hostFsCheck'].includes(name))
       .sort();
     expect(fields).toEqual(
-      ['branchPolicy', 'cpu', 'dip', 'disk', 'history', 'io', 'keys', 'leds', 'memory', 'mode', 'sevenSegment', 'uart'].sort(),
+      [
+        'branchPolicy',
+        'cpu',
+        'dip',
+        'disk',
+        'history',
+        'hostFs',
+        'io',
+        'keys',
+        'leds',
+        'memory',
+        'mode',
+        'sevenSegment',
+        'uart',
+      ].sort(),
     );
+    // 公開でない静的なメンバーは、置き換えの後始末だけ。
+    expect(Object.getOwnPropertyNames(Board).filter((name) => !['length', 'name', 'prototype'].includes(name))).toEqual([
+      'afterHostFsReplaced',
+    ]);
+    // 記号の名前のメンバーは、インスタンス自身の 1 つだけ（連続実行の印の関数の置き場。core の中だけで使う。
+    // docs/architecture.md S4a-3 (h)・S4a-19 の 11）。どのモードのボードにもある（関数が入るのは、HostFS を
+    // つないだボードだけ。tests/lrexos/host-change.test.ts）。
+    for (const each of [new Board(), new Board({ mode: 'cpm' }), new Board({ mode: 'lrexos' })]) {
+      expect(Object.getOwnPropertySymbols(each).map(String)).toEqual(['Symbol(Board.runMarked)']);
+      expect(Reflect.get(each, Object.getOwnPropertySymbols(each)[0] ?? '')).toBeUndefined();
+    }
+    expect(Object.getOwnPropertySymbols(Board.prototype)).toEqual([]);
+    expect(Object.getOwnPropertySymbols(Board)).toEqual([]);
   });
 });
 

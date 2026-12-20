@@ -12,7 +12,9 @@ import {
   DISK_MEDIUM_SIZE,
   DipSwitch,
   DiskController,
+  HOST_FS_COMMAND,
   History,
+  HostFsDevice,
   KeyInput,
   LedArray,
   MappedMemory,
@@ -22,6 +24,12 @@ import {
   PORT_DISK_DRIVE,
   PORT_DISK_SECTOR,
   PORT_DISK_TRACK,
+  PORT_HOST_FS_ARGUMENT,
+  PORT_HOST_FS_COMMAND,
+  PORT_HOST_FS_DATA,
+  PORT_HOST_FS_ERROR,
+  PORT_HOST_FS_HANDLE,
+  PORT_HOST_FS_LENGTH,
   PORT_KEY_INPUT,
   PORT_LED,
   PORT_SEVEN_SEGMENT_BASE,
@@ -38,9 +46,12 @@ import {
 } from '../../src/core';
 import type { Device, DeviceChange } from '../../src/core';
 import type { DeviceInternal } from '../../src/core/devices/device';
+import type { HostFsDeviceInternal } from '../../src/core/devices/host-fs-device';
 import { BoardGate } from '../../src/core/gate';
 import type { Gated } from '../../src/core/gate';
 import { PACKED_STATE_LENGTH } from '../../src/core/cpu/state';
+import { createFakeService } from '../helpers/host-fs-device';
+import type { FakeService } from '../helpers/host-fs-device';
 
 const CLOSED_STATES = ['past', 'reset-required'] as const;
 
@@ -169,6 +180,43 @@ function describePart<Part extends object, Internal>(partCase: PartCase<Part, In
         (name) => typeof (instance as Record<string, unknown>)[name] === 'function',
       );
       expect(ownFunctions).toEqual([]);
+      // 記号の名前のメンバーも、無い（インスタンスにも、クラスとその親にも。上の数え方は、文字列の名前だけを
+      // 数えるので、記号の名前の入口を足すと、表への書き忘れに気づけない。S4a-20 の 10）。
+      expect(Object.getOwnPropertySymbols(instance)).toEqual([]);
+      for (
+        let prototype: object | null = partCase.type.prototype;
+        prototype !== null && prototype !== Object.prototype;
+        prototype = Object.getPrototypeOf(prototype) as object | null
+      ) {
+        expect(Object.getOwnPropertySymbols(prototype)).toEqual([]);
+      }
+      // クラスの静的メンバー（コンストラクターと、その親）も（S4a-21 の 7）。
+      for (
+        let constructor: object | null = partCase.type;
+        constructor !== null && constructor !== Function.prototype;
+        constructor = Object.getPrototypeOf(constructor) as object | null
+      ) {
+        expect(Object.getOwnPropertySymbols(constructor)).toEqual([]);
+      }
+    });
+
+    it('門が開いていれば、どの入口を呼んだ後も、インスタンスに、関数と記号の名前のメンバーが増えない', () => {
+      // 棚卸しは、作った直後のインスタンスを数える。入口の中で、後から足すメンバー（RESET の中だけ、など）も、
+      // ここで見つける（表の入口を、1 つずつ、開いた門で呼ぶ。S4a-21 の 7）。
+      for (const entry of partCase.entries) {
+        const { gate } = BoardGate.create();
+        const { part } = partCase.create(gate);
+        try {
+          entry.call(part);
+        } catch {
+          // 読み出しの入口の中には、空の状態で例外を投げるものがある。ここでは、メンバーだけを見る。
+        }
+        const ownFunctions = Object.getOwnPropertyNames(part).filter(
+          (name) => typeof (part as Record<string, unknown>)[name] === 'function',
+        );
+        expect(ownFunctions, entry.name).toEqual([]);
+        expect(Object.getOwnPropertySymbols(part), entry.name).toEqual([]);
+      }
     });
 
     for (const state of CLOSED_STATES) {
@@ -465,6 +513,193 @@ describePart<DiskController, DeviceInternal>({
     { name: 'DiskController.mediumVersion', member: 'mediumVersion', kind: 'read', call: (disk) => disk.mediumVersion(0) },
     { name: 'DiskController.peekBuffer', member: 'peekBuffer', kind: 'read', call: (disk) => disk.peekBuffer() },
   ],
+});
+
+// HostFS のデバイス（S4a-8 (d)・(i)）。履歴には入らない（`changeListener` を持たない）。状態の写しに、
+// 試験用のサービスの呼び出しの記録を入れる: 拒否のときに、サービスが 1 度も呼ばれていないことを、
+// 「何も変えない」の比べ方で確かめる（`handles()` は、状態を変えない読み出しなので、記録に入れない）。
+const HOST_FS_SERVICES = new WeakMap<HostFsDevice, FakeService>();
+
+function hostFsWrite(label: string, port: number, value: number): Entry<HostFsDevice> {
+  return { name: `HostFsDevice.write（${label}）`, member: 'write', kind: 'change', call: (device) => device.write(port, value) };
+}
+
+function hostFsRead(label: string, port: number): Entry<HostFsDevice> {
+  return { name: `HostFsDevice.read（${label}）`, member: 'read', kind: 'read', call: (device) => device.read(port) };
+}
+
+describePart<HostFsDevice, HostFsDeviceInternal>({
+  label: 'HostFsDevice',
+  type: HostFsDevice,
+  create: (gate) => {
+    const service = createFakeService();
+    const gated = HostFsDevice.gated(service, {}, gate, { beginOutsideCall: () => {}, endOutsideCall: () => {} });
+    const device = gated.part;
+    HOST_FS_SERVICES.set(device, service);
+    // 空でない状態: 出力のバッファに、読まれていない残りがあり、入力のバッファにもバイトがある。
+    device.write(PORT_HOST_FS_LENGTH, 4);
+    device.write(PORT_HOST_FS_COMMAND, HOST_FS_COMMAND.READ);
+    device.read(PORT_HOST_FS_DATA);
+    device.write(PORT_HOST_FS_HANDLE, 0x05);
+    device.write(PORT_HOST_FS_ARGUMENT, 0x12);
+    device.write(PORT_HOST_FS_DATA, 0x61);
+    return gated;
+  },
+  snapshot: (device) => ({ state: device.getState(), calls: HOST_FS_SERVICES.get(device)?.names() }),
+  hidden: [
+    'readNow',
+    'writeNow',
+    'resetNow',
+    'resetAll',
+    'initialize',
+    'owns',
+    'assertNotBusy',
+    'readData',
+    'writeData',
+    'runCommand',
+    'inputMatches',
+    'callService',
+    'inputCopy',
+    'transferNow',
+    'stateNow',
+    'readHandles',
+    'invoke',
+  ],
+  entries: [
+    { name: 'HostFsDevice.reset', member: 'reset', kind: 'change', call: (device) => device.reset() },
+    { name: 'HostFsDevice.getState', member: 'getState', kind: 'read', call: (device) => device.getState() },
+    { name: 'HostFsDevice.ports', member: 'ports', kind: 'read', call: (device) => device.ports },
+    {
+      name: 'HostFsDevice.transferInProgress',
+      member: 'transferInProgress',
+      kind: 'read',
+      call: (device) => device.transferInProgress,
+    },
+    // 状態を変える読み出しは、DATA だけ。
+    { name: 'HostFsDevice.read（DATA）', member: 'read', kind: 'change', call: (device) => device.read(PORT_HOST_FS_DATA) },
+    {
+      name: 'HostFsDevice.read（DATA。番地の上位つき）',
+      member: 'read',
+      kind: 'change',
+      call: (device) => device.read(0x1200 | PORT_HOST_FS_DATA),
+    },
+    hostFsRead('STATUS', PORT_HOST_FS_COMMAND),
+    hostFsRead('ERROR', PORT_HOST_FS_ERROR),
+    hostFsRead('HANDLE', PORT_HOST_FS_HANDLE),
+    hostFsRead('LENGTH の下位', PORT_HOST_FS_LENGTH),
+    hostFsRead('LENGTH の上位', PORT_HOST_FS_LENGTH + 1),
+    hostFsRead('ARGUMENT のビット 0〜7', PORT_HOST_FS_ARGUMENT),
+    hostFsRead('ARGUMENT のビット 24〜31', PORT_HOST_FS_ARGUMENT + 3),
+    hostFsRead('予約', 0x4A),
+    hostFsRead('予約の最後', 0x4F),
+    // 書き込みは、どのポートも、状態を変える操作（無視する書き込みも、操作の種類で拒否する）。
+    hostFsWrite('COMMAND。RESET', PORT_HOST_FS_COMMAND, HOST_FS_COMMAND.RESET),
+    hostFsWrite('COMMAND。GET_VERSION', PORT_HOST_FS_COMMAND, HOST_FS_COMMAND.GET_VERSION),
+    hostFsWrite('COMMAND。CLOSE', PORT_HOST_FS_COMMAND, HOST_FS_COMMAND.CLOSE),
+    hostFsWrite('COMMAND。未定義の番号', PORT_HOST_FS_COMMAND, 0x00),
+    hostFsWrite('ERROR。無視する', PORT_HOST_FS_ERROR, 0x01),
+    hostFsWrite('DATA', PORT_HOST_FS_DATA, 0x62),
+    hostFsWrite('DATA。番地の上位つき', 0x1200 | PORT_HOST_FS_DATA, 0x62),
+    hostFsWrite('HANDLE', PORT_HOST_FS_HANDLE, 0x06),
+    hostFsWrite('HANDLE。今と同じ値', PORT_HOST_FS_HANDLE, 0x05),
+    hostFsWrite('LENGTH の下位', PORT_HOST_FS_LENGTH, 0x01),
+    hostFsWrite('LENGTH の上位', PORT_HOST_FS_LENGTH + 1, 0x01),
+    hostFsWrite('ARGUMENT のビット 0〜7', PORT_HOST_FS_ARGUMENT, 0x01),
+    hostFsWrite('ARGUMENT のビット 24〜31', PORT_HOST_FS_ARGUMENT + 3, 0x01),
+    hostFsWrite('予約。無視する', 0x4A, 0x01),
+    hostFsWrite('予約の最後。無視する', 0x4F, 0x01),
+  ],
+});
+
+describe('HostFsDevice の内部の道と、門', () => {
+  const guard = { beginOutsideCall: (): void => {}, endOutsideCall: (): void => {} };
+
+  it.each(CLOSED_STATES)('門が %s: 内部の道の reset()・afterReplace() は、門を見ない', (state) => {
+    for (const path of ['reset', 'afterReplace'] as const) {
+      const service = createFakeService();
+      const { gate, control } = BoardGate.create();
+      const { part, internal } = HostFsDevice.gated(service, {}, gate, guard);
+      part.write(PORT_HOST_FS_HANDLE, 0x05);
+      part.write(PORT_HOST_FS_DATA, 0x61);
+      control.set(state);
+      internal[path]();
+      expect(part.getState()).toMatchObject({ handle: 0, inputCount: 0, transferInProgress: false });
+      // サービスを呼ぶのは、reset() だけ。
+      expect(service.names()).toEqual(path === 'reset' ? ['reset'] : []);
+    }
+  });
+
+  it.each(CLOSED_STATES)('門が %s: 拒否された操作では、サービスが 1 度も呼ばれない（handles() も）', (state) => {
+    const service = createFakeService();
+    const { gate, control } = BoardGate.create();
+    const { part } = HostFsDevice.gated(service, {}, gate, guard);
+    control.set(state);
+    // コマンドの番号の全部（0x00〜0x0F と、未定義の 0xFF）。
+    for (const number of [...Array.from({ length: 16 }, (_, at) => at), 0xFF]) {
+      expect(() => part.write(PORT_HOST_FS_COMMAND, number), `command ${number}`).toThrow(ERROR_OF[state]);
+    }
+    // 16 個のポートの全部への書き込みと、読み出し（状態を変える読み出しは、DATA だけ）。
+    for (const port of part.ports) {
+      expect(() => part.write(port, 0x01), `write ${port}`).toThrow(ERROR_OF[state]);
+      if (port === PORT_HOST_FS_DATA) {
+        expect(() => part.read(port)).toThrow(ERROR_OF[state]);
+      } else {
+        expect(() => part.read(port), `read ${port}`).not.toThrow();
+      }
+    }
+    expect(part.ports).toHaveLength(16);
+    expect(() => part.reset()).toThrow(ERROR_OF[state]);
+    void part.transferInProgress;
+    expect(service.calls).toEqual([]);
+    expect(service.handleCalls).toBe(0);
+  });
+
+  it('例外の文に、入口の名前が入る', () => {
+    const { gate, control } = BoardGate.create();
+    const { part } = HostFsDevice.gated(createFakeService(), {}, gate, guard);
+    control.set('past');
+    expect(() => part.write(PORT_HOST_FS_COMMAND, 0x01)).toThrow('HostFsDevice.write is not allowed at a past history position');
+    expect(() => part.read(PORT_HOST_FS_DATA)).toThrow('HostFsDevice.read is not allowed at a past history position');
+    expect(() => part.reset()).toThrow('HostFsDevice.reset is not allowed at a past history position');
+    control.set('reset-required');
+    expect(() => part.write(PORT_HOST_FS_DATA, 0x01)).toThrow('HostFsDevice.write is not allowed until the board is reset');
+  });
+
+  it('このデバイスのものでないポートへの書き込みは、門が閉じていても、何もしない（例外にもしない）', () => {
+    const service = createFakeService();
+    const { gate, control } = BoardGate.create();
+    const { part } = HostFsDevice.gated(service, {}, gate, guard);
+    control.set('past');
+    const before = part.getState();
+    expect(() => part.write(0x3F, 0x01)).not.toThrow();
+    expect(() => part.write(0x50, 0x01)).not.toThrow();
+    expect(part.read(0x50)).toBe(0xFF);
+    expect(part.getState()).toEqual(before);
+  });
+
+  it('値を数にする途中で門が閉じたら（引数の valueOf から、履歴の位置を動かされたら）、何も変えない', () => {
+    const service = createFakeService();
+    const { gate, control } = BoardGate.create();
+    const { part } = HostFsDevice.gated(service, {}, gate, guard);
+    const before = part.getState();
+    const closing = {
+      valueOf(): number {
+        control.set('past');
+        return HOST_FS_COMMAND.CLOSE;
+      },
+    };
+    expect(() => part.write(PORT_HOST_FS_COMMAND, closing as unknown as number)).toThrow(PastPositionError);
+    expect(part.getState()).toEqual(before);
+    expect(service.calls).toEqual([]);
+  });
+
+  it('公開のコンストラクターで作ったデバイスは、門が無い（いつも通る）', () => {
+    const service = createFakeService();
+    const device = new HostFsDevice(service);
+    device.write(PORT_HOST_FS_COMMAND, HOST_FS_COMMAND.CLOSE);
+    device.reset();
+    expect(service.names()).toEqual(['close', 'reset']);
+  });
 });
 
 describe('DiskController.setMedium の検査の時点（門に従うディスク）', () => {
@@ -981,6 +1216,7 @@ describe('History.forBoard', () => {
       'assertIdle',
       'requireReset',
       'advanceUnrecorded',
+      'runForbid',
       'closeForPast',
       'reopenAtLatest',
       'assertNoBreach',

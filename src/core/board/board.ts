@@ -15,14 +15,20 @@ import { describeValue } from '../describe-value';
 import type { Device, DeviceInternal } from '../devices/device';
 import { DipSwitch } from '../devices/dip-switch';
 import { DiskController } from '../devices/disk-controller';
+import { HostFsDevice } from '../devices/host-fs-device';
+import type { HostFsDeviceInternal } from '../devices/host-fs-device';
+import type { HostFsBoardLink, HostFsHostChangeKind, HostFsProvider } from '../devices/host-fs-service';
 import { KeyInput } from '../devices/key-input';
 import { LedArray } from '../devices/led-array';
 import { SevenSegmentDisplay } from '../devices/seven-segment-display';
 import { Uart } from '../devices/uart';
-import { BoardGate } from '../gate';
+import { BoardGate, PastPositionError, ResetRequiredError } from '../gate';
 import type { GateControl, GateState, Gated } from '../gate';
 import { History } from '../history/history';
 import type { HistoryBranchPolicy } from '../history/history';
+import { BATCH_FRAME, RUN_MARKED, batchMarkRaised } from './batch-mark';
+import type { BatchMark, RunMarked } from './batch-mark';
+import { markedBatchRunner } from './run';
 
 /** ボードのメモリマップ（固定）: ROM 0x0000–0x3FFF / RAM 0x4000–0xFFFF。 */
 export const STANDARD_MEMORY_MAP: readonly MemoryRegion[] = Object.freeze([
@@ -45,8 +51,8 @@ export const LREXOS_MEMORY_MAP: readonly MemoryRegion[] = Object.freeze([
  *
  * - `'standard'`: ROM 0x0000–0x3FFF / RAM 0x4000–0xFFFF。キー入力（0x20）と画面（VRAM）がある。既定
  * - `'cpm'`: 全 64 KB が RAM。仮想ディスク（0x30〜0x34）がある。キー入力はつながない（Stage 3b）
- * - `'lrexos'`: 全 64 KB が RAM。ディスクもキー入力もつながない。履歴の分岐を禁止する（Stage 4a。
- *   画面からは、まだ選べない。HostFS のデバイスは、Stage 4a のステップ 4 でつなぐ）
+ * - `'lrexos'`: 全 64 KB が RAM。ディスクもキー入力もつながない。履歴の分岐を禁止する。HostFS
+ *   （0x40〜0x4F）を、`hostFs` を渡したときだけつなぐ（Stage 4a。画面からは、まだ選べない）
  */
 export type BoardMode = 'standard' | 'cpm' | 'lrexos';
 
@@ -75,6 +81,72 @@ export interface BoardOptions {
   mode?: BoardMode;
   /** 履歴に持つ命令数の上限。既定は 10,000。 */
   historyCapacity?: number;
+  /**
+   * HostFS のサービス（lrexos モードだけ。`src/hostfs/` の `createHostFs()` が返すもの）。ボードは、
+   * 作るときに 1 度だけ `connect` を呼び、HostFS のデバイス（0x40〜0x4F）をつなぐ。
+   *
+   * 省くと、HostFS の無いボードになる（`board.hostFs` は undefined。0x40〜0x4F を読むと 0xFF）。
+   * 初期のファイルは、ボードを作る前に、サービスへ入れておく（docs/architecture.md S4a-8 (f)）。
+   */
+  hostFs?: HostFsProvider;
+}
+
+/**
+ * ホスト側の変更（1 つのファイルのアップロード・木の全体の置き換え）を、今は許さない理由
+ * （docs/architecture.md S4a-8 (h)。上から、確かめる順）。
+ *
+ * - `'not-connected'`: このボードに、HostFS が無い
+ * - `'past'`: 過去の位置を見ている
+ * - `'reset-required'`: Reset が要る状態か、立て直しの間
+ * - `'step-in-progress'`: 命令の実行中か、記録を当てている途中か、HostFS のデバイスが、サービスを呼んでいる
+ *   途中（コマンドと、リセットと、状態の読み出し `getState()` の中の `handles()`）
+ * - `'cpu-running'`: ホストが、CPU を実行中と申告している（`setCpuRunning(true)`）か、`runBatch` の
+ *   呼び出しの間（命令と命令の間に呼ばれる、ブレークポイントの集合や Watchpoint の照合の中）
+ * - `'transfer-in-progress'`: HostFS の転送の途中（アップロードだけが、断られる）
+ */
+export type HostFsChangeRefusal =
+  | 'not-connected'
+  | 'past'
+  | 'reset-required'
+  | 'step-in-progress'
+  | 'cpu-running'
+  | 'transfer-in-progress';
+
+/** `HostFsChangeError` の理由（門の状態で断るときは、`PastPositionError`・`ResetRequiredError` になる）。 */
+export type HostFsChangeErrorReason = 'step-in-progress' | 'cpu-running' | 'transfer-in-progress';
+
+const HOST_CHANGE_REFUSAL_TEXT: Readonly<Record<HostFsChangeErrorReason, string>> = {
+  'step-in-progress': 'while a step is in progress',
+  'cpu-running': 'while the CPU is running',
+  'transfer-in-progress': 'while a HostFS transfer is in progress',
+};
+
+/**
+ * 最新の位置だが、今は、ホスト側の変更を許さない（CPU が動いている、など）。HostFS の状態は、変わっていない。
+ */
+export class HostFsChangeError extends Error {
+  readonly reason: HostFsChangeErrorReason;
+
+  constructor(entry: string, reason: HostFsChangeErrorReason) {
+    super(`${entry} is not allowed ${HOST_CHANGE_REFUSAL_TEXT[reason]}`);
+    this.name = 'HostFsChangeError';
+    this.reason = reason;
+  }
+}
+
+/**
+ * ホスト側の変更の種類の、例外の文に入れる名前。
+ *
+ * @throws 知らない種類の場合。
+ */
+function hostChangeEntry(kind: HostFsHostChangeKind): string {
+  if (kind === 'upload') {
+    return 'HostFs.upload';
+  }
+  if (kind === 'replace') {
+    return 'HostFs.replace';
+  }
+  throw new RangeError(`HostFS change kind must be 'upload' or 'replace': ${describeValue(kind)}`);
 }
 
 /**
@@ -192,6 +264,29 @@ interface BoardParts {
 /** lrexos モードのボードの部品（立て直しの道を持つ）。 */
 interface GatedBoardParts extends BoardParts {
   readonly paths: BoardPaths;
+  /** HostFS のデバイスと、その内部の道（`hostFs` を渡さなかったボードでは、undefined）。 */
+  readonly hostFs: Gated<HostFsDevice, HostFsDeviceInternal> | undefined;
+}
+
+/** HostFS をつないだボードが、ホスト側の変更の検査と、置き換えの後始末に使うもの。 */
+interface HostFsWiring {
+  readonly device: HostFsDevice;
+  readonly internal: HostFsDeviceInternal;
+  readonly paths: BoardPaths;
+  /** 連続実行（`runBatch`）が、命令を進めている間の印（`runBatch` が上げ下げし、履歴が番号を写す。見るのは `batchMarkRaised`）。 */
+  readonly batch: BatchMark;
+}
+
+/** ボードが、HostFS のサービスへつなぐための組（`connect` は、作るときに 1 度だけ読んだもの）。 */
+interface HostFsConnection {
+  readonly provider: HostFsProvider;
+  readonly connect: HostFsProvider['connect'];
+  readonly link: HostFsBoardLink;
+  /**
+   * このボードの連続実行の印（`runBatch` の印の関数が上げ下げする。履歴は、新しい命令を実行する直前に、連続実行の
+   * 呼び出しの枠の番号を写す。S4a-20 の 1・S4a-21 の 1）。
+   */
+  readonly batch: BatchMark;
 }
 
 /**
@@ -206,7 +301,10 @@ interface BoardPaths {
   setCpuState(patch: Partial<CpuState>): void;
   clearMemory(): void;
   loadMemory(address: number, bytes: Uint8Array): void;
-  /** Reset で初期化するデバイス（初期化する順）。DIP スイッチとキー入力は入らない。 */
+  /**
+   * Reset で初期化するデバイス（初期化する順）。DIP スイッチとキー入力は入らない。HostFS のデバイスは、
+   * 最後（ハンドル・レジスタ・転送の状態を初期化する。ファイルの中身は残る）。
+   */
   readonly resetDevices: readonly (() => void)[];
   resetHistory(): void;
   /** 命令の実行中か、記録を当てている途中か。 */
@@ -215,6 +313,11 @@ interface BoardPaths {
   setRebuilding(active: boolean): void;
   /** 立て直しの間か。 */
   isRebuilding(): boolean;
+  /**
+   * HostFS のデバイスが、サービスを呼んでいる途中か（コマンドと、リセットと、状態の読み出しの中の `handles()`。
+   * HostFS の無いボードでは、いつも偽）。
+   */
+  isHostFsBusy(): boolean;
 }
 
 function interruptsOf(uart: Uart): InterruptSource {
@@ -272,12 +375,19 @@ function buildPlainParts(mode: 'standard' | 'cpm', historyCapacity: number | und
  *
  * 作る順: メモリ・I/O のバス・デバイス（門を渡す）→ キー入力の届け先の固定 → ポートの割り当て →
  * CPU（門を渡す）→ 履歴（内部の道と、門の操作を渡す。ここで、デバイスの届け先と、CPU の実行の入口を
- * 固定する）→ ポートの固定（docs/architecture.md S4a-3 (e)）。
+ * 固定する）→ HostFS のサービスへつなぐ → HostFS のデバイス → そのポートの割り当て → ポートの固定
+ * （docs/architecture.md S4a-3 (e)・S4a-8 (f)）。
+ *
+ * HostFS のデバイスは、履歴に渡さない（変化を届けない。巻き戻らない）。
+ *
+ * @throws 引数の誤り（履歴の上限）。HostFS のサービスの `connect` が投げた例外（すでに、別のボードに
+ *   つないである、など）。返ったサービスが、操作を持たない場合（`TypeError`）。
  */
 function buildGatedParts(
   gate: BoardGate,
   gateControl: GateControl,
   historyCapacity: number | undefined,
+  connection: HostFsConnection | undefined,
 ): GatedBoardParts {
   const memory = MappedMemory.gated(LREXOS_MEMORY_MAP, gate);
   const io = PortIOBus.gated(gate);
@@ -305,9 +415,29 @@ function buildGatedParts(
     gateControl,
     branchPolicy: 'forbid',
     ...(historyCapacity === undefined ? {} : { capacity: historyCapacity }),
+    // HostFS をつなぐボードだけ: 履歴が、新しい命令を実行する直前に、今の連続実行の呼び出しの枠の番号を、
+    // このボードの印へ写す（`runBatch` に渡されたのが、別のボードでも、印が上がる。docs/architecture.md
+    // S4a-21 の 1）。
+    ...(connection === undefined ? {} : { executionStamp: { mark: connection.batch, frame: BATCH_FRAME } }),
   });
+  let hostFs: Gated<HostFsDevice, HostFsDeviceInternal> | undefined;
+  if (connection !== undefined) {
+    // ここで初めて、core の外のコードを呼ぶ（引数の誤りは、ここまでに出ている）。
+    const service = Reflect.apply(connection.connect, connection.provider, [connection.link]);
+    hostFs = HostFsDevice.gated(service, {}, gate, {
+      beginOutsideCall: history.internal.beginOutsideCall,
+      endOutsideCall: history.internal.endOutsideCall,
+    });
+    io.part.attach(hostFs.part.ports, hostFs.part);
+  }
   // ここから後は、ポートの割り当てを変えられない。
   io.internal.seal();
+
+  const resetDevices = [uart.internal.reset, leds.internal.reset, sevenSegment.internal.reset];
+  if (hostFs !== undefined) {
+    resetDevices.push(hostFs.internal.reset);
+  }
+  const hostFsInternal = hostFs?.internal;
 
   return {
     memory: memory.part,
@@ -325,12 +455,14 @@ function buildGatedParts(
       setCpuState: cpu.internal.setState,
       clearMemory: memory.internal.clear,
       loadMemory: memory.internal.load,
-      resetDevices: [uart.internal.reset, leds.internal.reset, sevenSegment.internal.reset],
+      resetDevices,
       resetHistory: history.internal.reset,
       isBusy: history.internal.isBusy,
       setRebuilding: history.internal.setRebuilding,
       isRebuilding: history.internal.isRebuilding,
+      isHostFsBusy: hostFsInternal === undefined ? () => false : hostFsInternal.isCommandInProgress,
     },
+    hostFs,
   };
 }
 
@@ -353,7 +485,8 @@ function buildGatedParts(
  * CP/M モードには ROM が無いので、OS は、ホストが `loadProgram` で RAM に置く。
  *
  * lrexos モード（Stage 4a）は、全 64 KB が RAM で、UART・LED・DIP スイッチ・7 セグメントをつなぐ
- * （キー入力とディスクは、つながない）。OS は、ホストが `loadProgram` で RAM に置く。このモードだけ、
+ * （キー入力とディスクは、つながない）。`hostFs` を渡すと、HostFS のデバイス（`hostFs`。ポート
+ * 0x40〜0x4F）もつなぐ。OS は、ホストが `loadProgram` で RAM に置く。このモードだけ、
  * 履歴の分岐を禁止する（`branchPolicy` が `'forbid'`）: 過去の位置と、Reset が要る状態では、
  * ボードの状態を変える操作を、変える前に拒否する（`gateState`。docs/architecture.md S4a-3）。
  * ポートの割り当ては、作った後は変えられない。
@@ -383,6 +516,11 @@ export class Board {
   readonly keys: KeyInput;
   /** 仮想ディスク。CP/M モードのボードだけにある。 */
   readonly disk: DiskController | undefined;
+  /**
+   * HostFS のデバイス。`hostFs` を渡して作った、lrexos モードのボードだけにある。履歴には入らない
+   * （過去の位置を見ている間も、最新の状態を返す）。
+   */
+  readonly hostFs: HostFsDevice | undefined;
   readonly cpu: Z80Cpu;
   /** タイムトラベル用の履歴。位置を動かす操作（`stepBack` / `seek` など）は、ここを直接呼ぶ。 */
   readonly history: History;
@@ -398,9 +536,27 @@ export class Board {
    * （docs/architecture.md S4a-3 (c) の「本物のインスタンスで動かす」）。
    */
   private readonly entries: Pick<Board, 'reset' | 'loadProgram' | 'step'> | undefined;
+  /** ホストが申告した、CPU を実行中かどうか（`setCpuRunning`）。 */
+  private cpuRunningFlag = false;
+  /**
+   * 連続実行の印を上げて、このボードの連続実行の中身を動かす関数（HostFS をつないだボードだけ。ほかは undefined）。
+   * `runBatch` が使う（core の中だけ。名前の記号は、`src/core/index.ts` から出さない。docs/architecture.md
+   * S4a-18 の 3・S4a-19 の 1・S4a-20 の 1）。
+   */
+  readonly [RUN_MARKED]: RunMarked | undefined;
 
   /**
-   * @throws `mode` が知らない値、`historyCapacity` が 1 以上の整数でない場合。
+   * HostFS をつないだボードの、ホスト側の変更の可否を答える関数（本物のインスタンスと、部品の内部の道を
+   * 閉じ込めたもの）。HostFS の無いボードでは、undefined。
+   */
+  private readonly hostFsCheck:
+    | { refusal(kind: HostFsHostChangeKind): Exclude<HostFsChangeRefusal, 'not-connected'> | undefined }
+    | undefined;
+
+  /**
+   * @throws `mode` が知らない値、`historyCapacity` が 1 以上の整数でない場合。`hostFs` を、lrexos モードで
+   *   ないボードに渡した場合（`RangeError`）、`hostFs` が `connect` を持たない場合（`TypeError`）。
+   *   `hostFs.connect` が投げた例外（すでに、別のボードにつないである、など。ボードは作られない）。
    */
   constructor(options: BoardOptions = {}) {
     // `??` にしない（null は、知らないモードとして断る）。
@@ -410,6 +566,19 @@ export class Board {
         `Board mode must be 'standard', 'cpm' or 'lrexos': ${describeValue(mode)}`,
       );
     }
+    // `hostFs` と、その `connect` は、ここで 1 度だけ読む。
+    const provider = options.hostFs;
+    let connect: HostFsProvider['connect'] | undefined;
+    if (provider !== undefined) {
+      if (mode !== 'lrexos') {
+        throw new RangeError(`Board hostFs is only available in 'lrexos' mode: ${mode}`);
+      }
+      const isObject = (typeof provider === 'object' && provider !== null) || typeof provider === 'function';
+      connect = isObject ? provider.connect : undefined;
+      if (typeof connect !== 'function') {
+        throw new TypeError('Board hostFs must be a HostFsProvider (an object with a connect function)');
+      }
+    }
     this.mode = mode;
     this.branchPolicy = branchPolicyOf(mode);
 
@@ -417,9 +586,65 @@ export class Board {
     this.gate = gate;
     const historyCapacity = options.historyCapacity;
     let parts: BoardParts;
+    let hostFsDevice: HostFsDevice | undefined;
+    let hostFsCheck: Board['hostFsCheck'];
+    let runMarked: RunMarked | undefined;
     if (mode === 'lrexos') {
-      const gated = buildGatedParts(gate, control, historyCapacity);
+      // HostFS のサービスへ渡す、検査と知らせ（S4a-8 (h)）。`wiring` が入るまで（ボードを作っている間）は、
+      // 検査は断り、知らせは何もしない。
+      //
+      // 凍らせて渡す。提供者が、これを `Proxy` で包み、2 つの関数を、包んだ別の関数として返そうとすると、
+      // 言語が断る（凍ったオブジェクトのプロパティは、同じ値でしか返せない。検査が通った後、サービスへ
+      // 戻る前に、外のコードを動かす道を、1 つ塞ぐ。docs/architecture.md S4a-19 の 2）。
+      let wiring: HostFsWiring | undefined;
+      const link = Object.freeze<HostFsBoardLink>({
+        assertHostChange: (kind) => {
+          const entry = hostChangeEntry(kind);
+          const ready = wiring;
+          if (ready === undefined) {
+            throw new Error(`${entry} is not allowed while the board is being built`);
+          }
+          const refusal = this.hostChangeRefusalNow(ready, kind);
+          if (refusal === undefined) {
+            return;
+          }
+          if (refusal === 'past') {
+            throw new PastPositionError(entry);
+          }
+          if (refusal === 'reset-required') {
+            throw new ResetRequiredError(entry);
+          }
+          throw new HostFsChangeError(entry, refusal);
+        },
+        replaced: () => {
+          const ready = wiring;
+          if (ready !== undefined) {
+            Board.afterHostFsReplaced(ready, gate, control);
+          }
+        },
+      });
+      const batch: BatchMark = { depth: 0, executedIn: 0 };
+      const gated = buildGatedParts(
+        gate,
+        control,
+        historyCapacity,
+        provider === undefined || connect === undefined ? undefined : { provider, connect, link, batch },
+      );
       const paths = gated.paths;
+      const hostFs = gated.hostFs;
+      if (hostFs !== undefined) {
+        runMarked = markedBatchRunner(this, batch);
+        const ready: HostFsWiring = {
+          device: hostFs.part,
+          internal: hostFs.internal,
+          paths,
+          batch,
+        };
+        hostFsDevice = hostFs.part;
+        hostFsCheck = { refusal: (kind) => this.hostChangeRefusalNow(ready, kind) };
+        // 準備ができた（ここから、サービスのホスト側の変更が、検査を通りうる）。
+        wiring = ready;
+      }
       this.entries = {
         reset: () => {
           this.resetNow(paths, control);
@@ -435,6 +660,9 @@ export class Board {
       this.entries = undefined;
       parts = buildPlainParts(mode, historyCapacity);
     }
+    this.hostFs = hostFsDevice;
+    this.hostFsCheck = hostFsCheck;
+    this[RUN_MARKED] = runMarked;
     this.memory = parts.memory;
     this.io = parts.io;
     this.uart = parts.uart;
@@ -457,6 +685,95 @@ export class Board {
    */
   get gateState(): GateState {
     return this.gate.state;
+  }
+
+  /**
+   * ホストが申告した、CPU を実行中かどうか。作った直後は、偽（止まっている）。`runBatch` の呼び出しの間で
+   * あることは、ここには入らない（申告した値を、そのまま返す）。
+   */
+  get cpuRunning(): boolean {
+    return this.cpuRunningFlag;
+  }
+
+  /**
+   * CPU を実行中かどうかを、ホストが申告する（連続実行を始めるときに真、止めたときに偽）。
+   *
+   * core が知っている連続実行の「途中」は、`runBatch` の 1 回の呼び出しの間だけ（言われた分だけ進めて
+   * 戻る。呼び出しと呼び出しの間は、知らない）。真の間、ホスト側の変更（HostFS へのアップロード・全体の
+   * 置き換え）を、`'cpu-running'` で断る（docs/architecture.md S4a-8 (h)）。`runBatch` の呼び出しの間は、
+   * 申告が偽でも、同じ理由で断る。ほかには、何も変えない（実行も、止めない）。どの状態でも呼べる。Reset でも
+   * 変わらない。
+   *
+   * @throws `running` が真偽の値でない場合（`TypeError`）。
+   */
+  setCpuRunning(running: boolean): void {
+    if (typeof running !== 'boolean') {
+      throw new TypeError(`Board.setCpuRunning: running must be a boolean: ${describeValue(running)}`);
+    }
+    this.cpuRunningFlag = running;
+  }
+
+  /**
+   * ホスト側の変更（`'upload'` = 1 つのファイルのアップロード、`'replace'` = 木の全体の置き換え）を、
+   * 今、許すかどうか。許すなら undefined、断るなら、その理由。状態を変えない（画面が、ボタンの出し方と、
+   * 断る理由の表示に使う）。
+   *
+   * HostFS のサービスの `writeFile`・`importImage` は、同じ判定で断る（例外になる）。アップロードの
+   * 「対象のファイルが開かれていない」は、ここには入らない（サービスが、値で返す）。
+   *
+   * @throws `kind` が知らない値の場合（`RangeError`）。
+   */
+  hostFsChangeRefusal(kind: HostFsHostChangeKind): HostFsChangeRefusal | undefined {
+    hostChangeEntry(kind);
+    const check = this.hostFsCheck;
+    return check === undefined ? 'not-connected' : check.refusal(kind);
+  }
+
+  /** ホスト側の変更の判定（S4a-8 (h) の表の 2〜5。途中に、外のコードは入らない）。 */
+  private hostChangeRefusalNow(
+    wiring: HostFsWiring,
+    kind: HostFsHostChangeKind,
+  ): Exclude<HostFsChangeRefusal, 'not-connected'> | undefined {
+    const state = this.gate.state;
+    if (state !== 'open') {
+      return state;
+    }
+    // HostFS のデバイスが、サービスを呼んでいる途中（コマンド・リセット・状態の読み出しの中の `handles()`）も、ここ。
+    if (wiring.paths.isBusy() || wiring.paths.isHostFsBusy()) {
+      return 'step-in-progress';
+    }
+    // ホストの申告か、core が知っている連続実行の間（`runBatch` の呼び出しの間。命令と命令の間も入る）。
+    if (this.cpuRunningFlag || batchMarkRaised(wiring.batch)) {
+      return 'cpu-running';
+    }
+    if (kind === 'upload' && wiring.device.transferInProgress) {
+      return 'transfer-in-progress';
+    }
+    return undefined;
+  }
+
+  /**
+   * HostFS の木の全体が置き換わった直後の後始末（S4a-8 (h)）。例外を投げない。外のコードを呼ばない。
+   *
+   * 0. 門が開いていなければ（過去の位置、Reset が要る状態、立て直しの間）、何もしない。全体の置き換えは、
+   *    門が開いているときしか、検査を通らない。ここへ来るのは、約束に無い時点の知らせで、過去の位置では、
+   *    HostFS の状態も、履歴も、変えない（S4a-18 の 2）。
+   * 1. HostFS のデバイスのレジスタとバッファを初期化する（状態の読み出しの途中は、デバイスが、行わない）。
+   * 2. 履歴を捨て、門を「Reset が要る」にする（古い OS の状態のまま、命令を進めさせない。立て直しは、
+   *    ホストの `loadProgram`）。命令の実行中・HostFS のデバイスが、サービスを呼んでいる途中は、行わない
+   *    （約束に無い時点の知らせ。`src/hostfs/` のサービスは、検査を通った直後にしか知らせない）。
+   */
+  private static afterHostFsReplaced(wiring: HostFsWiring, gate: BoardGate, control: GateControl): void {
+    if (!gate.isOpen) {
+      return;
+    }
+    const { internal, paths } = wiring;
+    internal.afterReplace();
+    if (paths.isBusy() || paths.isHostFsBusy()) {
+      return;
+    }
+    paths.resetHistory();
+    control.set('reset-required');
   }
 
   /**
@@ -524,6 +841,7 @@ export class Board {
    *
    * 初期化するもの: CPU の全レジスタ（`PC` は開始アドレスになる）、UART、LED、7 セグ、
    * 仮想ディスクのレジスタとバッファ（CP/M モード。ディスクの中身は変えない）、
+   * HostFS のハンドル・レジスタ・転送の状態（lrexos モード。ファイルの中身は変えない）、
    * 履歴（記録を捨てる。Reset をまたいでは戻れない）、命令数と T ステート数の累計。
    * 変えないもの: メモリ（RAM の内容も残る。画面の VRAM も）、DIP スイッチとキー入力（人が動かすまで変わらない）、
    * 履歴を記録するかどうかの設定。
@@ -563,7 +881,7 @@ export class Board {
 
   /**
    * lrexos モードの、立て直しの始めの検査。過去の位置、命令の実行中・記録を当てている途中、別の立て直しの
-   * 間は、何も変えずに断る。
+   * 間、HostFS のコマンドの途中は、何も変えずに断る。
    */
   private assertMayRebuild(paths: BoardPaths, entry: string): void {
     this.gate.assertNotPast(entry);
@@ -572,6 +890,9 @@ export class Board {
     }
     if (paths.isBusy()) {
       throw new Error(`${entry} is not allowed while a step is in progress`);
+    }
+    if (paths.isHostFsBusy()) {
+      throw new Error(`${entry} is not allowed while a HostFS command is in progress`);
     }
   }
 

@@ -60,6 +60,13 @@ export {
   PORT_DISK_DRIVE,
   PORT_DISK_SECTOR,
   PORT_DISK_TRACK,
+  PORT_HOST_FS_ARGUMENT,
+  PORT_HOST_FS_BASE,
+  PORT_HOST_FS_COMMAND,
+  PORT_HOST_FS_DATA,
+  PORT_HOST_FS_ERROR,
+  PORT_HOST_FS_HANDLE,
+  PORT_HOST_FS_LENGTH,
   PORT_KEY_INPUT,
   PORT_LED,
   PORT_SEVEN_SEGMENT_BASE,
@@ -114,6 +121,18 @@ export type {
 } from './devices/seven-segment-display';
 
 export {
+  HOST_FS_COMMAND,
+  HOST_FS_PORT_COUNT,
+  HOST_FS_PROTOCOL_VERSION,
+  HOST_FS_STATUS,
+  HostFsDevice,
+} from './devices/host-fs-device';
+export type {
+  HostFsDeviceCounters,
+  HostFsDeviceOptions,
+  HostFsDeviceState,
+} from './devices/host-fs-device';
+export {
   HOST_FS_ERROR,
   HOST_FS_NODE_KIND,
   HOST_FS_OPEN_MODE,
@@ -144,13 +163,21 @@ export type { HistoryQuery, RegisterTarget } from './history/search';
 export {
   Board,
   CPM_MEMORY_MAP,
+  HostFsChangeError,
   INTERRUPT_BUS_VALUE,
   LREXOS_MEMORY_MAP,
   STANDARD_MEMORY_MAP,
   branchPolicyOf,
   memoryMapOf,
 } from './board/board';
-export type { BoardMode, BoardOptions, ProgramImage, ProgramSegment } from './board/board';
+export type {
+  BoardMode,
+  BoardOptions,
+  HostFsChangeErrorReason,
+  HostFsChangeRefusal,
+  ProgramImage,
+  ProgramSegment,
+} from './board/board';
 export {
   DISK_BLANK_BYTE,
   DISK_COMMAND_ACKNOWLEDGE_CHANGE,

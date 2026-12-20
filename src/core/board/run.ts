@@ -6,6 +6,8 @@
 import { decodeInstruction } from '../cpu/decode';
 import type { StepResult } from '../cpu/step-result';
 import { ResetRequiredError } from '../gate';
+import { BATCH_FRAME, RUN_MARKED } from './batch-mark';
+import type { BatchMark, RunMarked } from './batch-mark';
 import type { Board } from './board';
 import type { WatchHit, WatchSet } from './watch';
 
@@ -182,10 +184,63 @@ function validateLimits(maxSteps: number | undefined, maxTStates: number | undef
  * lrexos モードのボードが、Reset が要る状態のときは、何も進めずに `ResetRequiredError` を投げる
  * （`Board.gateState`。docs/architecture.md S4a-3 (e)）。
  *
+ * HostFS をつないだボードでは、この呼び出しの間（上限などを読むところから、戻るまで）、HostFS のホスト側の
+ * 変更（アップロード・全体の置き換え）を、`'cpu-running'` で断る（命令と命令の間に呼ぶ、ブレークポイントの
+ * 集合の `has()` や、Watchpoint の照合の中からも。docs/architecture.md S4a-8 (h)）。
+ *
  * @throws 上限が 1 つも指定されていない、または上限の値が不正な場合
  *         （無限ループで戻ってこない呼び出しを作らないため、上限は必須）。
  */
 export function runBatch(board: Board, limits: RunLimits): RunSummary {
+  // 印を持つのは、HostFS をつないだボードだけ。ほかのボードは、そのまま進める。印を上げ下げするのは、
+  // 本物のボードが持つ関数（渡されたボードや、その部品が `Proxy` で包まれていても、同じ印が上がる）。
+  const runMarked = board[RUN_MARKED];
+  if (runMarked === undefined) {
+    return runBatchNow(board, limits);
+  }
+  // 渡すのは、上限だけ。命令を進めるのは、その関数を作ったボード（渡されたボードが `Proxy` でも、本物の
+  // ボードで進める）。印を上げずに中身を動かせる関数も、別のボードも、渡さない（docs/architecture.md
+  // S4a-19 の 1・S4a-20 の 1）。
+  return runMarked(limits);
+}
+
+/**
+ * `mark` を上げて、`board` の連続実行の中身を動かし、戻るとき（例外でも）に下ろす関数を作る。HostFS をつないだ
+ * ボードが、作るときに、自分（本物のインスタンス）を渡して、1 度だけ呼ぶ（core の中だけ。`src/core/index.ts`
+ * からは、出さない）。
+ */
+export function markedBatchRunner(board: Board, mark: BatchMark): RunMarked {
+  return (limits) => {
+    mark.depth++;
+    try {
+      return runBatchNow(board, limits);
+    } finally {
+      mark.depth--;
+    }
+  };
+}
+
+/**
+ * `runBatch` の中身。連続実行の呼び出しの枠の深さを数え（戻るときに、例外でも、戻す）、いちばん外の呼び出しが
+ * 始まるときに、枠の番号を進める。呼び出しの中で、新しい命令を実行した HostFS のボードは、いちばん外の
+ * 呼び出しが戻るまで、印が上がっているとみなされる（`batch-mark.ts` の `batchMarkRaised`。どのボードを渡した
+ * 呼び出しでも。印を上げる理由を、渡されたボードではなく、実際に実行した命令に結びつける。docs/architecture.md
+ * S4a-21 の 1。オーナーの裁定）。
+ */
+function runBatchNow(board: Board, limits: RunLimits): RunSummary {
+  const frame = BATCH_FRAME;
+  if (frame.depth++ === 0) {
+    frame.serial++;
+  }
+  try {
+    return runBatchSteps(board, limits);
+  } finally {
+    frame.depth--;
+  }
+}
+
+/** 連続実行の 1 回の呼び出しの、命令を進める部分。 */
+function runBatchSteps(board: Board, limits: RunLimits): RunSummary {
   // 上限・ブレークポイント・Watchpoint は 1 度だけ読み、確かめた値をそのまま使う（読むたびに値の
   // 変わるオブジェクトを渡されても、確かめていない値では進めない）。
   const givenMaxSteps = limits.maxSteps;
