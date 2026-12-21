@@ -180,14 +180,15 @@ describe('取り込んだ成果物（os/lrexos/）とマニフェスト', () => 
     expect(readdirSync(join(ROOT_DIR, 'os')).filter((name) => name.startsWith('lrexos.'))).toEqual([]);
   });
 
-  it('README.md の版・コミット・SDCC の版は、マニフェストと同じ（英・日の欄のそれぞれに 1 回だけ。4B1-m05・4B17-m04・4B18-M03）', () => {
+  it('README.md の版・コミット・SDCC の版は、マニフェストと同じ（英・日の欄のそれぞれに 1 回だけ。4B1-m05・4B17-m04・4B18-M03・4B19）', () => {
     // 改行は、CRLF・CR の作業コピーでも同じに読む。
     const text = readBytes('README.md').toString('utf8').replace(/\r\n?/g, '\n');
     const lines = text.split('\n');
     // 項目の名前で、候補の行を探す（表のセル・箇条の前後の空白は問わない）。候補が 1 行だけのときに、形と値を見る。
+    // 表の行は、初めと終わりの縦棒を省いても、表の行になる（4B19-M01）。縦棒を含む行を、みな候補の元にする。
     const tableValues = (name: string): string[] =>
       lines.flatMap((line) => {
-        if (!/^\s*\|/.test(line)) {
+        if (!line.includes('|')) {
           return [];
         }
         const cells = line.trim().replace(/^\|/, '').replace(/\|$/, '').split('|').map((cell) => cell.trim());
@@ -196,7 +197,11 @@ describe('取り込んだ成果物（os/lrexos/）とマニフェスト', () => 
     const listValues = (name: string): string[] =>
       lines.flatMap((line) => {
         const match = /^\s*[-*+]\s*([^:：]+?)\s*[:：]\s*(.*?)\s*$/.exec(line);
-        return match?.[1] === name ? [match[2] ?? ''] : [];
+        if (match?.[1] !== name) {
+          return [];
+        }
+        // 記号の後に空白が無い行は、箇条にならない（4B19-m01）。候補には数え（重複を見逃さない）、形の誤りにする。
+        return [/^\s*[-*+][ \t]+/.test(line) ? (match[2] ?? '') : `（箇条でない行）${line}`];
       });
     const fields: readonly (readonly [string, readonly string[], RegExp, string])[] = [
       ['英の LrexOS version', tableValues('LrexOS version'), /^(.*)$/, MANIFEST.version],

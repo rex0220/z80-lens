@@ -329,9 +329,9 @@ export const en = {
       cpmLoadFailedStayLrexos:
         'Could not load the CP/M mode files. Still in LrexOS mode. Check your connection and choose it again.',
       lrexosLoadFailed:
-        'Could not start LrexOS mode. Still in Standard mode. Choose it again.',
+        'Could not start LrexOS mode. Still in Standard mode. Choose LrexOS again.',
       lrexosLoadFailedStayCpm:
-        'Could not start LrexOS mode. Still in CP/M mode. Choose it again.',
+        'Could not start LrexOS mode. Still in CP/M mode. Choose LrexOS again.',
     },
     dismiss: 'Dismiss',
     /** エディタの代わりに出す案内。 */

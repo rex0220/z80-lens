@@ -1058,10 +1058,10 @@ describe('読み込めなかった知らせ（行き先と今のモードの 4 �
       'LrexOS モードを開始できませんでした。CP/M モードのままです。もう一度選んでください。',
     );
     expect(MESSAGES.en.mode.notices.lrexosLoadFailed).toBe(
-      'Could not start LrexOS mode. Still in Standard mode. Choose it again.',
+      'Could not start LrexOS mode. Still in Standard mode. Choose LrexOS again.',
     );
     expect(MESSAGES.en.mode.notices.lrexosLoadFailedStayCpm).toBe(
-      'Could not start LrexOS mode. Still in CP/M mode. Choose it again.',
+      'Could not start LrexOS mode. Still in CP/M mode. Choose LrexOS again.',
     );
     expect(MESSAGES.ja.mode.notices.cpmLoadFailed).toBe(
       'CP/M モードの部品を読み込めませんでした。標準モードのままです。接続を確かめて、もう一度選んでください。',
