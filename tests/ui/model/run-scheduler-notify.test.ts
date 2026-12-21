@@ -16,12 +16,14 @@ class FailingClock extends FakeClock {
   failCancel: Error | undefined;
   /** 入れてある間、`now` は、時刻を読んだ回数がこれを超えたら投げる。 */
   failNowAfter: number | undefined;
+  /** `now` が投げる値（無ければ `Error('clock failed')`）。 */
+  nowThrows: (() => unknown) | undefined;
   private nowCount = 0;
 
   override now(): number {
     this.nowCount += 1;
     if (this.failNowAfter !== undefined && this.nowCount > this.failNowAfter) {
-      throw new Error('clock failed');
+      throw this.nowThrows === undefined ? new Error('clock failed') : this.nowThrows();
     }
     return super.now();
   }
@@ -415,6 +417,100 @@ describe('フレームの途中の、onError が受けない例外（4B7-C01）'
     expect(() => harness.clock.frame()).toThrow('clock failed');
     expect(harness.scheduler.running).toBe(true);
     expect(harness.events).toEqual(['execute']);
+  });
+});
+
+describe('投げられた値の見分け方（4B8-C02）', () => {
+  /** プロトタイプを読むと投げる Proxy（`instanceof` が、それ自体で投げる）。 */
+  function trapProxy(): unknown {
+    return new Proxy(new Error('clock'), {
+      getPrototypeOf() {
+        throw new Error('trap');
+      },
+    });
+  }
+
+  /** 取り消した Proxy（`instanceof` が TypeError を投げる）。 */
+  function revokedProxy(): unknown {
+    const { proxy, revoke } = Proxy.revocable({}, {});
+    revoke();
+    return proxy;
+  }
+
+  const VALUES: ReadonlyArray<readonly [string, () => unknown]> = [
+    ['プロトタイプを読むと投げる Proxy', trapProxy],
+    ['取り消した Proxy', revokedProxy],
+    ['文字列', () => 'clock string'],
+    ['null', () => null],
+  ];
+
+  /** フレームを進め、投げられた値を返す（投げなければ、テストの失敗）。 */
+  function thrownBy(frame: () => void): unknown {
+    try {
+      frame();
+    } catch (error) {
+      return error;
+    }
+    throw new Error('投げなかった');
+  }
+
+  for (const [label, make] of VALUES) {
+    it(`${label}: 知らせを渡したとき、止めて false（frame-failed）を知らせ、その値をそのまま投げる`, () => {
+      const harness = createHarness('both', MAX);
+      harness.scheduler.start();
+      const value = make();
+      harness.clock.failNowAfter = 1;
+      harness.clock.nowThrows = () => value;
+      expect(thrownBy(() => harness.clock.frame())).toBe(value);
+      expect(harness.events).toEqual(['running:true', 'execute', 'running:false:frame-failed']);
+      expect(harness.scheduler.running).toBe(false);
+      expect(harness.clock.pendingCount).toBe(0);
+    });
+
+    it(`${label}: 知らせを渡さないときと、onError だけのときは、今のまま（その値を投げ、running は真のまま）`, () => {
+      for (const notify of ['none', 'error-only'] as const) {
+        const harness = createHarness(notify, MAX);
+        harness.scheduler.start();
+        const value = make();
+        harness.clock.failNowAfter = 1;
+        harness.clock.nowThrows = () => value;
+        expect(thrownBy(() => harness.clock.frame())).toBe(value);
+        expect(harness.events).toEqual(['execute']);
+        expect(harness.scheduler.running).toBe(true);
+      }
+    });
+  }
+
+  it('execute が投げた Proxy も、包んで onError に渡す（見分けるのは、包みのほう）', () => {
+    const clock = new FakeClock();
+    const value = trapProxy();
+    const reported: unknown[] = [];
+    const changes: string[] = [];
+    const scheduler = new RunScheduler(
+      clock,
+      () => {
+        throw value;
+      },
+      () => {
+        changes.push('frame');
+      },
+      PER_SECOND,
+      {
+        onRunningChange: (running, cause) => {
+          changes.push(cause === undefined ? `running:${running}` : `running:${running}:${cause}`);
+        },
+        onError: (error) => {
+          reported.push(error);
+        },
+      },
+    );
+    scheduler.start();
+    clock.frame();
+    expect(reported).toHaveLength(1);
+    expect(reported[0]).toBe(value);
+    expect(changes).toEqual(['running:true', 'running:false']);
+    expect(scheduler.running).toBe(false);
+    expect(clock.pendingCount).toBe(0);
   });
 });
 

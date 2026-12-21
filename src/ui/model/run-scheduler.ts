@@ -278,11 +278,13 @@ export class RunScheduler {
       this.previousTime = now;
       summary = this.runFrame(Math.min(elapsedMs, MAX_FRAME_ELAPSED_MS), now);
     } catch (error) {
-      // `execute` の例外（`onError` を渡したときだけ、包まれて来る）。
-      if (error instanceof ExecuteFailure) {
+      // `execute` の例外（`onError` を渡したときだけ、包まれて来る）。見分けるのは、投げられた値のコードを動かさない
+      // ので、ここでは投げない（知らせを渡さない標準・CP/M モードでも、例外は今のまま出る。4B8-C02）。
+      const failure = executeFailureOf(error);
+      if (failure !== undefined) {
         this.isRunning = false;
         this.onRunningChange?.(false);
-        error.report(this.onError);
+        failure.report(this.onError);
         return;
       }
       // ほかの例外（時計など）は、そのまま投げる。知らせを渡したときは、次の予約が無いので、止めてから投げる
@@ -398,14 +400,30 @@ export class RunScheduler {
   }
 }
 
+/** `ExecuteFailure` が作った包み（見分けるため。docs/architecture.md S4b-4 (d)）。 */
+const EXECUTE_FAILURES = new WeakSet<object>();
+
 /** `execute` が投げた例外の包み（`RunScheduler` の中だけで使う。外へは出さない）。 */
 class ExecuteFailure {
-  constructor(private readonly error: unknown) {}
+  constructor(private readonly error: unknown) {
+    EXECUTE_FAILURES.add(this);
+  }
 
   /** 包んだ例外を、`onError` に渡す。 */
   report(onError: RunSchedulerOptions['onError']): void {
     onError?.(this.error);
   }
+}
+
+/**
+ * 投げられた値が `ExecuteFailure` の包みなら、それを返す。値のプロトタイプは見ない（`instanceof` は、取り消した
+ * Proxy などでは、それ自体が投げるため。見分ける所で投げると、止める前に抜けてしまう。4B8-C02）。
+ */
+function executeFailureOf(thrown: unknown): ExecuteFailure | undefined {
+  if (typeof thrown !== 'object' || thrown === null || !EXECUTE_FAILURES.has(thrown)) {
+    return undefined;
+  }
+  return thrown as ExecuteFailure;
 }
 
 const NOTHING_EXECUTED: RunSummary = Object.freeze({

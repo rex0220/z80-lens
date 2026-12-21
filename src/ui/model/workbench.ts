@@ -1507,12 +1507,10 @@ export class Workbench {
       this.listeners.clear();
       return;
     }
-    // lrexos モードは、止めるのが投げても（予約の取り消しの失敗）、知らせ先を外す（4B7-M02）。
-    try {
-      this.scheduler.stop();
-    } finally {
-      this.listeners.clear();
-    }
+    // lrexos モードは、先に知らせ先を外してから止める。止めるのが投げても（予約の取り消しの失敗）、知らせ先は
+    // 外れている（4B7-M02）。止める途中の写しの知らせから、知らせ先が Run し直すこともない（4B8-C01）。
+    this.listeners.clear();
+    this.scheduler.stop();
   }
 
   // -------------------------------------------------------------------------

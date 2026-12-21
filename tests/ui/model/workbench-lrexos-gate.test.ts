@@ -648,11 +648,23 @@ describe('実行の失敗: 命令の実行の途中の例外（バスの誤り�
     const bench = lrexosBench();
     bench.workbench.toggleBreakpoint(0x0200);
     const { breakpoints } = snap(bench);
-    // 命令と命令の間に読む、ブレークポイントの集合が投げる（core は、門を閉じない）。
-    vi.spyOn(breakpoints as Set<number>, 'has').mockImplementation(() => {
-      throw new Error('plain');
-    });
+    // 最初のフレームは 1 命令（0x0100 の NOP）。写しの直前の命令は、それになる。
     bench.workbench.run();
+    bench.clock.frame();
+    const before = bench.workbench.board.totalSteps;
+    expect(before).toBe(1);
+    const earlier = snap(bench).lastStep;
+    expect(earlier?.pc).toBe(0x0100);
+    // 命令と命令の間に読む、ブレークポイントの集合が投げる（core は、門を閉じない）。次のフレームで、何回かは答え、
+    // 命令を進めてから投げる（直前の命令が、そのフレームで変わったことを確かめるため。4B8-M01）。
+    let reads = 0;
+    vi.spyOn(breakpoints as Set<number>, 'has').mockImplementation(() => {
+      reads += 1;
+      if (reads > 5) {
+        throw new Error('plain');
+      }
+      return false;
+    });
     const seen: boolean[] = [];
     const listener = vi.fn(() => {
       seen.push(bench.workbench.getSnapshot().running);
@@ -669,6 +681,10 @@ describe('実行の失敗: 命令の実行の途中の例外（バスの誤り�
     const snapshot = snap(bench);
     expect(snapshot.running).toBe(false);
     expect(snapshot.stop).toBeUndefined();
+    // そのフレームで進めた命令が、写しに出ている（前のフレームの直前の命令を残さない）。
+    expect(bench.workbench.board.totalSteps).toBeGreaterThan(before);
+    expect(snapshot.totalSteps).toBe(bench.workbench.board.totalSteps);
+    expect(bench.workbench.board.lastStep).not.toEqual(earlier);
     expect(snapshot.lastStep).toEqual(bench.workbench.board.lastStep);
     expect(snapshot.files?.uploadRefusal).toBeUndefined();
     // Pause は要らない。そのまま、また Run できる。
@@ -884,6 +900,41 @@ describe('予約の取り消しの失敗（4B7-M02）', () => {
     listener.mockClear();
     bench.workbench.step();
     expect(listener).not.toHaveBeenCalled();
+  });
+
+  it('dispose: 止まった写しを受けて Run し直す知らせ先がいても、破棄の後に CPU は動かない（4B8-C01）', () => {
+    const bench = runningBench();
+    const { workbench, clock } = bench;
+    failCancel(bench);
+    const listener = vi.fn(() => {
+      if (!workbench.getSnapshot().running) {
+        workbench.run();
+      }
+    });
+    workbench.subscribe(listener);
+    expect(() => workbench.dispose()).toThrow('cancel failed');
+    // 知らせ先は、止める前に外れている（止める途中の写しは、誰にも届かない）。
+    expect(listener).not.toHaveBeenCalled();
+    expect(workbench.board.cpuRunning).toBe(false);
+    expect(workbench.getSnapshot().running).toBe(false);
+    const steps = workbench.board.totalSteps;
+    // 取り消せなかった古い予約は残るが、動かない。
+    clock.frames(2);
+    expect(workbench.board.totalSteps).toBe(steps);
+    expect(workbench.board.cpuRunning).toBe(false);
+    expect(clock.pendingCount).toBe(0);
+  });
+
+  it('知らせ先が投げたら、その例外が出る（取り消しの例外は出ない）。止めることと申告を下ろすことは済んでいる（4B8-m01）', () => {
+    const bench = runningBench();
+    const { workbench } = bench;
+    failCancel(bench);
+    workbench.subscribe(() => {
+      throw new Error('listener failed');
+    });
+    expect(() => workbench.pause()).toThrow('listener failed');
+    expect(workbench.board.cpuRunning).toBe(false);
+    expect(workbench.getSnapshot().running).toBe(false);
   });
 });
 
