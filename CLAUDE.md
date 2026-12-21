@@ -37,7 +37,8 @@
     │   ├── architecture.md          # 詳細設計書（Claude Code 作成・更新）
     │   └── codex-review-prompt.md   # Codex レビュー用テンプレート
     ├── os/
-    │   └── cpm/                     # CP/M 2.2 互換の小さな OS「Z80 Lens DOS」（C と薄いアセンブリ・SDCC。ソース・Makefile・ビルド済み。Stage 3b）
+    │   ├── cpm/                     # CP/M 2.2 互換の小さな OS「Z80 Lens DOS」（C と薄いアセンブリ・SDCC。ソース・Makefile・ビルド済み。Stage 3b）
+    │   └── lrexos/                  # LrexOS のビルド済みの成果物とマニフェスト（OS のイメージ・記号の一覧・初期 FS・LICENSE。scripts/import-lrexos.mjs で取り込む。手で書き換えない。Stage 4b）
     ├── src/
     │   ├── core/                    # 純粋 TS（React/DOM 依存禁止）
     │   │   ├── cpu/                 # Z80 本体・レジスタ・フラグ・デコーダ
@@ -51,7 +52,7 @@
     │   ├── hostfs/                  # lrexos モードのホスト側のファイルシステム（ファイルの木・上限・FS イメージの読み書き。純粋 TS。core の公開 API の型だけを使う。Stage 4a）
     │   ├── loader/                  # Intel HEX の読み込み（純粋 TS。core の公開 API の型だけを使う。Stage 2c-1）
     │   ├── mcp/                     # ローカル MCP サーバー（Node.js・標準入出力だけ。各層の公開 API・MCP SDK・zod・node: だけを import。サイトには入れない。Stage 2c-2）
-    │   ├── roms/                    # プリセットサンプル・Z80 BASIC ROM (Phase 4)・CP/M モードの部品 (Stage 3b)
+    │   ├── roms/                    # プリセットサンプル・Z80 BASIC ROM (Phase 4)・CP/M モードの部品 (Stage 3b)・lrexos モードの部品 (Stage 4b)
     │   ├── share/                   # 共有 URL（#code=）の符号化と復号（純粋 TS。何も import しない。UI と MCP が使う。Stage 2c-2）
     │   └── ui/                      # React + Vite + Tailwind CSS (ダークテーマ)
     └── tests/                       # Vitest 単体・統合・境界値テスト

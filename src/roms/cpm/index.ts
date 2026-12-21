@@ -4,7 +4,7 @@
 //
 // サイトでは、CP/M モードを選んだときに初めて読む（src/ui/cpm-kit-loader.ts の `import()`。Vite が別のファイルに
 // 分ける）。ほかのファイルは、ここを普通の import で読まない（tests/roms/cpm.test.ts が見る）。
-// `src/` の中で、リポジトリの os/ を指すのは、このファイルだけ。
+// `src/` の中で、リポジトリの os/cpm/ を指すのは、このファイルだけ（os/lrexos/ は src/roms/lrexos/index.ts。Stage 4b）。
 
 import copyHex from '../../../os/cpm/build/copy.ihx?raw';
 import helloHex from '../../../os/cpm/build/hello.ihx?raw';

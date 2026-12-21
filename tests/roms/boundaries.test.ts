@@ -9,6 +9,9 @@ import { isRelativeImportInside, listImports, listTypeScriptFiles } from '../hel
 // - core・assembler・UI・npm パッケージ・Node.js は import しない
 // - CP/M モードの部品（src/roms/cpm/index.ts。docs/architecture.md S3b-7）だけは、リポジトリの os/cpm/ の
 //   ビルド済みの 3 つと README.TXT を、文字として読む（決めた 4 つの行き先だけ。`?raw` も含めて、そのままの文字）
+// - lrexos モードの部品（src/roms/lrexos/index.ts。docs/architecture.md S4b-3 (c)）だけは、os/lrexos/ の OS のイメージ・
+//   初期 FS・マニフェストを、文字として読む（決めた 3 つの行き先だけ）。許す一覧は、CP/M と lrexos で別々に持つ
+//   （CP/M の部品が os/lrexos/ を読む、なども断る。S4b-9 (b)）
 // - core と assembler は src/roms/ を import しない（サンプルを使うのは UI とテスト）
 const ROMS_DIR = fileURLToPath(new URL('../../src/roms', import.meta.url));
 const CORE_DIR = fileURLToPath(new URL('../../src/core', import.meta.url));
@@ -22,9 +25,19 @@ const CPM_PART_FILES: ReadonlySet<string> = new Set([
   '../../../os/cpm/disk/README.TXT?raw',
 ]);
 
+/** lrexos モードの部品が、文字として読むファイル（src/roms/lrexos/index.ts に書く行き先）。 */
+const LREXOS_PART_FILES: ReadonlySet<string> = new Set([
+  '../../../os/lrexos/lrexos.ihx?raw',
+  '../../../os/lrexos/manifest.json?raw',
+  '../../../os/lrexos/rootfs.json?raw',
+]);
+
 /** `relativeFile`（src/roms/ からの相対パス）に書かれた `specifier` が、規則に合うか。 */
 function isAllowed(relativeFile: string, specifier: string): boolean {
   if (relativeFile === 'cpm/index.ts' && CPM_PART_FILES.has(specifier)) {
+    return true;
+  }
+  if (relativeFile === 'lrexos/index.ts' && LREXOS_PART_FILES.has(specifier)) {
     return true;
   }
   return isRelativeImportInside(ROMS_DIR, join(ROMS_DIR, relativeFile), specifier);
@@ -45,6 +58,9 @@ describe('規則そのもの（検査が空振りしないことの確認）', (
     ['cpm/index.ts', '../../../os/cpm/build/hello.ihx?raw'],
     ['cpm/index.ts', '../../../os/cpm/build/copy.ihx?raw'],
     ['cpm/index.ts', '../../../os/cpm/disk/README.TXT?raw'],
+    ['lrexos/index.ts', '../../../os/lrexos/lrexos.ihx?raw'],
+    ['lrexos/index.ts', '../../../os/lrexos/manifest.json?raw'],
+    ['lrexos/index.ts', '../../../os/lrexos/rootfs.json?raw'],
   ])('%s から %s は許可', (file, specifier) => {
     expect(isAllowed(file, specifier)).toBe(true);
   });
@@ -78,6 +94,27 @@ describe('規則そのもの（検査が空振りしないことの確認）', (
     ['index.ts', '../../os/cpm/build/zlos.ihx?raw'],
     ['samples/index.ts', '../../../os/cpm/build/zlos.ihx?raw'],
     ['basic/index.ts', '../../../os/cpm/disk/README.TXT?raw'],
+    // CP/M と lrexos の許す一覧は、別々（4B3-m01）
+    ['cpm/index.ts', '../../../os/lrexos/lrexos.ihx?raw'],
+    ['cpm/index.ts', '../../../os/lrexos/rootfs.json?raw'],
+    ['cpm/index.ts', '../../../os/lrexos/manifest.json?raw'],
+    ['lrexos/index.ts', '../../../os/cpm/build/zlos.ihx?raw'],
+    ['lrexos/index.ts', '../../../os/cpm/disk/README.TXT?raw'],
+    // lrexos の部品が読むのは、決めた 3 つだけ
+    ['lrexos/index.ts', '../../../os/lrexos/lrexos.noi?raw'],
+    ['lrexos/index.ts', '../../../os/lrexos/LICENSE?raw'],
+    ['lrexos/index.ts', '../../../os/lrexos/README.md?raw'],
+    ['lrexos/index.ts', '../../../os/lrexos/lrexos.ihx'],
+    ['lrexos/index.ts', '../../../os/lrexos/lrexos.ihx?url'],
+    ['lrexos/index.ts', '../../../os/lrexos/rootfs.json'],
+    ['lrexos/index.ts', '../../../os/lrexos/manifest.json'],
+    ['lrexos/index.ts', '../../../os/lrexos.new/lrexos.ihx?raw'],
+    ['lrexos/index.ts', '../../hostfs'],
+    ['lrexos/index.ts', '../../ui/model/lrexos-kit'],
+    ['lrexos/index.ts', '../../core'],
+    ['lrexos/other.ts', '../../../os/lrexos/lrexos.ihx?raw'],
+    ['index.ts', '../../os/lrexos/lrexos.ihx?raw'],
+    ['samples/index.ts', '../../../os/lrexos/rootfs.json?raw'],
   ])('%s から %s は違反', (file, specifier) => {
     expect(isAllowed(file, specifier)).toBe(false);
   });

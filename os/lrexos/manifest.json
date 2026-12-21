@@ -1,0 +1,28 @@
+{
+  "name": "lrexos",
+  "version": "0.5.0",
+  "commit": "1eefbd9bce1321a2a58e3320be1500a929343ae5",
+  "sdcc": "4.6.0",
+  "files": [
+    {
+      "path": "LICENSE",
+      "size": 1064,
+      "sha256": "8f1dcf0ee17ef7183cfbcc4037e1c8a497744518435f31d105313c0ed8298995"
+    },
+    {
+      "path": "lrexos.ihx",
+      "size": 26468,
+      "sha256": "aec9f6deb77e8c270dbbc5b560a1e0e04c4a60145676a1a09992be7a40e1437b"
+    },
+    {
+      "path": "lrexos.noi",
+      "size": 3060,
+      "sha256": "0d56a1b6ff31502c3b089386d5119374b812430f590d42978995313fd0697716"
+    },
+    {
+      "path": "rootfs.json",
+      "size": 20765,
+      "sha256": "d05426f17d2ce09de7c709c870353a313100ad2e93bbbf3809b625c8d55ca307"
+    }
+  ]
+}

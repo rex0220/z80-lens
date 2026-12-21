@@ -19,6 +19,7 @@
     "build:mcp": "vite build --config vite.mcp.config.ts",
     "mcp": "node dist-mcp/z80-lens-mcp.mjs",
     "check:dist": "node scripts/check-dist.mjs dist",
+    "import:lrexos": "node scripts/import-lrexos.mjs",
     "preview": "vite preview",
     "typecheck": "tsc --noEmit && tsc --noEmit -p src/ui && tsc --noEmit -p src/mcp && tsc --noEmit -p tests",
     "lint": "oxlint",

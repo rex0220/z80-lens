@@ -16,10 +16,17 @@ import { nameReferences } from '../helpers/name-scan';
 // - import してよいのは、src/hostfs/ の中と、core の公開 API（src/core/index.ts）の型だけ（値は import しない）
 // - ブラウザだけのもの（window・TextEncoder・atob など）にも、Node.js だけのもの（process・Buffer など）にも触れない
 //   （型は、DOM と Node.js の型を含めない tsconfig.json の型チェックも検出する）
-// - Stage 4a の間、src/hostfs/ を import する層は無い（画面は Stage 4b。core は、ファイルの木を持たない）
+// - src/hostfs/ を import してよい層は、画面（src/ui/）だけ（Stage 4b。docs/architecture.md S4b-3 (c)・S4b-9 (b)）。
+//   画面が読むのは、公開の入口（src/hostfs/index.ts）だけ。値（関数・定数）を import するのは
+//   src/ui/model/lrexos-kit.ts だけで、ほかのファイルは型だけ（`import type`）。src/hostfs/ のコードを、始めに読む
+//   ファイルに入れないため（lrexos-kit.ts は、lrexos モードを選んだときに `import()` で読む）。
+//   ほかの層（core・roms・mcp など）は import しない（core は、ファイルの木を持たない）
 const SRC_DIR = fileURLToPath(new URL('../../src', import.meta.url));
 const HOSTFS_DIR = join(SRC_DIR, 'hostfs');
 const CORE_DIR = join(SRC_DIR, 'core');
+const UI_DIR = join(SRC_DIR, 'ui');
+/** src/ui/ の中で、src/hostfs/ の値を import してよい、ただ 1 つのファイル。 */
+const LREXOS_KIT_FILE = join(UI_DIR, 'model', 'lrexos-kit.ts');
 
 /** 触れない名前（ブラウザだけのもの、Node.js だけのもの、大域のオブジェクトそのもの）。 */
 const FORBIDDEN_NAMES: ReadonlySet<string> = new Set([
@@ -76,6 +83,23 @@ function pointsToHostFs(file: string, specifier: string): boolean {
     return fromHostFs === '' || (!fromHostFs.startsWith('..') && !isAbsolute(fromHostFs));
   }
   return /(^|\/)hostfs(\/|$)/.test(specifier);
+}
+
+/** `specifier`（`file` に書いたもの）が、src/hostfs/ の公開の入口（フォルダーそのものか、その index）を指すか。 */
+function isHostFsApi(file: string, specifier: string): boolean {
+  const target = resolveRelativeImport(file, specifier);
+  return target === HOSTFS_DIR || target === join(HOSTFS_DIR, 'index');
+}
+
+/**
+ * src/ui/ の `file` に書いた参照が、src/hostfs/ についての規則に合うか（src/hostfs/ を指さない参照は、ここでは問わない。
+ * 画面の規則は tests/ui/boundaries.test.ts）。公開の入口だけを読み、値の参照は lrexos-kit.ts だけ。
+ */
+function isAllowedFromUi(file: string, specifier: string, typeOnly: boolean): boolean {
+  if (!pointsToHostFs(file, specifier)) {
+    return true;
+  }
+  return isHostFsApi(file, specifier) && (typeOnly || file === LREXOS_KIT_FILE);
 }
 
 describe('規則そのもの（検査が空振りしないことの確認）', () => {
@@ -136,6 +160,40 @@ describe('規則そのもの（検査が空振りしないことの確認）', (
     },
   );
 
+  const WORKBENCH = join(UI_DIR, 'model', 'workbench.ts');
+  const PANEL = join(UI_DIR, 'panels', 'FilePanel.tsx');
+  const LOADER = join(UI_DIR, 'lrexos-kit-loader.ts');
+
+  it.each([
+    [LREXOS_KIT_FILE, '../../hostfs', false],
+    [LREXOS_KIT_FILE, '../../hostfs/index', false],
+    [LREXOS_KIT_FILE, '../../hostfs', true],
+    [WORKBENCH, '../../hostfs', true],
+    [WORKBENCH, '../../hostfs/index', true],
+    [PANEL, '../../hostfs', true],
+    [LOADER, '../hostfs', true],
+    [WORKBENCH, '../../core', false],
+    [WORKBENCH, './lrexos-kit', false],
+  ] as const)('src/ui の %s から %s（型だけ: %s）は許可', (file, specifier, typeOnly) => {
+    expect(isAllowedFromUi(file, specifier, typeOnly)).toBe(true);
+  });
+
+  it.each([
+    [WORKBENCH, '../../hostfs', false],
+    [WORKBENCH, '../../hostfs/index', false],
+    [PANEL, '../../hostfs', false],
+    [LOADER, '../hostfs', false],
+    [LREXOS_KIT_FILE, '../../hostfs/host-fs', false],
+    [LREXOS_KIT_FILE, '../../hostfs/limits', false],
+    [LREXOS_KIT_FILE, '../../hostfs/types', true],
+    [WORKBENCH, '../../hostfs/types', true],
+    [LREXOS_KIT_FILE, 'hostfs', false],
+    [LREXOS_KIT_FILE, 'src/hostfs/index', true],
+    [join(UI_DIR, 'model', 'lrexos-kit.tsx'), '../../hostfs', false],
+  ] as const)('src/ui の %s から %s（型だけ: %s）は違反', (file, specifier, typeOnly) => {
+    expect(isAllowedFromUi(file, specifier, typeOnly)).toBe(false);
+  });
+
   it('触れない名前の検査は、使っている名前を見つける', () => {
     const found = nameReferences(TYPES_FILE, 'const bytes = new TextEncoder().encode(atob(text));', FORBIDDEN_NAMES);
     expect(found.map(({ name }) => name).sort()).toEqual(['TextEncoder', 'atob']);
@@ -186,9 +244,22 @@ describe('src/hostfs の境界', () => {
     ['src/mcp', join(SRC_DIR, 'mcp')],
     ['src/roms', join(SRC_DIR, 'roms')],
     ['src/share', join(SRC_DIR, 'share')],
-    ['src/ui', join(SRC_DIR, 'ui')],
-  ])('%s は src/hostfs を import していない（Stage 4a の間。画面は Stage 4b）', (_name, dir) => {
+  ])('%s は src/hostfs を import していない（import してよいのは、画面だけ）', (_name, dir) => {
     const users = listImports(dir).filter(({ file, specifier }) => pointsToHostFs(file, specifier));
     expect(users).toEqual([]);
+  });
+
+  it('src/ui は src/hostfs の公開の入口だけを読み、値を import するのは src/ui/model/lrexos-kit.ts だけ', () => {
+    const violations = listImports(UI_DIR)
+      .filter(({ file, specifier, typeOnly }) => !isAllowedFromUi(file, specifier, typeOnly))
+      .map(({ relativeFile, specifier, kind }) => `${relativeFile} -> ${specifier}（${kind}）`);
+    expect(violations).toEqual([]);
+  });
+
+  it('src/ui/model/lrexos-kit.ts は、src/hostfs の公開の入口から、値を実際に import している（検査の空振りを防ぐ）', () => {
+    const values = listImports(UI_DIR).filter(
+      ({ file, specifier, typeOnly }) => file === LREXOS_KIT_FILE && !typeOnly && isHostFsApi(file, specifier),
+    );
+    expect(values.length).toBeGreaterThan(0);
   });
 });

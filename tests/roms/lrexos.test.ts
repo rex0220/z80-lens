@@ -1,0 +1,237 @@
+import { createHash } from 'node:crypto';
+import { lstatSync, readdirSync, readFileSync } from 'node:fs';
+import { isAbsolute, join, relative, sep } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { describe, expect, it } from 'vitest';
+import { LREXOS_PARTS } from '../../src/roms/lrexos';
+import { moduleReferences, resolveRelativeImport } from '../helpers/import-scan';
+import type { ModuleReference } from '../helpers/import-scan';
+
+// lrexos モードの部品（src/roms/lrexos/）と、取り込んだ成果物（os/lrexos/。docs/architecture.md S4b-3 (c)・(d)）:
+//
+// - os/lrexos/ の 4 つのファイルは、マニフェストの大きさと SHA-256 に合う（取り込んだ後の、手の書き換えを見つける）
+// - 部品の中身は、os/lrexos/ のファイルそのまま。版は、マニフェストの version
+// - src/roms/lrexos/ を読むのは、src/ui/lrexos-kit-loader.ts の `import()` だけ。組み立て（src/ui/model/lrexos-kit.ts。
+//   src/hostfs/ の実装を含む）も、値として読むのはローダーの `import()` だけ（ほかは型だけ）。普通の import で
+//   読むと、始めに読むファイルに OS と src/hostfs/ が入る。`.js` などの拡張子を付けた書き方も、同じ行き先とみなす
+//   （Vite は `./x.js` から `./x.ts` を読む。4B4-C01）
+// - src/ のモジュールの参照は、どれも文字列で書き、`import.meta.glob` を使わない（行き先を読めない参照では、上の
+//   確かめができない。CP/M の部品も同じ。4B4-C02。docs/architecture.md S4b-12）
+// 要件: Stage 4b の Z-05・REL-04・TST-03。
+const ROOT_DIR = fileURLToPath(new URL('../..', import.meta.url));
+const SRC_DIR = join(ROOT_DIR, 'src');
+const LREXOS_DIR = join(ROOT_DIR, 'os', 'lrexos');
+const PARTS_DIR = join(SRC_DIR, 'roms', 'lrexos');
+const KIT_FILE = join(SRC_DIR, 'ui', 'model', 'lrexos-kit');
+
+/** 取り込むファイル（マニフェストの files。名前のバイトの順）。 */
+const DIST_FILES = ['LICENSE', 'lrexos.ihx', 'lrexos.noi', 'rootfs.json'];
+
+interface ManifestItem {
+  readonly path: string;
+  readonly size: number;
+  readonly sha256: string;
+}
+
+interface Manifest {
+  readonly name: string;
+  readonly version: string;
+  readonly commit: string;
+  readonly sdcc: string;
+  readonly files: readonly ManifestItem[];
+}
+
+function readBytes(name: string): Buffer {
+  return readFileSync(join(LREXOS_DIR, name));
+}
+
+const MANIFEST = JSON.parse(readBytes('manifest.json').toString('utf8')) as Manifest;
+
+/** `target` が、`dir` そのものか、その中か。 */
+function isInside(dir: string, target: string): boolean {
+  const fromDir = relative(dir, target);
+  return fromDir === '' || (!fromDir.startsWith('..') && !isAbsolute(fromDir));
+}
+
+interface Found extends ModuleReference {
+  /** src/ からの相対パス（区切りは `/`）。 */
+  readonly from: string;
+  readonly file: string;
+}
+
+/** src/ のすべてのファイル（`.ts`・`.tsx`）の、ほかのモジュールへの参照。 */
+function allReferences(): Found[] {
+  return readdirSync(SRC_DIR, { recursive: true, encoding: 'utf8' })
+    .filter((path) => /\.tsx?$/.test(path))
+    .map((path) => join(SRC_DIR, path))
+    .sort()
+    .flatMap((file) =>
+      moduleReferences(file, readFileSync(file, 'utf8')).map((reference) => ({
+        ...reference,
+        file,
+        from: relative(SRC_DIR, file).split(sep).join('/'),
+      })),
+    );
+}
+
+/**
+ * `specifier`（`file` に書いたもの）の行き先（`?raw` などの後ろの印と、JavaScript・TypeScript の拡張子を除く）。
+ * 相対パスでなければ undefined。
+ */
+function targetOf(file: string, specifier: string): string | undefined {
+  return resolveRelativeImport(file, specifier.replace(/[?#].*$/, '').replace(/\.[cm]?[jt]sx?$/, ''));
+}
+
+/** `specifier` が、src/roms/lrexos/ を指すか。 */
+function pointsToParts(file: string, specifier: string): boolean {
+  const target = targetOf(file, specifier);
+  return target !== undefined && isInside(PARTS_DIR, target);
+}
+
+/** `specifier` が、組み立て（src/ui/model/lrexos-kit.ts）を指すか。 */
+function pointsToKit(file: string, specifier: string): boolean {
+  return targetOf(file, specifier) === KIT_FILE;
+}
+
+describe('取り込んだ成果物（os/lrexos/）とマニフェスト', () => {
+  // 取り込みの道具は、files の順やキーの順を問わない。ここでは、LrexOS の tools/manifest.ts が書く形（AD-35。キーの順、
+  // files は名前のバイトの順）まで確かめる（取り込んだものが、LrexOS の make dist の出力そのままであること。4B4-m03）
+  it('マニフェストの形: name・版・コミット・SDCC の版・4 つのファイル（LrexOS の AD-35 の書く順のまま）', () => {
+    expect(Object.keys(MANIFEST)).toEqual(['name', 'version', 'commit', 'sdcc', 'files']);
+    expect(MANIFEST.name).toBe('lrexos');
+    expect(MANIFEST.version).toMatch(/^(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)$/);
+    expect(MANIFEST.commit).toMatch(/^[0-9a-f]{40}$/);
+    expect(MANIFEST.sdcc).toBe('4.6.0');
+    expect(MANIFEST.files.map(({ path }) => path)).toEqual(DIST_FILES);
+    for (const item of MANIFEST.files) {
+      expect(Object.keys(item)).toEqual(['path', 'size', 'sha256']);
+    }
+  });
+
+  it.each(DIST_FILES)('%s の大きさと SHA-256 が、マニフェストと同じ', (name) => {
+    const item = MANIFEST.files.find(({ path }) => path === name);
+    const bytes = readBytes(name);
+    expect(bytes.length).toBe(item?.size);
+    expect(createHash('sha256').update(bytes).digest('hex')).toBe(item?.sha256);
+  });
+
+  it('os/lrexos/ の中は、5 つのファイル（と、手で書く README.md）だけで、どれも普通のファイル', () => {
+    const names = readdirSync(LREXOS_DIR).sort();
+    expect(names.filter((name) => name !== 'README.md')).toEqual([...DIST_FILES, 'manifest.json'].sort());
+    for (const name of names) {
+      expect(lstatSync(join(LREXOS_DIR, name)).isFile(), name).toBe(true);
+    }
+  });
+
+  it('取り込みの作業のディレクトリ（os/lrexos.new/・os/lrexos.old/）が残っていない', () => {
+    expect(readdirSync(join(ROOT_DIR, 'os')).filter((name) => name.startsWith('lrexos.'))).toEqual([]);
+  });
+});
+
+describe('部品の中身', () => {
+  it('OS のイメージと初期 FS は、os/lrexos/ のファイルそのまま', () => {
+    expect(LREXOS_PARTS.osHex).toBe(readBytes('lrexos.ihx').toString('utf8'));
+    expect(LREXOS_PARTS.osHex.startsWith(':')).toBe(true);
+    expect(LREXOS_PARTS.initialFsText).toBe(readBytes('rootfs.json').toString('utf8'));
+    expect((JSON.parse(LREXOS_PARTS.initialFsText) as { readonly format?: unknown }).format).toBe('lrexos-fs');
+  });
+
+  it('版は、マニフェストの version', () => {
+    expect(LREXOS_PARTS.version).toBe(MANIFEST.version);
+  });
+
+  it('部品のキーは、osHex・initialFsText・version の 3 つ', () => {
+    expect(Object.keys(LREXOS_PARTS)).toEqual(['osHex', 'initialFsText', 'version']);
+  });
+});
+
+describe('規則そのもの（検査が空振りしないことの確認）', () => {
+  const LOADER = join(SRC_DIR, 'ui', 'lrexos-kit-loader.ts');
+  const MAIN = join(SRC_DIR, 'ui', 'main.tsx');
+  const WORKBENCH = join(SRC_DIR, 'ui', 'model', 'workbench.ts');
+
+  it.each([
+    [LOADER, '../roms/lrexos', true],
+    [LOADER, '../roms/lrexos/index', true],
+    [LOADER, '../roms/lrexos?raw', true],
+    [LOADER, '../roms/lrexos/raw-text', true],
+    [LOADER, '../roms/lrexos/index.js', true],
+    [MAIN, '../roms/lrexos', true],
+    [LOADER, '../roms/lrexosx', false],
+    [LOADER, '../roms/cpm', false],
+    [LOADER, '../roms', false],
+    [LOADER, 'roms/lrexos', false],
+  ])('%s の %s が src/roms/lrexos/ を指すか: %s', (file, specifier, expected) => {
+    expect(pointsToParts(file, specifier)).toBe(expected);
+  });
+
+  it.each([
+    [LOADER, './model/lrexos-kit', true],
+    [LOADER, './model/lrexos-kit.ts', true],
+    [LOADER, './model/lrexos-kit.js', true],
+    [LOADER, './model/lrexos-kit.mjs', true],
+    [LOADER, './model/lrexos-kit.tsx', true],
+    [WORKBENCH, './lrexos-kit', true],
+    [WORKBENCH, './lrexos-kit.js?x', true],
+    [WORKBENCH, './lrexos-kit?x', true],
+    [LOADER, './model/cpm-kit', false],
+    [LOADER, './model/lrexos-kit-extra', false],
+    [WORKBENCH, './lrexos', false],
+  ])('%s の %s が組み立てを指すか: %s', (file, specifier, expected) => {
+    expect(pointsToKit(file, specifier)).toBe(expected);
+  });
+});
+
+describe('遅延読み込み（src/roms/lrexos/ と組み立ては import() だけ）', () => {
+  it('src/ のファイルと、その参照を拾えている（検査の空振りを防ぐ）', () => {
+    const froms = new Set(allReferences().map(({ from }) => from));
+    expect(froms).toContain('roms/lrexos/index.ts');
+    expect(froms).toContain('ui/lrexos-kit-loader.ts');
+    expect(froms).toContain('ui/model/lrexos-kit.ts');
+  });
+
+  it('src/ のモジュールの参照は、どれも文字列で書いた行き先で、import.meta.glob は無い（4B4-C02）', () => {
+    const unreadable = allReferences()
+      .filter(({ literal, kind }) => !literal || kind === 'glob')
+      .map(({ from, specifier, kind }) => `${from}: ${kind} ${specifier}`);
+    expect(unreadable).toEqual([]);
+  });
+
+  it('上の確かめは、glob と、文字列でない行き先を拾う（検査の空振りを防ぐ）', () => {
+    const file = join(SRC_DIR, 'ui', 'App.tsx');
+    const found = moduleReferences(
+      file,
+      "const a = import.meta.glob('../roms/*/index.ts', { eager: true });\nconst b = import('./model/' + name);\nconst c = import(`./model/${name}-kit`);",
+    ).map(({ literal, kind }) => ({ literal, kind }));
+    expect(found).toEqual([
+      { literal: true, kind: 'glob' },
+      { literal: false, kind: 'dynamic-import' },
+      { literal: false, kind: 'dynamic-import' },
+    ]);
+  });
+
+  it('src/roms/lrexos/ を読むのは、src/ui/lrexos-kit-loader.ts の import() だけ', () => {
+    const found = allReferences()
+      .filter(({ file, specifier }) => !isInside(PARTS_DIR, file) && pointsToParts(file, specifier))
+      .map(({ from, specifier, kind, literal }) => ({ from, specifier, kind, literal }));
+    expect(found).toEqual([{ from: 'ui/lrexos-kit-loader.ts', specifier: '../roms/lrexos', kind: 'dynamic-import', literal: true }]);
+  });
+
+  it('組み立て（src/ui/model/lrexos-kit.ts）を値として読むのは、ローダーの import() だけ（ほかは型だけ）', () => {
+    const found = allReferences()
+      .filter(({ file, specifier, typeOnly }) => !typeOnly && pointsToKit(file, specifier))
+      .map(({ from, specifier, kind }) => ({ from, specifier, kind }));
+    expect(found).toEqual([{ from: 'ui/lrexos-kit-loader.ts', specifier: './model/lrexos-kit', kind: 'dynamic-import' }]);
+  });
+
+  it('src/roms/lrexos/ の中の参照は、os/lrexos/ の 3 つだけ（ほかの部品を巻き込まない）', () => {
+    const inside = allReferences()
+      .filter(({ file }) => isInside(PARTS_DIR, file))
+      .map(({ from, specifier }) => ({ from, specifier }));
+    expect(inside).toEqual(
+      ['../../../os/lrexos/lrexos.ihx?raw', '../../../os/lrexos/manifest.json?raw', '../../../os/lrexos/rootfs.json?raw'].map(
+        (specifier) => ({ from: 'roms/lrexos/index.ts', specifier }),
+      ),
+    );
+  });
+});

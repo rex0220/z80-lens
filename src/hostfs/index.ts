@@ -16,6 +16,9 @@ export {
   LREXOS_RESERVED_DIRECTORIES,
 } from './limits';
 export { FS_IMAGE_FORMAT, FS_IMAGE_VERSION } from './image';
+// 画面の lrexos モードの部品（src/ui/model/lrexos-kit.ts）が、初期 FS の JSON をバイト列にするのに使う
+// （画面のモデルも ES2022 だけで書くので、TextEncoder を使わない。docs/architecture.md S4b-3 (c)）。
+export { encodeUtf8 } from './utf8';
 export type {
   FsImageError,
   FsImageErrorKind,

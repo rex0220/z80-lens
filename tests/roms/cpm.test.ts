@@ -9,7 +9,9 @@ import type { ModuleReference } from '../helpers/import-scan';
 // CP/M モードの部品（src/roms/cpm/。docs/architecture.md S3b-7）:
 //
 // - 中身は、リポジトリに置いたファイル（os/cpm/build/ の 3 つと os/cpm/disk/README.TXT）そのまま
-// - src/ の中で、リポジトリの os/ を指すのは src/roms/cpm/index.ts だけ（決めた 4 つ。規則は tests/roms/boundaries.test.ts）
+// - src/ の中で、リポジトリの os/cpm/ を指すのは src/roms/cpm/index.ts だけ（決めた 4 つ。規則は tests/roms/boundaries.test.ts）。
+//   os/ を指すのは、ほかに、lrexos モードの部品の src/roms/lrexos/index.ts の 3 つだけ（Stage 4b。docs/architecture.md
+//   S4b-9 (b)。CP/M の 4 つの期待は変えない。lrexos の部品そのものは tests/roms/lrexos.test.ts）
 // - src/roms/cpm/ を読むのは、src/ui/cpm-kit-loader.ts の `import()` だけ（普通の import で読むと、始めに読む
 //   ファイルに OS が入る。できあがったものは scripts/check-dist.mjs が見る）
 const ROOT_DIR = fileURLToPath(new URL('../..', import.meta.url));
@@ -157,18 +159,23 @@ describe('src/ から os/ と部品への参照', () => {
     expect(allReferences().length).toBeGreaterThan(100);
   });
 
-  it('os/ を指すのは src/roms/cpm/index.ts の、普通の import の 4 つだけ', () => {
+  it('os/ を指すのは src/roms/cpm/index.ts の、普通の import の 4 つと、src/roms/lrexos/index.ts の 3 つだけ', () => {
     const found = allReferences()
       .filter(({ file, specifier }) => pointsToOs(file, specifier))
       .map(({ from, specifier, kind, typeOnly }) => ({ from, specifier, kind, typeOnly }));
-    expect(found).toEqual(
-      [
+    expect(found).toEqual([
+      ...[
         '../../../os/cpm/build/copy.ihx?raw',
         '../../../os/cpm/build/hello.ihx?raw',
         '../../../os/cpm/build/zlos.ihx?raw',
         '../../../os/cpm/disk/README.TXT?raw',
       ].map((specifier) => ({ from: 'roms/cpm/index.ts', specifier, kind: 'import', typeOnly: false })),
-    );
+      ...[
+        '../../../os/lrexos/lrexos.ihx?raw',
+        '../../../os/lrexos/manifest.json?raw',
+        '../../../os/lrexos/rootfs.json?raw',
+      ].map((specifier) => ({ from: 'roms/lrexos/index.ts', specifier, kind: 'import', typeOnly: false })),
+    ]);
   });
 
   it('src/roms/cpm/ を読むのは、src/ui/cpm-kit-loader.ts の import() だけ', () => {
