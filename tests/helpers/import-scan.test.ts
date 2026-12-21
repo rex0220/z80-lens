@@ -173,6 +173,40 @@ describe('moduleReferences（構文木で読む。S2c2-3）', () => {
     ]);
   });
 
+  it.each([
+    "import.meta.glob!('./k/*.ts', { eager: true })",
+    "(import.meta.glob)('./k/*.ts')",
+    "(import.meta.glob as never)('./k/*.ts')",
+    "(0, import.meta.glob)('./k/*.ts')",
+    "import.meta!.glob('./k/*.ts')",
+    "(import.meta as ImportMeta).glob('./k/*.ts')",
+    "import.meta['glob']('./k/*.ts')",
+  ])('包んだ glob %j も拾う（4B5-C01）', (source) => {
+    expect(shapesOf(source)).toEqual([value('glob', './k/*.ts')]);
+  });
+
+  it.each([
+    "new URL('./k.ts', import.meta.url!)",
+    "new URL('./k.ts', (import.meta.url))",
+    "new URL('./k.ts', import.meta.url as string)",
+    "new URL('./k.ts', import.meta!.url)",
+    "new (URL)('./k.ts', import.meta.url)",
+    "new URL!('./k.ts', import.meta.url)",
+  ])('包んだ new URL %j も拾う（4B5-C01）', (source) => {
+    expect(shapesOf(source)).toEqual([value('url', './k.ts')]);
+  });
+
+  it('空の並びの glob は、文字列でない行き先 1 つ（glob を使ったことを見落とさない。4B5-C01）', () => {
+    expect(shapesOf('const k = import.meta.glob([]);')).toEqual([{ specifier: '[]', literal: false, kind: 'glob', typeOnly: false }]);
+  });
+
+  it.each(["obj.glob('./k/*.ts')", "meta.glob('./k/*.ts')", 'const u = import.meta.url;', "new URL('./k.ts', base.url)"])(
+    '%j は参照でない',
+    (source) => {
+      expect(shapesOf(source)).toEqual([]);
+    },
+  );
+
   it('コメント・文字列・テンプレート文字列・正規表現の中は、参照でない', () => {
     const source = [
       "// import x from './a';",

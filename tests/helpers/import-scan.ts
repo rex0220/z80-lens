@@ -105,12 +105,21 @@ function isIdentifier(node: unknown, name: string): boolean {
   return isNode(node) && node.type === 'Identifier' && node.name === name;
 }
 
-/** `node` が `import.meta.<property>` か。 */
+/**
+ * `node` が `import.meta.<property>` か。包む式（括弧・`!`・`as` など。calleeOf）は、全体と `import.meta` の両方で外す
+ * （`import.meta.glob!(…)`・`(import.meta as M).glob(…)`・`import.meta.url!` も、TypeScript を外すと同じ式になり、
+ * Vite が読む。4B5-C01）。`import.meta['glob']` も同じとみなす。
+ */
 function isImportMeta(node: unknown, property: string): boolean {
-  if (!isNode(node) || node.type !== 'MemberExpression' || node.computed === true || !isIdentifier(node.property, property)) {
+  const member = calleeOf(node);
+  if (!isNode(member) || member.type !== 'MemberExpression') {
     return false;
   }
-  const object = node.object;
+  const named = member.computed === true ? literalOf(member.property) === property : isIdentifier(member.property, property);
+  if (!named) {
+    return false;
+  }
+  const object = calleeOf(member.object);
   return isNode(object) && object.type === 'MetaProperty' && isIdentifier(object.meta, 'import') && isIdentifier(object.property, 'meta');
 }
 
@@ -149,13 +158,14 @@ function referencesOf(node: AstNode, make: ReturnType<typeof referenceMaker>): M
       return [make(node.source, 'dynamic-import', false, node)];
     case 'NewExpression': {
       const args = Array.isArray(node.arguments) ? node.arguments : [];
-      return isIdentifier(node.callee, 'URL') && isImportMeta(args[1], 'url') ? [make(args[0], 'url', false, node)] : [];
+      return isIdentifier(calleeOf(node.callee), 'URL') && isImportMeta(args[1], 'url') ? [make(args[0], 'url', false, node)] : [];
     }
     case 'CallExpression': {
       const args = Array.isArray(node.arguments) ? node.arguments : [];
       if (isImportMeta(node.callee, 'glob')) {
         const first: unknown = args[0];
-        if (isNode(first) && first.type === 'ArrayExpression' && Array.isArray(first.elements)) {
+        // 空の並びも、glob として拾う（文字列でない行き先。glob を使ったことを、検査が見落とさない。4B5-C01）
+        if (isNode(first) && first.type === 'ArrayExpression' && Array.isArray(first.elements) && first.elements.length > 0) {
           return first.elements.map((element: unknown) => make(element, 'glob', false, node));
         }
         return [make(first, 'glob', false, node)];
@@ -173,7 +183,8 @@ function referencesOf(node: AstNode, make: ReturnType<typeof referenceMaker>): M
  *
  * 拾うもの: import 文（副作用だけのものも）、`export … from`・`export * from`、動的 `import(…)`（2 つ目の引数が
  * あっても、1 つ目を行き先として読む）、`require(…)`（括弧・`!`・`as`・`satisfies`・`,` の並びで包んだ呼び出し先も）、
- * `import X = require(…)`、型の位置の `import(…)`、`new URL(…, import.meta.url)`、`import.meta.glob(…)`。
+ * `import X = require(…)`、型の位置の `import(…)`、`new URL(…, import.meta.url)`、`import.meta.glob(…)`（`new URL`・
+ * `import.meta`・`import.meta.glob` を包む式も外す。空の並びの glob は、文字列でない行き先 1 つ）。
  * `obj.require(…)` は拾わない（ほかのオブジェクトの関数で、モジュールの読み込みではない）。
  * コメントと文字列の中は参照でない。読めないソースは例外にする（ファイルの名前つき。検査を素通りさせない）。
  */

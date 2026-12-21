@@ -17,6 +17,8 @@ import type { ModuleReference } from '../helpers/import-scan';
 //   （Vite は `./x.js` から `./x.ts` を読む。4B4-C01）
 // - src/ のモジュールの参照は、どれも文字列で書き、`import.meta.glob` を使わない（行き先を読めない参照では、上の
 //   確かめができない。CP/M の部品も同じ。4B4-C02。docs/architecture.md S4b-12）
+// - src/ に置くファイルは、検査で読む `.ts`・`.tsx` と、モジュールを読めない `.css`・`.json` だけ（`.mjs` などを
+//   置くと、検査が読まずに、そこから組み立てを読める。4B5-C02）
 // 要件: Stage 4b の Z-05・REL-04・TST-03。
 const ROOT_DIR = fileURLToPath(new URL('../..', import.meta.url));
 const SRC_DIR = join(ROOT_DIR, 'src');
@@ -59,10 +61,16 @@ interface Found extends ModuleReference {
   readonly file: string;
 }
 
+/** 検査で読むファイル（`.d.ts` を含む）。 */
+const SCANNED = /\.tsx?$/;
+
+/** src/ に置いてよい、モジュールを読めないファイル（Tailwind の CSS・tsconfig）。 */
+const INERT = /\.(?:css|json)$/;
+
 /** src/ のすべてのファイル（`.ts`・`.tsx`）の、ほかのモジュールへの参照。 */
 function allReferences(): Found[] {
   return readdirSync(SRC_DIR, { recursive: true, encoding: 'utf8' })
-    .filter((path) => /\.tsx?$/.test(path))
+    .filter((path) => SCANNED.test(path))
     .map((path) => join(SRC_DIR, path))
     .sort()
     .flatMap((file) =>
@@ -79,7 +87,7 @@ function allReferences(): Found[] {
  * 相対パスでなければ undefined。
  */
 function targetOf(file: string, specifier: string): string | undefined {
-  return resolveRelativeImport(file, specifier.replace(/[?#].*$/, '').replace(/\.[cm]?[jt]sx?$/, ''));
+  return resolveRelativeImport(file, specifier.replace(/[?#].*$/, '').replace(/\.(?:[cm]?[jt]s|[jt]sx)$/, ''));
 }
 
 /** `specifier` が、src/roms/lrexos/ を指すか。 */
@@ -171,11 +179,19 @@ describe('規則そのもの（検査が空振りしないことの確認）', (
     [LOADER, './model/lrexos-kit.js', true],
     [LOADER, './model/lrexos-kit.mjs', true],
     [LOADER, './model/lrexos-kit.tsx', true],
+    [LOADER, './model/lrexos-kit.cjs', true],
+    [LOADER, './model/lrexos-kit.jsx', true],
+    [LOADER, './model/lrexos-kit.mts', true],
+    [LOADER, './model/lrexos-kit.cts', true],
     [WORKBENCH, './lrexos-kit', true],
     [WORKBENCH, './lrexos-kit.js?x', true],
     [WORKBENCH, './lrexos-kit?x', true],
     [LOADER, './model/cpm-kit', false],
     [LOADER, './model/lrexos-kit-extra', false],
+    [LOADER, './model/lrexos-kit.d.ts', false],
+    [LOADER, './model/lrexos-kit.json', false],
+    [LOADER, './model/lrexos-kit.mtsx', false],
+    [LOADER, './model/lrexos-kit.cjsx', false],
     [WORKBENCH, './lrexos', false],
   ])('%s の %s が組み立てを指すか: %s', (file, specifier, expected) => {
     expect(pointsToKit(file, specifier)).toBe(expected);
@@ -190,6 +206,27 @@ describe('遅延読み込み（src/roms/lrexos/ と組み立ては import() だ�
     expect(froms).toContain('ui/model/lrexos-kit.ts');
   });
 
+  it('src/ のファイルは、検査で読む .ts・.tsx と、モジュールを読めない .css・.json だけ（4B5-C02）', () => {
+    const files = readdirSync(SRC_DIR, { recursive: true, encoding: 'utf8' }).filter((path) => lstatSync(join(SRC_DIR, path)).isFile());
+    expect(files.filter((path) => SCANNED.test(path)).length).toBeGreaterThan(0);
+    expect(files.filter((path) => !SCANNED.test(path) && !INERT.test(path)).map((path) => path.split(sep).join('/'))).toEqual([]);
+  });
+
+  it.each([
+    ['ui/bridge.mts', false],
+    ['ui/bridge.mjs', false],
+    ['ui/bridge.js', false],
+    ['ui/bridge.jsx', false],
+    ['ui/bridge.cts', false],
+    ['ui/bridge.vue', false],
+    ['ui/App.tsx', true],
+    ['roms/lrexos/raw-text.d.ts', true],
+    ['ui/theme.css', true],
+    ['ui/tsconfig.json', true],
+  ])('%s を src/ に置いてよいか: %s（規則そのもの）', (path, allowed) => {
+    expect(SCANNED.test(path) || INERT.test(path)).toBe(allowed);
+  });
+
   it('src/ のモジュールの参照は、どれも文字列で書いた行き先で、import.meta.glob は無い（4B4-C02）', () => {
     const unreadable = allReferences()
       .filter(({ literal, kind }) => !literal || kind === 'glob')
@@ -201,12 +238,13 @@ describe('遅延読み込み（src/roms/lrexos/ と組み立ては import() だ�
     const file = join(SRC_DIR, 'ui', 'App.tsx');
     const found = moduleReferences(
       file,
-      "const a = import.meta.glob('../roms/*/index.ts', { eager: true });\nconst b = import('./model/' + name);\nconst c = import(`./model/${name}-kit`);",
+      "const a = import.meta.glob('../roms/*/index.ts', { eager: true });\nconst b = import('./model/' + name);\nconst c = import(`./model/${name}-kit`);\nconst d = import.meta.glob!('./model/*-kit.ts');",
     ).map(({ literal, kind }) => ({ literal, kind }));
     expect(found).toEqual([
       { literal: true, kind: 'glob' },
       { literal: false, kind: 'dynamic-import' },
       { literal: false, kind: 'dynamic-import' },
+      { literal: true, kind: 'glob' },
     ]);
   });
 

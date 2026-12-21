@@ -28,6 +28,7 @@ import {
   duplicateKey,
   importLrexos,
   main,
+  readBounded,
 } from '../../scripts/import-lrexos.mjs';
 
 // scripts/import-lrexos.mjs（LrexOS の成果物の取り込み。docs/architecture.md S4b-3 (b)・(d)）。
@@ -447,7 +448,7 @@ describe('確かめの誤り: os/ に何も書かずに、理由を 1 行で出�
     expect(tree(join(root, 'os'))).toEqual(before);
   });
 
-  it('誤りの例は、どれも 1 か所だけを替えている（正しいものは取り込める）', () => {
+  it('誤りの例の基になる、正しい組は取り込める（4B5-m02）', () => {
     expect(importLrexos(writeDist(FILES, GOOD), makeRoot()).code).toBe(0);
   });
 });
@@ -541,6 +542,22 @@ describe('今の組を失わない（4B4-C03）: 置き換えると失うもの�
     ['組のほかのディレクトリ', (current: string) => {
       mkdirSync(join(current, 'extra'));
     }, '取り込みの組のほかのもの（extra）があります'],
+    // 組の名前でも、普通のファイルでなければ、中身ごと失う（4B5-C03）
+    ['rootfs.json がディレクトリ（中に手のファイル）', (current: string) => {
+      rmSync(join(current, 'rootfs.json'));
+      mkdirSync(join(current, 'rootfs.json'));
+      writeFileSync(join(current, 'rootfs.json', 'memo.txt'), 'mine\n');
+    }, 'rootfs.json が、普通のファイルではありません'],
+    ['lrexos.ihx がシンボリックリンク', (current: string) => {
+      rmSync(join(current, 'lrexos.ihx'));
+      writeFileSync(join(current, '..', 'ihx-target'), ':00000001FF\n');
+      symlinkSync(join(current, '..', 'ihx-target'), join(current, 'lrexos.ihx'));
+    }, 'lrexos.ihx が、普通のファイルではありません'],
+    ['manifest.json がディレクトリへのリンク', (current: string) => {
+      rmSync(join(current, MANIFEST_NAME));
+      mkdirSync(join(current, '..', 'mine'));
+      symlinkSync(join(current, '..', 'mine'), join(current, MANIFEST_NAME));
+    }, `${MANIFEST_NAME} が、普通のファイルではありません`],
   ] as const)('%s', (_name, change, reason) => {
     const { root } = rootWithSet();
     change(join(root, 'os', 'lrexos'));
@@ -560,6 +577,29 @@ describe('今の組を失わない（4B4-C03）: 置き換えると失うもの�
     expect(result.code).toBe(1);
     expect(result.err[0]).toContain(`${join(root, 'os', 'lrexos')} がディレクトリではありません`);
     expect(tree(join(root, 'os'))).toEqual(before);
+  });
+
+  // os/lrexos がディレクトリでないときに、戻せる組の os/lrexos.old/ を先に消さない（4B5-C04）
+  it.each([
+    ['ファイル', (path: string) => writeFileSync(path, 'not a directory\n')],
+    ['ディレクトリへのシンボリックリンク', (path: string) => {
+      mkdirSync(`${path}-target`);
+      symlinkSync(`${path}-target`, path);
+    }],
+  ] as const)('os/lrexos が%s で、os/lrexos.old/ と os/lrexos.new/ がある → 何も消さずに止まる', (_name, make) => {
+    const { root } = rootWithSet();
+    NODE_FILE_OPS.rename(join(root, 'os', 'lrexos'), join(root, 'os', 'lrexos.old'));
+    plantLeftover(root, 'lrexos.new', 'new');
+    make(join(root, 'os', 'lrexos'));
+    const before = tree(join(root, 'os'));
+    const result = importLrexos(validDist('next').dir, root);
+    expect(result.code).toBe(1);
+    expect(result.out).toEqual([]);
+    expect(result.err).toHaveLength(1);
+    expect(result.err[0]).toContain('がディレクトリではありません（ファイル・シンボリックリンクなど）。何も消さずに止めます');
+    expect(result.err[0]).toContain(join(root, 'os', 'lrexos.old'));
+    expect(tree(join(root, 'os'))).toEqual(before);
+    expect(before['lrexos.old/README.md']).toBe(README.toString('hex'));
   });
 });
 
@@ -582,6 +622,15 @@ describe('属性を読めない（4B4-M04）: 「無い」とみなさずに止�
     const result = importLrexos(validDist('new').dir, root, ops);
     expect(result.code).toBe(1);
     expect(result.err[0]).toContain('片づけが失敗しました');
+    expect(tree(join(root, 'os'))).toEqual(before);
+  });
+
+  it('今の組のファイル（rootfs.json）の属性を読めないと、取り込まずに止める（4B5-C03）', () => {
+    const { root, before } = rootWithSet();
+    const ops = failingOps({ lstat: (path) => path.endsWith(join('lrexos', 'rootfs.json')) });
+    const result = importLrexos(validDist('new').dir, root, ops);
+    expect(result.code).toBe(1);
+    expect(result.err[0]).toContain('rootfs.json を確かめられません');
     expect(tree(join(root, 'os'))).toEqual(before);
   });
 
@@ -617,6 +666,51 @@ describe('大きさは、読む前に比べる（4B4-M03）', () => {
     expect(result.err).toEqual([
       `取り込みません: ${MANIFEST_NAME} が大きすぎます（${MAX_MANIFEST_BYTES + 1} バイト。上限は ${MAX_MANIFEST_BYTES} バイト）`,
     ]);
+  });
+});
+
+describe('大きさの上限は、設計の値（S4b-3 (b)。4B5-M02）', () => {
+  it('manifest.json は 64 KiB、各ファイルは 8 MiB（HostFS の FS イメージの上限）', () => {
+    expect(MAX_MANIFEST_BYTES).toBe(64 * 1024);
+    expect(MAX_FILE_BYTES).toBe(8 * 1024 * 1024);
+  });
+});
+
+describe('上限までだけ読む（readBounded。4B5-M01）', () => {
+  const file = (content: Buffer | string): string => {
+    const path = join(tempDir(), 'f');
+    writeFileSync(path, content);
+    return path;
+  };
+
+  it('上限ちょうどのファイルは、そのまま読む。空のファイルも読める', () => {
+    expect(readBounded(file('abcd'), 4, 'f').toString()).toBe('abcd');
+    expect(readBounded(file(''), 0, 'f')).toHaveLength(0);
+  });
+
+  it('開いたファイルが上限より 1 バイト大きければ、大きすぎる', () => {
+    expect(() => readBounded(file('abcde'), 4, 'f')).toThrow('f が大きすぎます（開いたものは 5 バイト。読めるのは 4 バイトまで）');
+  });
+
+  it('属性を読んだ後に大きくなっても（属性が小さく言っても）、上限より 1 バイト多い所で読むのをやめる', () => {
+    const path = file(Buffer.alloc(1024 * 1024, 0x41));
+    const stale = (): { isFile(): boolean; size: number } => ({ isFile: () => true, size: 4 });
+    expect(() => readBounded(path, 4, 'f', stale)).toThrow('f が、読んでいる間に 4 バイトを超えました（5 バイトで読むのをやめました）');
+  });
+
+  it('シンボリックリンクは辿らない（普通のファイルへのリンクでも、開けない）', () => {
+    const target = file('abcd');
+    const link = join(tempDir(), 'link');
+    symlinkSync(target, link);
+    expect(() => readBounded(link, 4, 'link')).toThrow('link を読めません');
+  });
+
+  it('ディレクトリは、開けても、普通のファイルでない', () => {
+    expect(() => readBounded(tempDir(), 4, 'd')).toThrow('d が、普通のファイルではありません（開いたもの）');
+  });
+
+  it('無いファイルは、読めない', () => {
+    expect(() => readBounded(join(tempDir(), 'none'), 4, 'none')).toThrow('none を読めません');
   });
 });
 

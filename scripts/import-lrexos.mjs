@@ -6,7 +6,7 @@
 //
 // 順:
 // 1. 前の実行の残りを片づける（S4b-3 (b) の表。os/lrexos.old/・os/lrexos.new/）。有無は属性を読んで決め、「無い」
-//    （ENOENT）のほかの誤りは、無いとみなさずに止める。
+//    （ENOENT）のほかの誤りは、無いとみなさずに止める。os/lrexos があってもディレクトリでなければ、何も消さずに止める。
 // 2. 確かめる（合わなければ、os/lrexos/ に何も書かずに、理由を 1 行で出して終了コード 1）:
 //    1. manifest.json が普通のファイルで、64 KiB まで。読めて、JSON で、同じオブジェクトの中に同じ名前のキーが無い。
 //       最上位のキーが name・version・commit・sdcc・files の 5 つ。name は "lrexos"、version は 数.数.数、
@@ -14,8 +14,9 @@
 //    2. files が、ちょうど LICENSE・lrexos.ihx・lrexos.noi・rootfs.json の 4 つ。各項目のキーは path・size・sha256 の
 //       3 つ。size は 0 から 8 MiB まで
 //    3. ディレクトリの中身が、その 4 つと manifest.json だけ。どれも普通のファイル（シンボリックリンクは誤り）
-//    4. 各ファイルの大きさ（読む前に属性で、読んだ後にバイト数で）と SHA-256 が、マニフェストと同じ
-// 3. 今の os/lrexos/ を確かめる。中に、組（5 つと README.md）のほかのものがあるか、README.md が普通のファイルで
+//    4. 各ファイルの大きさ（読む前に属性で、読んだ後にバイト数で）と SHA-256 が、マニフェストと同じ。読むときは、
+//       リンクを辿らずに開き、開いたファイルの属性を確かめ直し、上限より 1 バイト多い所までしか読まない
+// 3. 今の os/lrexos/ を確かめる。中に、組（5 つと README.md）のほかのものがあるか、その名前のものが普通のファイルで
 //    なければ、取り込まない（置き換えると、黙って失うため）。
 // 4. 確かめたバイト列（読み直さない）を os/lrexos.new/ に書き、今の os/lrexos/README.md があれば写す。書いたものを
 //    確かめ直す。
@@ -29,7 +30,22 @@
 // （名前や例外の文の中の CR・LF は、\r・\n と書く）。
 
 import { createHash } from 'node:crypto';
-import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  closeSync,
+  constants,
+  existsSync,
+  fstatSync,
+  lstatSync,
+  mkdirSync,
+  openSync,
+  readdirSync,
+  readFileSync,
+  readSync,
+  realpathSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -174,6 +190,54 @@ function statOrAbsent(path, ops) {
 }
 
 /**
+ * dist のファイルを、上限より 1 バイト多い所までだけ読む（4B5-M01）。シンボリックリンクは辿らずに開き（`O_NOFOLLOW`。
+ * FIFO などで待たないように `O_NONBLOCK`）、開いたファイルの属性で、普通のファイルであることと大きさを確かめ直す。
+ * 属性を読んだ後に、同じ名前が大きなファイルやリンクに替わっても、上限を超えて読まない。
+ *
+ * @param {string} path
+ * @param {number} limit 読んでよいバイト数。
+ * @param {string} name 文に出す名前。
+ * @param {(fd: number) => { isFile(): boolean; size: number }} [fstat] 開いたファイルの属性（テストで差し替える）。
+ * @returns {Buffer}
+ * @throws {CheckError}
+ */
+export function readBounded(path, limit, name, fstat = fstatSync) {
+  /** @type {number} */
+  let fd;
+  try {
+    fd = openSync(path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));
+  } catch (error) {
+    throw new CheckError(`${name} を読めません: ${messageOf(error)}`);
+  }
+  try {
+    const stat = fstat(fd);
+    if (!stat.isFile()) {
+      throw new CheckError(`${name} が、普通のファイルではありません（開いたもの）`);
+    }
+    if (stat.size > limit) {
+      throw new CheckError(`${name} が大きすぎます（開いたものは ${stat.size} バイト。読めるのは ${limit} バイトまで）`);
+    }
+    const buffer = Buffer.alloc(limit + 1);
+    let length = 0;
+    while (length < buffer.length) {
+      const count = readSync(fd, buffer, length, buffer.length - length, null);
+      if (count === 0) {
+        break;
+      }
+      length += count;
+    }
+    if (length > limit) {
+      throw new CheckError(`${name} が、読んでいる間に ${limit} バイトを超えました（${length} バイトで読むのをやめました）`);
+    }
+    return buffer.subarray(0, length);
+  } catch (error) {
+    throw error instanceof CheckError ? error : new CheckError(`${name} を読めません: ${messageOf(error)}`);
+  } finally {
+    closeSync(fd);
+  }
+}
+
+/**
  * JSON の文字列（`JSON.parse` が読めたもの）の中で、同じオブジェクトの中に 2 つある名前のキー（無ければ undefined）。
  * キーは、エスケープを戻した名前で比べる。`JSON.parse` は、後のキーだけを残して前を黙って捨てるので、別に確かめる。
  *
@@ -244,16 +308,7 @@ export function verifyDist(source) {
   if (manifestStat.size > MAX_MANIFEST_BYTES) {
     throw new CheckError(`${MANIFEST_NAME} が大きすぎます（${manifestStat.size} バイト。上限は ${MAX_MANIFEST_BYTES} バイト）`);
   }
-  /** @type {Buffer} */
-  let manifestBytes;
-  try {
-    manifestBytes = readFileSync(manifestPath);
-  } catch (error) {
-    throw new CheckError(`${MANIFEST_NAME} を読めません: ${messageOf(error)}`);
-  }
-  if (manifestBytes.length > MAX_MANIFEST_BYTES) {
-    throw new CheckError(`${MANIFEST_NAME} が大きすぎます（${manifestBytes.length} バイト。上限は ${MAX_MANIFEST_BYTES} バイト）`);
-  }
+  const manifestBytes = readBounded(manifestPath, MAX_MANIFEST_BYTES, MANIFEST_NAME);
   const manifestText = manifestBytes.toString('utf8');
   /** @type {unknown} */
   let manifest;
@@ -351,13 +406,7 @@ export function verifyDist(source) {
     if (statSize !== want.size) {
       throw new CheckError(`${path} の大きさが、マニフェストと違います（${statSize} バイト。マニフェストは ${want.size}）`);
     }
-    /** @type {Buffer} */
-    let content;
-    try {
-      content = readFileSync(join(source, path));
-    } catch (error) {
-      throw new CheckError(`${path} を読めません: ${messageOf(error)}`);
-    }
+    const content = readBounded(join(source, path), want.size, path);
     if (content.length !== want.size) {
       throw new CheckError(`${path} の大きさが、マニフェストと違います（${content.length} バイト。マニフェストは ${want.size}）`);
     }
@@ -408,8 +457,21 @@ export function recover(osDir, ops) {
   const has = (path) => statOrAbsent(path, ops) !== undefined;
   /** @type {string[]} */
   const lines = [];
+  /** @type {import('node:fs').Stats | undefined} */
+  let currentStat;
   try {
-    if (has(current)) {
+    currentStat = statOrAbsent(current, ops);
+  } catch (error) {
+    throw new CheckError(`片づけが失敗しました（${messageOf(error)}）。残っているもの: ${remaining(osDir, ops)}`);
+  }
+  if (currentStat !== undefined && !currentStat.isDirectory()) {
+    // 道具の中断ではできない形。os/lrexos.old/ が戻せる組かもしれないので、何も消さない（4B5-C04）
+    throw new CheckError(
+      `${current} がディレクトリではありません（ファイル・シンボリックリンクなど）。何も消さずに止めます。残っているもの: ${remaining(osDir, ops)}`,
+    );
+  }
+  try {
+    if (currentStat !== undefined) {
       for (const path of [old, fresh]) {
         if (has(path)) {
           ops.remove(path);
@@ -466,23 +528,29 @@ export function inspectCurrent(current, ops) {
   if (unknown.length > 0) {
     throw new CheckError(`${current} に、取り込みの組のほかのもの（${unknown.join('・')}）があります。置き換えると失うので、取り込みません`);
   }
-  if (!names.includes(README_NAME)) {
+  // 組の名前でも、普通のファイルでなければ（ディレクトリ・リンク）、中身ごと失うので断る（4B5-C03）
+  let readmePresent = false;
+  for (const name of [...names].sort()) {
+    const path = join(current, name);
+    /** @type {import('node:fs').Stats | undefined} */
+    let entry;
+    try {
+      entry = statOrAbsent(path, ops);
+    } catch (error) {
+      throw new CheckError(`${path} を確かめられません（${messageOf(error)}）`);
+    }
+    if (entry === undefined) {
+      continue;
+    }
+    if (!entry.isFile()) {
+      throw new CheckError(`${path} が、普通のファイルではありません（ディレクトリ・シンボリックリンクなど）。置き換えると失うので、取り込みません`);
+    }
+    readmePresent ||= name === README_NAME;
+  }
+  if (!readmePresent) {
     return { present: true, readme: undefined };
   }
   const readme = join(current, README_NAME);
-  /** @type {import('node:fs').Stats | undefined} */
-  let readmeStat;
-  try {
-    readmeStat = statOrAbsent(readme, ops);
-  } catch (error) {
-    throw new CheckError(`${readme} を確かめられません（${messageOf(error)}）`);
-  }
-  if (readmeStat === undefined) {
-    return { present: true, readme: undefined };
-  }
-  if (!readmeStat.isFile()) {
-    throw new CheckError(`${readme} が、普通のファイルではありません（シンボリックリンクなど）。置き換えると失うので、取り込みません`);
-  }
   try {
     return { present: true, readme: readFileSync(readme) };
   } catch (error) {
