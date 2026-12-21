@@ -8,7 +8,8 @@ import { PRESET_PROGRAMS } from '../../src/roms/presets';
 //
 // 値は、Stage 1 のステップ 3 でソースのコメントを英語にする前に、そのときのソースを組み立てて取った
 // （`star-catch` は、Stage 3a のステップ 3 で足し、Codex の初回レビューへの対応で、左右を一緒に押したときの
-// 3 命令を足した後の値。docs/architecture.md S3a-12）。
+// 3 命令を足した（docs/architecture.md S3a-12）。今の値は、遊びの機能（数・点・効果・終わりの画面）を
+// 足した後のもの。docs/architecture.md SC-3）。
 // コメントや表示名だけを変えたのなら、ここは変わらない。命令やデータを変えたときは、
 // 変えた理由を設計書に書き、ここの値を直す。
 
@@ -25,7 +26,7 @@ const EXPECTED: Readonly<Record<string, { readonly entry: number; readonly segme
   'seven-segment-counter': { entry: 0x0000, segments: [[0x0000, 46, '33b090126f163eb45065470d068d102616d2fbb11866c655f4fd8f0c583e5755']] },
   'shadow-registers': { entry: 0x0000, segments: [[0x0000, 30, '3258c8e6c49acf79fb24e935813fc451276e25e94286368b04ef67fc9e28653a']] },
   'uart-echo-interrupt': { entry: 0x0000, segments: [[0x0000, 19, '0ffd75f2edfe94287dfb9ad6f82684bfa90cab46b696b745526deaacbc4b3ef1'], [0x0038, 85, 'aa21b3fe3579f24a887efdeb2018456be93aae6ffed8e11a7a609503e0435449']] },
-  'star-catch': { entry: 0x0000, segments: [[0x0000, 363, 'f300907979dafa3a972089a6f224010665741e88d7446d579a028d8a4aca122f']] },
+  'star-catch': { entry: 0x0000, segments: [[0x0000, 801, '629c47915d14f17a43cdb5dc590425cac4f50741174d6d4bc45347ee2c596385']] },
   'tiny-basic': { entry: 0x0000, segments: [[0x0000, 1916, '12d5619a7b611a6865d6b26d0d3e0c9d5d82fa9d27cae16b9bbec9cbe135b905']] },
 };
 
