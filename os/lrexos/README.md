@@ -1,0 +1,56 @@
+# LrexOS (built files)
+
+English | [日本語](#日本語)
+
+The built files of **LrexOS**, the small Unix-like OS that runs in the LrexOS mode of Z80 Lens. Its source, its build and its manual are in the LrexOS repository: <https://github.com/rex0220/lrexos>.
+
+| | |
+| :--- | :--- |
+| LrexOS version | 0.5.0 |
+| LrexOS commit | `1eefbd9bce1321a2a58e3320be1500a929343ae5` |
+| Built with | SDCC 4.6.0 (`make dist` in the LrexOS repository) |
+
+| File | Contents |
+| :--- | :--- |
+| `lrexos.ihx` | The OS image (Intel HEX) |
+| `lrexos.noi` | The symbol list of the image |
+| `rootfs.json` | The initial file system (an FS image; **Restore the initial FS** in the Files panel goes back to it) |
+| `LICENSE` | The license of LrexOS (MIT). The site serves it as `lrexos-LICENSE.txt` |
+| `manifest.json` | The name, version and commit of LrexOS, the SDCC version, and the size and SHA-256 of each file above |
+
+**Do not edit these files by hand.** `npm run test` checks each file against `manifest.json`.
+
+## Updating
+
+1. In the LrexOS repository, check out the commit to import (with no local changes) and run `make dist`. It writes `build/dist/`.
+2. In this repository, run:
+
+   ```sh
+   npm run import:lrexos -- <path to the LrexOS repository>/build/dist
+   ```
+
+   The tool checks the files against the manifest, then replaces the whole set in `os/lrexos/` at once (this `README.md` is kept). If anything is wrong, it changes nothing and prints the reason in one line.
+3. Write the version and commit that the tool prints into the table above, then run `npm run test` and `npm run build`.
+
+- The tool refuses to run when `os/lrexos/` holds anything other than the five files above and this `README.md`, for example a `.DS_Store` made by macOS. Remove it and run the tool again.
+- Do not run two imports at the same time: the tool works in the fixed folders `os/lrexos.new/` and `os/lrexos.old/`. A run that was stopped half way can leave them behind; the next run tidies them up first, and puts the previous set back if it had been moved away.
+
+## 日本語
+
+Z80 Lens の LrexOS モードで動く、小さな Unix ライクな OS **LrexOS** の、ビルド済みのファイルです。ソース・ビルドの方法・操作マニュアルは、LrexOS のリポジトリにあります: <https://github.com/rex0220/lrexos>。
+
+- 版: 0.5.0
+- コミット: `1eefbd9bce1321a2a58e3320be1500a929343ae5`
+- ビルド: SDCC 4.6.0（LrexOS のリポジトリの `make dist`）
+- ファイル: OS のイメージ（`lrexos.ihx`）、記号の一覧（`lrexos.noi`）、初期 FS（`rootfs.json`。ファイルのパネルの **初期 FS に戻す** で、これに戻ります）、ライセンス（`LICENSE`。MIT。サイトでは `lrexos-LICENSE.txt`）、マニフェスト（`manifest.json`。名前・版・コミット・SDCC の版と、各ファイルの大きさと SHA-256）。
+
+**手で書き換えないでください。** `npm run test` が、各ファイルをマニフェストと突き合わせます。
+
+### 取り込み直す
+
+1. LrexOS のリポジトリで、取り込むコミットを（変更の無い状態で）取り出し、`make dist` を実行します。`build/dist/` ができます。
+2. このリポジトリで、`npm run import:lrexos -- <LrexOS のリポジトリ>/build/dist` を実行します。道具は、ファイルをマニフェストで確かめてから、`os/lrexos/` の組をまとめて置き換えます（この `README.md` は残します）。誤りがあれば、何も変えずに、理由を 1 行で出します。
+3. 道具が出した版とコミットを、上の欄に書き写し、`npm run test` と `npm run build` を実行します。
+
+- `os/lrexos/` に、上の 5 つのファイルとこの `README.md` のほかのもの（macOS が作る `.DS_Store` など）があると、道具は取り込みを断ります。取り除いてから、もう一度動かしてください。
+- 取り込みを 2 つ同時に動かさないでください（道具は、決まった名前の `os/lrexos.new/`・`os/lrexos.old/` で作業します）。途中で止まった実行が残したものは、次の実行が初めに片づけます（前の組を退けたまま止まったときは、元に戻します）。

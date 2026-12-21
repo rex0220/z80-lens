@@ -45,6 +45,7 @@ Everything runs in the browser. There is no server.
 - **Share a link**: **Copy URL** copies a link that opens your current source. An unchanged sample is shared by its name.
 - **Intel HEX and C**: load an Intel HEX file (`.ihx` / `.hex`), for example a C program built with SDCC and the board support package in [`bsp/sdcc/`](./bsp/sdcc/).
 - **CP/M mode**: the **Standard** / **CP/M** switch in the header turns the board into a CP/M machine with 64 KB of RAM and two virtual floppy disk drives, and starts **Z80 Lens DOS**, a small CP/M 2.2 compatible system written for this project ([`os/cpm/`](./os/cpm/)). At the `A>` prompt, type `HELP` to see the commands, or `DIR`. **Send to CP/M…** in the Source panel puts the program in the editor on a disk as a `.COM` file. See **CP/M mode** below.
+- **LrexOS mode**: **LrexOS** in the header starts **LrexOS**, a small Unix-like OS with a shell, redirection and pipes, on a board with 64 KB of RAM. Its files are kept by Z80 Lens in the page (HostFS): the **Files** panel lists them, puts files from your computer in, and exports all the files to one file and imports them back. See **LrexOS mode** below.
 - **One-screen layout**: in a window at least 1280 px wide and 800 px high, everything fits in one screen and the page does not scroll. The run controls, the instruction explanation, and the flags and registers are always in view; the other panels (Source, Disassembly, UART terminal, Memory, Stack and so on) are switched with tabs. From 1536 px wide there are three columns: the disassembly is always in view too, and Stack and Devices are switched in an area of their own. A window less than 1280 px wide or less than 800 px high keeps the layout where the panels are stacked and the page scrolls, with the run controls staying at the top. With **Layout** in the header you can choose another arrangement: **CPU learning** puts the code, the instruction explanation, and the flags and registers side by side (from 1536 px wide; the data-flow diagram in the explanation stays open or closed as it was); **OS** (CP/M mode only) gives most of the screen to the UART terminal, with the disk next to it (from 1440 px wide); **Stacked** always stacks the panels. The choice is remembered for each mode. When the window is too small for the chosen layout, the panels are stacked and a note next to **Layout** says so. The sizes are for the browser's default font size (16 px).
 - **English and Japanese** (the `EN` / `JA` toggle in the header).
 
@@ -58,6 +59,8 @@ Everything runs in the browser. There is no server.
 | UART terminal | <kbd>Ctrl</kbd>+<kbd>C</kbd> | Send a Break |
 | UART terminal | <kbd>Enter</kbd> | Send CR, LF or CR+LF (the **Enter key** setting) |
 | UART terminal | <kbd>Backspace</kbd> | Send BS (`0x08`) |
+| UART terminal (LrexOS mode) | <kbd>Ctrl</kbd>+<kbd>D</kbd> | Send `0x04` (end of input) |
+| Files panel, confirmation | <kbd>Escape</kbd> | Cancel |
 | Screen and keys panel | <kbd>↑</kbd> <kbd>↓</kbd> <kbd>←</kbd> <kbd>→</kbd> | Hold the Up, Down, Left and Right keys of the board (only while the panel has the focus) |
 | Screen and keys panel | <kbd>Z</kbd> <kbd>X</kbd> <kbd>C</kbd> <kbd>V</kbd> | Hold the A, B, C and D keys of the board |
 | Screen and keys panel | <kbd>Space</kbd> or <kbd>Enter</kbd> on a key button | Hold that key of the board |
@@ -71,13 +74,13 @@ Everything runs in the browser. There is no server.
 | `lang` | `?lang=en` | Language (`en` or `ja`) |
 | `sample` | `?sample=tiny-basic` | Open a sample by its id |
 | `code` | `#code=1.…` | Open a shared source (made by **Copy URL**). It goes after `#`, so it is not sent to the server |
-| `mode` | `?mode=cpm` | Start in CP/M mode |
+| `mode` | `?mode=cpm` | Start in CP/M mode (`cpm`) or LrexOS mode (`lrexos`) |
 
 - `code` wins over `sample`. `?code=` is also read.
 - A shared source opens in the editor but is not assembled: press **Assemble** to load it onto the board. A sample (`sample`) opens loaded on the board. Nothing runs until you press **Run**.
 - If a link cannot be read when the page opens, a notice says why and a sample opens instead.
 - A shared source can be up to 256 KiB (UTF-8).
-- `mode=cpm` is not used when the link also has `code` or `sample`: they open in Standard mode, and a notice says that `mode` was not used. A value that is not known opens Standard mode with a notice. The mode is not written to the URL, and the browser does not remember it.
+- `mode` is not used when the link also has `code` or `sample`: they open in Standard mode, and a notice says that `mode` was not used. A value that is not known opens Standard mode with a notice. The mode is not written to the URL, and the browser does not remember it.
 - In a tab that already has Z80 Lens open, pasting a link that differs only after `#` (`#code=`) puts the source in the editor without a reload. If that would discard your edits, it asks first; if the link cannot be read, the editor is left unchanged. A link that also differs before `#` reloads the page and your edits are lost, so open it in a new tab.
 
 ## Assembler notes
@@ -147,6 +150,25 @@ BDOS    EQU  0x0005
 TEXT:   DB   "Hello from the editor!",0x0D,0x0A,"$"
 ```
 
+## LrexOS mode
+
+Press **LrexOS** in the header (or open the page with `?mode=lrexos`), then press **Run**. The terminal shows `LrexOS v0.5.0` and the prompt `lrex:/$`. Type `help` to see the commands, or `ls /bin`. LrexOS is a small Unix-like OS, written in C (SDCC), with a shell that has redirection (`>`) and pipes (`|`). It is a separate project under the MIT License: its source and its manual (in Japanese) are in the [LrexOS repository](https://github.com/rex0220/lrexos). The built files that Z80 Lens uses, and the version and commit they were built from, are in [`os/lrexos/`](./os/lrexos/).
+
+| Part | Address / port |
+| :--- | :--- |
+| RAM | `0x0000`–`0xFFFF` (there is no ROM). Programs run at `0x0100`–`0x9FFF`; the OS is at `0xA000` and above. The Memory panel names these areas |
+| UART (the console) | ports `0x00` and `0x01`, as in Standard mode |
+| HostFS (the files) | ports `0x40`–`0x4F` |
+| LEDs, DIP switches, 7-segment LED | the same ports as in Standard mode |
+
+- **The terminal**: **Break** (<kbd>Ctrl</kbd>+<kbd>C</kbd>) stops the command that is running, or throws away the line you are typing. <kbd>Ctrl</kbd>+<kbd>D</kbd> (or the **Ctrl+D** button next to **Break**) sends `0x04`: at the start of a line, it ends the input of a command that reads the terminal.
+- **Files panel**: it lists the files of a directory: type a path and press **Open**, or press the name of a directory; **Up** goes to the parent. Each file has a **Download** button, which downloads it as it is. **Put a file…** puts a file from your computer into the directory shown (up to 1 MiB; a file with the same name is replaced). **Export** downloads all the files as one FS image (named after the image the files were imported from, or `lrexos-fs.json`). **Import…** replaces all the files with an FS image (up to 8 MiB) and starts the OS again; an image that is not valid is refused with the reason, and nothing changes. **Restore the initial FS** goes back to the files that LrexOS comes with, and starts the OS again. The file system holds up to 1,024 files and directories and 4 MiB in all; a name can be up to 63 bytes, and a path up to 127 bytes.
+- **Files are kept only in the page.** When a command or **Put a file…** changes the files, the panel shows **Unexported changes**: export them to keep them. The mark goes away as soon as the download starts; if you cancel the download, export again. Z80 Lens asks before **Import…** or **Restore the initial FS** replaces files with unexported changes, and before it leaves LrexOS mode. The browser may also ask before the page is closed or reloaded, but it does not always (on a phone, a page can be closed without asking).
+- **Pause first**: **Put a file…**, **Import…** and **Restore the initial FS** work only while the OS is paused, and **Export** and **Download** while it is not running. The panel says why a button is off. Put files after a command has finished and the prompt is back: a pipe keeps its data in temporary files in `/tmp`, and a file put there while a pipe is paused may be overwritten or removed by the pipe when it goes on.
+- **See inside, as in the other modes**: Step, Step Back, the history, watchpoints, the explanation and the diagram all work. The explanation names the HostFS ports and the area of memory, for example "OS variables and buffers". The history keeps the last 500,000 instructions. The OS keeps running while it waits for input, so at 4 MHz that is about the last second: to step back through a command, pause soon after it ends. Going back through the history does not rewind the files: at a past position the panel shows the latest files, **Export** and **Download** still work, and the buttons that change the files are off.
+- **Standard mode only**: the editor, **Assemble**, **Copy URL**, the samples and Intel HEX, as in CP/M mode.
+- The speed starts at 4 MHz. **Reset** loads the OS again and starts it; the files are kept, and the history is cleared. The history takes about 50 MB of memory while LrexOS mode is open; it is freed when you leave the mode.
+
 ## Local development
 
 Requires Node.js 22.x from 22.12.0, or 24.0.0 or later.
@@ -162,6 +184,8 @@ npm run build        # build into dist/
 npm run check:dist   # check dist/ (no GPL test files, required files present)
 ```
 
+To update the built files of LrexOS in `os/lrexos/`, see [`os/lrexos/README.md`](./os/lrexos/README.md).
+
 To build for a sub-path, such as GitHub Pages:
 
 ```sh
@@ -171,7 +195,7 @@ node scripts/check-dist.mjs dist --base /z80-lens/
 
 ## Local MCP server
 
-Z80 Lens also runs as a local MCP server, so that an AI client such as Claude Code can assemble, load and run programs on the same virtual board (the Standard board; there is no CP/M mode here) and read its state. It talks over standard input and output only (it opens no network port), keeps one board per process, and reads or writes no files. It is not published to npm: build it from this repository (Node.js as above) and run it with `node`.
+Z80 Lens also runs as a local MCP server, so that an AI client such as Claude Code can assemble, load and run programs on the same virtual board (the Standard board; there is no CP/M mode or LrexOS mode here) and read its state. It talks over standard input and output only (it opens no network port), keeps one board per process, and reads or writes no files. It is not published to npm: build it from this repository (Node.js as above) and run it with `node`.
 
 ```sh
 npm ci
@@ -222,6 +246,7 @@ Results are JSON, in the text and in `structuredContent`. A call that the tool r
 | Z80 Lens itself | MIT ([`LICENSE`](./LICENSE)) |
 | Palo Alto Tiny BASIC 2.0 (`src/roms/basic/`) | The original notice is "@COPYLEFT ALL WRONGS RESERVED". It is based on `tiny2.a80` in [maly/arduino8080basic](https://github.com/maly/arduino8080basic), which is under the MIT License (Copyright (c) 2017 Martin Malý). Where it comes from, what was changed and the license text are kept in the comment at the top of the source, which is included in the build |
 | Z80 Lens DOS and its sample programs (`os/cpm/`) | MIT, like Z80 Lens itself. Written for this project; it has no code from CP/M or from other CP/M compatible systems |
+| LrexOS (`os/lrexos/`) | MIT (Copyright (c) 2026 rex0220; [`os/lrexos/LICENSE`](./os/lrexos/LICENSE)). The site serves it as `lrexos-LICENSE.txt`, linked from the Files panel |
 | ZEXDOC (`tests/fixtures/zexdoc/`) | GPL v2 or later (Frank D. Cringle). Used only by the tests. It is **not** included in `dist/`; `npm run check:dist` checks this |
 | Bundled libraries (React, CodeMirror, `@asm80/core` and others) | Their licenses are written to `dist/third-party-licenses.md` by `npm run build` |
 | Libraries built into the MCP server | Listed below. `npm run build:mcp` writes their licenses to `dist-mcp/third-party-licenses.md` |

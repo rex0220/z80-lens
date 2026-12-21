@@ -330,7 +330,7 @@ export const LREXOS_SPEED_ID = '4mhz';
 
 /**
  * lrexos モードの履歴の容量（命令の数。docs/architecture.md S4b-8）。4 MHz の連続実行の約 1 秒分（約 50 MB）。
- * ステップ 6 のブラウザの測定で決め直す（仮の値）。core の既定と、標準・CP/M モードは変えない。
+ * ステップ 6 のブラウザの測定で、この値に決めた（S4b-33）。core の既定と、標準・CP/M モードは変えない。
  */
 export const LREXOS_HISTORY_CAPACITY = 500_000;
 

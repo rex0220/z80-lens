@@ -11,6 +11,8 @@ import type { ModuleReference } from '../helpers/import-scan';
 //
 // - os/lrexos/ の 4 つのファイルは、マニフェストの大きさと SHA-256 に合う（取り込んだ後の、手の書き換えを見つける）
 // - 部品の中身は、os/lrexos/ のファイルそのまま。版は、マニフェストの version
+// - os/lrexos/README.md（手で書く）の版・コミット・SDCC の版は、マニフェストと同じ（取り込み直した後の、書き写し
+//   忘れを見つける。4B1-m05。docs/architecture.md S4b-33）
 // - src/roms/lrexos/ を読むのは、src/ui/lrexos-kit-loader.ts の `import()` だけ。組み立て（src/ui/model/lrexos-kit.ts。
 //   src/hostfs/ の実装を含む）も、値として読むのはローダーの `import()` だけ（ほかは型だけ）。普通の import で
 //   読むと、始めに読むファイルに OS と src/hostfs/ が入る。`.js` などの拡張子を付けた書き方も、同じ行き先とみなす
@@ -176,6 +178,22 @@ describe('取り込んだ成果物（os/lrexos/）とマニフェスト', () => 
 
   it('取り込みの作業のディレクトリ（os/lrexos.new/・os/lrexos.old/）が残っていない', () => {
     expect(readdirSync(join(ROOT_DIR, 'os')).filter((name) => name.startsWith('lrexos.'))).toEqual([]);
+  });
+
+  it('README.md の版とコミットは、マニフェストと同じ（英・日の両方。ほかの版・コミットを書いていない。4B1-m05）', () => {
+    const text = readBytes('README.md').toString('utf8');
+    const lines = text.split('\n');
+    expect(lines).toContain(`| LrexOS version | ${MANIFEST.version} |`);
+    expect(lines).toContain(`| LrexOS commit | \`${MANIFEST.commit}\` |`);
+    expect(lines).toContain(`| Built with | SDCC ${MANIFEST.sdcc} (\`make dist\` in the LrexOS repository) |`);
+    expect(lines).toContain(`- 版: ${MANIFEST.version}`);
+    expect(lines).toContain(`- コミット: \`${MANIFEST.commit}\``);
+    expect(lines).toContain(`- ビルド: SDCC ${MANIFEST.sdcc}（LrexOS のリポジトリの \`make dist\`）`);
+    // 古い版・コミットが残っていない（16 進の 7 文字以上の語と、数.数.数 は、マニフェストの値だけ）
+    const hexWords = text.match(/(?<![0-9A-Za-z])[0-9a-f]{7,}(?![0-9A-Za-z])/g) ?? [];
+    expect(new Set(hexWords)).toEqual(new Set([MANIFEST.commit]));
+    const versions = text.match(/(?<![0-9.])[0-9]+\.[0-9]+\.[0-9]+(?![0-9.])/g) ?? [];
+    expect(new Set(versions)).toEqual(new Set([MANIFEST.version, MANIFEST.sdcc]));
   });
 });
 
