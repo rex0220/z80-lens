@@ -61,7 +61,46 @@ export type PortDevice =
   | 'disk-command'
   /** 仮想ディスクのデータ（ポート 0x34。128 バイトのバッファを 1 バイトずつ）。 */
   | 'disk-data'
+  /** HostFS のコマンド（ポート 0x40 へ書く。Stage 4b。lrexos モードだけ）。 */
+  | 'hostfs-command'
+  /** HostFS の状態（ポート 0x40 から読む）。 */
+  | 'hostfs-status'
+  /** HostFS の、直前のコマンドの誤りの番号（ポート 0x41）。 */
+  | 'hostfs-error'
+  /** HostFS のデータ（ポート 0x42。256 バイトまでのバッファを 1 バイトずつ）。 */
+  | 'hostfs-data'
+  /** HostFS のハンドル（ポート 0x43）。 */
+  | 'hostfs-handle'
+  /** HostFS の長さ（ポート 0x44〜0x45。下位・上位）。 */
+  | 'hostfs-length'
+  /** HostFS の引数（ポート 0x46〜0x49。ビット 0〜7 から順に）。 */
+  | 'hostfs-argument'
+  /** HostFS の予約のポート（0x4A〜0x4F。読むと 0x00、書いても無視する）。 */
+  | 'hostfs-reserved'
   | 'none';
+
+/**
+ * lrexos モードの番地の領域（LrexOS の設計書 2.1 の表。docs/architecture.md S4b-7）。画面に出す名前だけで、
+ * ボードのメモリの割り当て（全部 RAM）は変えない。
+ */
+export type LrexosRegion =
+  /** 0x0000〜0x00FF: 0 ページ（入口の表）。 */
+  | 'zero-page'
+  /** 0x0100〜0x9FFF: アプリの領域。 */
+  | 'application'
+  /** 0xA000〜0xEFFF: OS のコードと定数。 */
+  | 'os-code'
+  /** 0xF000〜0xFBFF: OS の変数とバッファ。 */
+  | 'os-data'
+  /** 0xFC00〜0xFFFF: OS のスタック。 */
+  | 'os-stack';
+
+/** 番地の領域の表の 1 行（`start` から `end` まで。どちらも含む）。 */
+export interface RegionRange<Name extends string> {
+  readonly name: Name;
+  readonly start: number;
+  readonly end: number;
+}
 
 /** 番地の決め方。 */
 export type AddressSource =

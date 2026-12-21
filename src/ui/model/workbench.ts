@@ -5,19 +5,26 @@
 // 1 命令ごとに画面を描き直さないための仕組み（docs/architecture.md P2-8.2）。
 //
 // React にも DOM にも依存しない。時計とフレームの予約は FrameClock として外から受け取る。
+//
+// モードは 3 つ（標準・CP/M・lrexos）。lrexos モード（docs/architecture.md S4b-4）では、HostFS のファイルの操作と、
+// 門（`Board.gateState`）に従う入力・実行と、実行の失敗の扱い（1 か所）を足す。標準・CP/M モードの動きは変えない。
 
 import type { AssembleError, AssembledProgram, AssembledSegment, AssemblerAdapter } from '../../assembler';
-import { Board, KEY_COUNT, WatchSet, runBatch } from '../../core';
+import { Board, HostFsChangeError, KEY_COUNT, WatchSet, runBatch } from '../../core';
 import type {
   BoardMode,
   CpuState,
   DiskController,
+  GateState,
   HistoryQuery,
+  HostFsChangeRefusal,
+  HostFsHostChangeKind,
   InterruptKind,
   StepResult,
   WatchHit,
   WatchTarget,
 } from '../../core';
+import type { FsImageResult, HostFs } from '../../hostfs';
 import { parseIntelHex } from '../../loader';
 import type { IntelHexError, IntelHexProgram } from '../../loader';
 import { breakpointAddressOfLine, breakpointsOnLine, clampErrorLines } from './code-view';
@@ -35,18 +42,34 @@ import type {
 } from './disk-view';
 import { readDevices } from './device-view';
 import type { DeviceSnapshot } from './device-view';
+import { fsImageFileName, lastPathName } from './files-view';
+import type {
+  DownloadFileResult,
+  ExportFsResult,
+  FileChangeEvidence,
+  FileChanges,
+  FilesSnapshot,
+  ImportFsResult,
+  ListFilesResult,
+  LrexosFsOrigin,
+  ResetFsResult,
+  UploadFileResult,
+} from './files-view';
 import type { HistorySearchResult, SearchDirection } from './history-search';
 import type { HistorySnapshot } from './history-view';
+import type { LrexosKit } from './lrexos-kit';
 import {
   DEFAULT_SPEED_ID,
   RunScheduler,
   SpeedMeter,
   findSpeedOption,
 } from './run-scheduler';
-import type { FrameClock, FrameLimits, FrameReport, MeasuredSpeed } from './run-scheduler';
+import type { FrameClock, FrameLimits, FrameReport, MeasuredSpeed, RunningChangeCause } from './run-scheduler';
 import {
   BREAK_ECHO,
   DEFAULT_TERMINAL_SETTINGS,
+  END_OF_FILE,
+  END_OF_FILE_ECHO,
   ENTER_KEY_MODES,
   NEWLINE_MODES,
   TerminalBuffer,
@@ -66,8 +89,18 @@ import type { AddWatchpointResult, CompiledWatchpoints, Watchpoint } from './wat
  * - `'halted'`: `HALT` 命令で CPU が停止し、割り込みでも起きない（`IFF1` が 0。Reset するまで動かない）。
  *   `IFF1` が 1 の `HALT` は、止まった理由にしない（割り込みを待っている。Step と Run で進められる）
  * - `'unimplemented'`: 未実装の命令に出会った（その命令は実行していない）
+ * - `'failed'`: lrexos モードだけ。実行・記録の再生・立て直しが失敗し、門が「Reset が要る」になった（Reset で
+ *   立て直す。docs/architecture.md S4b-4 (d)）
  */
-export type StopCause = 'paused' | 'breakpoint' | 'watchpoint' | 'halted' | 'unimplemented';
+export type StopCause = 'paused' | 'breakpoint' | 'watchpoint' | 'halted' | 'unimplemented' | 'failed';
+
+/**
+ * 入力（DIP スイッチ・ターミナル・Break・Ctrl+D）を受けない理由（docs/architecture.md S4b-4 (c)）。
+ *
+ * - `'past'`: 履歴の過去の位置を見ている
+ * - `'reset-required'`: lrexos モードで、門が「Reset が要る」か、「立て直しが要る」
+ */
+export type InputBlock = 'past' | 'reset-required';
 
 export interface StopNotice {
   readonly cause: StopCause;
@@ -201,6 +234,16 @@ export interface WorkbenchSnapshot {
    * ディスクの中身は巻き戻らないので、履歴の過去の位置でも、今の状態。
    */
   readonly disks: readonly DiskDriveSnapshot[];
+  /**
+   * 門の状態（`Board.gateState`。docs/architecture.md S4b-4 (c)）。標準・CP/M モードは、いつも `'open'`。lrexos
+   * モードで「立て直しが要る」（S4b-4 (e)）の間は、`'reset-required'`。`'reset-required'` の間は、`lastStep`・
+   * `effect` は、いつも undefined。
+   */
+  readonly gate: GateState;
+  /** 入力を受けない理由。受けるなら undefined。標準・CP/M モードでは、`'past'` か undefined だけ。 */
+  readonly inputBlocked: InputBlock | undefined;
+  /** lrexos モードのファイル（HostFS）の写し。ほかのモードは undefined。 */
+  readonly files: FilesSnapshot | undefined;
 }
 
 /** `typeText` の結果。 */
@@ -272,10 +315,36 @@ export interface WorkbenchOptions {
    * プログラムの 1 命令目の前で止まる）。CP/M モードだけ（`cpm` と一緒に渡す）。
    */
   readonly cpmFiles?: readonly CpmStartFile[] | undefined;
+  /**
+   * lrexos モードの部品（OS のイメージと初期 FS。`src/ui/lrexos-kit-loader.ts` が組み立てる）。渡すと、lrexos モードの
+   * ボードを作る（docs/architecture.md S4b-4 (a)）。`cpm` と一緒には渡せない。
+   */
+  readonly lrexos?: LrexosKit | undefined;
 }
 
 /** CP/M モードの速度（`SPEED_OPTIONS` の `id`）。当時の機械に近い 4 MHz で始める。 */
 export const CPM_SPEED_ID = '4mhz';
+
+/** lrexos モードの速度（`SPEED_OPTIONS` の `id`。CP/M モードと同じ 4 MHz）。 */
+export const LREXOS_SPEED_ID = '4mhz';
+
+/**
+ * lrexos モードの履歴の容量（命令の数。docs/architecture.md S4b-8）。4 MHz の連続実行の約 1 秒分（約 50 MB）。
+ * ステップ 6 のブラウザの測定で決め直す（仮の値）。core の既定と、標準・CP/M モードは変えない。
+ */
+export const LREXOS_HISTORY_CAPACITY = 500_000;
+
+/** 初期 FS のもと。 */
+const INITIAL_FS_ORIGIN: LrexosFsOrigin = Object.freeze({ kind: 'initial' });
+
+/** 入力を受けなかったときの、`typeText`・`sendEndOfFile` の結果。 */
+const REFUSED_INPUT: TerminalInputResult = Object.freeze({ sent: 0, dropped: 0, skipped: 0, refused: true });
+
+/** 失敗の扱い（`attempt`）が、例外を受けたことを示す値。 */
+const FAILED: unique symbol = Symbol('failed');
+
+/** 観察（画面のための、HostFS の読み出し）の種類。続けて失敗する間、種類ごとに、コンソールに 1 回だけ出す。 */
+type ObservationKind = 'revision' | 'list' | 'download' | 'export';
 
 /** ディスクのドライブの番号。 */
 const DRIVE_A = 0;
@@ -298,6 +367,10 @@ export class Workbench {
 
   /** CP/M モードの部品。標準モードでは undefined。 */
   private readonly cpm: CpmKit | undefined;
+  /** lrexos モードの部品。ほかのモードでは undefined。 */
+  private readonly lrexos: LrexosKit | undefined;
+  /** lrexos モードの HostFS のサービス（ボードにつないだもの）。ほかのモードでは undefined。 */
+  private readonly hostFs: HostFs | undefined;
   private readonly assembler: AssemblerAdapter;
   private readonly scheduler: RunScheduler;
   private readonly meter = new SpeedMeter();
@@ -335,30 +408,74 @@ export class Workbench {
   /** ドライブごとの、入れたとき・保存したときの版の番号（これと今の番号が違えば、保存していない変更がある）。 */
   private readonly diskSavedVersions: number[] = [];
   private disks: readonly DiskDriveSnapshot[] = NO_DISKS;
+  /**
+   * 「立て直しが要る」（docs/architecture.md S4b-4 (e)）: Import・初期化が予想しない例外で失敗し、木を替えた・替えたか
+   * 分からないのに、core の門が開のまま。立っている間は、門が「Reset が要る」のときと同じに扱う。Reset で下ろす。
+   */
+  private rebuildRequired = false;
+  /** 今の FS のもと（lrexos モード）。 */
+  private filesOrigin: LrexosFsOrigin = INITIAL_FS_ORIGIN;
+  /** 変更の基準の `revision`（初期 FS の読み込み・Import・初期化・Export のとき）。読めなかったなら undefined。 */
+  private baseRevision: number | undefined;
+  /**
+   * 基準の番号（基準を実際に新しくした時と、変更の状態を「分からない」に固定した時に 1 進める。Export の `deliver`
+   * の間の追い越しを見る。4B7-M03）。
+   */
+  private baseSerial = 0;
+  /** 変更の状態を「分からない」に固定している（基準を新しくするまで）。 */
+  private changesPinned = false;
+  private files: FilesSnapshot | undefined;
+  /** 続けて失敗している観察の種類（コンソールに出し済み）。 */
+  private readonly failingObservations = new Set<ObservationKind>();
   private snapshot: WorkbenchSnapshot;
 
   /**
    * 標準モードでは、空のボードを作る。CP/M モード（`options.cpm`）では、OS を置き、A: に初期ディスクを
    * 入れて（B: は空のディスク）、コールドブートの入口から始める。速度は 4 MHz。
    *
-   * @throws `cpmFiles` を、標準モードで渡した場合。`cpmFiles` のファイルが、初期ディスクに入らない場合
-   *   （名前が使えない・いっぱい）。
+   * lrexos モード（`options.lrexos`）では、初期 FS を読み込んだ HostFS のサービスを作り、それをつないだボード
+   * （履歴の容量は `LREXOS_HISTORY_CAPACITY`）に OS を置いて、コールドブートの入口から始める（止まったまま。Run で
+   * 起動する）。速度は 4 MHz（docs/architecture.md S4b-4 (a)）。
+   *
+   * @throws `cpm` と `lrexos` を両方渡した場合。空でない `cpmFiles` を、標準・lrexos モードで渡した場合。`cpmFiles` の
+   *   ファイルが、初期ディスクに入らない場合（名前が使えない・いっぱい）。
    */
   constructor(options: WorkbenchOptions) {
     this.assembler = options.assembler;
     this.cpm = options.cpm;
-    this.board = new Board(this.cpm === undefined ? {} : { mode: 'cpm' });
-    this.speedId = this.cpm === undefined ? DEFAULT_SPEED_ID : CPM_SPEED_ID;
+    this.lrexos = options.lrexos;
+    if (this.cpm !== undefined && this.lrexos !== undefined) {
+      throw new Error('Workbench: cpm and lrexos cannot be used together');
+    }
+    if (this.lrexos === undefined) {
+      this.hostFs = undefined;
+      this.board = new Board(this.cpm === undefined ? {} : { mode: 'cpm' });
+    } else {
+      // 作る順は S4a-8 (f) のとおり（サービス → ボード → OS を置く）。
+      this.hostFs = this.lrexos.createHostFs();
+      this.board = new Board({ mode: 'lrexos', hostFs: this.hostFs, historyCapacity: LREXOS_HISTORY_CAPACITY });
+    }
+    this.speedId =
+      this.lrexos !== undefined ? LREXOS_SPEED_ID : this.cpm === undefined ? DEFAULT_SPEED_ID : CPM_SPEED_ID;
     this.scheduler = new RunScheduler(
       options.clock,
       this.executeFrame,
       this.handleFrame,
       speedSettingOf(this.speedId),
+      // 知らせを渡すのは、lrexos モードだけ（標準・CP/M モードは、今のまま。S4b-4 (d)）。
+      this.lrexos === undefined
+        ? undefined
+        : { onRunningChange: this.handleRunningChange, onError: this.handleRunError },
     );
     const startFiles = options.cpmFiles ?? [];
     if (this.cpm === undefined) {
       if (startFiles.length > 0) {
         throw new Error('Workbench: cpmFiles needs the CP/M kit (cpm)');
+      }
+      if (this.lrexos !== undefined) {
+        this.board.loadProgram(this.lrexos.os);
+        // 初期 FS を読み込んだときの数を、変更の基準にする（S4b-4 (f)）。
+        this.renewBase(this.readRevision());
       }
     } else {
       const { disk } = this.cpmOf('constructor');
@@ -379,6 +496,7 @@ export class Workbench {
     this.devices = readDevices(this.board);
     this.disks = this.readDisks(this.disks);
     this.history = this.readHistory(undefined);
+    this.files = this.readFiles(undefined);
     this.snapshot = this.createSnapshot();
   }
 
@@ -599,9 +717,13 @@ export class Workbench {
   /**
    * 1 命令だけ進める。連続実行中は何もしない。
    * 履歴の過去の位置では、記録を 1 つ先へ進める（実行し直さない）。
+   * lrexos モードで、門が「Reset が要る」の間は何もしない。実行・再生の失敗は、失敗の扱い（S4b-4 (d)）。
    */
   step(): void {
     if (this.scheduler.running) {
+      return;
+    }
+    if (this.gateNow() === 'reset-required') {
       return;
     }
     if (this.isHaltedForGood()) {
@@ -612,7 +734,10 @@ export class Workbench {
     }
 
     // 割り込みを待っている停止なら、停止中の 1 サイクル（4 T）を進める。割り込みが来ていれば、受け付ける。
-    const result = this.board.step();
+    const result = this.attempt(() => this.board.step());
+    if (result === FAILED) {
+      return;
+    }
     this.lastStep = result;
     if (result.status === 'unimplemented') {
       this.stop = { cause: 'unimplemented', address: result.pc, bytes: result.bytes };
@@ -630,7 +755,11 @@ export class Workbench {
    * 連続実行中と、戻れる記録が無いとき（いちばん古い位置、記録を切っているとき）は何もしない。
    */
   stepBack(): void {
-    if (this.scheduler.running || !this.board.history.stepBack()) {
+    if (this.scheduler.running) {
+      return;
+    }
+    const moved = this.attempt(() => this.board.history.stepBack());
+    if (moved === FAILED || !moved) {
       return;
     }
     this.afterMove();
@@ -649,7 +778,10 @@ export class Workbench {
     if (position === history.position) {
       return;
     }
-    history.seek(position);
+    // 範囲の外は、`history.seek` が投げる（門が開のままなので、失敗の扱いにしない）。
+    if (this.attempt(() => history.seek(position)) === FAILED) {
+      return;
+    }
     this.afterMove();
   }
 
@@ -659,7 +791,9 @@ export class Workbench {
     if (this.scheduler.running || history.isAtLatest) {
       return;
     }
-    history.seek(history.length);
+    if (this.attempt(() => history.seek(history.length)) === FAILED) {
+      return;
+    }
     this.afterMove();
   }
 
@@ -668,7 +802,8 @@ export class Workbench {
    * その位置へ移る（スライダーで移ったときと同じ始末をする）。今の位置そのものは見ない。
    *
    * @returns `'moved'`（移った）、`'notFound'`（位置は動かさない）、`'unavailable'`（実行中・
-   *          記録を切っている・履歴が空。何もしない）。
+   *          記録を切っている・履歴が空。何もしない。lrexos モードで、移る途中の再生が失敗したときも。
+   *          そのときは、失敗の扱い）。
    * @throws `query` か `direction` が不正な場合（RangeError。探せないときも検査する）。
    */
   searchHistory(query: HistoryQuery, direction: SearchDirection): HistorySearchResult {
@@ -681,7 +816,9 @@ export class Workbench {
     if (position === undefined) {
       return 'notFound';
     }
-    history.seek(position);
+    if (this.attempt(() => history.seek(position)) === FAILED) {
+      return 'unavailable';
+    }
     this.afterMove();
     return 'moved';
   }
@@ -692,23 +829,36 @@ export class Workbench {
    *
    * 切ると、持っている履歴を消す（その後は戻れない）。過去の位置を表示中なら、最新へ戻してから
    * 消す（過去は見ているだけで、ボードの今の状態は最新の位置のもの、という扱いにそろえる）。
+   *
+   * lrexos モードで、門が「Reset が要る」の間は何もしない。最新へ戻す再生が失敗したら、切り替えずに、
+   * 失敗の扱い（docs/architecture.md S4b-4 (c)）。
    */
   setHistoryRecording(recording: boolean): void {
     const { history } = this.board;
     if (this.scheduler.running || recording === history.recording) {
       return;
     }
+    if (this.gateNow() === 'reset-required') {
+      return;
+    }
     if (!history.isAtLatest) {
-      history.seek(history.length);
+      if (this.attempt(() => history.seek(history.length)) === FAILED) {
+        return;
+      }
       this.afterMove(false);
     }
     history.setRecording(recording);
     this.publish();
   }
 
-  /** 連続実行を始める。すでに実行中なら何もしない。 */
+  /**
+   * 連続実行を始める。すでに実行中なら何もしない。lrexos モードで、門が「Reset が要る」の間も何もしない。
+   */
   run(): void {
     if (this.scheduler.running) {
+      return;
+    }
+    if (this.gateNow() === 'reset-required') {
       return;
     }
     if (this.isHaltedForGood()) {
@@ -744,9 +894,17 @@ export class Workbench {
    *
    * CP/M モードでは、OS のイメージを置き直して、コールドブートする（メモリは消える。ディスクの中身と
    * ターミナルの画面、DIP スイッチは残る。docs/architecture.md S3b-8 (a)）。
+   *
+   * lrexos モードでも、OS のイメージを置き直して、コールドブートする（HostFS のハンドル・転送の状態は初期化され、
+   * ファイルは残る。BOOT-05）。最新へ戻す再生が失敗しても、続けて置き直す（立て直す）。置き直しも失敗したら、
+   * 失敗の扱い（門は「Reset が要る」のまま。もう一度 Reset を押せる。docs/architecture.md S4b-4 (b)）。
    */
   reset(): void {
     this.scheduler.stop();
+    if (this.lrexos !== undefined) {
+      this.resetLrexos(this.lrexos);
+      return;
+    }
     const { history } = this.board;
     history.seek(history.length);
     if (this.cpm === undefined) {
@@ -895,11 +1053,17 @@ export class Workbench {
   /**
    * DIP スイッチ `bit`（0〜7）を切り替える。連続実行中でも切り替えられる。
    * 履歴の過去の位置を表示中は、何もしない（過去は見るだけ。入力は最新へ戻ってから）。
+   * lrexos モードで、門が「Reset が要る」の間も、何もしない（`bit` は検査する）。
    *
    * @throws `bit` が 0〜7 の整数でない場合（値は変わらない）。過去の位置では検査しない。
    */
   toggleDipSwitch(bit: number): void {
     if (!this.board.history.isAtLatest) {
+      return;
+    }
+    if (this.gateNow() !== 'open') {
+      // 今ある確かめ（過去の位置）の後ろで断る。引数の検査は飛ばさない（読むだけの `isOn` が検査する）。
+      this.board.dip.isOn(bit);
       return;
     }
     this.board.dip.toggle(bit);
@@ -913,9 +1077,15 @@ export class Workbench {
    * 受けない。離すのは覚えておき、最新の位置に着いたときに離す（最新の位置では押されたままなので、
    * 覚えておかないと、戻ったときに押しっぱなしになる）。
    *
-   * @throws `bit` が 0〜7 の整数でない場合（値は変わらない）。過去の位置では検査しない。
+   * lrexos モードでは、いつも何もしない（キー入力のデバイスは、つながっていない。保留も作らない。引数も見ない。
+   * docs/architecture.md S4b-4 (c)）。
+   *
+   * @throws `bit` が 0〜7 の整数でない場合（値は変わらない）。過去の位置と、lrexos モードでは検査しない。
    */
   setKey(bit: number, pressed: boolean): void {
+    if (this.lrexos !== undefined) {
+      return;
+    }
     if (!this.board.history.isAtLatest) {
       if (!pressed && Number.isInteger(bit) && bit >= 0 && bit < KEY_COUNT) {
         this.pendingKeyRelease |= 1 << bit;
@@ -931,9 +1101,12 @@ export class Workbench {
 
   /**
    * すべてのキーを離す（パネルがフォーカスを失ったとき・閉じたとき）。過去の位置では、覚えておき、
-   * 最新の位置に着いたときに離す。
+   * 最新の位置に着いたときに離す。lrexos モードでは、いつも何もしない。
    */
   releaseAllKeys(): void {
+    if (this.lrexos !== undefined) {
+      return;
+    }
     if (!this.board.history.isAtLatest) {
       this.pendingKeyRelease = 0xFF;
       return;
@@ -952,10 +1125,10 @@ export class Workbench {
    * 分は捨てられる（UART が数える）。ローカルエコーが ON なら、受信バッファに入った文字を
    * 画面にも書く（捨てられた文字は書かない）。
    *
-   * 履歴の過去の位置を表示中は、何も送らず、`refused` で知らせる。
+   * 履歴の過去の位置を表示中は、何も送らず、`refused` で知らせる。lrexos モードで、門が「Reset が要る」の間も同じ。
    */
   typeText(text: string): TerminalInputResult {
-    if (!this.board.history.isAtLatest) {
+    if (this.inputBlock() !== undefined) {
       return { sent: 0, dropped: 0, skipped: 0, refused: true };
     }
     const { enterKey, newline, localEcho } = this.terminalSettings;
@@ -974,12 +1147,12 @@ export class Workbench {
 
   /**
    * ターミナルの Ctrl+C: UART へ Break を送る。ローカルエコーが ON なら、画面に `^C` を書く。
-   * 履歴の過去の位置を表示中は、何もしない。
+   * 履歴の過去の位置を表示中は、何もしない。lrexos モードで、門が「Reset が要る」の間も同じ。
    *
    * @returns 送ったなら true。
    */
   sendBreak(): boolean {
-    if (!this.board.history.isAtLatest) {
+    if (this.inputBlock() !== undefined) {
       return false;
     }
     this.board.uart.sendBreak();
@@ -988,6 +1161,26 @@ export class Workbench {
     }
     this.publish();
     return true;
+  }
+
+  /**
+   * ターミナルの Ctrl+D（lrexos モードだけ。docs/architecture.md S4b-4 (h)）: UART へ `0x04` を送る。受けたときだけ、
+   * ローカルエコーが ON なら、画面に `^D` を書く。受信バッファがいっぱいで受けなければ `dropped: 1`。
+   * 入力を受けないとき（過去の位置・「Reset が要る」）は、何も送らず、`refused` で知らせる。
+   *
+   * @throws lrexos モードでない場合。
+   */
+  sendEndOfFile(): TerminalInputResult {
+    this.lrexosOf('sendEndOfFile');
+    if (this.inputBlock() !== undefined) {
+      return REFUSED_INPUT;
+    }
+    const sent = this.board.uart.receive(END_OF_FILE);
+    if (sent === 1 && this.terminalSettings.localEcho) {
+      this.terminal.write(END_OF_FILE_ECHO, this.terminalSettings.newline);
+    }
+    this.publish();
+    return { sent, dropped: 1 - sent, skipped: 0, refused: false };
   }
 
   /**
@@ -1149,16 +1342,177 @@ export class Workbench {
     return { name, bytes };
   }
 
+  // -------------------------------------------------------------------------
+  // ファイル（lrexos モードだけ。docs/architecture.md S4b-4 (e)〜(g)）
+  // -------------------------------------------------------------------------
+
+  /**
+   * ディレクトリ `path` の中の一覧（最新の中身。どの状態でも読める）。サービスが例外を投げたら `'failed'`
+   * （観察の例外。続く間は、コンソールに 1 回だけ出す）。
+   *
+   * @throws lrexos モードでない場合、`path` が文字列でない場合。
+   */
+  listFiles(path: string): ListFilesResult {
+    const { hostFs } = this.lrexosOf('listFiles');
+    assertPathText(path, 'listFiles');
+    const read = this.observe('list', () => hostFs.list(path));
+    return read === FAILED ? { ok: false, error: 'failed' } : read;
+  }
+
+  /**
+   * ファイル `path` の中身（生のバイト）と、名前（パスの最後の名前）を、`deliver`（ブラウザのダウンロード）に渡す。
+   * 連続実行中は断る。過去の位置と「Reset が要る」の間も読める（最新の中身。ファイルは巻き戻らない）。何も変えない。
+   *
+   * @throws lrexos モードでない場合、`path` が文字列でない場合、`deliver` が例外を投げた場合。
+   */
+  downloadFile(path: string, deliver: (name: string, bytes: Uint8Array) => void): DownloadFileResult {
+    const { hostFs } = this.lrexosOf('downloadFile');
+    assertPathText(path, 'downloadFile');
+    if (this.scheduler.running) {
+      return { status: 'refused', reason: 'cpu-running' };
+    }
+    const read = this.observe('download', () => hostFs.readFile(path));
+    if (read === FAILED) {
+      return { status: 'failed' };
+    }
+    if (!read.ok) {
+      return { status: 'invalid', error: read.error };
+    }
+    const name = lastPathName(path);
+    deliver(name, read.value);
+    return { status: 'done', name };
+  }
+
+  /**
+   * FS の全体（正規の形の FS イメージ）と、名前（Import したファイルの名前か、`lrexos-fs.json`）を、`deliver` に渡す
+   * （Export。UI-06）。連続実行中は断る。
+   *
+   * 渡せたときだけ、Export したことにする（変更の基準を、渡す前の `revision` にする）。渡している間に変わった分は、
+   * 変更として残る。渡している間に、Import・初期化・別の Export が基準を新しくしていたら、または失敗した操作が
+   * 「分からない」に固定していたら、上書きしない（docs/architecture.md S4b-4 (f)）。`revision` が読めなければ、
+   * 基準は前のまま。渡した後は、いつも写しを知らせる（読めなかった「分からない」も出す。4B7-M04）。
+   *
+   * @throws lrexos モードでない場合、`deliver` が例外を投げた場合（何も変えない）。
+   */
+  exportFs(deliver: (name: string, bytes: Uint8Array) => void): ExportFsResult {
+    const { hostFs } = this.lrexosOf('exportFs');
+    if (this.scheduler.running) {
+      return { status: 'refused', reason: 'cpu-running' };
+    }
+    const revision = this.readRevision();
+    const serial = this.baseSerial;
+    const image = this.observe('export', () => hostFs.exportImage());
+    if (image === FAILED) {
+      return { status: 'failed' };
+    }
+    const name = fsImageFileName(this.filesOrigin);
+    deliver(name, image);
+    if (this.baseSerial === serial && revision !== undefined) {
+      this.renewBase(revision);
+    }
+    this.publish();
+    return { status: 'done', name };
+  }
+
+  /**
+   * ファイル `path` に `data` を置く（アップロード。無ければ作り、あれば置き換える）。変えられないとき（過去の位置・
+   * 「Reset が要る」・連続実行中・転送の途中など。core の判定）は、サービスを呼ばずに断る。変更の基準ともとは、
+   * 成功でも失敗でも変えない（docs/architecture.md S4b-4 (e)）。
+   *
+   * @throws lrexos モードでない場合、`path` が文字列でない、`data` が `Uint8Array` でない場合。
+   */
+  uploadFile(path: string, data: Uint8Array): UploadFileResult {
+    const { hostFs } = this.lrexosOf('uploadFile');
+    assertPathText(path, 'uploadFile');
+    if (!(data instanceof Uint8Array)) {
+      throw new TypeError('Workbench.uploadFile: data must be a Uint8Array');
+    }
+    const refusal = this.changeRefusal('upload');
+    if (refusal !== undefined) {
+      return { status: 'refused', reason: refusal };
+    }
+    const before = this.readRevision();
+    let replaced: boolean;
+    let result: ReturnType<HostFs['writeFile']>;
+    try {
+      // 置き換えたか、新しく作ったかは、呼ぶ前の `stat` で分かる。
+      const existing = hostFs.stat(path);
+      replaced = existing.ok && existing.value.kind === 'file';
+      result = hostFs.writeFile(path, data);
+    } catch (error) {
+      if (error instanceof HostFsChangeError) {
+        return { status: 'refused', reason: error.reason };
+      }
+      logError(error);
+      const { change } = this.changeEvidence(before);
+      if (change === 'unknown') {
+        this.pinChanges();
+      }
+      this.publish();
+      return { status: 'failed', change };
+    }
+    if (!result.ok) {
+      return { status: 'invalid', error: result.error };
+    }
+    this.publish();
+    return { status: 'done', replaced };
+  }
+
+  /**
+   * FS の全体を、FS イメージ `bytes`（ファイルの名前は `name`）に置き換え（Import。UI-05）、OS を起動し直す。
+   * 結果は 5 つ（docs/architecture.md S4b-4 (e)）。ターミナルの画面は残す。
+   *
+   * @throws lrexos モードでない場合、`name` が文字列でない、`bytes` が `Uint8Array` でない場合。
+   */
+  importFs(name: string, bytes: Uint8Array): ImportFsResult {
+    const { kit, hostFs } = this.lrexosOf('importFs');
+    if (typeof name !== 'string') {
+      throw new TypeError('Workbench.importFs: name must be a string');
+    }
+    if (!(bytes instanceof Uint8Array)) {
+      throw new TypeError('Workbench.importFs: bytes must be a Uint8Array');
+    }
+    return this.replaceFs(kit, hostFs, bytes, Object.freeze({ kind: 'imported', name }));
+  }
+
+  /**
+   * FS の全体を、初期 FS に戻し、OS を起動し直す（UI-05）。結果は、`importFs` の 5 つのうち `'invalid'` を除く 4 つ。
+   *
+   * @throws lrexos モードでない場合。
+   */
+  resetFs(): ResetFsResult {
+    const { kit, hostFs } = this.lrexosOf('resetFs');
+    const result = this.replaceFs(kit, hostFs, kit.createInitialImage(), INITIAL_FS_ORIGIN);
+    if (result.status === 'invalid') {
+      // 初期 FS は、組み立てるときに確かめてある。来たら、作りの誤り（誤りを値で返したので、木は変わっていない）。
+      logError(new Error(`Workbench.resetFs: the initial FS was rejected (${result.error.kind})`));
+      return { status: 'failed', change: 'unchanged' };
+    }
+    return result;
+  }
+
   /** ターミナルの画面を消す。UART の受信バッファなど、ボードの側は変えない。 */
   clearTerminal(): void {
     this.terminal.clear();
     this.publish();
   }
 
-  /** 連続実行を止め、購読をすべて解除する。この後は使わない。 */
+  /**
+   * 連続実行を止め、購読をすべて解除する。この後は使わない。lrexos モードでは、CPU の実行中の申告も下ろす
+   * （スケジューラの `stop()` の知らせ）。
+   */
   dispose(): void {
-    this.scheduler.stop();
-    this.listeners.clear();
+    if (this.lrexos === undefined) {
+      this.scheduler.stop();
+      this.listeners.clear();
+      return;
+    }
+    // lrexos モードは、止めるのが投げても（予約の取り消しの失敗）、知らせ先を外す（4B7-M02）。
+    try {
+      this.scheduler.stop();
+    } finally {
+      this.listeners.clear();
+    }
   }
 
   // -------------------------------------------------------------------------
@@ -1166,13 +1520,312 @@ export class Workbench {
   // -------------------------------------------------------------------------
 
   /**
-   * 標準モードだけの操作（アセンブル・サンプルと Intel HEX の読み込み・エディタのソース）を、CP/M モードで
-   * 呼んでいないか。CP/M モードの画面は、これらを呼ばない（呼んだら、作りの誤り）。
+   * 標準モードだけの操作（アセンブル・サンプルと Intel HEX の読み込み・エディタのソース）を、CP/M・lrexos モードで
+   * 呼んでいないか。それらのモードの画面は、これらを呼ばない（呼んだら、作りの誤り）。
    */
   private assertStandardMode(operation: string): void {
     if (this.cpm !== undefined) {
       throw new Error(`Workbench.${operation} is not available in CP/M mode`);
     }
+    if (this.lrexos !== undefined) {
+      throw new Error(`Workbench.${operation} is not available in lrexos mode`);
+    }
+  }
+
+  /** lrexos モードの部品と、HostFS のサービス。ファイルの操作と Ctrl+D は、lrexos モードだけ（ほかで呼んだら、作りの誤り）。 */
+  private lrexosOf(operation: string): { readonly kit: LrexosKit; readonly hostFs: HostFs } {
+    const { lrexos, hostFs } = this;
+    if (lrexos === undefined || hostFs === undefined) {
+      throw new Error(`Workbench.${operation} is only available in lrexos mode`);
+    }
+    return { kit: lrexos, hostFs };
+  }
+
+  /**
+   * 門の状態（写しの `gate`）。core の門に、「立て直しが要る」（`rebuildRequired`）を重ねる。標準・CP/M モードは、
+   * いつも `'open'`。
+   */
+  private gateNow(): GateState {
+    return this.rebuildRequired ? 'reset-required' : this.board.gateState;
+  }
+
+  /** 入力を受けない理由（写しの `inputBlocked`）。入力は、最新の位置で、門が開のときだけ受ける。 */
+  private inputBlock(): InputBlock | undefined {
+    if (this.gateNow() === 'reset-required') {
+      return 'reset-required';
+    }
+    return this.board.history.isAtLatest ? undefined : 'past';
+  }
+
+  /** ホスト側の変更を、今は断る理由（core の判定に、「立て直しが要る」を重ねる）。 */
+  private changeRefusal(kind: HostFsHostChangeKind): HostFsChangeRefusal | undefined {
+    return this.rebuildRequired ? 'reset-required' : this.board.hostFsChangeRefusal(kind);
+  }
+
+  /**
+   * 失敗の扱い（1 か所。docs/architecture.md S4b-4 (d)）: ボードを進める・立て直す入口の `action` を呼ぶ。
+   *
+   * lrexos モードで、`action` の例外の後に、門が「Reset が要る」になっていれば（`rebuild` でなければ、呼ぶ前は
+   * 「Reset が要る」でなかったのに）、失敗として扱い（止まった理由を `'failed'` にし、直前の命令と演出を消し、
+   * 例外をコンソールに出して、知らせる）、`FAILED` を返す。門が開のまま（作りの誤り・引数の誤り）と、もともと
+   * 「Reset が要る」だった（記録が空のときの、範囲の外の位置など）例外は、そのまま投げる。標準・CP/M モードは、
+   * いつも、そのまま投げる。
+   *
+   * @param rebuild 立て直し（`loadProgram`）の入口。「Reset が要る」のまま投げたら、失敗として扱う。
+   */
+  private attempt<T>(action: () => T, rebuild = false): T | typeof FAILED {
+    if (this.lrexos === undefined) {
+      return action();
+    }
+    const before = this.board.gateState;
+    try {
+      return action();
+    } catch (error) {
+      if (this.board.gateState !== 'reset-required' || (!rebuild && before === 'reset-required')) {
+        throw error;
+      }
+      this.recordFailure(error);
+      return FAILED;
+    }
+  }
+
+  /**
+   * 失敗を写しに出す（止まった理由を `'failed'` にし、直前の命令と演出を消す。例外をコンソールに出す）。連続実行は、
+   * 止まっている（入口は、どれも実行中には呼ばない。連続実行のフレームの例外は、スケジューラが止めてから渡す）。
+   */
+  private recordFailure(error: unknown): void {
+    logError(error);
+    this.markFailed();
+    this.publish();
+  }
+
+  /** 止まった理由を `'failed'` にし、直前の命令と演出を消す（古い命令の結果を出さない）。知らせるのは呼んだ側。 */
+  private markFailed(): void {
+    this.stop = { cause: 'failed', address: this.board.cpu.pc, bytes: undefined };
+    this.lastStep = undefined;
+    this.effect = undefined;
+  }
+
+  /**
+   * スケジューラの知らせ（lrexos モード）: 実行中かどうかが変わった。CPU の実行中の申告を上げ下げするのは、
+   * ここだけ（docs/architecture.md S4b-4 (d)）。理由のある停止（次のフレームの予約の失敗・フレームの途中の例外・
+   * 予約の取り消しの失敗）では、`onFrame` を待たずに、止まった写しを知らせる（そのフレームの報告は来ない、または
+   * 止めた側がこの後に投げて自分では知らせないため。4B7-C01・4B7-M02）。
+   */
+  private readonly handleRunningChange = (running: boolean, cause?: RunningChangeCause): void => {
+    this.board.setCpuRunning(running);
+    if (cause !== undefined) {
+      this.publishStopped();
+    }
+  };
+
+  /**
+   * スケジューラの知らせ（lrexos モード）: 連続実行のフレームの `runBatch` が投げた（スケジューラは止まっている）。
+   * 門が「Reset が要る」なら、失敗の扱い。開のまま（作りの誤り）なら、そのまま投げる。
+   */
+  private readonly handleRunError = (error: unknown): void => {
+    if (this.board.gateState !== 'reset-required') {
+      // 作りの誤り。止まった写しを知らせてから、投げる（画面に、実行中の写しを残さない。4B7-M01）。
+      this.publishStopped();
+      throw error;
+    }
+    this.recordFailure(error);
+  };
+
+  /**
+   * 連続実行が、フレームの報告（`onFrame`）無しに止まったときの写しを知らせる。直前の命令は、ボードが知っている
+   * 今の値にする。止まった理由は変えない（失敗の扱いではない）。演出は、Run の始めに消してあり、実行中は付かない
+   * （Step・履歴の移動は、実行中には断る）。
+   */
+  private publishStopped(): void {
+    this.lastStep = this.board.lastStep;
+    this.publish();
+  }
+
+  /** lrexos モードの Reset（`reset` の続き。連続実行は止めてある）。 */
+  private resetLrexos(kit: LrexosKit): void {
+    const { history } = this.board;
+    try {
+      history.seek(history.length);
+    } catch (error) {
+      // 再生の失敗（門は「Reset が要る」、履歴は空）でも、続けて立て直す。門が開のままの例外は、作りの誤り。
+      if (this.board.gateState !== 'reset-required') {
+        throw error;
+      }
+      logError(error);
+    }
+    this.reboot(kit);
+  }
+
+  /**
+   * OS を置き直して、コールドブートの入口から始める（立て直し）。成功なら、「立て直しが要る」を下ろし、実行の記録を
+   * 消して、知らせる。失敗（HostFS のサービスの `reset` が投げた）は、失敗の扱い（門は「Reset が要る」のまま）。
+   *
+   * @returns 立て直せたか。
+   */
+  private reboot(kit: LrexosKit): boolean {
+    if (this.attempt(() => this.board.loadProgram(kit.os), true) === FAILED) {
+      return false;
+    }
+    this.rebuildRequired = false;
+    this.clearExecutionRecord();
+    this.publish();
+    return true;
+  }
+
+  /** Import・初期化の本体（docs/architecture.md S4b-4 (e) の表）。 */
+  private replaceFs(kit: LrexosKit, hostFs: HostFs, bytes: Uint8Array, origin: LrexosFsOrigin): ImportFsResult {
+    const refusal = this.changeRefusal('replace');
+    if (refusal !== undefined) {
+      return { status: 'refused', reason: refusal };
+    }
+    const before = this.readRevision();
+    let result: FsImageResult;
+    try {
+      result = hostFs.importImage(bytes);
+    } catch (error) {
+      if (error instanceof HostFsChangeError) {
+        return { status: 'refused', reason: error.reason };
+      }
+      logError(error);
+      return this.afterReplaceFailure(origin, before);
+    }
+    if (!result.ok) {
+      return { status: 'invalid', error: result.error };
+    }
+    // ここで、木を替えたと決める（core は、ハンドル・転送・履歴を捨て、門を「Reset が要る」にしている）。
+    this.filesOrigin = origin;
+    this.renewBase(this.readRevision());
+    return this.reboot(kit) ? { status: 'done' } : { status: 'reboot-failed' };
+  }
+
+  /**
+   * Import・初期化が、予想しない例外で失敗した後の始末。木を替えたかを `revision` で決め、替えたなら、もとと基準を
+   * 新しくする。分からなければ、変更の状態を「分からない」に固定する。替えた・分からないのに core の門が開のまま
+   * なら、「立て直しが要る」にする（ボードへの知らせが済んだか分からないため）。
+   */
+  private afterReplaceFailure(origin: LrexosFsOrigin, before: number | undefined): ImportFsResult {
+    const { change, after } = this.changeEvidence(before);
+    if (change === 'unchanged') {
+      return { status: 'failed', change };
+    }
+    if (change === 'changed') {
+      // 比べるときに読んだ値を使う（読み直さない。読み直しが投げると、替えたのに基準が古いまま残る。4B7-M05）。
+      this.filesOrigin = origin;
+      this.renewBase(after);
+    } else {
+      this.pinChanges();
+    }
+    if (this.board.gateState === 'open') {
+      this.raiseRebuildRequired();
+    }
+    this.markFailed();
+    this.publish();
+    return { status: 'failed', change };
+  }
+
+  /**
+   * 「立て直しが要る」を立て、履歴を消す（core の門が「Reset が要る」になったときと同じく、記録は空。移る入口は、
+   * 記録が空のときの今の動きになる）。連続実行は、止まっている（Import・初期化は、実行中には断る）。
+   */
+  private raiseRebuildRequired(): void {
+    this.rebuildRequired = true;
+    try {
+      this.board.history.clear();
+    } catch (error) {
+      // 門が開いていて、実行の途中でもないので、ここには来ない。来ても、印は立っている（実行・入力は断る）。
+      logError(error);
+    }
+  }
+
+  /** 予想しない例外の後に、呼ぶ前の `revision`（`before`）と今の値（`after`。読めなければ undefined）を比べる。 */
+  private changeEvidence(before: number | undefined): {
+    readonly change: FileChangeEvidence;
+    readonly after: number | undefined;
+  } {
+    const after = this.readRevision();
+    if (before === undefined || after === undefined) {
+      return { change: 'unknown', after };
+    }
+    return { change: before === after ? 'unchanged' : 'changed', after };
+  }
+
+  /**
+   * 変更の状態を「分からない」に固定する（Import・初期化・Export のどれかが基準を新しくするまで）。基準の番号も
+   * 進める（渡している途中の Export が、固定を解かないように。4B7-M03）。
+   */
+  private pinChanges(): void {
+    this.changesPinned = true;
+    this.baseSerial += 1;
+  }
+
+  /** HostFS の `revision()`（観察の例外の 1 か所を通す）。lrexos モードでないか、読めなければ undefined。 */
+  private readRevision(): number | undefined {
+    const { hostFs } = this;
+    if (hostFs === undefined) {
+      return undefined;
+    }
+    const read = this.observe('revision', () => hostFs.revision());
+    return read === FAILED ? undefined : read;
+  }
+
+  /**
+   * 変更の基準を、`revision` にする（基準の番号を進め、「分からない」の固定を解く）。読めなかった（undefined）なら、
+   * 基準は前のまま（docs/architecture.md S4b-4 (f)）。
+   */
+  private renewBase(revision: number | undefined): void {
+    if (revision === undefined) {
+      return;
+    }
+    this.baseRevision = revision;
+    this.baseSerial += 1;
+    this.changesPinned = false;
+  }
+
+  /**
+   * 観察の例外（1 か所。docs/architecture.md S4b-4 (g)）: 画面のための、HostFS の読み出し `read` を呼ぶ。投げたら
+   * `FAILED` を返し、例外をコンソールに出す（同じ種類の観察が続けて失敗する間は、1 回だけ）。連続実行と、写しの
+   * 更新は止めない。
+   */
+  private observe<T>(kind: ObservationKind, read: () => T): T | typeof FAILED {
+    try {
+      const value = read();
+      this.failingObservations.delete(kind);
+      return value;
+    } catch (error) {
+      if (!this.failingObservations.has(kind)) {
+        this.failingObservations.add(kind);
+        logError(error);
+      }
+      return FAILED;
+    }
+  }
+
+  /** ファイルの写し。変わっていなければ、`previous` をそのまま返す。lrexos モードでなければ undefined。 */
+  private readFiles(previous: FilesSnapshot | undefined): FilesSnapshot | undefined {
+    if (this.hostFs === undefined) {
+      return undefined;
+    }
+    const revision = this.readRevision();
+    const changes: FileChanges =
+      revision === undefined || this.changesPinned || this.baseRevision === undefined
+        ? 'unknown'
+        : revision === this.baseRevision
+          ? 'none'
+          : 'changed';
+    const uploadRefusal = this.changeRefusal('upload');
+    const replaceRefusal = this.changeRefusal('replace');
+    if (
+      previous !== undefined &&
+      previous.origin === this.filesOrigin &&
+      previous.revision === revision &&
+      previous.changes === changes &&
+      previous.uploadRefusal === uploadRefusal &&
+      previous.replaceRefusal === replaceRefusal
+    ) {
+      return previous;
+    }
+    return Object.freeze({ origin: this.filesOrigin, revision, changes, uploadRefusal, replaceRefusal });
   }
 
   /**
@@ -1339,12 +1992,15 @@ export class Workbench {
   }
 
   private createSnapshot(): WorkbenchSnapshot {
+    const gate = this.gateNow();
+    // 「Reset が要る」の間は、古い命令の結果を出さない（S4b-4 (d)）。
+    const failed = gate === 'reset-required';
     return Object.freeze({
       version: this.version,
       mode: this.board.mode,
       cpu: Object.freeze(this.board.cpu.getState()),
-      lastStep: this.lastStep,
-      effect: this.effect,
+      lastStep: failed ? undefined : this.lastStep,
+      effect: failed ? undefined : this.effect,
       history: this.history,
       running: this.scheduler.running,
       interruptRequested: this.board.uart.interruptRequested,
@@ -1364,6 +2020,9 @@ export class Workbench {
       terminal: this.terminal.screen,
       terminalSettings: this.terminalSettings,
       disks: this.disks,
+      gate,
+      inputBlocked: this.inputBlock(),
+      files: this.files,
     });
   }
 
@@ -1385,7 +2044,8 @@ export class Workbench {
    * 位置を動かす操作（最新へ・Step・Run・読み込み・Reset）のどれで着いても、その知らせに入る。
    */
   private applyPendingKeyRelease(): void {
-    if (this.pendingKeyRelease === 0x00 || !this.board.history.isAtLatest) {
+    // 門が開でなければ（lrexos モードの「Reset が要る」）、保留があっても何もしない（標準モードの門は、いつも開）。
+    if (this.pendingKeyRelease === 0x00 || !this.board.history.isAtLatest || this.gateNow() !== 'open') {
       return;
     }
     const released = this.board.keys.value & ~this.pendingKeyRelease & 0xFF;
@@ -1403,6 +2063,7 @@ export class Workbench {
     this.devices = readDevices(this.board, this.devices);
     this.history = this.readHistory(this.history);
     this.disks = this.readDisks(this.disks);
+    this.files = this.readFiles(this.files);
     this.snapshot = this.createSnapshot();
     // 呼び出しの途中で購読が増減しても影響しないよう、写しをまわす。
     for (const listener of Array.from(this.listeners)) {
@@ -1452,6 +2113,21 @@ function addStartFiles(
     }
   }
   return { image, added: Object.freeze(added) };
+}
+
+/**
+ * 例外をコンソールに出す（失敗の扱いと、観察の例外。docs/architecture.md S4b-4 (d)・(g)）。この層は ES2022 だけで書く
+ * （型に `console` が無い）ので、実行環境の `console` を、あれば使う（ブラウザ・Node.js・Vitest には、ある）。
+ */
+function logError(error: unknown): void {
+  (globalThis as { readonly console?: { error(...data: unknown[]): void } }).console?.error(error);
+}
+
+/** ファイルの操作の `path` が、文字列であること（呼ぶ側の約束。違えば、作りの誤り）。 */
+function assertPathText(path: unknown, operation: string): asserts path is string {
+  if (typeof path !== 'string') {
+    throw new TypeError(`Workbench.${operation}: path must be a string`);
+  }
 }
 
 function speedSettingOf(id: string) {

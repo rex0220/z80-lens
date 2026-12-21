@@ -51,6 +51,8 @@ export function describeRunState(source: RunStateSource, t: Messages['runState']
       return stop.bytes === undefined || stop.bytes.length === 0
         ? t.unimplemented(address)
         : t.unimplementedBytes(stop.bytes.map((byte) => `0x${hex8(byte)}`).join(' '), address);
+    case 'failed':
+      return t.failed;
   }
 }
 

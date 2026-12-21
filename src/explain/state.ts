@@ -2,12 +2,20 @@
 // （docs/architecture.md S2b-2・S2b-3 (b)）。
 
 import {
+  HOST_FS_PORT_COUNT,
   PORT_DIP_SWITCH,
   PORT_DISK_COMMAND,
   PORT_DISK_DATA,
   PORT_DISK_DRIVE,
   PORT_DISK_SECTOR,
   PORT_DISK_TRACK,
+  PORT_HOST_FS_ARGUMENT,
+  PORT_HOST_FS_BASE,
+  PORT_HOST_FS_COMMAND,
+  PORT_HOST_FS_DATA,
+  PORT_HOST_FS_ERROR,
+  PORT_HOST_FS_HANDLE,
+  PORT_HOST_FS_LENGTH,
   PORT_KEY_INPUT,
   PORT_LED,
   PORT_SEVEN_SEGMENT_BASE,
@@ -17,7 +25,7 @@ import {
   memoryMapOf,
 } from '../core';
 import type { BoardMode, CpuState, CpuStateKey, StepResult } from '../core';
-import type { CpuFlagName, MemoryArea, PortDevice, RegisterName } from './types';
+import type { CpuFlagName, LrexosRegion, MemoryArea, PortDevice, RegionRange, RegisterName } from './types';
 
 /**
  * 実行前の状態。実行後の状態の各フィールドを、`step.stateChanges` の旧値に戻したもの。
@@ -157,6 +165,8 @@ export function memoryArea(address: number, mode: BoardMode = 'standard'): Memor
  *
  * @param mode ボードのモード。既定は標準モード。CP/M モードでは、キー入力（0x20）が無く、
  *             仮想ディスク（0x30〜0x34）がある（ポート 0x33 は、読むとステータス、書くとコマンド）。
+ *             lrexos モードでは、キー入力も仮想ディスクも無く、HostFS（0x40〜0x4F）がある（ポート 0x40 は、
+ *             読むと状態、書くとコマンド。S4b-7）。
  */
 export function portDevice(port: number, direction: 'in' | 'out', mode: BoardMode = 'standard'): PortDevice {
   const at = port & 0xFF;
@@ -174,6 +184,9 @@ export function portDevice(port: number, direction: 'in' | 'out', mode: BoardMod
   }
   if (at >= PORT_SEVEN_SEGMENT_BASE && at < PORT_SEVEN_SEGMENT_BASE + SEVEN_SEGMENT_DIGIT_COUNT) {
     return 'seven-segment';
+  }
+  if (mode === 'lrexos') {
+    return hostFsPortDevice(at, direction);
   }
   if (mode === 'cpm') {
     switch (at) {
@@ -195,4 +208,60 @@ export function portDevice(port: number, direction: 'in' | 'out', mode: BoardMod
     return 'key-input';
   }
   return 'none';
+}
+
+/** HostFS の長さのポートの数（下位・上位）。 */
+const HOST_FS_LENGTH_PORT_COUNT = 2;
+
+/** HostFS の引数のポートの数（ビット 0〜7 から 24〜31 まで）。 */
+const HOST_FS_ARGUMENT_PORT_COUNT = 4;
+
+/** lrexos モードの、UART・LED・DIP スイッチ・7 セグのほかのポート。HostFS の 16 個のほかは、つながっていない。 */
+function hostFsPortDevice(port: number, direction: 'in' | 'out'): PortDevice {
+  if (port < PORT_HOST_FS_BASE || port >= PORT_HOST_FS_BASE + HOST_FS_PORT_COUNT) {
+    return 'none';
+  }
+  switch (port) {
+    case PORT_HOST_FS_COMMAND:
+      return direction === 'in' ? 'hostfs-status' : 'hostfs-command';
+    case PORT_HOST_FS_ERROR:
+      return 'hostfs-error';
+    case PORT_HOST_FS_DATA:
+      return 'hostfs-data';
+    case PORT_HOST_FS_HANDLE:
+      return 'hostfs-handle';
+  }
+  if (port >= PORT_HOST_FS_LENGTH && port < PORT_HOST_FS_LENGTH + HOST_FS_LENGTH_PORT_COUNT) {
+    return 'hostfs-length';
+  }
+  if (port >= PORT_HOST_FS_ARGUMENT && port < PORT_HOST_FS_ARGUMENT + HOST_FS_ARGUMENT_PORT_COUNT) {
+    return 'hostfs-argument';
+  }
+  return 'hostfs-reserved';
+}
+
+/**
+ * lrexos モードの番地の領域の表（LrexOS の設計書 2.1 の表のまま。番地の順。すき間も重なりも無い。
+ * docs/architecture.md S4b-7）。画面に出す名前だけで、ボードのメモリの割り当て（全部 RAM）は変えない。
+ */
+export const LREXOS_REGIONS: readonly RegionRange<LrexosRegion>[] = Object.freeze([
+  Object.freeze({ name: 'zero-page', start: 0x0000, end: 0x00FF }),
+  Object.freeze({ name: 'application', start: 0x0100, end: 0x9FFF }),
+  Object.freeze({ name: 'os-code', start: 0xA000, end: 0xEFFF }),
+  Object.freeze({ name: 'os-data', start: 0xF000, end: 0xFBFF }),
+  Object.freeze({ name: 'os-stack', start: 0xFC00, end: 0xFFFF }),
+] as const);
+
+/**
+ * 番地の、名前の付いた領域（S4b-7）。名前の表があるのは、lrexos モードだけ。
+ *
+ * @param mode ボードのモード。既定は標準モード。
+ * @returns lrexos モードでは、番地（下位 16 ビット）を含む領域の名前。ほかのモードでは undefined。
+ */
+export function memoryRegion(address: number, mode: BoardMode = 'standard'): LrexosRegion | undefined {
+  if (mode !== 'lrexos') {
+    return undefined;
+  }
+  const at = address & 0xFFFF;
+  return LREXOS_REGIONS.find((region) => at >= region.start && at <= region.end)?.name;
 }

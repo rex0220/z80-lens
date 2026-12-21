@@ -8,7 +8,7 @@
 
 import { REGISTER_LABELS } from '../../core';
 import type { BoardMode, Condition, CpuState, StepResult } from '../../core';
-import { explainStep } from '../../explain';
+import { explainStep, memoryRegion } from '../../explain';
 import type {
   BdosCall,
   BranchOutcome,
@@ -110,7 +110,7 @@ export function buildExplainBand(source: ExplainSource, t: ExplainMessages): Exp
   }
   try {
     const explanation = explainStep(lastStep, cpu, mode);
-    return { kind: 'explained', explanation, lines: describeExplanation(explanation, t) };
+    return { kind: 'explained', explanation, lines: describeExplanation(explanation, t, mode) };
   } catch {
     return { kind: 'failed', text: t.failed };
   }
@@ -119,17 +119,23 @@ export function buildExplainBand(source: ExplainSource, t: ExplainMessages): Exp
 /**
  * 今の状態へ着いたステップの説明を、帯の行にする。
  *
+ * @param boardMode ボードのモード。無ければ、標準モード。lrexos モードでは、メモリの場所に、番地の領域の名前を
+ *                  添える（S4b-7）。
  * @throws 説明の形が、命令の種類と合わない場合（explain 層の誤り）。
  */
-export function describeExplanation(explanation: StepExplanation, t: ExplainMessages): ExplainLines {
+export function describeExplanation(
+  explanation: StepExplanation,
+  t: ExplainMessages,
+  boardMode: BoardMode = 'standard',
+): ExplainLines {
   const address = hexValue(explanation.address, 16);
   switch (explanation.kind) {
     case 'instruction':
-      return describeInstruction(explanation, required(explanation.instruction, 'instruction'), t);
+      return describeInstruction(explanation, required(explanation.instruction, 'instruction'), t, boardMode);
     case 'interrupt':
-      return describeInterrupt(explanation, required(explanation.interrupt, 'interrupt'), t);
+      return describeInterrupt(explanation, required(explanation.interrupt, 'interrupt'), t, boardMode);
     case 'halted': {
-      const values = new ValueLines(t);
+      const values = new ValueLines(t, boardMode);
       values.rest(false, explanation.outputs);
       return {
         title: t.titles.halted(address),
@@ -156,6 +162,7 @@ function describeInstruction(
   explanation: StepExplanation,
   instruction: InstructionExplanation,
   t: ExplainMessages,
+  boardMode: BoardMode,
 ): ExplainLines {
   const operands = operandTexts(instruction.text);
   const branch = instruction.branch;
@@ -166,7 +173,7 @@ function describeInstruction(
     condition: condition === undefined ? undefined : t.condition(condition, CONDITION_TESTS[condition]),
   });
 
-  const values = new ValueLines(t);
+  const values = new ValueLines(t, boardMode);
   if (instruction.bdos !== undefined) {
     // BDOS の呼び出し（CP/M モードの `CALL 0x0005`）: どの機能かを、初めに書く。
     values.add(bdosLine(instruction.bdos, t));
@@ -568,6 +575,7 @@ function describeInterrupt(
   explanation: StepExplanation,
   interrupt: InterruptExplanation,
   t: ExplainMessages,
+  boardMode: BoardMode,
 ): ExplainLines {
   const returnAddress = hexValue(interrupt.returnAddress, 16);
   const target = hexValue(interrupt.target, 16);
@@ -608,7 +616,7 @@ function describeInterrupt(
   }
 
   // 戻り先を積み、IM 2 では表から読んだ値を PC へ入れる。SP・PC・IFF1・IFF2・HALT の変化は残りの行。
-  const values = new ValueLines(t);
+  const values = new ValueLines(t, boardMode);
   const pc = required(
     explanation.inputs.find((read) => read.place.kind === 'register' && read.place.name === 'PC'),
     'return address',
@@ -645,7 +653,10 @@ class ValueLines {
   readonly lines: string[] = [];
   private readonly described = new Set<ValueWrite>();
 
-  constructor(private readonly t: ExplainMessages) {}
+  constructor(
+    private readonly t: ExplainMessages,
+    private readonly boardMode: BoardMode,
+  ) {}
 
   add(line: string, ...writes: readonly ValueWrite[]): void {
     this.lines.push(line);
@@ -657,13 +668,13 @@ class ValueLines {
   /** 転送（`(0x8000) = 0x2A ← A`）。即値の転送は、元を書かない（`A = 0x2A`）。 */
   transfer(read: ValueRead, write: ValueWrite): void {
     const result = this.result(write);
-    const line = read.place.kind === 'immediate' ? result : `${result} ← ${placeText(read.place, this.t)}`;
+    const line = read.place.kind === 'immediate' ? result : `${result} ← ${placeText(read.place, read.width, this.t, this.boardMode)}`;
     this.add(this.withWriteStatus(line, [write]), write);
   }
 
   /** 入れ替え（`DE ⇄ HL: DE = 0x2222, HL = 0x1111`）。値は入れ替えた後のもの。 */
   exchange(first: ValueWrite, second: ValueWrite): void {
-    const line = `${placeText(first.place, this.t)} ⇄ ${placeText(second.place, this.t)}: ${this.result(first)}, ${this.result(second)}`;
+    const line = `${placeText(first.place, first.width, this.t, this.boardMode)} ⇄ ${placeText(second.place, second.width, this.t, this.boardMode)}: ${this.result(first)}, ${this.result(second)}`;
     this.add(this.withWriteStatus(line, [first, second]), first, second);
   }
 
@@ -676,7 +687,7 @@ class ValueLines {
   /** 式の中の値（`B(0x01)`、`(0x8000)(0x05)`、即値は `0x05`）。 */
   term(read: ValueRead): string {
     const value = valueText(read.place, read.value, read.width);
-    return read.place.kind === 'immediate' ? value : `${placeText(read.place, this.t)}(${value})`;
+    return read.place.kind === 'immediate' ? value : `${placeText(read.place, read.width, this.t, this.boardMode)}(${value})`;
   }
 
   /**
@@ -688,7 +699,7 @@ class ValueLines {
       if (this.described.has(write) || (skipPc && write.place.kind === 'register' && write.place.name === 'PC')) {
         continue;
       }
-      const name = placeText(write.place, this.t);
+      const name = placeText(write.place, write.width, this.t, this.boardMode);
       const newValue = valueText(write.place, write.newValue, write.width);
       const line =
         write.oldValue === undefined
@@ -699,7 +710,7 @@ class ValueLines {
   }
 
   private result(write: ValueWrite): string {
-    return `${placeText(write.place, this.t)} = ${valueText(write.place, write.newValue, write.width)}`;
+    return `${placeText(write.place, write.width, this.t, this.boardMode)} = ${valueText(write.place, write.newValue, write.width)}`;
   }
 
   /**
@@ -727,15 +738,29 @@ class ValueLines {
   }
 }
 
-/** 場所の名前（`A`、`(0x8000)`、`ポート 0x10（LED）`、`IFF1`）。 */
-function placeText(place: Place, t: ExplainMessages): string {
+/**
+ * 場所の名前（`A`、`(0x8000)`、`ポート 0x10（LED）`、`IFF1`）。lrexos モードのメモリは、番地の領域の名前を
+ * 添える（`(0xF000)（OS の変数とバッファ）`。S4b-7）。16bit の値の上位バイト（次の番地）が別の領域にあれば、
+ * 両方の名前を、下位バイトの方から並べる。
+ *
+ * @param width 値の幅（16 のとき、メモリの場所は 2 バイト）。
+ */
+function placeText(place: Place, width: 8 | 16, t: ExplainMessages, boardMode: BoardMode): string {
   switch (place.kind) {
     case 'register':
       return place.name;
     case 'cpu-state':
       return place.name === 'halted' ? REGISTER_LABELS.halted : place.name;
-    case 'memory':
-      return `(${hexValue(place.address, 16)})`;
+    case 'memory': {
+      const address = `(${hexValue(place.address, 16)})`;
+      const low = memoryRegion(place.address, boardMode);
+      if (low === undefined) {
+        return address;
+      }
+      const high = width === 16 ? memoryRegion(place.address + 1, boardMode) : low;
+      const regions = high === undefined || high === low ? [low] : [low, high];
+      return t.memoryIn(address, regions.map((region) => t.regions[region]));
+    }
     case 'io':
       return t.port(hexValue(place.port, 8), t.devices[place.device]);
     case 'immediate':

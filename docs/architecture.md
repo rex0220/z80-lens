@@ -21,7 +21,7 @@
 | Stage UI-3: 用途別の並びと、選んだ並びを覚えること | **実装完了・Codex レビュー済み・公開済み（v1.10.0）**（2026-12-19 に設計の合意。SU3-5 のステップ 0〜4 が完了。確認事項は、すべて勧める案。Codex の初回レビューの 9 件と、2 回の再レビューの 2 件・1 件への対応は SU3-8。版を 1.10.0 にした（SU3-9）。完了報告への Gemini の答えで、Stage UI を閉じた（SU3-10）。要件は Gemini の答え（2026-12-19）。範囲は SU3-1、測った値は SU3-2、設計は SU3-3、計画は SU3-5、確認事項は SU3-6、実装の記録は SU3-7） |
 | Stage 4a: lrexos モードの土台 | **実装完了・Codex レビュー済み・`main` に入れた（版は上げない）**（2026-12-20。S4a-5 のステップ 0〜4 が完了し、要件書の Stage 4a の完了条件を、すべて満たした（S4a-22）。`main` に入れて、公開サイトにも出した（`f9db07f`。画面から見える動きは変わらない。lrexos モードは、まだ選べない）。2026-12-19 に設計の合意。確認事項は、すべて勧める案。Codex のレビューの 1 回目（Z-02）と、3 度の再レビューの指摘に対応した（S4a-10〜S4a-13。4 回目の読みでは、Critical は 0 件）。ステップ 3（`HostFsService` の型と `src/hostfs/`）の設計は S4a-7（確認事項は、すべて勧める案）。ステップ 3 も、Codex のレビューを 3 回受けて、指摘に対応した（S4a-14〜S4a-16。2 回目・3 回目の読みでは、Critical は 0 件）。ステップ 4（HostFS のデバイスと、lrexos モードの完成）は、Codex のレビューの 1 回目と、再レビュー（2 回目・3 回目・4 回目・5 回目の読み）の指摘に対応した（S4a-17〜S4a-21）。実装の記録と、設計から変えた点は S4a-9）。要件は、要件書の Stage 4 の節。範囲は S4a-1、今の作りは S4a-2、履歴の分岐の禁止の設計は S4a-3、テストは S4a-4、計画は S4a-5、確認事項は S4a-6、`HostFsService` の型と `src/hostfs/` の設計は S4a-7。HostFS のデバイスと、lrexos モードの完成の設計は S4a-8（2026-12-20 に合意。確認事項は、2 つとも勧める案） |
 | 流れ星キャッチの遊びの追加（Stage 4 中の例外） | **実装完了・Codex レビュー済み・公開済み（v1.11.0）**（SC-5 のステップ 0〜2 が完了。Codex のレビューの指摘に対応した（SC-8。Critical は 0 件）。実装の記録は SC-7、版は SC-9。2026-12-21 に設計の合意。確認事項は、すべて勧める案。要件は、要件書の「Stage 4 中の例外」の節（オーナーの判断）。目標の版は 1.11.0。経緯は SC-0、範囲は SC-1、設計は SC-3、テストは SC-4、計画は SC-5、確認事項は SC-6） |
-| Stage 4b: lrexos モードの公開 | **設計（2026-12-21）。Codex の設計レビュー（4B1。25 件をすべて採って直した。S4b-13）の後。オーナーが合意した（S4b-11）。Codex の再レビュー（4B2。S4b-14）と差分のレビュー（4B3。S4b-15）の後。LrexOS の Step 3（`make dist`。S4b-10 のステップ 1）は済んだ（LrexOS の `1eefbd9`）。ステップ 2（取り込み・部品・結合テスト・境界のテスト）を、ブランチ `stage-4b` で実装した（S4b-16）。Codex のコードレビュー（4B4。14 件をすべて採って直した。S4b-17）を受けて直し、コミットした（`5bf11ce`）。Codex の再レビュー（4B5。9 件をすべて採って直した。S4b-18）を受けて直し、コミットした（`04375b7`）。Codex の差分のレビュー（4B6。6 件をすべて採って直した。S4b-19）の後。**（要件は、要件書の Stage 4b の節（`b4da769`。回帰の完了条件の文は `4e2092c` で直した）。範囲は S4b-1、今の作りと測った値は S4b-2、取り込みは S4b-3、`Workbench` は S4b-4、画面は S4b-5・S4b-6、解説の層は S4b-7、履歴の容量は S4b-8、テストは S4b-9、計画は S4b-10、確認事項は S4b-11、選んだ点は S4b-12、各ステップの記録は S4b-16 から、ステップ 2 のコードレビューへの対応は S4b-17〜S4b-19。目標の版は 2.0.0） |
+| Stage 4b: lrexos モードの公開 | **設計（2026-12-21）。Codex の設計レビュー（4B1。25 件をすべて採って直した。S4b-13）の後。オーナーが合意した（S4b-11）。Codex の再レビュー（4B2。S4b-14）と差分のレビュー（4B3。S4b-15）の後。LrexOS の Step 3（`make dist`。S4b-10 のステップ 1）は済んだ（LrexOS の `1eefbd9`）。ステップ 2（取り込み・部品・結合テスト・境界のテスト）を、ブランチ `stage-4b` で実装した（S4b-16）。Codex のコードレビュー（4B4。14 件をすべて採って直した。S4b-17）を受けて直し、コミットした（`5bf11ce`）。Codex の再レビュー（4B5。9 件をすべて採って直した。S4b-18）を受けて直し、コミットした（`04375b7`）。Codex の差分のレビュー（4B6。6 件をすべて採って直した。S4b-19）を受けて直し、コミットした（`1b7f623`）。ステップ 3（`revision`・`RunScheduler` の知らせ・`Workbench` の lrexos モード・解説の層）を実装し（S4b-20）、Codex のコードレビュー（4B7。8 件をすべて採って直した。S4b-21）の後。**（要件は、要件書の Stage 4b の節（`b4da769`。回帰の完了条件の文は `4e2092c` で直した）。範囲は S4b-1、今の作りと測った値は S4b-2、取り込みは S4b-3、`Workbench` は S4b-4、画面は S4b-5・S4b-6、解説の層は S4b-7、履歴の容量は S4b-8、テストは S4b-9、計画は S4b-10、確認事項は S4b-11、選んだ点は S4b-12、各ステップの記録は S4b-16 から、ステップ 2 のコードレビューへの対応は S4b-17〜S4b-19、ステップ 3 のコードレビューへの対応は S4b-21。目標の版は 2.0.0） |
 
 ---
 
@@ -12212,9 +12212,9 @@ S4a-5 のステップ 0〜4 を、すべてコミットし、`main` に入れた
 
 ## Stage 4b: lrexos モードの公開
 
-**状況: 設計（2026-12-21）。Codex の設計レビュー（4B1。S4b-13）を受けて直し、オーナーが合意した（確認事項は、どれも勧めた案。S4b-11）。Codex の再レビュー（4B2。S4b-14）と、直した所の差分のレビュー（4B3。S4b-15）を受けて直した。ステップ 2（取り込み・部品・結合テスト・境界のテスト）を、ブランチ `stage-4b` で実装し（S4b-16）、Codex のコードレビュー（4B4。S4b-17）・再レビュー（4B5。S4b-18）・差分のレビュー（4B6。S4b-19）を受けて直した。** 要件は、要件書の「Stage 4b」の節（2026-12-21。オーナーが確かめた。`b4da769`。回帰の完了条件の文は、S4b-11 の 4 で直した）。もとは、LrexOS のリポジトリ（`rex0220/lrexos`）の要件書（版 0.21。REL-07 は S4b-11 の 2 で直した）の HIS-05・HIS-07・BOOT-05・UI-01〜UI-12・TST-02・TST-03・REL-04 と、設計書（版 0.61）の Z-05〜Z-08・Z-10・AD-12・AD-13・9 章。括弧の中の ID は、LrexOS の側の番号。LrexOS の側の作業（`make dist` とマニフェスト）の正本は、LrexOS の設計書の 5.1・5.2（AD-35）。
+**状況: 設計（2026-12-21）。Codex の設計レビュー（4B1。S4b-13）を受けて直し、オーナーが合意した（確認事項は、どれも勧めた案。S4b-11）。Codex の再レビュー（4B2。S4b-14）と、直した所の差分のレビュー（4B3。S4b-15）を受けて直した。ステップ 2（取り込み・部品・結合テスト・境界のテスト）を、ブランチ `stage-4b` で実装し（S4b-16）、Codex のコードレビュー（4B4。S4b-17）・再レビュー（4B5。S4b-18）・差分のレビュー（4B6。S4b-19）を受けて直した。ステップ 3（`revision`・`RunScheduler` の知らせ・`Workbench` の lrexos モード・解説の層）を実装し（S4b-20）、Codex のコードレビュー（4B7。S4b-21）を受けて直した。** 要件は、要件書の「Stage 4b」の節（2026-12-21。オーナーが確かめた。`b4da769`。回帰の完了条件の文は、S4b-11 の 4 で直した）。もとは、LrexOS のリポジトリ（`rex0220/lrexos`）の要件書（版 0.21。REL-07 は S4b-11 の 2 で直した）の HIS-05・HIS-07・BOOT-05・UI-01〜UI-12・TST-02・TST-03・REL-04 と、設計書（版 0.61）の Z-05〜Z-08・Z-10・AD-12・AD-13・9 章。括弧の中の ID は、LrexOS の側の番号。LrexOS の側の作業（`make dist` とマニフェスト）の正本は、LrexOS の設計書の 5.1・5.2（AD-35）。
 
-この節は、範囲（S4b-1）、今の作り（S4b-2）、取り込み（S4b-3）、`Workbench` の lrexos モード（S4b-4）、画面（S4b-5）、ファイルのパネル（S4b-6）、解説の層（S4b-7）、履歴の容量（S4b-8）、テスト（S4b-9）、計画（S4b-10）、確認事項（S4b-11）、選んだ点（S4b-12）、Codex の設計レビューへの対応（S4b-13〜S4b-15）、各ステップの記録（S4b-16 から）、ステップ 2 のコードレビューへの対応（S4b-17〜S4b-19）を持つ。
+この節は、範囲（S4b-1）、今の作り（S4b-2）、取り込み（S4b-3）、`Workbench` の lrexos モード（S4b-4）、画面（S4b-5）、ファイルのパネル（S4b-6）、解説の層（S4b-7）、履歴の容量（S4b-8）、テスト（S4b-9）、計画（S4b-10）、確認事項（S4b-11）、選んだ点（S4b-12）、Codex の設計レビューへの対応（S4b-13〜S4b-15）、各ステップの記録（S4b-16 から。ステップ 3 は S4b-20）、ステップ 2 のコードレビューへの対応（S4b-17〜S4b-19）、ステップ 3 のコードレビューへの対応（S4b-21）を持つ。
 
 ### S4b-1. 範囲
 
@@ -12423,18 +12423,20 @@ S4a-5 のステップ 0〜4 を、すべてコミットし、`main` に入れた
 
 #### (d) 実行の失敗と、CPU の実行中の申告（どちらも 1 か所）
 
-* **申告:** `RunScheduler` に、知らせ `onRunningChange(running, cause?)` を足す（`cause` は、次のフレームの予約の失敗のときだけ `'frame-request-failed'`）。実行中かどうかが変わるたびに、変わった直後に、同期で呼ぶ。lrexos モードの `Workbench` は、ここで `board.setCpuRunning(running)` を呼ぶ。**申告を上げ下げするのは、ここだけ。**
+* **申告:** `RunScheduler` に、知らせ `onRunningChange(running, cause?)` を足す（`cause` は、`onFrame`・`onError` の続かない停止にだけ付ける: 次のフレームの予約の失敗は `'frame-request-failed'`、フレームの途中のほかの例外は `'frame-failed'`、予約の取り消しの失敗は `'frame-cancel-failed'`。4B7-C01・4B7-M02）。実行中かどうかが変わるたびに、変わった直後に、同期で呼ぶ。lrexos モードの `Workbench` は、ここで `board.setCpuRunning(running)` を呼ぶ。**申告を上げ下げするのは、ここだけ。**
 
   | 変わり目 | 知らせ |
   | :--- | :--- |
   | Run を始める | `isRunning` を真にした直後に `true` |
-  | Pause・Reset・`dispose`・モードを出る | 共通の `stop()` で `false` |
+  | Pause・Reset・`dispose`・モードを出る | 共通の `stop()` で `false`。予約の取り消し（`clock.cancelFrame`）が投げたときは、`cause` を `'frame-cancel-failed'` にして `false` を知らせてから、例外をそのまま投げる。lrexos モードの `Workbench` は、止まった写しを知らせる（Pause・Reset の続きは動かないので、写しに実行中を残さない。4B7-M02） |
   | ブレークポイント・Watchpoint・HALT・未実装の命令で止まる | `onFrame` を呼ぶ前に `false` |
   | 1 フレームの上限（`limit`）・入力待ち（`waiting`） | 知らせない（実行中のまま） |
-  | `runBatch` の例外（`onError` を渡したとき） | `false` → `onError` → 写しを知らせる |
-  | 次のフレームの予約（`clock.requestFrame`。ブラウザでは `requestAnimationFrame`）が投げる | `false`（`cause` は `'frame-request-failed'`）にしてから、例外をそのまま投げる（`onError` には渡さない）。lrexos モードの `Workbench` は、申告をいつも同期で下ろし、**この `cause` のときだけ**、`onFrame` を待たずに、止まった写しを知らせる（画面に、実行中の写しを残さない。4B2-m03・4B3-m04）。ほかの停止では、写しは今のとおり `onFrame`・`onError` の後に知らせる（二重に知らせない）。標準・CP/M モードは、知らせを渡さないので、今のまま |
+  | `runBatch` の例外（`onError` を渡したとき） | `false` → `onError` → 写しを知らせる。門が開のままの例外（作りの誤り）でも、lrexos モードの `Workbench` は、止まった写し（直前の命令は `board.lastStep`。止まった理由は変えない。演出は、Run の始めに消してあり、実行中は付かない）を知らせてから、例外を投げる（画面に、実行中の写しを残さない。4B7-M01） |
+  | フレームの途中のほかの例外（時計の `clock.now()`。`onError` を渡さないときの `runBatch` の例外も）（`onRunningChange` を渡したとき） | `false`（`cause` は `'frame-failed'`）にしてから、例外をそのまま投げる（`onError` には渡さない）。lrexos モードの `Workbench` は、`'frame-request-failed'` と同じく、止まった写しを知らせる（4B7-C01。次の予約が無いのに、実行中の申告と写しを残さない）。`onFrame`・知らせ先の例外は、ここに入らない（そのフレームの止まる・続けるは、もう決まっている） |
+  | 次のフレームの予約（`clock.requestFrame`。ブラウザでは `requestAnimationFrame`）が投げる | `false`（`cause` は `'frame-request-failed'`）にしてから、例外をそのまま投げる（`onError` には渡さない）。lrexos モードの `Workbench` は、申告をいつも同期で下ろし、**`cause` のあるときだけ**（この行と、フレームの途中のほかの例外・予約の取り消しの失敗）、`onFrame` を待たずに、止まった写しを知らせる（画面に、実行中の写しを残さない。4B2-m03・4B3-m04・4B7-C01・4B7-M02）。ほかの停止では、写しは今のとおり `onFrame`・`onError` の後に知らせる（二重に知らせない）。標準・CP/M モードは、知らせを渡さないので、今のまま |
   | 単独の Step | 知らせない（命令の途中は、core が見る） |
 
+* **古い予約**（4B7-M02）: `onRunningChange` を渡したスケジューラは、予約に世代の番号を付け、`stop()` のたびに進める。前の世代の予約が来ても、何もしない（予約の取り消し（`clock.cancelFrame`）が投げて、古い予約が残っても、次の Run のフレームが二重にならない）。lrexos モードの `Workbench` の `dispose()` は、止めるのが投げても、知らせ先を外す。標準・CP/M モードは、どちらも今のまま（ブラウザの取り消しは投げない）。
 * **例外:** `RunScheduler` に、知らせ `onError(error)` を足す。渡したときだけ、`runBatch` の例外を受け、止めてから（`onRunningChange(false)`）、`onError` を呼ぶ。受けるのは `runBatch` の例外だけ（`onFrame`・写しの知らせ先・`onError` 自身の例外は、受けずに、そのまま投げる）。渡さなければ、今のとおり（標準・CP/M モードは、どちらの知らせも渡さない。例外の伝わり方と、知らせの順は変わらない）。
 * **失敗の扱い（1 か所）:** lrexos モードの `Workbench` は、ボードを進める・立て直す入口の例外を、1 つの関数で受ける。入口は: `step`、連続実行のフレーム、`stepBack`・`seekHistory`・`goToLatest`・`searchHistory`、`setHistoryRecording` の中の再生、`reset` の中の再生と `loadProgram`、`importFs`・`resetFs` の後の `loadProgram`。
   * 起きうる失敗: 記録の再生の失敗、バス・命令の実行の誤り（作りの誤り）、`loadProgram` の失敗（HostFS のサービスの `reset` が投げたとき。「Reset が要る」のまま投げる。S4a-8 (e)）。ゲストのコマンドの途中のサービスの例外は、ここには来ない（ゲストへの INTERNAL の誤りになる。S4b-2。4B1-M01）。
@@ -12462,9 +12464,9 @@ S4a-5 のステップ 0〜4 を、すべてコミットし、`main` に入れた
   | `'invalid'`（`FsImageError`） | `importImage` が誤りを値で返した | 何も変えない |
   | `'done'` | `importImage` が成功し（**ここで、木を替えたと決める**）、続く `loadProgram` も成功した | 実行の記録を消す。`origin`・変更の基準を新しくする（(f)） |
   | `'reboot-failed'` | `importImage` が成功し、続く `loadProgram` が失敗した | `'done'` と同じく、`origin`・変更の基準を新しくする。履歴は空、門は「Reset が要る」のまま（core のとおり）。(d) の失敗の扱いに入り、Reset を促す |
-  | `'failed'` | `importImage` が、`HostFsChangeError` でない例外を投げた（ふつうのボードでは起きない。`replaced()` は投げない約束。サービスの作りの誤り） | 例外をコンソールに出す。木を替えたかは、決められない: 呼ぶ前と後の `revision` が、どちらも読めて同じなら「替えていない」（何も変えない）。違えば「替えた」（`'reboot-failed'` と同じく基準と `origin` を新しくする）。どちらかが読めなければ「分からない」（変更の状態を「分からない」に固定する。(f)）。「替えた」と「分からない」では、ボードへの知らせ（`replaced()`）が済んだかも分からないので、門が開のままでも、`Workbench` が「立て直しが要る」にする（下。4B3-M03）。「変わっていません」と出すのは、比べて同じと分かったときだけ（S4b-6 (c)） |
+  | `'failed'` | `importImage` が、`HostFsChangeError` でない例外を投げた（ふつうのボードでは起きない。`replaced()` は投げない約束。サービスの作りの誤り） | 例外をコンソールに出す。木を替えたかは、決められない: 呼ぶ前と後の `revision` が、どちらも読めて同じなら「替えていない」（何も変えない）。違えば「替えた」（`'reboot-failed'` と同じく基準と `origin` を新しくする。基準は、比べるときに読んだ後の値にする（読み直さない。読み直しが投げると、替えたと分かっているのに基準が古いまま残るため。4B7-M05））。どちらかが読めなければ「分からない」（変更の状態を「分からない」に固定する。(f)）。「替えた」と「分からない」では、ボードへの知らせ（`replaced()`）が済んだかも分からないので、門が開のままでも、`Workbench` が「立て直しが要る」にする（下。4B3-M03）。「変わっていません」と出すのは、比べて同じと分かったときだけ（S4b-6 (c)） |
 
-* **「立て直しが要る」**（`Workbench` の印。4B3-M03）: Import・初期化の `'failed'` で、木を替えた・分からないのに、core の門が開のままのとき（異常なサービスだけで起きる。ふつうのボードでは、`replaced()` が門を「Reset が要る」にする）に立てる。立っている間は、core の門が「Reset が要る」のときと同じに扱う: 連続実行を止め、写しの `gate` と `inputBlocked` を `'reset-required'` にし、Step・Run・入力・ファイルの変更（`uploadRefusal`・`replaceRefusal` も `'reset-required'`）を断り、帯を出す。Reset（`loadProgram` の成功）で下ろす。core の門と約束は変えない。
+* **「立て直しが要る」**（`Workbench` の印。4B3-M03）: Import・初期化の `'failed'` で、木を替えた・分からないのに、core の門が開のままのとき（異常なサービスだけで起きる。ふつうのボードでは、`replaced()` が門を「Reset が要る」にする）に立てる。立っている間は、core の門が「Reset が要る」のときと同じに扱う: 履歴を消し（core と同じく、記録は空。ステップ 3 で決めた。S4b-12）、写しの `gate` と `inputBlocked` を `'reset-required'` にし、Step・Run・入力・ファイルの変更（`uploadRefusal`・`replaceRefusal` も `'reset-required'`）を断り、帯を出す。Reset（`loadProgram` の成功）で下ろす。core の門と約束は変えない。立てるときは、連続実行は止まっている（Import・初期化は、実行中には断る）。
 * 変える操作は、先に `board.hostFsChangeRefusal`（と、上の「立て直しが要る」）で確かめ、断るなら、サービスを呼ばずに理由を返す（判定は core。`Workbench` と画面で、同じ判定を書き直さない）。確かめた後のサービスの呼び出しが、それでも例外を投げたら（確かめと呼び出しの間に、状態を変える道は無い）: `HostFsChangeError` なら、その理由（`reason`）を保って、断ったとして返す。ほかの例外は、例外をコンソールに出し、`'failed'` として返す（Import・初期化は、上の表）。
 * **アップロードの `'failed'`**（4B3-M02）: 成功でも失敗でも、変更の基準と `origin` は、決して新しくしない（アップロードは Export ではない）。呼ぶ前と後の `revision` が違えば、ふつうに「変更あり」になる。どちらかが読めなければ、変更の状態を「分からない」に固定する。結果の文は、S4b-6 (c)。
 * ダウンロードと Export を「CPU の停止中だけ」にするのは、ここ（core は見ない。S4a-8 (h)）。連続実行中かどうかは、`RunScheduler` の値で見る。`deliver` の扱いは、CP/M の `saveDiskImage` と同じ（渡せたときだけ、Export したことにする。渡している間に変わった分は、変更として残る）。
@@ -12481,7 +12483,8 @@ S4a-5 のステップ 0〜4 を、すべてコミットし、`main` に入れた
 * `Workbench` は、初期 FS の読み込み・Import・初期化・Export のときの `revision` を、変更の基準として覚え、今の値と違えば「変更あり」とする。ゲストの書き込み（パイプの一時ファイルを含む）でも、アップロードでも立つ。Reset と、履歴の移動では変わらない。
 * **`revision()` が読めないとき**（サービスが投げた。4B1-C02）: 変更の状態を「分からない」にする。「分からない」は、失うものの確かめ（モードの切り替え・標準モードへ戻る・サンプルと URL のソース・Import・初期化・`beforeunload`）では、「変更あり」と同じに扱う。読めない間は、変更の基準を新しくしない（Export が成功しても、基準は前のまま）。次に読めたら、ふつうに戻る。
 * **「分からない」に固定する**（(e) の `'failed'` で、木を替えたか決められないとき）: `revision()` が読めても、Import・初期化・Export のどれかが成功して基準を新しくするまで、「分からない」のままにする。
-* Export の基準: `deliver` に渡す前の `revision` と、基準の番号（基準を新しくするたびに 1 進める数。`Workbench` が持つ）を覚え、渡せたときだけ、それを基準にする。渡している間に、Import・初期化・別の Export が基準を新しくしていたら（基準の番号が進んでいたら）、上書きしない。基準の番号は、実際に基準を新しくした時に進める（始めた時ではない）。
+* Export の基準: `deliver` に渡す前の `revision` と、基準の番号（基準を新しくした時と、変更の状態を「分からない」に固定した時に、1 進める数。`Workbench` が持つ）を覚え、渡せたときだけ、それを基準にする。渡している間に、Import・初期化・別の Export が基準を新しくしていたら、または、失敗した操作が「分からない」に固定していたら（基準の番号が進んでいたら）、上書きしない（渡したイメージは、固定の原因になった操作より前のものなので、固定を解く根拠にならない。4B7-M03）。基準の番号は、実際に基準を新しくした時に進める（始めた時ではない）。
+* Export は、渡した後に、いつも写しを知らせる（`revision` が読めず、基準を新しくしなかったときも、「分からない」を写しに出す。4B7-M04）。
 * 写しに `files` を足す（lrexos モードだけ。ほかのモードは `undefined`）: `origin`（`{ kind: 'initial' }` か `{ kind: 'imported', name }`）、`revision`（読めないときは `undefined`）、`changes`（`'none'`・`'changed'`・`'unknown'`）、`uploadRefusal`・`replaceRefusal`（`hostFsChangeRefusal` の値）。変わっていなければ、前の写しと同じオブジェクト。画面は、`revision` を、一覧を読み直す合図と、確かめの結び付け（S4b-6 (c)）に使う（`undefined` は、毎回「変わった」と見る）。
 
 #### (g) 観察の例外（1 か所）
@@ -12633,8 +12636,11 @@ CP/M モードの画面（S3b-8 (b)）と同じ作りにする。違うところ
   | `0xF000`–`0xFBFF` | OS の変数とバッファ |
   | `0xFC00`–`0xFFFF` | OS のスタック |
 
-  core のメモリの割り当て（全部 RAM の 1 つの領域）は変えない。この表は、画面に出す名前だけ。メモリのパネルは、lrexos モードでは、この表で区切って名前を出す（ほかのモードは今のまま）。解説の文は、lrexos モードでは、メモリの場所に領域の名前を添える。
+  core のメモリの割り当て（全部 RAM の 1 つの領域）は変えない。この表は、画面に出す名前だけ。メモリのパネルは、lrexos モードでは、この表で区切って名前を出す（ほかのモードは今のまま。パネルの作業は、ステップ 5。S4b-10）。解説の文は、lrexos モードでは、メモリの場所に領域の名前を添える。
+* **表と引き方**（ステップ 3。S4b-20）: explain 層の公開の API に、表 `LREXOS_REGIONS`（凍った 5 行。`name`・`start`・`end`。どちらの端も含む）と、`memoryRegion(address, mode)`（lrexos モードでは、番地の下位 16 ビットを含む領域の名前。ほかのモードでは `undefined`）を置く。領域の名前の型は `LrexosRegion`（`'zero-page'`・`'application'`・`'os-code'`・`'os-data'`・`'os-stack'`）。
+* **解説の文**（ステップ 3）: explain 層の説明（`StepExplanation`）の形は変えない（標準・CP/M モードの説明と、MCP の出力は変わらない）。帯の文を作る `describeExplanation` に、ボードのモードを渡し（無ければ標準モード）、メモリの場所の文を作るときに、表で引く。`(0xF000)（OS の変数とバッファ）`・`(0xF000) (OS variables and buffers)` の形。16bit の値の上位バイト（次の番地）が別の領域にあれば、両方の名前を、下位バイトの方から並べる（`(0xFBFF)（OS の変数とバッファ／OS のスタック）`。スタックが変数の領域へはみ出したときなど）。8bit の値は、次の番地を見ない。文の中の名前は、括弧が重ならないよう、表の「0 ページ（入口の表）」を「0 ページ」と短くする（英語は `zero page`・`application area`・`OS code and constants`・`OS variables and buffers`・`OS stack`）。分岐の行き先・割り込みの表の番地など、場所でない番地には添えない。
 * **ポート:** `portDevice` に lrexos モードの分を足す（`PortDevice` に 8 つ）。`0x40`（書く: コマンド／読む: 状態）、`0x41`（誤りの番号）、`0x42`（データ）、`0x43`（ハンドル）、`0x44`–`0x45`（長さ）、`0x46`–`0x49`（引数）、`0x4A`–`0x4F`（予約）。lrexos モードの `0x20` は `'none'`（キー入力は無い）。データの流れの図の、ポートの箱の名前も、これに合わせる。
+  * 名前（ステップ 3）: `'hostfs-command'`・`'hostfs-status'`・`'hostfs-error'`・`'hostfs-data'`・`'hostfs-handle'`・`'hostfs-length'`・`'hostfs-argument'`・`'hostfs-reserved'`。番号は core の `PORT_HOST_FS_*`・`HOST_FS_PORT_COUNT` から引く。UART・LED・DIP スイッチ・7 セグは、ほかのモードと同じ。仮想ディスクのポート（`0x30`〜`0x34`）と、HostFS の外は `'none'`。辞書（日英の `explain.devices`）に 8 つの名前を足す。図のポートの箱は、この辞書の名前を出す（図の作りは変えない）。
 * `flow-view.ts` の、Stage 4a の仮の項目は、そのまま正しい値（全部 RAM の範囲）なので、コメントだけを直す。
 * システムコールの解説は作らない（要件の対象外）。
 
@@ -12679,7 +12685,7 @@ CP/M モードの画面（S3b-8 (b)）と同じ作りにする。違うところ
 | 成果物 | マニフェストとの一致。`src/roms/lrexos/` は `import()` だけ |
 | 結合（ヘッドレス） | S4b-3 (e) |
 | `src/hostfs/` の `revision` | 増える操作（S4b-4 (f) のすべて。短い書き込み。`replaced()` が投げる `importImage` でも増える）と、増えない操作（読むだけ・閉じる・移動・木を変える前に断った操作・Import の誤り） |
-| `RunScheduler` | `onRunningChange` が、S4b-4 (d) の表のすべての変わり目で 1 回ずつ、順に呼ばれる（`onFrame` より前）。`onError` を渡したときの `runBatch` の例外の後は止まっている。`onFrame`・知らせ先の例外は `onError` に渡らない。フレームの予約が投げたら、申告が下りる（lrexos モードの `Workbench` は、止まった写しを知らせる）。渡さないときの例外と知らせの順は、今のとおり |
+| `RunScheduler` | `onRunningChange` が、S4b-4 (d) の表のすべての変わり目で 1 回ずつ、順に呼ばれる（`onFrame` より前）。`onError` を渡したときの `runBatch` の例外の後は止まっている。`onFrame`・知らせ先の例外は `onError` に渡らない。フレームの予約が投げたら、申告が下りる（lrexos モードの `Workbench` は、止まった写しを知らせる）。フレームの途中の時計の例外（`'frame-failed'`）と、予約の取り消しの失敗（`'frame-cancel-failed'`）でも、申告が下り、止まった写しを知らせる。取り消しが投げた後の Run で、フレームが二重にならない（4B7-C01・4B7-M02）。渡さないときの例外と知らせの順は、今のとおり |
 | `Workbench`（lrexos モード）の門と入力 | 起動の形（速度・容量・止まったまま）。S4b-4 (c) の表の、すべての入口と状態の組。過去位置の Step・Run は再生する。過去位置の記録の切り替えは、最新位置へ戻してから切り替える。`setKey`・`releaseAllKeys` は、どの状態でも、キーも保留も変えない。`inputBlocked` の値。`searchHistory` の再生の失敗で `'unavailable'`。引数の誤りは、記録が空でも例外（帯にならない） |
 | `Workbench` の失敗 | Stage 4a の故障の入れ方（記録の再生の失敗・バスの誤り）で: 「Reset が要る」・`'failed'`・`lastStep` が無い・Reset で立て直す。記録の切り替えの中の再生の失敗で、記録が切り替わらない。サービスの `reset` が投げるときの Reset（「Reset が要る」のまま。もう一度の Reset で立て直す）。**ゲストのコマンドの途中のサービスの例外は、ゲストへの INTERNAL の誤りになり、`'failed'` にならない**（4B1-M01） |
 | `Workbench` のファイルの操作 | S4b-4 (e) の表のすべての断り方と成功。「立て直しが要る」（`'failed'` で替えた・分からないのに門が開: 実行・入力・ファイルの変更を断る、Reset で下りる）。アップロードの `'failed'` で、基準と `origin` が変わらない（4B3-M02・M03）。Import・初期化の 5 つの結果（`'reboot-failed'` で、`origin`・変更の基準が新しくなり、門が「Reset が要る」。`'failed'` の 3 つの場合（替えていない・替えた・分からない。分からないときは、次の Import・初期化・Export まで「分からない」のまま））。`HostFsChangeError` の理由が保たれる。申告（実行中のアップロードが `'cpu-running'`。止めると通る） |
@@ -12709,6 +12715,9 @@ CP/M モードの画面（S3b-8 (b)）と同じ作りにする。違うところ
 | `tests/ui/boundaries.test.ts`（11〜27 行の説明、47〜54 行の `isPublicApi`、66〜76 行と 231〜235 行の判定。4B2-M02・4B3-m01） | `src/ui/` と `src/ui/model/` が読んでよい層の一覧（hostfs は無い）。今の判定（`isAllowed`）は、`import type` かどうかを見ない | `src/hostfs/` の公開の API（上と同じ限り方）。`tests/helpers/import-scan.ts` が持つ `typeOnly`（44 行）を判定に渡し、`lrexos-kit.ts` のほかは `typeOnly` のときだけ許す（公開の API の一覧に足すだけでは、値の import も通るため） | 2 |
 | `tests/ui/model/layout.test.ts`（27・104〜110・120〜123・127・149・172〜177・187・208〜214・271〜290・336〜358・371・499〜505・511 行） | モードの一覧、置き場所、並びの `modes` が `['standard', 'cpm']`・`['cpm']`、2 つのモードの分だけの異常のデータと誤りの一覧。371 行の異常のデータの `slots` は `standard`・`cpm` だけ。500 行の `extra` は、標準でなければ `'disk'` | `'lrexos'` と、その置き場所。異常のデータと誤りの一覧の lrexos の分（`src/ui/model/layout.ts` の `Record<BoardMode, …>`（63 行）を広げると、型の検査で要る）。371 行の `slots` に lrexos。500 行は、lrexos で `'files'`（4B3-M04） | 4 |
 | `tests/ui/panels/mode-shell.test.tsx`（257 行） | ボタンが「標準」「CP/M」 | 「LrexOS」 | 4 |
+| `tests/ui/model/workbench.test.ts`（「写し」の 1 件。ステップ 3 で分かった） | 標準モードの写しの全体を、ちょうどの形（`toEqual`）で比べる | 写しに足した 3 つの欄（`gate: 'open'`・`inputBlocked: undefined`・`files: undefined`）。ほかの欄の期待は変えない（Stage 3b で `disks: []` を足したのと同じ） | 3 |
+| `tests/ui/model/explain-text.test.ts`（「辞書の解説の文は、すべて使われる」の 1 件。ステップ 3 で分かった） | 辞書の解説の文が、すべて使われる（使い残しが無い） | lrexos モードの説明（HostFS の 16 個のポートへ書く・状態を読む・5 つの領域へ書く）を、使う例に足し、例のモードを `describeExplanation` にも渡す（標準・CP/M の例と期待は変えない） | 3 |
+| `tests/hostfs/host.test.ts`（公開の関数の一覧。ステップ 3 で分かった） | `createHostFs()` が返す関数の名前の一覧 | `revision` | 3 |
 
 * ほかの UI のテストの `MODES`（`['standard', 'cpm']`。`browser-layout`・`control-bar`・`layout-choice`・`slots`・`layout-select`・`scroll-padding`・`layout-frame`）は、lrexos を足しても失敗しない。lrexos の分を足すかは、各ステップで決める。
 * 読み込みの間にモードのボタンを止めるテスト（`mode-shell.test.tsx` の 303〜315・1302〜1309・1457〜1462 行）は、変えない（読み込みの間はボタンを止める今の動きを、3 つのモードでも保つ。S4b-5 (a)）。
@@ -12723,7 +12732,7 @@ CP/M モードの画面（S3b-8 (b)）と同じ作りにする。違うところ
 | 2 | Z80-Lens（`stage-4b`） | 取り込みの道具（組の置き換え）、`os/lrexos/`（LrexOS のステップ 1 のコミットから作った成果物）、`src/roms/lrexos/`・`lrexos-kit.ts`・ローダー、ヘッドレスの結合テスト、境界のテスト（S4b-9 (b) の、`os/` と `src/hostfs/` を指す参照の一覧）。CLAUDE.md の構成図（S4b-11 の 3。`os/lrexos/` を作るステップで足す）。`check:dist` の lrexos の確かめは、まだ足さない（4B1-M08） |
 | 3 | Z80-Lens | `src/hostfs/` の `revision`、`RunScheduler` の 2 つの知らせ、`Workbench` の lrexos モード（S4b-4 のすべて）、解説の層（S4b-7） |
 | 4 | Z80-Lens | 画面その 1: `ModeShell`（切り替えの状態）・`ModeToggle`・`?mode=lrexos`・`LrexosApp`・並び（S4b-9 (b) の並びとボタンのテスト）・ターミナルの Ctrl+D・帯・`inputBlocked`。ここで使う辞書の鍵と、`files` の置き場所の最小の部品。`check:dist` の lrexos の確かめと、`dist/lrexos-LICENSE.txt`（S4b-3 (c)） |
-| 5 | Z80-Lens | 画面その 2: ファイルのパネル・要求の固定と確かめ・`beforeunload`・辞書の残り |
+| 5 | Z80-Lens | 画面その 2: ファイルのパネル・要求の固定と確かめ・`beforeunload`・メモリのパネルの領域の名前（S4b-7。表と引き方は、ステップ 3 で置いた）・辞書の残り |
 | 6 | 両方 | 仕上げ: README（英・日）、`os/lrexos/README.md`（取り込みの道具は、`os/lrexos/` に `.DS_Store` などの知らないものがあると断るので、取り除いてから動かし直す、と書く。4B5）、LrexOS の操作マニュアル（Z80-Lens での使い方。LrexOS の AD-34。パイプの途中で止めて `/tmp` に置くと、再開の後に消えうるので、プロンプトに戻ってから置く、という注意を入れる。4B1-m08）、ブラウザでの確かめと、履歴の容量の測定（S4b-8）、設計とコードの突き合わせ。**最後の成果物の確かめ**（4B1-m05）: 取り込んだマニフェストの `version` が `"0.5.0"`、`os/lrexos/README.md` の版とコミット、マニフェストのコミットが、v0.5.0 のタグを付けるコミットと同じ（または、ビルドの入力が同じ）こと |
 | 7 | 両方 | 公開（オーナーが決める時期に。S4b-11 の 2）: (1) 受け入れ（Stage 4b の完了条件。公開の前）が済む → (2) LrexOS を公開 → (3) `stage-4b` を `main` に入れて push（公開サイトが変わる）、v2.0.0 → (4) 公開サイトで、起動・ファイルを作る・Export・Import で復元を確かめる → (5) LrexOS の Phase 5a を閉じる（v0.5.0） |
 
@@ -12821,6 +12830,30 @@ CP/M モードの画面（S3b-8 (b)）と同じ作りにする。違うところ
   * `src/` の CSS は、ファイルを読まない: `url(`・`image-set(` と、エスケープ（`\`。`\75 rl(` のように、エスケープで `url(` を書けるため）を書かない。`@import`・`@plugin`・`@config`・`@reference` は、`'tailwindcss'` の `@import` だけ（Vite は CSS の `url()` でファイルを読み、`?inline` なら中身を埋め込む。Codex が、`os/lrexos/rootfs.json` が始めに読む CSS に入ることを確かめた。4B6-C03）。`@source` は、Tailwind がクラスの名前を探す場所で、ファイルを読み込まないので、そのまま。`src/` の外（`index.html`・`vite.config.ts`）と、静かな検査が見落とす書き方は、ステップ 4 の `check:dist` が、できた `dist/` で確かめる（S4b-3 (c)）。
   * 参照を拾う検査（`tests/helpers/import-scan.ts`）は、`import.meta.glob` の呼び出し先と、`new URL` の呼び出し先・2 つ目の引数も、`require` と同じに、包む式（括弧・`!`・`as` など）を外して読む。空の並びの `import.meta.glob([])` も、glob として拾う（4B5-C01。ほかの境界のテストも、同じ検査を使うので、強くなる）。`import.meta['glob' as const]` のように、計算するキーを包む式も外す（4B6-m01）。
   * 取り込みの道具は、`os/lrexos/` がディレクトリでないと、`os/lrexos.old/` を消さずに止まる（4B5-C04）。ファイルは、開いてから属性を確かめ、上限より 1 バイト多い所までしか読まない（4B5-M01）。
+
+* **ステップ 3 で選んだ点**（S4b-20）:
+  * 例外をコンソールに出すのは、`globalThis.console?.error`（`src/ui/model/` の型は ES2022 だけで、`console` の型が無いため）。コンソールが無い環境では、何もしない。
+  * 観察の例外の「続く間は 1 回だけ」は、観察の種類ごと（`revision`・一覧・ダウンロード・Export の 4 つ）に数える。その種類が 1 回成功すると、数え直す。
+  * 「立て直しが要る」を立てるときは、履歴も消す（core の門が「Reset が要る」になったときと同じく、記録を空にする。記録が残ると、過去位置へ移る入口が、記録を当てに行くため）。
+  * `step`・`run` の「Reset が要る」の確かめは、実行中の確かめの後、HALT の確かめの前に置く（「Reset が要る」の間に、HALT の知らせで止まった理由を書き換えない）。
+  * lrexos モードの `setKey`・`releaseAllKeys` は、引数を確かめずに、すぐ戻る（キー入力のデバイスが無いので、どの値も使わない）。
+  * DIP スイッチは、「Reset が要る」の間は、読むだけの `isOn` で番号を確かめてから断る（過去位置では、今のとおり確かめない。S4b-4 (c)）。
+  * 次のフレームの予約の失敗では、写しの直前の命令を `board.lastStep`（ボードが知っている今の値）にする。演出は無い（Run の始めに消してあり、実行中は付かない）。止まった理由は変えない（失敗ではない。門は開のまま）。フレームの途中の例外・予約の取り消しの失敗・門が開のままの `runBatch` の例外でも、同じ写しを知らせる（4B7-C01・M01・M02。S4b-21）。
+  * `RunScheduler` の 2 つの知らせは、別々に渡せる。`onError` を渡したときだけ `runBatch` の例外を受ける。予約の失敗・フレームの途中の例外で申告を下ろすのと、予約の世代は、`onRunningChange` を渡したときだけ（どちらも渡さなければ、今のまま）。
+  * アップロードの「置き換えた」は、呼ぶ前の `stat` が「ファイル」を返したとき（ディレクトリと同じ名前なら、サービスが誤りを値で返す）。
+  * ファイルの操作の引数の誤り（パスが文字列でない・中身が `Uint8Array` でない）は、断る確かめより先に、例外にする（作りの誤り。断る理由を返さない）。
+  * 初期化（`resetFs`）で、初期 FS が値の誤りで断られたら（組み立てるときに確かめてあるので、起きない）、例外をコンソールに出し、`'failed'`（替えていない）を返す。
+  * 止まった理由 `'failed'` の文: 「実行に失敗して停止（Reset を押してください。詳しくは、ブラウザのコンソール）」・`Stopped by a failure (press Reset; see the browser console for details)`。帯の文（S4b-5）は、ステップ 4 で足す。
+  * 写しの 3 つの欄は、標準・CP/M モードでも持つ（`gate: 'open'`・`inputBlocked`・`files: undefined`）。標準モードの写しをちょうどの形で比べるテストに、この 3 つを足した（S4b-9 (b)）。
+  * `src/ui/model/files-view.ts`（結果の型・Export の名前・パスの最後の名前）は、ステップ 3 で作る（`Workbench` の戻り値の型が要るため）。パスをつなぐ・上へ・大きさの文・読む前の大きさの確かめは、ステップ 5 で足す。
+  * 解説の層: 文の中の領域の名前は、`describeExplanation` にモードを渡して、文を作るときに引く（説明の形は変えない）。16bit の値が 2 つの領域にまたがるときは、両方の名前を出す。名前は短くする（「0 ページ」）。HostFS のポートの 8 つの名前と、英語の名前（S4b-7）。
+  * メモリのパネルの領域の名前は、ステップ 5 で行う（パネルは、lrexos モードの画面を作る後のステップで見えるため。ステップ 3 は、表と引き方を置く。S4b-7・S4b-10）。
+* **4B7 の直しで選んだ点**（S4b-21）:
+  * 予約の取り消しの失敗は、`onRunningChange(false, 'frame-cancel-failed')` で知らせ、`Workbench` は、その知らせで止まった写しを知らせる（Codex は、予約の世代と `dispose` の `finally` を勧めた。Pause・Reset の写しが実行中のまま残る点は、この理由を足して直した。Pause・Reset の中では例外を受けないので、呼んだ側への例外の伝わり方は変えない）。Reset は、取り消しが投げたら、OS を置き直さずに投げる（もう一度押せば、置き直す）。
+  * 予約の世代と、`dispose` の `finally` は、lrexos モードだけ（世代は、`onRunningChange` を渡したスケジューラだけが使う）。標準・CP/M モードは、今のまま（ブラウザの取り消しは投げない。REL-07）。
+  * フレームの途中の時計の例外（`'frame-failed'`）は、`onError` に渡さない（`onError` は `runBatch` の例外だけを受ける、という S4b-4 (d) の決まりを保つ）。`onRunningChange` だけを渡し、`onError` を渡さないときの `runBatch` の例外も、同じ扱い（`Workbench` は両方を渡すので、使わない組み合わせ）。
+  * Export の途中に立った「分からない」の固定（4B7-M03）は、固定を立てるたびに基準の番号（`baseSerial`）を進めて見分ける（Codex は、固定の世代を別に持つことを勧めた。番号を 1 つにすると、Export が見る値が 1 つで済む）。
+  * 止まった写し（`publishStopped`）は、直前の命令だけを取り直し、演出には触らない（Run の始めに消してあり、実行中は付かない。変異チェックで、演出を消す行が何も変えないと分かったので、コードから消した）。
 
 ### S4b-13. Codex の設計レビューへの対応（4B1。2026-12-21）
 
@@ -13066,3 +13099,66 @@ S4b-18 の直し（`git diff 5bf11ce 04375b7`）だけを、Codex に読んで�
   * 変異チェック: 13 の変異を 1 つずつ入れ、どれも対象のテストが失敗した。`src/ui/` に、組み立てへの `.mjs`・`.ts` のリンク、ディレクトリへのリンク、`package.json`、別の CSS を、実際に置いた 5 つ。`theme.css` に `url(…?inline)`・`@import`・`@plugin` を書いた 3 つ。規則（リンクを数えない・`.css`・`.json` を一律に許す・エスケープと `image-set` を見ない）を弱めた 4 つ。計算するキーの包む式を外さない 1 つ。入れた後は、書き換えたファイルをバイトで元に戻し（SHA-256）、置いたものは消した。
 * **次:** オーナーの確かめを受けてコミットする（`stage-4b` は push しない）。Codex は、C01〜C03 を直せば、ステップ 3 に進めるとした。今回の直しは、ステップ 3 のレビューの依頼に含めて、あわせて読んでもらう。
 
+### S4b-20. ステップ 3 の記録（2026-12-21。ブランチ `stage-4b`）
+
+S4b-10 のステップ 3: `src/hostfs/` の `revision`、`RunScheduler` の 2 つの知らせ、`Workbench` の lrexos モード（S4b-4 のすべて）、解説の層（S4b-7）。あわせて、4B6 の直し（S4b-19。`1b7f623`）も、このステップのレビューで読んでもらう。
+
+* **始めの基準**（`1b7f623`。4B6 の直しのコミット。手元の macOS）: `npm test` は 277 ファイル、12,617 件（通る 12,616、飛ばす 1）。
+* **変えたもの:**
+
+  | ファイル | 中身 |
+  | :--- | :--- |
+  | `src/hostfs/host-fs.ts`・`types.ts` | `HostFs` に `revision()` を足す（S4b-4 (f)）。木の変更が確定した所で 1 増やす: ファイルを作る `open`・切り詰める `open`・`write`・`unlink`・`mkdir`・ホストの `writeFile`・`importImage`（木を替えた直後、`replaced()` の前） |
+  | `src/ui/model/run-scheduler.ts` | `RunSchedulerOptions`（`onRunningChange`・`onError`）を、5 つ目の引数として足す（無ければ、今のまま）。S4b-4 (d) の表のとおり |
+  | `src/ui/model/workbench.ts` | lrexos モード（S4b-4 の (a)〜(h)）。写しに `gate`・`inputBlocked`・`files`、止まった理由に `'failed'`。`LREXOS_SPEED_ID`・`LREXOS_HISTORY_CAPACITY`。ファイルの操作（`listFiles`・`downloadFile`・`exportFs`・`uploadFile`・`importFs`・`resetFs`）と `sendEndOfFile` |
+  | `src/ui/model/files-view.ts`（新規） | ファイルの操作の結果の型、写しの `files` の型、Export の名前（`fsImageFileName`）、パスの最後の名前（`lastPathName`） |
+  | `src/ui/model/terminal.ts` | Ctrl+D の値（`0x04`）と、画面に書く `^D` |
+  | `src/ui/model/messages.ts`・`src/ui/i18n/ja.ts`・`en.ts` | 止まった理由 `'failed'` の文。HostFS のポートの 8 つの名前、番地の領域の 5 つの名前、`memoryIn`（S4b-7） |
+  | `src/explain/types.ts`・`state.ts`・`index.ts` | `PortDevice` に 8 つ、`portDevice` の lrexos モード、`LrexosRegion`・`RegionRange`・`LREXOS_REGIONS`・`memoryRegion`（S4b-7） |
+  | `src/ui/model/explain-text.ts` | `describeExplanation` にボードのモード（3 つ目の引数。無ければ標準）。lrexos モードのメモリの場所に、領域の名前を添える。`buildExplainBand` は、写しのモードを渡す |
+  | `src/ui/model/flow-view.ts` | lrexos モードの ROM・RAM の箱の範囲の、Stage 4a の仮のコメントだけを直した（値は変えない） |
+
+  テストのファイル（新規）: `tests/hostfs/revision.test.ts`（23 件）、`tests/ui/model/run-scheduler-notify.test.ts`（28 件）、`tests/helpers/lrexos-workbench.ts`（テストの部品。HostFS の呼び出しを差し替える包み、小さなプログラム、記録の再生を失敗させる仕掛け）、`tests/ui/model/workbench-lrexos-gate.test.ts`（52 件。作り方・門と入口ごとの扱い・実行の失敗・申告）、`workbench-lrexos-files.test.ts`（75 件。ファイルの操作・Import と初期化の結果・変更の印・観察の例外・Ctrl+D・HIS-05 の表・`files-view`）、`workbench-lrexos-os.test.ts`（5 件。本物の LrexOS で、起動・ファイルを作る・ダウンロード・Export・Reset・アップロード・Export → 初期化 → Import の往復）、`tests/explain/lrexos.test.ts`（60 件）、`tests/ui/model/explain-text-lrexos.test.ts`（34 件）。
+* **S4b-9 (b) の、直した行**（ステップ 3 で分かった 3 つ。S4b-9 (b) の表に足した）: `tests/ui/model/workbench.test.ts`（標準モードの写しの全体を比べる 1 件に、足した 3 つの欄）、`tests/ui/model/explain-text.test.ts`（辞書の文がすべて使われることを確かめる 1 件に、lrexos モードの説明を使う例。例のモードを `describeExplanation` にも渡す）、`tests/hostfs/host.test.ts`（公開の関数の一覧に `revision`）。どれも、標準・CP/M の期待は変えていない。
+* **`src/hostfs/` の変更:** `revision` の分（`host-fs.ts` 24 行・`types.ts` 9 行を足した。消した行は無い）。LrexOS が固定する `f9db07f` との差は、これと、ステップ 2 の `encodeUtf8` の 1 行だけ（`git diff --stat f9db07f -- src/core src/hostfs src/loader`。`src/core/`・`src/loader/` は変わっていない）。
+* **選んだ点:** S4b-12 の「ステップ 3 で選んだ点」。
+* **確かめたこと**（2026-12-21。手元の macOS。CI の Linux では動かしていない。`stage-4b` を push しないため）:
+  * `npm run typecheck`・`npm run lint` は通る。`npm test` は 284 ファイル、12,894 件（通る 12,893、飛ばす 1。飛ばす 1 は、始めの基準からあるもの）。始めの基準から、7 ファイル・277 件増えた。既存のテストは、上の 3 つに lrexos の分を足しただけ。
+  * `npm run build`・`npm run check:dist`・`npm run build:mcp` は通る。`dist/` を `1b7f623` で作ったものと比べると、違うのは、始めに読む JS（`index-*.js`）と、それを指す `index.html` の 1 行だけ（`Workbench`・`RunScheduler`・解説の層・辞書のコードが入るため）。ほかの 8 つのファイル（CP/M の部品・BASIC・アセンブラ・React・CodeMirror・CSS・アイコン・使った部品のライセンスの一覧）は、バイトで同じ（`diff -r`。この記録の直しの後に、両方を作り直して比べた）。lrexos の部品（OS のイメージ・初期 FS）は `dist/` に入っていない（OS のイメージの 2 行目、初期 FS の形式の名前、初期 FS の中のファイルの Base64 を、文字で探して無い。ローダーを、まだ画面から呼ばないため）。`dist-mcp/` は、`node_modules` のパスのコメントを除くと、足した行（47 行）だけで、消えた行は無い。足した行は、解説の層の lrexos の分（`portDevice` の分かれ道と、領域の表）とコメント。
+  * 利用者に見える動き（REL-07）: lrexos モードは、まだ画面から選べない（ステップ 4）。標準・CP/M モードでは、`RunScheduler` に知らせを渡さない（今のまま）、門はいつも開（`step`・`run`・入力・DIP スイッチ・キーの確かめは、今と同じ結果）、`portDevice`・解説の文は今と同じ（lrexos の分かれ道だけを足した）。写しの 3 つの欄は、画面がまだ読まない。
+  * 結合（本物の LrexOS）: 起動して `lrex:/$ ` のプロンプト、`echo` でファイルを作ると「変更あり」、ダウンロード、Export で「変更なし」、Reset の後もファイルが残る、アップロードしたファイルを `cat`、Export → 初期化 → Import で、もう一度 Export したバイトが同じ。
+  * 変異チェック: 72 の変異（`revision` の 7、`RunScheduler` の 10、`Workbench` の 39、`files-view` の 1、解説の層の 15）を 1 つずつ入れ、対象のテストを走らせた。初めに入れた 71 では、68 が失敗し、3 つが通った（失敗しなかった）。
+    * `recordFailure`・「立て直しが要る」を立てる所の、連続実行を止める呼び出し（2 つ）: どの呼び出し元も、実行中には呼ばない（入口は、どれも実行中には何もしない。連続実行のフレームの例外は、スケジューラが止めてから渡す。Import・初期化は、実行中には断る）。到達しない守りなので、コードから消した（設計の S4b-4 (e) に「立てるときは、連続実行は止まっている」と書いた）。
+    * 写しで、門が「Reset が要る」の間に直前の命令を隠す所: `Workbench` の中の失敗の道は、どれも先に直前の命令を消すので、隠す所が無くても同じになる。`Workbench` を通さずに FS を替えた（core の門だけが「Reset が要る」になる）テストを足し、隠す所の変異（直前の命令・演出の 2 つ。演出の分は、このとき足した）が失敗することを確かめた。
+    * 入れた後は、どのファイルもバイトで元に戻した（SHA-256 で確かめた）。
+  * 確かめていないこと: ブラウザでの動き（画面は、ステップ 4 から）。`console` の無い環境での `logError`（Node とブラウザには、どちらもある）。
+* **次:** Codex に、ステップ 3 と 4B6 の直しのレビューを頼んだ（4B7。対応は S4b-21）。
+
+### S4b-21. Codex のコードレビューへの対応（4B7。2026-12-21）
+
+ステップ 3 の差分（`1b7f623` からの、コミットの前の差分と新しいファイル。S4b-20）と、4B6 の直し（`git diff 04375b7 1b7f623`）を、Codex に読んでもらった。読むだけの設定で動かした。Codex は、ファイルを変えていない。Vitest は、一時ディレクトリを作れず（`EPERM`）動かせなかったので、テストの部品（`lrexosBench`）を Rolldown でメモリの上に組み、指摘の 6 つ（C01・M01〜M05）を、それぞれ再現した。
+
+* **4B6 の反映の判定（Codex）:** 解決 6、一部 0、未解決 0。C03 は今回の範囲での判定で、できた CSS・Base64・Base64URL の確かめは、ステップ 4 の `check:dist` で行う（S4b-3 (c)。もとから、そう決めてある）。
+* **新しい指摘:** Critical 1・Major 5・Minor 2。結論は「指摘を直してから」（コミットの前に C01・M01〜M05。m01・m02 も同時に）。`revision` の 7 か所と解説の層は、今回の範囲では進めてよい。4B6 の直しを、やり直す必要は無い。
+* **選んだ点（S4b-12 の「ステップ 3 で選んだ点」の 16）:** 16 とも妥当。7（予約の失敗で `board.lastStep` を使う）は、時計の失敗と、門が開のままの例外にも広げたい（C01・M01）。8（2 つの知らせを別々に渡せる）は、止まった後の始末に C01・M02 の直しが要る。
+* **裁定:** 8 件すべてを、採った。不採用は無い。M02 と M03 は、Codex の勧めと少し違う形で直した（S4b-12 の「4B7 の直しで選んだ点」）。
+
+#### 指摘と、直し方
+
+| ID | 重さ | 指摘 | 直し方 | 直した所 |
+| :--- | :--- | :--- | :--- | :--- |
+| 4B7-C01 | Critical | フレームの途中で時計（`clock.now()`）が投げると、次の予約が無いのに、スケジューラは実行中のまま、CPU の実行中の申告も上がったまま、写しも実行中のまま（Codex の再現: 2,000 命令を進めた後、`resetFs()` が `cpu-running` で断られる）。新しいテストは、この場合に `false` を知らせないことを期待していた | `onRunningChange` を渡したスケジューラは、フレームの途中の、`onError` が受けない例外（時計。`onError` を渡さないときの `runBatch` の例外も）で、止めて `onRunningChange(false, 'frame-failed')` を知らせてから、例外をそのまま投げる（`onError` には渡さない）。`Workbench` は、理由のある知らせで、止まった写しを知らせる。知らせを渡さない標準・CP/M は、今のまま（時計の例外は、そのまま投げ、実行中のまま）。期待の違うテストは、直した | `run-scheduler.ts`、`workbench.ts`（`handleRunningChange`・`publishStopped`）、S4b-4 (d)、`run-scheduler-notify.test.ts`、`workbench-lrexos-gate.test.ts` |
+| 4B7-M01 | Major | 門が開のままの `runBatch` の例外（作りの誤り）では、`handleRunError` がすぐ投げ直すので、スケジューラは止まっているのに、写しは実行中のまま（アップロードは `cpu-running` で断られ、Pause も何もしない） | 門が開のままでも、止まった写し（直前の命令は `board.lastStep`。止まった理由は変えない。`'failed'` にはしない）を知らせてから、例外を投げる。テストで、写しの `running`・直前の命令・断る理由と、その後の Run を確かめる | `workbench.ts`（`handleRunError`）、S4b-4 (d)、`workbench-lrexos-gate.test.ts` |
+| 4B7-M02 | Major | 予約の取り消し（`clock.cancelFrame`）が投げると、古い予約が残り、次の Run の後に、そのフレームも新しい実行のフレームとして動く（1 回の `frame()` で 2 つ動き、次の予約も 2 つ）。Pause の写しは実行中のまま。`dispose()` は、知らせ先を外すところまで行かない | スケジューラ（`onRunningChange` を渡したとき）は、予約に世代の番号を付け、`stop()` のたびに進める。前の世代の予約では動かない。取り消しが投げたときは、`onRunningChange(false, 'frame-cancel-failed')` を知らせてから投げ、`Workbench` は止まった写しを知らせる。lrexos モードの `dispose()` は、止めるのが投げても、`finally` で知らせ先を外す | `run-scheduler.ts`、`workbench.ts`（`dispose`）、S4b-4 (d)、`run-scheduler-notify.test.ts`、`workbench-lrexos-gate.test.ts`（Pause・Reset・`dispose`・その後の Run） |
+| 4B7-M03 | Major | 基準の番号（`baseSerial`）は、基準を新しくしたことしか見分けない。Export の `deliver` の中で、失敗したアップロードが「分からない」に固定しても、外の Export が基準を新しくして、固定を解く（渡したイメージは、失敗の前のもの） | 固定を立てる所（`pinChanges`。アップロード・Import・初期化の失敗で「分からない」のとき）でも、基準の番号を進める。Export は、番号が変わっていれば基準を新しくしない | `workbench.ts`（`pinChanges`・`afterReplaceFailure`・`uploadFile`）、S4b-4 (f)、`workbench-lrexos-files.test.ts`（アップロードと Import の失敗を、`deliver` の中で起こす） |
+| 4B7-M04 | Major | Export で `revision()` が読めないと、基準と一緒に写しの知らせも省く。前の写しが「変更なし」なら、そのまま残る。新しいテストは、Export の前に別の操作で知らせていたので、見つけられなかった | Export は、`deliver` の後にいつも知らせる（基準は、番号が読めたときだけ新しくする）。前に知らせる操作を挟まないテストを足した | `workbench.ts`（`exportFs`）、S4b-4 (f)、`workbench-lrexos-files.test.ts` |
+| 4B7-M05 | Major | Import・初期化の予想しない失敗で、`changeEvidence()` が置き換えの後の番号を読めているのに、捨てて、基準のために読み直す。読み直しが投げると、替えたのに基準が古いまま（写しは「変更あり」） | `changeEvidence()` は、判定と読んだ番号を一緒に返す。「替えた」なら、その番号で基準を新しくする（読み直さない） | `workbench.ts`（`changeEvidence`・`afterReplaceFailure`）、S4b-4 (e)、`workbench-lrexos-files.test.ts`（3 回目の `revision()` だけを失敗させる） |
+| 4B7-m01 | Minor | `dispose` のテストは、すぐ後に知らせが無いことだけを見る（知らせ先を外す行を消しても通る） | 破棄の後に `step`・`clearTerminal`・`uploadFile` を呼び、知らせが来ないことを確かめる（`step` が履歴を 1 つ進めることも見る） | `workbench-lrexos-gate.test.ts` |
+| 4B7-m02 | Minor | `Workbench` の説明は「標準・lrexos モードに `cpmFiles` を渡すと例外」だが、`cpmFiles: []` は受ける | 説明を「空でない `cpmFiles`」に直した（動きは変えない。標準モードの今の動きを保つ） | `workbench.ts`（作る関数の説明） |
+
+* **直した後の確かめ**（2026-12-21。手元の macOS。CI の Linux では動かしていない。`stage-4b` を push しないため）:
+  * `npm run typecheck`・`npm run lint` は通る。`npm test` は 284 ファイル、12,909 件（通る 12,908、飛ばす 1）。S4b-20 から 15 件増えた（`run-scheduler-notify.test.ts` 28 → 34、`workbench-lrexos-gate.test.ts` 52 → 57、`workbench-lrexos-files.test.ts` 75 → 79）。`run-scheduler-notify.test.ts` では、知らせを渡したときに時計の例外で `false` を知らせない、という期待のテストを消し、C01 の期待のテストに替えた。
+  * `npm run build`・`npm run check:dist`・`npm run build:mcp` は通る。`dist/` を `1b7f623` で作ったもの（別の作業ツリーで作り直した）と比べると、違うのは、始めに読む JS（`index-*.js`）と、それを指す `index.html` の 1 行だけ。ほかの 8 つのファイルは、バイトで同じ（`diff -r`）。OS のイメージの 2 行目、初期 FS の形式の名前、初期 FS の中の長い文字列は、`dist/` に無い。`dist-mcp/` は、パスのコメントを除くと、S4b-20 と同じ 47 行を足しただけで、消えた行は無い（`RunScheduler`・`Workbench` は MCP に入らない）。
+  * 変異チェック: 直しを 1 つずつ壊す 20 の変異（`RunScheduler` の 9: 世代を見ない・世代を進めない・取り消しの失敗の理由を付けない・いつも付ける・時計の例外で止めない・実行中を残す・理由を付けない・知らせを渡さないときも止める・時計を try の外で読む。`Workbench` の 11: 理由のある知らせで写しを知らせない・門が開のままの例外で写しを知らせない・直前の命令を取り直さない・演出を消さない・固定で番号を進めない（`pinChanges` の中・アップロード・Import の 3 つ）・アップロードの失敗で固定しない・Export が番号の読めたときだけ知らせる・読み直す・`dispose` の `finally` を外す）を入れ、対象のテストを走らせた。19 が失敗した。通ったのは「演出を消さない」の 1 つ: 止まった写しを知らせるのは、Run の後だけ（`run` が演出を消し、実行中は Step・履歴の移動を断るので、演出は付かない）。何も変えない行なので、コードから消した（S4b-12）。入れた後は、どのファイルもバイトで元に戻した（SHA-256 で確かめた）。
+  * 確かめていないこと: ブラウザでの動き（画面は、ステップ 4 から）。
+* **次:** 直した所の差分を、Codex に読んでもらう（4B8）か、オーナーの確かめを受けてコミットする（`stage-4b` は push しない）。

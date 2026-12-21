@@ -5,6 +5,7 @@
 
 export { BDOS_ENTRY, BDOS_FUNCTIONS } from './bdos';
 export { explainStep } from './explain';
+export { LREXOS_REGIONS, memoryRegion } from './state';
 export type {
   AddressSource,
   BdosCall,
@@ -20,10 +21,12 @@ export type {
   InstructionExplanation,
   InstructionGroup,
   InterruptExplanation,
+  LrexosRegion,
   MemoryArea,
   Operation,
   Place,
   PortDevice,
+  RegionRange,
   RegisterName,
   StepExplanation,
   ValueRead,

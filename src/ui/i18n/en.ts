@@ -61,6 +61,8 @@ export const en = {
     /** `bytes` は CPU が見たバイト（`0xED 0x00`）。 */
     unimplementedBytes: (bytes: string, address: string) =>
       `Stopped at an unimplemented instruction ${bytes} (${address})`,
+    /** lrexos モードの、実行・記録の再生・立て直しの失敗（門が「Reset が要る」）。 */
+    failed: 'Stopped by a failure (press Reset; see the browser console for details)',
   },
 
   /** ヘッダーの累計と実測の速度。 */
@@ -892,7 +894,28 @@ export const en = {
       'disk-status': 'disk status',
       'disk-command': 'disk command',
       'disk-data': 'disk data',
+      'hostfs-command': 'HostFS command',
+      'hostfs-status': 'HostFS status',
+      'hostfs-error': 'HostFS error number',
+      'hostfs-data': 'HostFS data',
+      'hostfs-handle': 'HostFS handle',
+      'hostfs-length': 'HostFS length',
+      'hostfs-argument': 'HostFS argument',
+      'hostfs-reserved': 'HostFS reserved',
       none: 'nothing connected',
+    },
+    /**
+     * lrexos モードのメモリの場所。`address` は `(0xF000)` の形、`regions` は `regions` の文（1 つか、16bit の値が
+     * 2 つの領域にまたがるときは 2 つ。下位バイトの方から。S4b-7）。
+     */
+    memoryIn: (address: string, regions: readonly string[]) => `${address} (${regions.join(' / ')})`,
+    /** lrexos モードの番地の領域の名前（LrexOS の設計書 2.1 の表）。 */
+    regions: {
+      'zero-page': 'zero page',
+      application: 'application area',
+      'os-code': 'OS code and constants',
+      'os-data': 'OS variables and buffers',
+      'os-stack': 'OS stack',
     },
     /** 書けなかった書き込み。`line` は転送や式の文、`reason` は `notWritten` の文。 */
     blockedWrite: (line: string, reason: string) => `${line} (not written: ${reason})`,

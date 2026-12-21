@@ -313,3 +313,9 @@ export function echoOfAccepted(input: EncodedInput, accepted: number): readonly 
 
 /** ローカルエコーで、Ctrl+C（Break）を押したことを示す文字列（`^C`）のバイト列。 */
 export const BREAK_ECHO: readonly number[] = Object.freeze([0x5E, 0x43]);
+
+/** Ctrl+D（入力の終わり。lrexos モードだけ。docs/architecture.md S4b-4 (h)）で UART へ送るバイト（EOT）。 */
+export const END_OF_FILE = 0x04;
+
+/** ローカルエコーで、Ctrl+D を押したことを示す文字列（`^D`）のバイト列。 */
+export const END_OF_FILE_ECHO: readonly number[] = Object.freeze([0x5E, 0x44]);

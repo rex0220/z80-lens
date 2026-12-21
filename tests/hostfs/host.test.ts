@@ -101,7 +101,7 @@ describe('createHostFs', () => {
   it('ゲストの操作（開く・読む・書く）は、公開の面に無い（connect が返すものだけ）', () => {
     const fs = createHostFs();
     expect(Object.keys(fs).sort()).toEqual(
-      ['connect', 'exportImage', 'handles', 'importImage', 'isOpen', 'list', 'readFile', 'stat', 'writeFile'].sort(),
+      ['connect', 'exportImage', 'handles', 'importImage', 'isOpen', 'list', 'readFile', 'revision', 'stat', 'writeFile'].sort(),
     );
     for (const name of ['open', 'close', 'read', 'write', 'seek', 'unlink', 'mkdir', 'reset', 'openDirectory']) {
       expect(name in fs).toBe(false);

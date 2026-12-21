@@ -97,6 +97,39 @@ export type FrameLimits = Pick<RunLimits, 'maxSteps' | 'maxTStates' | 'ignoreBre
 
 export type ExecuteBatch = (limits: FrameLimits) => RunSummary;
 
+/**
+ * 実行中かどうかが変わった理由（`onRunningChange` の 2 つ目の引数）。次のフレームの予約（`clock.requestFrame`）が
+ * 投げて止まったときは `'frame-request-failed'`。フレームの途中で、`onError` が受けない例外（時計の `now()` など）
+ * が出て止まったときは `'frame-failed'`。`stop()` の予約の取り消し（`clock.cancelFrame`）が投げたときは
+ * `'frame-cancel-failed'`。ほかの変わり目では undefined。理由のある停止では、`onFrame` は来ず、例外がそのまま出る
+ * （知らせ先は、止まった写しを、ここで知らせる）。
+ */
+export type RunningChangeCause = 'frame-request-failed' | 'frame-failed' | 'frame-cancel-failed';
+
+/**
+ * スケジューラの知らせ（lrexos モードの `Workbench` だけが渡す。docs/architecture.md S4b-4 (d)）。標準・CP/M モード
+ * は渡さない。渡さなければ、動き（例外の伝わり方と、知らせの順）は今のまま。
+ */
+export interface RunSchedulerOptions {
+  /**
+   * 実行中かどうかが変わった直後に、同期で呼ぶ。Run を始めた（真）、`stop()`・止まる理由のあるフレーム
+   * （`onFrame` の前）・`execute` の例外（`onError` の前）・次のフレームの予約の失敗（偽）。1 フレームの上限
+   * （`limit`）と入力待ち（`waiting`）では呼ばない（実行中のまま）。
+   *
+   * 渡したときは、次のフレームの予約が投げたら（`cause` は `'frame-request-failed'`）、またはフレームの途中で
+   * `onError` が受けない例外が出たら（`'frame-failed'`）、止めてから、例外をそのまま投げる（`onError` には渡さない）。
+   * また、予約に世代の番号を付け、`stop()` の後に来た前の世代の予約では動かない（予約の取り消しが投げても、
+   * 次の Run のフレームを二重にしない）。
+   */
+  readonly onRunningChange?: ((running: boolean, cause?: RunningChangeCause) => void) | undefined;
+  /**
+   * 渡したときだけ、`execute` の例外を受け、止めてから（`onRunningChange(false)`）、呼ぶ（そのフレームの
+   * `onFrame` は呼ばない）。受けるのは `execute` の例外だけ（時計・`onFrame`・知らせ・`onError` 自身の例外は、
+   * 受けずに、そのまま投げる）。
+   */
+  readonly onError?: ((error: unknown) => void) | undefined;
+}
+
 /** 1 フレームの結果。 */
 export interface FrameReport {
   /** このフレームで実行した命令数。 */
@@ -125,6 +158,8 @@ export interface FrameReport {
  * 1 inst/s で Run を押してから 1 秒間何も起きない、ということが無いようにするため。
  *
  * `onFrame` は 1 フレームに 1 回だけ呼ぶ。画面の更新（スナップショット）はそこで行う。
+ *
+ * `options` の知らせ（`RunSchedulerOptions`）は、lrexos モードの `Workbench` だけが渡す。
  */
 export class RunScheduler {
   private speedSetting: SpeedSetting;
@@ -136,15 +171,22 @@ export class RunScheduler {
   private credit = 0;
   /** 開始してから、まだ 1 度も `execute` を呼んでいない。 */
   private isFirstBatch = true;
+  private readonly onRunningChange: RunSchedulerOptions['onRunningChange'];
+  private readonly onError: RunSchedulerOptions['onError'];
+  /** 予約の世代（`onRunningChange` を渡したときだけ使う）。`stop()` のたびに進める。 */
+  private frameGeneration = 0;
 
   constructor(
     private readonly clock: FrameClock,
     private readonly execute: ExecuteBatch,
     private readonly onFrame: (report: FrameReport) => void,
     speed: SpeedSetting,
+    options: RunSchedulerOptions = {},
   ) {
     assertValidSpeed(speed);
     this.speedSetting = speed;
+    this.onRunningChange = options.onRunningChange;
+    this.onError = options.onError;
   }
 
   get running(): boolean {
@@ -173,6 +215,7 @@ export class RunScheduler {
     this.isRunning = true;
     this.previousTime = undefined;
     this.isFirstBatch = true;
+    this.onRunningChange?.(true);
     this.requestNextFrame();
   }
 
@@ -182,14 +225,43 @@ export class RunScheduler {
       return;
     }
     this.isRunning = false;
-    if (this.frameHandle !== undefined) {
-      this.clock.cancelFrame(this.frameHandle);
-      this.frameHandle = undefined;
+    // 取り消しが投げて古い予約が残っても、その予約では動かない（知らせを渡したときだけ見る）。
+    this.frameGeneration += 1;
+    let cancelFailed = true;
+    try {
+      if (this.frameHandle !== undefined) {
+        this.clock.cancelFrame(this.frameHandle);
+        this.frameHandle = undefined;
+      }
+      cancelFailed = false;
+    } finally {
+      // 取り消しが投げても、申告は下ろす（止まったのに、実行中の申告を残さない）。理由を付けて、呼んだ側の続き
+      // （Pause の写しなど）が動かないことを知らせる（4B7-M02）。
+      this.onRunningChange?.(false, cancelFailed ? 'frame-cancel-failed' : undefined);
     }
   }
 
   private requestNextFrame(): void {
-    this.frameHandle = this.clock.requestFrame(this.handleFrame);
+    const onRunningChange = this.onRunningChange;
+    if (onRunningChange === undefined) {
+      // 知らせを渡さないスケジューラ（標準・CP/M モード）は、今のまま。
+      this.frameHandle = this.clock.requestFrame(this.handleFrame);
+      return;
+    }
+    const generation = this.frameGeneration;
+    try {
+      this.frameHandle = this.clock.requestFrame(() => {
+        if (generation === this.frameGeneration) {
+          this.handleFrame();
+        }
+      });
+    } catch (error) {
+      // 次のフレームが来ないので、止まった。申告を下ろしてから、例外をそのまま投げる（onError には渡さない）。
+      this.isRunning = false;
+      this.frameHandle = undefined;
+      onRunningChange(false, 'frame-request-failed');
+      throw error;
+    }
   }
 
   private readonly handleFrame = (): void => {
@@ -198,11 +270,29 @@ export class RunScheduler {
       return;
     }
 
-    const now = this.clock.now();
-    const elapsedMs = this.previousTime === undefined ? 0 : Math.max(0, now - this.previousTime);
-    this.previousTime = now;
-
-    const summary = this.runFrame(Math.min(elapsedMs, MAX_FRAME_ELAPSED_MS), now);
+    let summary: RunSummary;
+    let elapsedMs: number;
+    try {
+      const now = this.clock.now();
+      elapsedMs = this.previousTime === undefined ? 0 : Math.max(0, now - this.previousTime);
+      this.previousTime = now;
+      summary = this.runFrame(Math.min(elapsedMs, MAX_FRAME_ELAPSED_MS), now);
+    } catch (error) {
+      // `execute` の例外（`onError` を渡したときだけ、包まれて来る）。
+      if (error instanceof ExecuteFailure) {
+        this.isRunning = false;
+        this.onRunningChange?.(false);
+        error.report(this.onError);
+        return;
+      }
+      // ほかの例外（時計など）は、そのまま投げる。知らせを渡したときは、次の予約が無いので、止めてから投げる
+      // （実行中の申告を残さない。4B7-C01）。渡さなければ、今のまま。
+      if (this.onRunningChange !== undefined) {
+        this.isRunning = false;
+        this.onRunningChange(false, 'frame-failed');
+      }
+      throw error;
+    }
     // 割り込み待ち（'waiting'）は、止まった扱いにしない: 次のフレームで、また見に行く。
     const stopReason =
       summary.stopReason === 'limit' || summary.stopReason === 'waiting'
@@ -212,6 +302,7 @@ export class RunScheduler {
     // 止まった・続けるを先に確定させてから知らせる（onFrame の中から running を読めるように）。
     if (stopReason !== undefined) {
       this.isRunning = false;
+      this.onRunningChange?.(false);
     } else {
       this.requestNextFrame();
     }
@@ -295,7 +386,25 @@ export class RunScheduler {
   private executeBatch(limits: FrameLimits): RunSummary {
     const ignoreBreakpointAtStart = this.isFirstBatch;
     this.isFirstBatch = false;
-    return this.execute({ ...limits, ignoreBreakpointAtStart });
+    if (this.onError === undefined) {
+      return this.execute({ ...limits, ignoreBreakpointAtStart });
+    }
+    try {
+      return this.execute({ ...limits, ignoreBreakpointAtStart });
+    } catch (error) {
+      // `execute` の例外だけを、印を付けて `handleFrame` へ渡す（時計など、ほかの例外と分けるため）。
+      throw new ExecuteFailure(error);
+    }
+  }
+}
+
+/** `execute` が投げた例外の包み（`RunScheduler` の中だけで使う。外へは出さない）。 */
+class ExecuteFailure {
+  constructor(private readonly error: unknown) {}
+
+  /** 包んだ例外を、`onError` に渡す。 */
+  report(onError: RunSchedulerOptions['onError']): void {
+    onError?.(this.error);
   }
 }
 

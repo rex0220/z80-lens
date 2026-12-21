@@ -154,4 +154,13 @@ export interface HostFs extends HostFsProvider {
    *   （置き換えは済んでいて、戻らない）。
    */
   importImage(image: Uint8Array): FsImageResult;
+  /**
+   * 木の変更の数（Export していない変更の印に使う。docs/architecture.md S4b-4 (f)）。0 から始まり、ファイルの木を
+   * 変える操作で、木の変更が確定した所で 1 増える: ゲストの、ファイルを作る・切り詰める `open`、`write`
+   * （1 バイト以上を書いたとき）、`unlink`、`mkdir`。ホストの `writeFile`、`importImage`（木を替えた直後。
+   * 置き換えた後の知らせが例外を投げても、増えたまま）。中身の変わらない書き換えでも増える。
+   * 読むだけの操作・閉じる・位置の移動・ディレクトリを読む・木を変える前に断った操作（値で返した誤りと、
+   * 例外）では、増えない。
+   */
+  revision(): number;
 }

@@ -946,9 +946,19 @@ describe('表のすべての並び', () => {
       ...[...BDOS_FUNCTIONS.keys(), 40].map(
         (number): Setup => ({ program: [0xCD, 0x05, 0x00], state: { C: number, SP: 0xA000 }, mode: 'cpm' }),
       ),
+      // lrexos モードの HostFS（Stage 4b）: 16 個のポートへ書く、状態を読む。番地の領域の 5 つへ書く。
+      ...Array.from({ length: 16 }, (_, offset): Setup => ({ program: [0xD3, 0x40 + offset], mode: 'lrexos' })),
+      { program: [0xDB, 0x40], mode: 'lrexos' },
+      ...[0x0005, 0x0100, 0xA000, 0xF000, 0xFC00].map(
+        (address): Setup => ({
+          program: [0x32, address & 0xFF, address >> 8],
+          regions: [{ start: 0x0000, size: 0x10000, kind: 'ram' }],
+          mode: 'lrexos',
+        }),
+      ),
     ];
     for (const setup of extra) {
-      describeExplanation(explain(setup), t);
+      describeExplanation(explain(setup), t, setup.mode);
     }
     // 帯の案内（対象が無い・連続実行中・説明を作れなかった）。
     const { step, cpu } = executed([0x00]);

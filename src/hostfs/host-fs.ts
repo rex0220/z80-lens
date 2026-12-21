@@ -150,10 +150,25 @@ class HostFsCore {
   private readonly reserved: readonly string[];
   private readonly slots: (Handle | undefined)[] = new Array<Handle | undefined>(PROTOCOL_LIMITS.HANDLES).fill(undefined);
   private link: ConnectedLink | undefined = undefined;
+  /**
+   * 木の変更の数（`revision()`。docs/architecture.md S4b-4 (f)）。木の変更が確定した所で 1 増やす（関数の終わりでは
+   * ない）。読むだけの操作・閉じる・位置の移動・木を変える前に断った操作では増やさない。
+   */
+  private changes = 0;
 
   constructor(reserved: readonly string[]) {
     this.reserved = reserved;
     this.tree = new Tree(new Set(reserved));
+  }
+
+  /** 木の変更の数。0 から始まる。 */
+  revision(): number {
+    return this.changes;
+  }
+
+  /** 木を変えた（変更が確定した所で呼ぶ）。中身の変わらない書き換えでも呼ぶ（S4b-4 (f)）。 */
+  private changed(): void {
+    this.changes += 1;
   }
 
   // ---- ボードとのつなぎ ----
@@ -302,8 +317,10 @@ class HostFsCore {
       }
       const last = path.names.length - 1;
       file = this.tree.addFile(located.parent, path.names[last]!, path.nameBytes[last]!);
+      this.changed();
     } else if ((mode & OPEN_MODE.TRUNCATE) !== 0) {
       this.tree.truncateFile(file);
+      this.changed();
     }
     if (wantsWrite) {
       file.writers += 1;
@@ -361,6 +378,7 @@ class HostFsCore {
       return fail(ERROR.ENOSPC);
     }
     this.tree.writeFile(slot.node, position, data, accepted);
+    this.changed();
     slot.position = position + accepted;
     return ok(accepted);
   }
@@ -411,6 +429,7 @@ class HostFsCore {
       return fail(ERROR.EBUSY);
     }
     this.tree.removeFile(node);
+    this.changed();
     return DONE;
   }
 
@@ -437,6 +456,7 @@ class HostFsCore {
     }
     const last = path.names.length - 1;
     this.tree.addDirectory(located.parent, path.names[last]!, path.nameBytes[last]!);
+    this.changed();
     return DONE;
   }
 
@@ -599,6 +619,7 @@ class HostFsCore {
     } else {
       this.tree.replaceFile(existing, fileData);
     }
+    this.changed();
     return DONE;
   }
 
@@ -634,6 +655,8 @@ class HostFsCore {
     this.tree = tree;
     // ハンドルは、すべて捨てる（古い木の節の数は、戻さなくてよい）。
     this.slots.fill(undefined);
+    // 木を替えた所で数える（`replaced` が投げても、木は戻らないので、増えたまま。S4b-4 (f)）。
+    this.changed();
     // 知らせる。置き換えは、もう済んでいる（`replaced` が例外を投げても、木は戻さない。例外は、そのまま
     // 伝える。docs/architecture.md S4a-7 (e)）。
     const link = this.link;
@@ -696,5 +719,6 @@ export function createHostFs(options?: HostFsOptions): HostFs {
     isOpen: (path) => core.hostIsOpen(path),
     writeFile: (path, data) => core.hostWriteFile(path, data),
     importImage: (image) => core.hostImportImage(image),
+    revision: () => core.revision(),
   });
 }

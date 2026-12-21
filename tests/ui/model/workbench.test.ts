@@ -111,6 +111,10 @@ describe('最初の状態', () => {
       version: 0,
       mode: 'standard',
       disks: [],
+      // lrexos モードの分（docs/architecture.md S4b-4 (c)・(f)）。標準モードの門は、いつも開。
+      gate: 'open',
+      inputBlocked: undefined,
+      files: undefined,
       cpu: createResetState(),
       lastStep: undefined,
       effect: undefined,
