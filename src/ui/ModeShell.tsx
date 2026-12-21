@@ -426,6 +426,17 @@ export function ModeShell({
   }, [discard, setSwitching]);
 
   /**
+   * CP/M・lrexos モードの画面が、標準モードへ戻る確かめを閉じた。その確かめの番号が今のものなら、番号を進める
+   * （閉じた確かめの、描き直す前の古いボタンでは、もう戻れない）。後の要求があれば（番号が今のものでない）、
+   * 何もしない（後の要求の番号は進めない。docs/architecture.md S4b-5 (a)。4B10-M02）。
+   */
+  const cancelLeave = useCallback((ticket: number | undefined) => {
+    if (ticket !== undefined && ticket === requestNumber.current) {
+      requestNumber.current += 1;
+    }
+  }, []);
+
+  /**
    * 標準モードへ戻る。画面が覚えた番号が今のもので、まだ CP/M・lrexos モードを出しているときだけ戻る
    * （違えば、何もしない）。番号を受け取った後に表示を替える操作（切り替えの確定）は、どれも、その前に番号を
    * 進めている（新しい要求）ので、番号が今のものなら、出発元は表示中のまま。戻るときは、読めなかった知らせも
@@ -464,6 +475,7 @@ export function ModeShell({
             },
       onSelect: (target) => requestMode(target),
       onLeaveStart: startLeave,
+      onLeaveCancel: cancelLeave,
     };
     if (view.mode === 'cpm') {
       return (

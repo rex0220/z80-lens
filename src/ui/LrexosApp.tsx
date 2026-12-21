@@ -108,6 +108,11 @@ export function LrexosApp({
   const leaveRequests = useRef(0);
   /** 標準モードへ戻る要求を始めた（CpmApp と同じ）。返った番号は、始めた確かめに覚える。 */
   const startLeave = (): number | undefined => modeSwitch?.onLeaveStart();
+  /** 出している確かめ `shown` を閉じる（やめた。CpmApp と同じ。docs/architecture.md S4b-5 (a)。4B10-M02）。 */
+  const closePending = (shown: PendingSwitch): void => {
+    modeSwitch?.onLeaveCancel(shown.ticket);
+    setPending((current) => (current === shown ? undefined : current));
+  };
   /** 今のファイルの状態（確かめを出す時・押した時に読む。描いた時の値を使わない）。 */
   const filesNow = () => workbench.getSnapshot().files;
 
@@ -130,16 +135,18 @@ export function LrexosApp({
   /**
    * 確かめで押した。確かめを出した時からファイルが変わっていなければ、標準モードへ戻る。変わっていれば、
    * 見たものを覚え直して、もう一度確かめる（標準モードへ戻る帯は、「やめる」へフォーカスを移し直す）。
+   * 覚え直すのは、押した確かめが、まだ出ているときだけ（描き直す前の古い確かめで、後の要求の確かめを
+   * 上書きしない。docs/architecture.md S4b-5 (a)。4B10-M01）。
    */
   const confirmPending = (shown: PendingSwitch): void => {
     const again = recheckFiles(shown.seen, filesNow());
     if (again !== undefined) {
+      let next: PendingSwitch = { ...shown, seen: again };
       if (shown.kind === 'leave') {
         leaveRequests.current += 1;
-        setPending({ ...shown, request: leaveRequests.current, seen: again });
-      } else {
-        setPending({ ...shown, seen: again });
+        next = { ...shown, request: leaveRequests.current, seen: again };
       }
+      setPending((current) => (current === shown ? next : current));
       return;
     }
     onLeave(
@@ -154,6 +161,10 @@ export function LrexosApp({
       const ticket = startLeave();
       setPending({ kind: 'code', seen: seeFiles(filesNow()), ticket });
       return;
+    }
+    // 出していた URL の確かめの番号を返し、今の URL の確かめを閉じる（CpmApp と同じ）。
+    if (pending?.kind === 'code') {
+      modeSwitch?.onLeaveCancel(pending.ticket);
     }
     setPending((current) => (current?.kind === 'code' ? undefined : current));
   };
@@ -176,7 +187,9 @@ export function LrexosApp({
                 pendingId={pending?.kind === 'sample' ? pending.id : undefined}
                 onPendingIdChange={(id) => {
                   if (id === undefined) {
-                    setPending(undefined);
+                    if (pending?.kind === 'sample') {
+                      closePending(pending);
+                    }
                     return;
                   }
                   const ticket = startLeave();
@@ -217,7 +230,7 @@ export function LrexosApp({
             focusRequest={pending.kind === 'leave' ? pending.request : undefined}
             onOpen={() => confirmPending(pending)}
             onCancel={() => {
-              setPending(undefined);
+              closePending(pending);
               // 押して出した帯をやめたら、押したボタンへフォーカスを戻す（CpmApp と同じ）。
               const opener = leaveOpener.current;
               if (pending.kind === 'leave' && opener !== null) {

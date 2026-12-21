@@ -672,6 +672,154 @@ describe('子の画面の確かめは、自分の番号で確定する（4B9-C02
   );
 });
 
+describe('子の画面の確かめの有効な間（閉じた確かめ・古い確かめ。4B10-M01・M02）', () => {
+  async function codeHref(): Promise<string> {
+    const encoded = await encodeSharedSource('NOP\n');
+    if (!encoded.ok) {
+      throw new Error(encoded.reason);
+    }
+    return `/#code=${encoded.code}`;
+  }
+
+  function setHash(href: string): void {
+    window.history.replaceState(null, '', href);
+    window.dispatchEvent(new HashChangeEvent('hashchange'));
+  }
+
+  const SHOWN = { cpm: 'CP/M', lrexos: 'LrexOS' } as const;
+
+  /** 出る側に、失うものを作る（CP/M はディスク、lrexos はファイル）。 */
+  function makeLoss(shell: Shell, startIn: OsKind): Made {
+    const made = (startIn === 'cpm' ? shell.cpm : shell.lrexos).made[0]!;
+    if (startIn === 'cpm') {
+      dirtyDisk(made);
+    } else {
+      changeFiles(made);
+    }
+    return made;
+  }
+
+  /** URL の確かめの文（失うものを添える）。 */
+  function codeText(startIn: OsKind): string {
+    return startIn === 'cpm' ? t.mode.withDiskLoss(t.mode.switchForCode) : t.mode.withFilesLoss(t.mode.switchForCode);
+  }
+
+  it.each(['leave', 'sample'] as const)(
+    'lrexos: 古い確かめ（%s）で押して確かめ直しになるときも、後に届いた URL の確かめを上書きしない（4B10-M01）',
+    async (kind) => {
+      const shell = await renderShell({ startIn: 'lrexos' });
+      const made = makeLoss(shell, 'lrexos');
+      if (kind === 'leave') {
+        fireEvent.click(modeButton(t.mode.standard));
+      } else {
+        fireEvent.change(screen.getByRole('combobox', { name: t.sampleSelect.label }), { target: { value: LED.id } });
+      }
+      const old = within(leaveDialog()!).getByRole('button', {
+        name: kind === 'leave' ? t.mode.backToStandard : t.mode.switchAndOpen,
+      });
+      // 古い確かめで押すと、確かめ直しになる（確かめを出した後に、ファイルが変わった）。
+      changeFiles(made, '/b.txt');
+      const href = await codeHref();
+      act(() => {
+        setHash(href);
+        old.click();
+      });
+      await settle();
+      expect(pressedMode()).toEqual(['LrexOS']);
+      expect(confirmText(leaveDialog()!)).toBe(codeText('lrexos'));
+      fireEvent.click(within(leaveDialog()!).getByRole('button', { name: t.mode.switchAndOpen }));
+      await settle();
+      expect(pressedMode()).toEqual([t.mode.standard]);
+      expect(made.disposals).toBe(1);
+    },
+  );
+
+  it.each(['cpm', 'lrexos'] as const)(
+    '%s: 標準モードへ戻る確かめを「やめる」と、描き直す前の古い「標準モードへ戻る」で押しても戻らない（4B10-M02）',
+    async (startIn) => {
+      const shell = await renderShell({ startIn });
+      const made = makeLoss(shell, startIn);
+      fireEvent.click(modeButton(t.mode.standard));
+      const back = within(leaveDialog()!).getByRole('button', { name: t.mode.backToStandard });
+      const cancel = within(leaveDialog()!).getByRole('button', { name: t.mode.cancel });
+      act(() => {
+        cancel.click();
+        back.click();
+      });
+      await settle();
+      expect(pressedMode()).toEqual([SHOWN[startIn]]);
+      expect(leaveDialog()).toBeNull();
+      expect(made.disposals).toBe(0);
+      // 確かめ直して押せば、戻る（新しい確かめの番号は、今のもの）。
+      fireEvent.click(modeButton(t.mode.standard));
+      fireEvent.click(within(leaveDialog()!).getByRole('button', { name: t.mode.backToStandard }));
+      await settle();
+      expect(pressedMode()).toEqual([t.mode.standard]);
+      expect(made.disposals).toBe(1);
+    },
+  );
+
+  it.each(['cpm', 'lrexos'] as const)(
+    '%s: サンプルの確かめを「やめる」と、描き直す前の古い確かめで押しても開かない（4B10-M02）',
+    async (startIn) => {
+      const shell = await renderShell({ startIn });
+      const made = (startIn === 'cpm' ? shell.cpm : shell.lrexos).made[0]!;
+      fireEvent.change(screen.getByRole('combobox', { name: t.sampleSelect.label }), { target: { value: LED.id } });
+      const open = within(leaveDialog()!).getByRole('button', { name: t.mode.switchAndOpen });
+      const cancel = within(leaveDialog()!).getByRole('button', { name: t.mode.cancel });
+      act(() => {
+        cancel.click();
+        open.click();
+      });
+      await settle();
+      expect(pressedMode()).toEqual([SHOWN[startIn]]);
+      expect(leaveDialog()).toBeNull();
+      expect(made.disposals).toBe(0);
+    },
+  );
+
+  it.each(['cpm', 'lrexos'] as const)(
+    '%s: URL のソースが消えた後に、描き直す前の古い URL の確かめで押しても戻らない（4B10-M02）',
+    async (startIn) => {
+      const shell = await renderShell({ startIn });
+      const made = (startIn === 'cpm' ? shell.cpm : shell.lrexos).made[0]!;
+      const href = await codeHref();
+      act(() => setHash(href));
+      await settle();
+      const open = within(leaveDialog()!).getByRole('button', { name: t.mode.switchAndOpen });
+      act(() => {
+        setHash('/');
+        open.click();
+      });
+      await settle();
+      expect(pressedMode()).toEqual([SHOWN[startIn]]);
+      expect(leaveDialog()).toBeNull();
+      expect(made.disposals).toBe(0);
+    },
+  );
+
+  it.each(['cpm', 'lrexos'] as const)(
+    '%s: 古い確かめの「やめる」は、後に届いた URL の確かめを閉じず、その番号も古くしない（4B10-M02）',
+    async (startIn) => {
+      const shell = await renderShell({ startIn });
+      const made = makeLoss(shell, startIn);
+      fireEvent.click(modeButton(t.mode.standard));
+      const cancel = within(leaveDialog()!).getByRole('button', { name: t.mode.cancel });
+      const href = await codeHref();
+      act(() => {
+        setHash(href);
+        cancel.click();
+      });
+      await settle();
+      expect(confirmText(leaveDialog()!)).toBe(codeText(startIn));
+      fireEvent.click(within(leaveDialog()!).getByRole('button', { name: t.mode.switchAndOpen }));
+      await settle();
+      expect(pressedMode()).toEqual([t.mode.standard]);
+      expect(made.disposals).toBe(1);
+    },
+  );
+});
+
 describe('子の画面の確かめと、親の要求（LrexOS の画面）', () => {
   it('確かめの間に、URL のソースが届くと、切り替えの確かめをやめて候補を捨て、URL の確かめを出す', async () => {
     const shell = await renderShell({ startIn: 'lrexos' });

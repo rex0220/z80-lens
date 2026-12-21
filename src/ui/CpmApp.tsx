@@ -143,6 +143,15 @@ export function CpmApp({
    * 返った番号は、始めた確かめに覚える（docs/architecture.md S4b-5 (a)）。
    */
   const startLeave = (): number | undefined => modeSwitch?.onLeaveStart();
+  /**
+   * 出している確かめ `shown` を閉じる（やめた）。その番号を ModeShell に返し（閉じた確かめでは、もう戻れない）、
+   * `shown` がまだ出ているときだけ閉じる（描き直す前の古い確かめの「やめる」で、後の要求の確かめを消さない。
+   * docs/architecture.md S4b-5 (a)。4B10-M02）。
+   */
+  const closePending = (shown: PendingSwitch): void => {
+    modeSwitch?.onLeaveCancel(shown.ticket);
+    setPending((current) => (current === shown ? undefined : current));
+  };
 
   /**
    * 何も開かずに、標準モードへ戻る。ディスクに保存していない変更があれば、先に確かめる（帯の「やめる」へ
@@ -166,6 +175,11 @@ export function CpmApp({
       const ticket = startLeave();
       setPending({ kind: 'code', ticket });
       return;
+    }
+    // 出していた URL の確かめの番号を返す（後の要求があれば、ModeShell は何もしない）。閉じるのは、描き直す前に
+    // 届いた URL の確かめも含めて、今の URL の確かめ（`#code=` が、もう無い）。
+    if (pending?.kind === 'code') {
+      modeSwitch?.onLeaveCancel(pending.ticket);
     }
     setPending((current) => (current?.kind === 'code' ? undefined : current));
   };
@@ -201,7 +215,11 @@ export function CpmApp({
               <CpmSampleSelect
                 pendingId={pending?.kind === 'sample' ? pending.id : undefined}
                 onPendingIdChange={(id) => {
-                  setPending(id === undefined ? undefined : { kind: 'sample', id, ticket: startLeave() });
+                  if (id !== undefined) {
+                    setPending({ kind: 'sample', id, ticket: startLeave() });
+                  } else if (pending?.kind === 'sample') {
+                    closePending(pending);
+                  }
                 }}
                 onOpen={(id) => onLeave({ kind: 'sample', id }, pending?.kind === 'sample' ? pending.ticket : undefined)}
                 diskDirty={diskDirty}
@@ -232,7 +250,7 @@ export function CpmApp({
             focusRequest={pending.kind === 'leave' ? pending.request : undefined}
             onOpen={() => onLeave({ kind: pending.kind === 'code' ? 'code' : 'plain' }, pending.ticket)}
             onCancel={() => {
-              setPending(undefined);
+              closePending(pending);
               // 利用者が押して出した帯をやめたら、押したボタンへフォーカスを戻す。1 画面の並びで、ボタンが
               // 見えていない置き場所の中にあれば（帯を出した後に、別のタブを選んだ）、その置き場所を選んでから戻す。
               const opener = leaveOpener.current;

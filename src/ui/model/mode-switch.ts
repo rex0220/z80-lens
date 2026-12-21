@@ -46,6 +46,11 @@ export interface ModeSwitchControl {
    * やめる。返す番号を、標準モードへ戻るとき（`onLeave`）に添える。
    */
   readonly onLeaveStart: () => number;
+  /**
+   * 標準モードへ戻る確かめを閉じた（やめる・サンプルの選択を戻す・URL のソースが消える）。`ticket` は、その確かめの
+   * 番号。今の番号なら、番号を進める（閉じた確かめでは、もう戻れない）。後の要求があれば、何もしない（4B10-M02）。
+   */
+  readonly onLeaveCancel: (ticket: number | undefined) => void;
 }
 
 /** 確かめを出した時に見た、lrexos モードのファイルの状態。 */
