@@ -180,20 +180,28 @@ describe('取り込んだ成果物（os/lrexos/）とマニフェスト', () => 
     expect(readdirSync(join(ROOT_DIR, 'os')).filter((name) => name.startsWith('lrexos.'))).toEqual([]);
   });
 
-  it('README.md の版とコミットは、マニフェストと同じ（英・日の両方。ほかの版・コミットを書いていない。4B1-m05）', () => {
-    const text = readBytes('README.md').toString('utf8');
-    const lines = text.split('\n');
-    expect(lines).toContain(`| LrexOS version | ${MANIFEST.version} |`);
-    expect(lines).toContain(`| LrexOS commit | \`${MANIFEST.commit}\` |`);
-    expect(lines).toContain(`| Built with | SDCC ${MANIFEST.sdcc} (\`make dist\` in the LrexOS repository) |`);
-    expect(lines).toContain(`- 版: ${MANIFEST.version}`);
-    expect(lines).toContain(`- コミット: \`${MANIFEST.commit}\``);
-    expect(lines).toContain(`- ビルド: SDCC ${MANIFEST.sdcc}（LrexOS のリポジトリの \`make dist\`）`);
-    // 古い版・コミットが残っていない（16 進の 7 文字以上の語と、数.数.数 は、マニフェストの値だけ）
-    const hexWords = text.match(/(?<![0-9A-Za-z])[0-9a-f]{7,}(?![0-9A-Za-z])/g) ?? [];
-    expect(new Set(hexWords)).toEqual(new Set([MANIFEST.commit]));
-    const versions = text.match(/(?<![0-9.])[0-9]+\.[0-9]+\.[0-9]+(?![0-9.])/g) ?? [];
+  it('README.md の版・コミット・SDCC の版は、マニフェストと同じ（英・日の欄のそれぞれに 1 回だけ。4B1-m05・4B17-m04）', () => {
+    // 改行は、CRLF・CR の作業コピーでも同じに読む。
+    const text = readBytes('README.md').toString('utf8').replace(/\r\n?/g, '\n');
+    const fields: readonly (readonly [RegExp, string])[] = [
+      [/^\| LrexOS version \| (.*) \|$/gm, MANIFEST.version],
+      [/^\| LrexOS commit \| `(.*)` \|$/gm, MANIFEST.commit],
+      [/^\| Built with \| SDCC (\S+) \(`make dist` in the LrexOS repository\) \|$/gm, MANIFEST.sdcc],
+      [/^- 版: (.*)$/gm, MANIFEST.version],
+      [/^- コミット: `(.*)`$/gm, MANIFEST.commit],
+      [/^- ビルド: SDCC (\S+)（LrexOS のリポジトリの `make dist`）$/gm, MANIFEST.sdcc],
+    ];
+    for (const [pattern, value] of fields) {
+      expect([...text.matchAll(pattern)].map((match) => match[1]), String(pattern)).toEqual([value]);
+    }
+    // 補助: 欄のほかにも、古い版・コミットを書いていない。版は 数.数.数（前の v・後ろの文の終わりの . は付いてよい）、
+    // コミットは 16 進の 7〜40 文字で、英字を含む語（大文字も。数字だけの語は、ふつうの数として除く）。
+    const versions = text.match(/(?<![\d.])\d+\.\d+\.\d+(?!\d|\.\d)/g) ?? [];
     expect(new Set(versions)).toEqual(new Set([MANIFEST.version, MANIFEST.sdcc]));
+    const hashes = (text.match(/(?<![0-9A-Za-z])[0-9A-Fa-f]{7,40}(?![0-9A-Za-z])/g) ?? []).filter((word) =>
+      /[A-Fa-f]/.test(word),
+    );
+    expect(new Set(hashes.map((word) => word.toLowerCase()))).toEqual(new Set([MANIFEST.commit]));
   });
 });
 

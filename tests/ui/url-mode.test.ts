@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { MODE_PARAM, hasCodeHash, openStartupMode, planStartupMode, withoutHash } from '../../src/ui/url-mode';
+import { lrexosBench, withFailedAllocation } from '../helpers/lrexos-workbench';
 
 // URL で渡すボードのモード（`?mode=cpm`。docs/architecture.md S3b-8 (c)）。
 
@@ -175,6 +176,28 @@ describe('起動のときのモード: lrexos', () => {
     );
     expect(result).toEqual({ cpm: undefined, notice: 'lrexosLoadFailed' });
     expect(reported).toEqual([failure]);
+  });
+
+  it('履歴の確保に失敗して Workbench を作れなければ、読めないときと同じ（標準モードと lrexosLoadFailed。S4b-8。4B17-M05）', async () => {
+    const reported: unknown[] = [];
+    // 本物の loadLrexos と同じく async（構築の例外は、断られた Promise になる）。
+    const loadLrexos = async () => {
+      await Promise.resolve();
+      return withFailedAllocation(() => lrexosBench().workbench);
+    };
+    const result = await openStartupMode(
+      `${BASE}?mode=lrexos`,
+      () => Promise.resolve('cpm'),
+      (error) => reported.push(error),
+      loadLrexos,
+    );
+    expect(result).toEqual({ cpm: undefined, notice: 'lrexosLoadFailed' });
+    expect(reported).toHaveLength(1);
+    expect(reported[0]).toBeInstanceOf(RangeError);
+    expect(String(reported[0])).toContain('Array buffer allocation failed');
+    // 戻した後は、作れる（もとの Uint16Array に戻っている）。
+    expect(Uint16Array.name).toBe('Uint16Array');
+    expect(lrexosBench().workbench.getSnapshot().mode).toBe('lrexos');
   });
 
   it('lrexos モードの部品を読む関数が無ければ、読めないときと同じ（知らせと、report に理由）', async () => {

@@ -103,6 +103,32 @@ export function lrexosBench(os: ProgramImage = programImage(loopBytes())): Lrexo
   return { workbench, clock, hooks, fs, kit };
 }
 
+/** `withFailedAllocation` が断る、型付き配列の長さ（要素の数）。lrexos モードの履歴の最初の配列は、これより大きい。 */
+export const FAILED_ALLOCATION_LENGTH = 1_000_000;
+
+/**
+ * `action` の間だけ、`FAILED_ALLOCATION_LENGTH` 以上の長さの `Uint16Array` を作ると、ブラウザが確保に失敗したときと
+ * 同じ `RangeError`（`Array buffer allocation failed`）を投げるようにする（lrexos モードの履歴の確保の失敗を起こす。
+ * docs/architecture.md S4b-8・4B17-M05）。終わったら、もとに戻す。
+ */
+export function withFailedAllocation<T>(action: () => T): T {
+  const original = globalThis.Uint16Array;
+  globalThis.Uint16Array = new Proxy(original, {
+    construct(target, args: unknown[], newTarget) {
+      const [length] = args;
+      if (typeof length === 'number' && length >= FAILED_ALLOCATION_LENGTH) {
+        throw new RangeError('Array buffer allocation failed');
+      }
+      return Reflect.construct(target, args, newTarget) as object;
+    },
+  });
+  try {
+    return action();
+  } finally {
+    globalThis.Uint16Array = original;
+  }
+}
+
 /**
  * 履歴の記録に、変化を足す（いちばん新しい記録に付く）。履歴の、公開でない入口を使う
  * （tests/core/board/lrexos-mode.test.ts・tests/helpers/host-fs-device.ts の `plantFailingUndo` と同じやり方）。

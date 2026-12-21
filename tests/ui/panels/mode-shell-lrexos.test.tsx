@@ -14,7 +14,7 @@ import { buildLrexosKit } from '../../../src/ui/model/lrexos-kit';
 import { Workbench } from '../../../src/ui/model/workbench';
 import { FakeClock } from '../../helpers/fake-clock';
 import { utf8 } from '../../helpers/host-fs';
-import { lrexosBench } from '../../helpers/lrexos-workbench';
+import { lrexosBench, withFailedAllocation } from '../../helpers/lrexos-workbench';
 import type { LrexosBench } from '../../helpers/lrexos-workbench';
 
 // 3 つのモードの切り替え（docs/architecture.md S4b-5 (a)・S4b-9 (a) の「画面」）。本物の Workbench（CP/M は本物の OS、
@@ -1094,6 +1094,54 @@ describe('読み込めなかった知らせ（行き先と今のモードの 4 �
     await waitFor(() => expect(modeNotice()?.getAttribute('data-mode-notice')).toBe('lrexosLoadFailed'));
     expect(pressedMode()).toEqual([t.mode.standard]);
     expect(shell.reported).toHaveLength(1);
+  });
+});
+
+describe('履歴の確保に失敗したとき（S4b-8。4B17-M05）', () => {
+  it('lrexos モードの Workbench を作れない（履歴の配列の確保が RangeError）と、読めないときと同じ。標準モードのまま、選び直すと入れる', async () => {
+    const standard = new Workbench({ clock: new FakeClock(), assembler: createAsm80Adapter() });
+    expect((await standard.loadSource(LED.source)).status).toBe('loaded');
+    const standardReset = vi.spyOn(standard, 'reset');
+    const standardDispose = vi.spyOn(standard, 'dispose');
+    let failing = true;
+    let built = 0;
+    // 本物の loadLrexos と同じく async（構築の例外は、断られた Promise になる）。
+    const loadLrexos = async (): Promise<Workbench> => {
+      await Promise.resolve();
+      const workbench = failing ? withFailedAllocation(() => lrexosBench().workbench) : lrexosBench().workbench;
+      built += 1;
+      return workbench;
+    };
+    const reported: unknown[] = [];
+    render(
+      <StrictMode>
+        <ModeShell
+          standard={standard}
+          initialLang="ja"
+          loadCpm={() => Promise.reject(new Error('not used'))}
+          loadLrexos={loadLrexos}
+          initialLrexos={{ workbench: undefined }}
+          report={(error) => reported.push(error)}
+        />
+      </StrictMode>,
+    );
+    fireEvent.click(modeButton('LrexOS'));
+    await waitFor(() => expect(modeNotice()?.getAttribute('data-mode-notice')).toBe('lrexosLoadFailed'));
+    expect(built).toBe(0);
+    expect(pressedMode()).toEqual([t.mode.standard]);
+    expect(reported).toHaveLength(1);
+    expect(reported[0]).toBeInstanceOf(RangeError);
+    expect(String(reported[0])).toContain('Array buffer allocation failed');
+    // 標準モードの Workbench は、Reset も捨てもしない（載せたプログラムが、そのまま残る）。
+    expect(standardReset).not.toHaveBeenCalled();
+    expect(standardDispose).not.toHaveBeenCalled();
+    expect(standard.getSnapshot().mode).toBe('standard');
+    // 確保できるようになれば、選び直して入れる。
+    failing = false;
+    fireEvent.click(modeButton('LrexOS'));
+    await waitFor(() => expect(pressedMode()).toEqual(['LrexOS']));
+    expect(built).toBe(1);
+    expect(modeNotice()).toBeNull();
   });
 });
 
