@@ -28,6 +28,36 @@ const BROKEN = [0x00, 0x00, 0x00, 0x00, 0x44, 0x10, 0x82, 0xEE];
 const BLANK = [0, 0, 0, 0, 0, 0, 0, 0];
 const DIGITS = [0x3F, 0x06, 0x5B, 0x4F, 0x66, 0x6D, 0x7D, 0x07, 0x7F, 0x6F];
 
+/**
+ * 文字の表（`FONT`）の、期待する形。ソースの表とは別に、点の並びで持つ（表の取り違えも見つけるため）。
+ * 5 × 7 の点を、8 × 8 の枠の列 1〜5・行 0〜6 に置く。番号は、0〜9 の数字、10 = "/"、11 = "+"、12 = "P"、13 = "T"。
+ */
+const FONT_ART: readonly (readonly string[])[] = [
+  ['.###.', '#...#', '#...#', '#...#', '#...#', '#...#', '.###.'],
+  ['..#..', '.##..', '..#..', '..#..', '..#..', '..#..', '.###.'],
+  ['.###.', '#...#', '....#', '...#.', '..#..', '.#...', '#####'],
+  ['####.', '....#', '....#', '.###.', '....#', '....#', '####.'],
+  ['...#.', '..##.', '.#.#.', '#..#.', '#####', '...#.', '...#.'],
+  ['#####', '#....', '####.', '....#', '....#', '#...#', '.###.'],
+  ['..##.', '.#...', '#....', '####.', '#...#', '#...#', '.###.'],
+  ['#####', '....#', '...#.', '..#..', '.#...', '.#...', '.#...'],
+  ['.###.', '#...#', '#...#', '.###.', '#...#', '#...#', '.###.'],
+  ['.###.', '#...#', '#...#', '.####', '....#', '...#.', '.##..'],
+  ['....#', '...#.', '...#.', '..#..', '.#...', '.#...', '#....'],
+  ['.....', '..#..', '..#..', '#####', '..#..', '..#..', '.....'],
+  ['####.', '#...#', '#...#', '####.', '#....', '#....', '#....'],
+  ['#####', '..#..', '..#..', '..#..', '..#..', '..#..', '..#..'],
+];
+
+/** `FONT_ART` の `index` 番目を、8 バイトの絵にしたもの。 */
+function glyph(index: number): number[] {
+  const rows = FONT_ART[index];
+  if (rows === undefined) {
+    throw new Error(`No character ${index}`);
+  }
+  return [...rows.map((row) => Number.parseInt(row.replaceAll('.', '0').replaceAll('#', '1'), 2) << 2), 0x00];
+}
+
 function dotsOf(bytes: readonly number[]): number {
   return bytes.reduce((sum, byte) => sum + byte.toString(2).replaceAll('0', '').length, 0);
 }
@@ -52,6 +82,7 @@ const REST = equ('REST');
 const ROUND = equ('ROUND');
 const HOLD = equ('HOLD');
 const BLINK = equ('BLINK');
+const KEYS = equ('KEYS');
 const CHARS = { SLASH: equ('SLASH'), PLUS: equ('PLUS'), P: equ('LETP'), T: equ('LETT') } as const;
 const VARS = {
   DISHX: equ('DISHX'),
@@ -66,9 +97,6 @@ const VARS = {
   STARS: equ('STARS'),
   SCORE: equ('SCORE'),
 } as const;
-/** 変数の最後の番地（SCORE は 2 バイト）。 */
-const LAST_VARIABLE = VARS.SCORE + 1;
-
 /** 星が着く行の、1 つ上（効果の絵を描く行）。 */
 const EFFECT_ROW = LANDY - 1;
 
@@ -79,7 +107,18 @@ interface Game {
   tStates: number;
   /** 一番深いスタックの位置。 */
   lowestSp: number;
+  /** 書いてよい場所（変数・画面・スタック）の外への書き込みの番地。 */
+  readonly strayWrites: number[];
+  /** キーのポートを読んだ回数。 */
+  keyReads: number;
 }
+
+/** 書いてよい場所（設計 SC-3 (f) の変数、画面、RAM の一番上の 16 バイトのスタック）。 */
+const WRITABLE: readonly (readonly [number, number])[] = [
+  [0x4000, 0x400B],
+  [0xF000, 0xF3FF],
+  [0xFFF0, 0xFFFF],
+];
 
 async function boot(historyCapacity?: number): Promise<Game> {
   const result = await assembler.assemble(SOURCE);
@@ -88,7 +127,7 @@ async function boot(historyCapacity?: number): Promise<Game> {
   }
   const board = new Board(historyCapacity === undefined ? {} : { historyCapacity });
   board.loadProgram({ segments: result.program.segments, entry: result.program.entry });
-  return { board, program: result.program, tStates: 0, lowestSp: 0x10000 };
+  return { board, program: result.program, tStates: 0, lowestSp: 0x10000, strayWrites: [], keyReads: 0 };
 }
 
 /** ラベルの付いた行の番地（命令でもデータでも）。 */
@@ -107,6 +146,12 @@ function step(game: Game): void {
     throw new Error(`Unimplemented instruction at 0x${result.pc.toString(16)}`);
   }
   game.tStates += result.tStates;
+  for (const { address, status } of result.memoryWrites) {
+    if (status !== 'written' || !WRITABLE.some(([from, to]) => address >= from && address <= to)) {
+      game.strayWrites.push(address);
+    }
+  }
+  game.keyReads += result.ioEvents.filter(({ direction, port }) => direction === 'in' && port === KEYS).length;
   const sp = game.board.cpu.getState().SP;
   // 0 は「空」（最初の PUSH で 0xFFFE になる）。
   if (sp !== 0) {
@@ -154,10 +199,14 @@ function variable(game: Game, name: keyof typeof VARS): number {
   return peek(game, VARS[name]);
 }
 
-/** 点の合計（BCD の 4 桁を、ふつうの数にしたもの）。 */
+/** 点の合計（BCD の 4 桁を、ふつうの数にしたもの）。どの桁も 0〜9 でなければ、失敗にする。 */
 function points(game: Game): number {
   const bcd = peek(game, VARS.SCORE) | (peek(game, VARS.SCORE + 1) << 8);
-  return Number.parseInt(bcd.toString(16), 10);
+  const digits = [12, 8, 4, 0].map((shift) => (bcd >> shift) & 0x0F);
+  if (digits.some((digit) => digit > 9)) {
+    throw new Error(`SCORE is not BCD: 0x${bcd.toString(16).padStart(4, '0')}`);
+  }
+  return digits.reduce((sum, digit) => sum * 10 + digit, 0);
 }
 
 /** 画面の (column × 8, row) から、8 × 8 の絵を読む。 */
@@ -170,25 +219,25 @@ function pictures(game: Game, from: number, row: number, count: number): number[
   return Array.from({ length: count }, (_, index) => picture(game, from + index, row));
 }
 
-/** 文字の表（`FONT`）の `index` 番目の絵。 */
-function glyph(game: Game, index: number): number[] {
+/** ソースの文字の表（`FONT`。ROM）の `index` 番目の絵。 */
+function romGlyph(game: Game, index: number): number[] {
   const font = addressOf(game, 'FONT');
   return BLANK.map((_, row) => peek(game, font + index * 8 + row));
 }
 
 /** 2 桁の数の、2 つの文字の絵。 */
-function twoDigits(game: Game, value: number): number[][] {
-  return [glyph(game, Math.floor(value / 10) % 10), glyph(game, value % 10)];
+function twoDigits(value: number): number[][] {
+  return [glyph(Math.floor(value / 10) % 10), glyph(value % 10)];
 }
 
 /** 「★ 受けた数 / 星の数」の 6 つの絵。 */
-function countLine(game: Game, caught: number, stars: number): number[][] {
-  return [STAR, ...twoDigits(game, caught), glyph(game, CHARS.SLASH), ...twoDigits(game, stars)];
+function countLine(caught: number, stars: number): number[][] {
+  return [STAR, ...twoDigits(caught), glyph(CHARS.SLASH), ...twoDigits(stars)];
 }
 
 /** 「PT 合計（4 桁）」の 6 つの絵。 */
-function pointsLine(game: Game, total: number): number[][] {
-  return [glyph(game, CHARS.P), glyph(game, CHARS.T), ...twoDigits(game, Math.floor(total / 100)), ...twoDigits(game, total % 100)];
+function pointsLine(total: number): number[][] {
+  return [glyph(CHARS.P), glyph(CHARS.T), ...twoDigits(Math.floor(total / 100)), ...twoDigits(total % 100)];
 }
 
 /** 画面の、点いている点の数（`fromRow` 行目から下だけ）。 */
@@ -280,6 +329,17 @@ function pointsFor(inRow: number): number {
   return Math.min(inRow, 9) * 10;
 }
 
+/** `plan` の順に、受け皿を星の列（true）か隣の列（false）へ動かして、星を着かせる。着くごとの結果を返す。 */
+function play(game: Game, plan: readonly boolean[]): ('frame' | 'over')[] {
+  return plan.map((catchIt) => {
+    aim(game, catchIt);
+    return untilLanded(game);
+  });
+}
+
+/** 10 個の星を、どれも 9 個目まで「frame」、10 個目で「over」になる結果の並び。 */
+const TEN_STARS = [...Array.from({ length: 9 }, () => 'frame'), 'over'];
+
 describe('流れ星キャッチ: 始める前', () => {
   it('画面の中央に星を 1 つ描いて、A を待つ（LED と 7 セグメントは消えたまま）', async () => {
     const game = await boot();
@@ -366,19 +426,32 @@ describe('流れ星キャッチ: 始める', () => {
   it('1 回遊び終えるまで、変数・画面・スタックのほかには書かない。スタックは一番上の 16 バイトまで', async () => {
     const game = await boot();
     start(game);
-    // 受ける・のがすの両方を通って、終わりの画面まで。
-    let catchIt = true;
-    while (untilLandedAiming(game, catchIt) === 'frame') {
-      catchIt = !catchIt;
+    // 受ける・のがすを交互に。3 つめをのがす 6 個目で終わる（終わらなければ、10 個までで失敗にする）。
+    const landed: string[] = [];
+    for (let star = 1; star <= 10 && landed.at(-1) !== 'over'; star++) {
+      landed.push(untilLandedAiming(game, star % 2 === 1));
     }
+    expect(landed).toEqual(['frame', 'frame', 'frame', 'frame', 'frame', 'over']);
     expect(game.board.cpu.pc).toBe(addressOf(game, 'WAITA'));
-    for (let address = LAST_VARIABLE + 1; address < SCREEN_START; address++) {
-      expect(peek(game, address), `0x${address.toString(16)}`).toBe(0x00);
-    }
-    for (let address = SCREEN_START + SCREEN_SIZE; address < 0xFFF0; address++) {
-      expect(peek(game, address), `0x${address.toString(16)}`).toBe(0x00);
-    }
+    // 命令ごとの書き込みを見る（書いてから 0 に戻したもの・0 を書いたものも数える）。
+    expect(game.strayWrites).toEqual([]);
     expect(game.lowestSp).toBeGreaterThanOrEqual(0xFFF0);
+  });
+
+  it('変数の番地は、設計（SC-3 (f)）の表のとおり', () => {
+    expect(VARS).toEqual({
+      DISHX: 0x4000,
+      STARX: 0x4001,
+      STARY: 0x4002,
+      COMBO: 0x4003,
+      LIVES: 0x4004,
+      SPEED: 0x4005,
+      COOL: 0x4006,
+      SEED: 0x4007,
+      CAUGHT: 0x4008,
+      STARS: 0x4009,
+      SCORE: 0x400A,
+    });
   });
 
   /** 受け皿を狙って動かしてから、星が着くまで進める。 */
@@ -464,15 +537,24 @@ describe('流れ星キャッチ: 点と数', () => {
     for (let caught = 1; caught <= 10; caught++) {
       expect(variable(game, 'STARX'), `star ${caught}`).toBe(seed >> 4);
       moveDishTo(game, seed >> 4);
-      const landed = untilLanded(game);
       total += pointsFor(caught);
+      if (caught < 10) {
+        expect(untilLanded(game)).toBe('frame');
+      } else {
+        // 10 個目の効果: ★10/10、+90、LED 8 つ。その後に、終わりの画面へ進む。
+        untilPause(game);
+        expect(pictures(game, 5, 0, 6)).toEqual(countLine(10, 10));
+        const from = Math.min(Math.max(variable(game, 'DISHX') - 1, 0), 13);
+        expect(pictures(game, from, EFFECT_ROW - 8, 3)).toEqual([glyph(CHARS.PLUS), glyph(9), glyph(0)]);
+        expect(game.board.leds.value).toBe(0xFF);
+        expect(runTo(game, ['FRAME', 'WAITA'], { shrink: true })).toBe('WAITA');
+      }
       expect(points(game), `star ${caught}`).toBe(total);
       expect(segments(game), `star ${caught}`).toEqual(shown(total));
       expect(variable(game, 'COMBO')).toBe(Math.min(caught, 9));
       expect(variable(game, 'CAUGHT')).toBe(Number.parseInt(String(caught), 16));
       expect(variable(game, 'STARS')).toBe(Number.parseInt(String(caught), 16));
       expect(variable(game, 'SPEED')).toBe(SLOW - STEP * caught);
-      expect(landed).toBe(caught < 10 ? 'frame' : 'over');
       seed = nextSeed(seed);
       if (caught < 10) {
         expect(variable(game, 'SEED')).toBe(seed);
@@ -480,6 +562,11 @@ describe('流れ星キャッチ: 点と数', () => {
     }
     expect(total).toBe(540);
     expect(game.board.leds.value).toBe(0x07);
+    // 終わりの画面: ★10/10・PT0540（受けた数の十の位も出る）。ほかには何も無い。
+    expect(pictures(game, 5, 16, 6)).toEqual(countLine(10, 10));
+    expect(pictures(game, 5, 32, 6)).toEqual(pointsLine(540));
+    expect(litDots(game)).toBe(dotsOf(countLine(10, 10).flat()) + dotsOf(pointsLine(540).flat()));
+    expect(game.board.cpu.getState().SP).toBe(0x0000);
   });
 
   it('のがすと、続けた数が 0 に戻り、次に受けると +10 から', async () => {
@@ -532,15 +619,15 @@ describe('流れ星キャッチ: 効果', () => {
     moveDishTo(game, 0);
     untilPause(game);
     expect(game.board.cpu.getState().B).toBe(HOLD);
-    expect(pictures(game, 5, 0, 6)).toEqual(countLine(game, 1, 1));
+    expect(pictures(game, 5, 0, 6)).toEqual(countLine(1, 1));
     expect(picture(game, 0, EFFECT_ROW)).toEqual(SPARK);
-    expect(pictures(game, 0, EFFECT_ROW - 8, 3)).toEqual([glyph(game, CHARS.PLUS), glyph(game, 1), glyph(game, 0)]);
+    expect(pictures(game, 0, EFFECT_ROW - 8, 3)).toEqual([glyph(CHARS.PLUS), glyph(1), glyph(0)]);
     expect(picture(game, 0, DISHY)).toEqual(DISH);
     expect(game.board.leds.value).toBe(0xFF);
     // 点と 7 セグメントは、止まる前に出し直している。
     expect(segments(game)).toEqual(shown(10));
     // 画面には、受け皿と効果だけ。
-    const effectDots = dotsOf(countLine(game, 1, 1).flat()) + dotsOf(SPARK) + dotsOf([glyph(game, CHARS.PLUS), glyph(game, 1), glyph(game, 0)].flat());
+    const effectDots = dotsOf(countLine(1, 1).flat()) + dotsOf(SPARK) + dotsOf([glyph(CHARS.PLUS), glyph(1), glyph(0)].flat());
     expect(litDots(game)).toBe(DISH_DOTS + effectDots);
 
     expect(runTo(game, ['NEXT'], { shrink: true })).toBe('NEXT');
@@ -558,9 +645,9 @@ describe('流れ星キャッチ: 効果', () => {
     aim(game, true);
     untilPause(game);
     const column = variable(game, 'DISHX');
-    expect(pictures(game, 5, 0, 6)).toEqual(countLine(game, 2, 2));
+    expect(pictures(game, 5, 0, 6)).toEqual(countLine(2, 2));
     const from = Math.min(Math.max(column - 1, 0), 13);
-    expect(pictures(game, from, EFFECT_ROW - 8, 3)).toEqual([glyph(game, CHARS.PLUS), glyph(game, 2), glyph(game, 0)]);
+    expect(pictures(game, from, EFFECT_ROW - 8, 3)).toEqual([glyph(CHARS.PLUS), glyph(2), glyph(0)]);
   });
 
   it.each([
@@ -577,7 +664,7 @@ describe('流れ星キャッチ: 効果', () => {
     moveDishTo(game, column);
     untilPause(game);
     expect(picture(game, column, EFFECT_ROW)).toEqual(SPARK);
-    expect(pictures(game, from, EFFECT_ROW - 8, 3)).toEqual([glyph(game, CHARS.PLUS), glyph(game, 1), glyph(game, 0)]);
+    expect(pictures(game, from, EFFECT_ROW - 8, 3)).toEqual([glyph(CHARS.PLUS), glyph(1), glyph(0)]);
   });
 
   it('のがしたとき: 上に数、着いた所に割れた星。画面が 4 回反転し、消える LED が反転に合わせて点滅する', async () => {
@@ -598,10 +685,10 @@ describe('流れ星キャッチ: 効果', () => {
       { inverted: false, leds: 0x07, b: BLINK },
     ]);
     // 反転していないときの画面: 数・割れた星・受け皿だけ。
-    expect(pictures(game, 5, 0, 6)).toEqual(countLine(game, 0, 1));
+    expect(pictures(game, 5, 0, 6)).toEqual(countLine(0, 1));
     expect(picture(game, 0, EFFECT_ROW)).toEqual(BROKEN);
     expect(picture(game, 1, DISHY)).toEqual(DISH);
-    expect(litDots(game)).toBe(DISH_DOTS + dotsOf(countLine(game, 0, 1).flat()) + dotsOf(BROKEN));
+    expect(litDots(game)).toBe(DISH_DOTS + dotsOf(countLine(0, 1).flat()) + dotsOf(BROKEN));
 
     expect(runTo(game, ['FRAME'], { shrink: true })).toBe('FRAME');
     expect(game.board.leds.value).toBe(0x03);
@@ -654,28 +741,67 @@ describe('流れ星キャッチ: 効果', () => {
     expect(BLINK * 4).toBe(16);
   });
 
-  it('止まっているあいだは、キーを押しても受け皿は動かず、乱数の種も進まない', async () => {
+  it.each([
+    ['受けた', true, 1],
+    ['のがした', false, 4],
+  ])('%sときの止まる間は、キーを押しても読まない（受け皿・休み・乱数の種が変わらない）', async (_name, catchIt, pauses) => {
     const game = await boot();
     start(game);
-    moveDishTo(game, 0);
+    aim(game, catchIt);
     frames(game, REST);
     expect(variable(game, 'COOL')).toBe(0);
-    expect(runTo(game, ['CATCH'], { shrink: true })).toBe('CATCH');
-    const seed = variable(game, 'SEED');
-    game.board.keys.setValue(KEY_RIGHT);
+    expect(runTo(game, [catchIt ? 'CATCH' : 'MISS'], { shrink: true })).toBe(catchIt ? 'CATCH' : 'MISS');
+    const kept = () => ({ dish: variable(game, 'DISHX'), cool: variable(game, 'COOL'), seed: variable(game, 'SEED') });
+    const before = kept();
+    const reads = game.keyReads;
+    // 画面の内側へ向かうキーを押したままにする（読めば、受け皿が動く）。
+    const inward = before.dish < 8 ? KEY_RIGHT : KEY_LEFT;
+    game.board.keys.setValue(inward);
+    for (let pause = 0; pause < pauses; pause++) {
+      untilPause(game);
+      expect(kept(), `pause ${pause + 1}`).toEqual(before);
+    }
     expect(runTo(game, ['NEXT'], { shrink: true })).toBe('NEXT');
-    expect(variable(game, 'DISHX')).toBe(0);
-    expect(variable(game, 'COOL')).toBe(0);
-    expect(variable(game, 'SEED')).toBe(seed);
+    expect(kept()).toEqual(before);
+    expect(game.keyReads).toBe(reads);
     // 効果の後は、すぐに動ける。
     expect(runTo(game, ['FRAME'], { shrink: true })).toBe('FRAME');
     expect(frame(game)).toBe('frame');
-    expect(variable(game, 'DISHX')).toBe(1);
+    expect(variable(game, 'DISHX')).toBe(before.dish + (inward === KEY_RIGHT ? 1 : -1));
+    expect(game.keyReads).toBe(reads + 1);
   });
 
-  it('文字の表: 14 文字は、どれも違う形で、下の 1 行と、左の 1 列・右の 2 列が空（並べても、くっつかない）', async () => {
+  it('2 つめ・3 つめをのがしたときも、消える LED が反転に合わせて点滅し、最後は残りの数になる', async () => {
     const game = await boot();
-    const font = Array.from({ length: 14 }, (_, index) => glyph(game, index));
+    start(game);
+    const blinks: number[][] = [];
+    const after: number[] = [];
+    for (let miss = 1; miss <= 3; miss++) {
+      aim(game, false);
+      const seen: number[] = [];
+      for (let flash = 0; flash < 4; flash++) {
+        untilPause(game);
+        seen.push(game.board.leds.value);
+      }
+      blinks.push(seen);
+      expect(runTo(game, ['FRAME', 'WAITA'], { shrink: true })).toBe(miss < 3 ? 'FRAME' : 'WAITA');
+      after.push(game.board.leds.value);
+    }
+    expect(blinks).toEqual([
+      [0x03, 0x07, 0x03, 0x07],
+      [0x01, 0x03, 0x01, 0x03],
+      [0x00, 0x01, 0x00, 0x01],
+    ]);
+    expect(after).toEqual([0x03, 0x01, 0x00]);
+  });
+
+  it('文字の表: ソースの 14 文字は、テストが点の並びで持つ形と同じ。どれも違う形で、下の 1 行と、左の 1 列・右の 2 列が空（並べても、くっつかない）', async () => {
+    const game = await boot();
+    const font = Array.from({ length: 14 }, (_, index) => glyph(index));
+    expect(Array.from({ length: 14 }, (_, index) => romGlyph(game, index))).toEqual(font);
+    // 表の次は、7 セグメントの形の表（14 文字で終わる）。
+    expect(addressOf(game, 'DIGITS')).toBe(addressOf(game, 'FONT') + 14 * 8);
+    expect([CHARS.SLASH, CHARS.PLUS, CHARS.P, CHARS.T]).toEqual([10, 11, 12, 13]);
     expect(new Set(font.map((rows) => rows.join(','))).size).toBe(14);
     for (const [index, rows] of font.entries()) {
       expect(rows[7], `char ${index}`).toBe(0x00);
@@ -704,10 +830,10 @@ describe('流れ星キャッチ: 終わりと、やり直し', () => {
     const game = await playedOut();
     expect(game.board.leds.value).toBe(0x00);
     expect(segments(game)).toEqual(shown(20));
-    expect(pictures(game, 5, 16, 6)).toEqual(countLine(game, 2, 5));
-    expect(pictures(game, 5, 32, 6)).toEqual(pointsLine(game, 20));
+    expect(pictures(game, 5, 16, 6)).toEqual(countLine(2, 5));
+    expect(pictures(game, 5, 32, 6)).toEqual(pointsLine(20));
     // ほかには何も無い（中央の星も、受け皿も）。
-    const lineDots = dotsOf(countLine(game, 2, 5).flat()) + dotsOf(pointsLine(game, 20).flat());
+    const lineDots = dotsOf(countLine(2, 5).flat()) + dotsOf(pointsLine(20).flat());
     expect(litDots(game)).toBe(lineDots);
     // 呼び出しの途中から来たので、スタックを空にし直している。
     expect(game.board.cpu.getState().SP).toBe(0x0000);
@@ -731,21 +857,53 @@ describe('流れ星キャッチ: 終わりと、やり直し', () => {
     // 点: 10・(のがす)・10・20・(のがす)・10・20・30・40・50。
     expect(points(game)).toBe(190);
     expect(game.board.leds.value).toBe(0x01);
-    expect(pictures(game, 5, 16, 6)).toEqual(countLine(game, 8, 10));
-    expect(pictures(game, 5, 32, 6)).toEqual(pointsLine(game, 190));
+    expect(pictures(game, 5, 16, 6)).toEqual(countLine(8, 10));
+    expect(pictures(game, 5, 32, 6)).toEqual(pointsLine(190));
     expect(variable(game, 'STARS')).toBe(ROUND);
   });
 
-  it('10 個目で 3 つめをのがしたときも、終わりの画面になる（星の数は 10）', async () => {
+  it('9 個受けて 10 個目をのがすと、残りがあっても終わる（★09/10・PT0450・LED 2 つ）', async () => {
     const game = await boot();
     start(game);
-    game.board.memory.write(VARS.LIVES, 0x01);
-    game.board.memory.write(VARS.STARS, 0x09);
-    aim(game, false);
-    expect(untilLanded(game)).toBe('over');
-    expect(game.board.leds.value).toBe(0x00);
-    expect(pictures(game, 5, 16, 6)).toEqual(countLine(game, 0, 10));
+    expect(play(game, [...Array.from({ length: 9 }, () => true), false])).toEqual(TEN_STARS);
+    expect(game.board.leds.value).toBe(0x03);
+    expect(points(game)).toBe(450);
+    expect(pictures(game, 5, 16, 6)).toEqual(countLine(9, 10));
+    expect(pictures(game, 5, 32, 6)).toEqual(pointsLine(450));
     expect(game.board.cpu.getState().SP).toBe(0x0000);
+  });
+
+  it('7 個受けて 3 個のがし、10 個目が 3 つめのときも、終わりの画面は 1 つ（★07/10・PT0280・LED 0）', async () => {
+    const game = await boot();
+    start(game);
+    expect(play(game, [...Array.from({ length: 7 }, () => true), false, false, false])).toEqual(TEN_STARS);
+    expect(game.board.leds.value).toBe(0x00);
+    expect(points(game)).toBe(280);
+    expect(variable(game, 'STARS')).toBe(ROUND);
+    expect(pictures(game, 5, 16, 6)).toEqual(countLine(7, 10));
+    expect(pictures(game, 5, 32, 6)).toEqual(pointsLine(280));
+    expect(litDots(game)).toBe(dotsOf(countLine(7, 10).flat()) + dotsOf(pointsLine(280).flat()));
+    expect(game.board.cpu.getState().SP).toBe(0x0000);
+  });
+
+  it('全部受けて終わった後に A で始めると、点の上の 2 桁・続けた数も 0 に戻り、最初に受けると +10', async () => {
+    const game = await boot();
+    start(game);
+    expect(play(game, Array.from({ length: 10 }, () => true))).toEqual(TEN_STARS);
+    expect(points(game)).toBe(540);
+    expect(variable(game, 'COMBO')).toBe(9);
+    start(game);
+    expect(peek(game, VARS.SCORE)).toBe(0x00);
+    expect(peek(game, VARS.SCORE + 1)).toBe(0x00);
+    for (const name of ['COMBO', 'CAUGHT', 'STARS', 'COOL'] as const) {
+      expect(variable(game, name), name).toBe(0);
+    }
+    expect(segments(game)).toEqual(shown(0));
+    expect(variable(game, 'SPEED')).toBe(SLOW);
+    expect(game.board.leds.value).toBe(0x07);
+    expect(play(game, [true])).toEqual(['frame']);
+    expect(points(game)).toBe(10);
+    expect(variable(game, 'COMBO')).toBe(1);
   });
 
   it('もう一度 A で、新しいゲーム（画面は受け皿だけ、点 0000、LED 3 つ、数と速さは最初に戻る）', async () => {
@@ -969,9 +1127,13 @@ describe('流れ星キャッチ: 履歴', () => {
     expect(before.digits).toEqual(shown(0));
 
     // ここからは、待ちを縮めない（メモリとレジスタを外から書き換えない）で、着くところをまたぐ 3 フレーム。
-    for (let index = 0; index < 3; index++) {
-      expect(frame(game, true)).toBe('frame');
-    }
+    // 2 フレーム目の途中、効果の始め（1 回目の PAUSE の呼び出し）の位置も覚えておく。
+    expect(frame(game, true)).toBe('frame');
+    expect(runTo(game, ['PAUSE'], { viaCall: true, maxSteps: 2_000_000 })).toBe('PAUSE');
+    const midPosition = board.history.position;
+    const mid = seen(game);
+    expect(runTo(game, ['FRAME'], { maxSteps: 2_000_000 })).toBe('FRAME');
+    expect(frame(game, true)).toBe('frame');
     const endPosition = board.history.position;
     const after = seen(game);
     if (caught) {
@@ -993,6 +1155,16 @@ describe('流れ星キャッチ: 履歴', () => {
 
     board.history.seek(startPosition);
     expect(seen(game)).toEqual(before);
+    board.history.seek(midPosition);
+    expect(seen(game)).toEqual(mid);
+    // 効果の途中: 受けたときは LED 8 つときらめき、のがしたときは、反転した画面（いちばん下の行が全部点く）と、消えた LED。
+    if (caught) {
+      expect(mid.leds).toBe(0xFF);
+      expect(picture(game, variable(game, 'DISHX'), EFFECT_ROW)).toEqual(SPARK);
+    } else {
+      expect(mid.leds).toBe(0x03);
+      expect(mid.screen.slice(63 * 16)).toEqual(Array.from({ length: 16 }, () => 0xFF));
+    }
     board.history.seek(endPosition);
     expect(seen(game)).toEqual(after);
 

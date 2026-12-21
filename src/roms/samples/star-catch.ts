@@ -4,8 +4,8 @@ export const starCatch: SampleProgram = {
   id: 'star-catch',
   title: { en: 'Star catch (screen and keys)', ja: '流れ星キャッチ（画面とキー）' },
   description: {
-    en: 'A small game: press A (the Z key) to start, then move the dish with Left and Right to catch the falling stars. A game is 10 stars; catches in a row score more, a miss flashes the screen, and the results are shown at the end. Shows how to draw pictures and numbers on the screen (RAM 0xF000-0xF3FF) and read the keys (port 0x20).',
-    ja: '小さなゲームです。A（Z キー）で始め、左右のキーで受け皿を動かして、落ちてくる星を受けます。1 回は星 10 個。続けて受けるほど点が増え、のがすと画面が光り、終わると結果を出します。画面（RAM 0xF000〜0xF3FF）に絵や数字を描く方法と、キー（ポート 0x20）の読み方を見られます。',
+    en: 'A small game: press A (the Z key) to start, then move the dish with Left and Right to catch the falling stars. Each landing shows how many stars you have caught out of those that have landed; catches in a row score more, and a miss flashes the screen. The game ends after 10 stars or 3 misses, whichever comes first, and shows the results. Shows how to draw pictures and numbers on the screen (RAM 0xF000-0xF3FF) and read the keys (port 0x20).',
+    ja: '小さなゲームです。A（Z キー）で始め、左右のキーで受け皿を動かして、落ちてくる星を受けます。星が着くたびに「受けた数/星の数」を出します。続けて受けるほど点が増え、のがすと画面が光ります。星が 10 個落ちるか、3 つのがすと終わり、結果を出します。画面（RAM 0xF000〜0xF3FF）に絵や数字を描く方法と、キー（ポート 0x20）の読み方を見られます。',
   },
   recommendedSpeedId: '4mhz',
   usesScreen: true,
@@ -54,7 +54,7 @@ STEP:   EQU  2               ; Each catch makes the delay this much shorter
 REST:   EQU  2               ; Frames the dish rests after it moves one column
 ROUND:  EQU  0x10            ; Stars in one game (BCD: 0x10 means 10)
 HOLD:   EQU  10              ; Frames the game stops after a catch
-BLINK:  EQU  4               ; Frames between two flashes after a miss
+BLINK:  EQU  4               ; Frames each screen state is held after a miss
 
 DISHX:  EQU  0x4000          ; Variables (RAM): column of the dish (0-15)
 STARX:  EQU  0x4001          ; Column of the star (0-15)
@@ -246,8 +246,9 @@ MISS:   XOR  A
         LD   C,LANDY-1
         LD   DE,BROKEN
         CALL DRAW            ; ... a broken star where it landed, ...
-        LD   B,4             ; ... and the screen flashes four times. The lost
-MISS1:  PUSH BC              ; LED is off while the screen is inverted
+        LD   B,4             ; ... and FLIP four times: the screen goes inverted,
+MISS1:  PUSH BC              ; back, inverted, back. The lost LED is off while
+                             ; the screen is inverted
         CALL FLIP
         POP  BC
         LD   A,(LIVES)       ; A = the LEDs after the miss
