@@ -11,7 +11,7 @@ import { useWorkbench } from './hooks/use-workbench';
 import type { Lang } from './i18n';
 import type { LeaveCpmRequest } from './CpmApp';
 import { isInPast } from './model/history-view';
-import { recheckFiles, seeFiles } from './model/mode-switch';
+import { closesPending, recheckFiles, seeFiles } from './model/mode-switch';
 import type { ModeSwitchControl, SeenFiles } from './model/mode-switch';
 import type { Workbench } from './model/workbench';
 import { DeviceRow, MemoryRow } from './panels/BoardRows';
@@ -108,10 +108,13 @@ export function LrexosApp({
   const leaveRequests = useRef(0);
   /** 標準モードへ戻る要求を始めた（CpmApp と同じ）。返った番号は、始めた確かめに覚える。 */
   const startLeave = (): number | undefined => modeSwitch?.onLeaveStart();
-  /** 出している確かめ `shown` を閉じる（やめた。CpmApp と同じ。docs/architecture.md S4b-5 (a)。4B10-M02）。 */
+  /**
+   * 出している確かめ `shown` を閉じる（やめた。CpmApp と同じ。docs/architecture.md S4b-5 (a)。4B10-M02）。
+   * `shown` を確かめ直した確かめ（同じ番号）が出ていれば、それも閉じる（番号は、親が古くした。4B11-M01）。
+   */
   const closePending = (shown: PendingSwitch): void => {
     modeSwitch?.onLeaveCancel(shown.ticket);
-    setPending((current) => (current === shown ? undefined : current));
+    setPending((current) => (closesPending(current, shown) ? undefined : current));
   };
   /** 今のファイルの状態（確かめを出す時・押した時に読む。描いた時の値を使わない）。 */
   const filesNow = () => workbench.getSnapshot().files;

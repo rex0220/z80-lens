@@ -53,6 +53,19 @@ export interface ModeSwitchControl {
   readonly onLeaveCancel: (ticket: number | undefined) => void;
 }
 
+/**
+ * 子の画面が確かめ `shown` を閉じるときに、今の確かめ `current` も閉じるか（docs/architecture.md S4b-5 (a)）。
+ * 閉じるのは、`shown` そのものか、それを確かめ直した確かめ（同じ要求。覚えた番号が同じ。番号は、返した時に
+ * 親が古くするので、残すと押しても戻れない。4B11-M01）。後の要求の確かめ（番号が違う）は閉じない（4B10-M02）。
+ * 番号の無い単独の利用（番号は、どれも `undefined`）では、`shown` そのものだけ。
+ */
+export function closesPending<T extends { readonly ticket: number | undefined }>(
+  current: T | undefined,
+  shown: T,
+): boolean {
+  return current === shown || (shown.ticket !== undefined && current?.ticket === shown.ticket);
+}
+
 /** 確かめを出した時に見た、lrexos モードのファイルの状態。 */
 export interface SeenFiles {
   /** 確かめの文に書いた、失うもの。変更が無かったなら undefined。 */

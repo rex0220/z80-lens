@@ -11,6 +11,7 @@ import { useWorkbench } from './hooks/use-workbench';
 import type { Lang } from './i18n';
 import type { SentProgram } from './model/com-image';
 import { isInPast } from './model/history-view';
+import { closesPending } from './model/mode-switch';
 import type { ModeSwitchControl } from './model/mode-switch';
 import type { Workbench } from './model/workbench';
 import { DeviceRow, MemoryRow } from './panels/BoardRows';
@@ -145,12 +146,12 @@ export function CpmApp({
   const startLeave = (): number | undefined => modeSwitch?.onLeaveStart();
   /**
    * 出している確かめ `shown` を閉じる（やめた）。その番号を ModeShell に返し（閉じた確かめでは、もう戻れない）、
-   * `shown` がまだ出ているときだけ閉じる（描き直す前の古い確かめの「やめる」で、後の要求の確かめを消さない。
-   * docs/architecture.md S4b-5 (a)。4B10-M02）。
+   * `shown`（同じ要求の確かめを含む。`closesPending`）がまだ出ているときだけ閉じる（描き直す前の古い確かめの
+   * 「やめる」で、後の要求の確かめを消さない。docs/architecture.md S4b-5 (a)。4B10-M02・4B11-M01）。
    */
   const closePending = (shown: PendingSwitch): void => {
     modeSwitch?.onLeaveCancel(shown.ticket);
-    setPending((current) => (current === shown ? undefined : current));
+    setPending((current) => (closesPending(current, shown) ? undefined : current));
   };
 
   /**

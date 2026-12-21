@@ -646,6 +646,8 @@ describe('子の画面の確かめは、自分の番号で確定する（4B9-C02
       await settle();
       expect(pressedMode()).toEqual([t.mode.standard]);
       expect(made.disposals).toBe(1);
+      // URL のソースを開いた（標準モードのエディタに入る。4B11-m02）。
+      await waitFor(() => expect(shell.standard.getSnapshot().source).toBe('NOP\n'));
     },
   );
 
@@ -672,7 +674,7 @@ describe('子の画面の確かめは、自分の番号で確定する（4B9-C02
   );
 });
 
-describe('子の画面の確かめの有効な間（閉じた確かめ・古い確かめ。4B10-M01・M02）', () => {
+describe('子の画面の確かめの有効な間（閉じた確かめ・古い確かめ。4B10-M01・M02・4B11-M01）', () => {
   async function codeHref(): Promise<string> {
     const encoded = await encodeSharedSource('NOP\n');
     if (!encoded.ok) {
@@ -731,6 +733,8 @@ describe('子の画面の確かめの有効な間（閉じた確かめ・古い�
       await settle();
       expect(pressedMode()).toEqual([t.mode.standard]);
       expect(made.disposals).toBe(1);
+      // URL のソースを開いた（標準モードのエディタに入る。4B11-m02）。
+      await waitFor(() => expect(shell.standard.getSnapshot().source).toBe('NOP\n'));
     },
   );
 
@@ -813,6 +817,47 @@ describe('子の画面の確かめの有効な間（閉じた確かめ・古い�
       await settle();
       expect(confirmText(leaveDialog()!)).toBe(codeText(startIn));
       fireEvent.click(within(leaveDialog()!).getByRole('button', { name: t.mode.switchAndOpen }));
+      await settle();
+      expect(pressedMode()).toEqual([t.mode.standard]);
+      expect(made.disposals).toBe(1);
+      // URL のソースを開いた（標準モードのエディタに入る。4B11-m02）。
+      await waitFor(() => expect(shell.standard.getSnapshot().source).toBe('NOP\n'));
+    },
+  );
+
+  it.each(['leave', 'sample', 'code'] as const)(
+    'lrexos: 確かめ直した後に、描き直す前の古い「やめる」が届くと、確かめ直した確かめも閉じる（%s。4B11-M01）',
+    async (kind) => {
+      const shell = await renderShell({ startIn: 'lrexos' });
+      const made = makeLoss(shell, 'lrexos');
+      if (kind === 'leave') {
+        fireEvent.click(modeButton(t.mode.standard));
+      } else if (kind === 'sample') {
+        fireEvent.change(screen.getByRole('combobox', { name: t.sampleSelect.label }), { target: { value: LED.id } });
+      } else {
+        const href = await codeHref();
+        act(() => setHash(href));
+        await settle();
+      }
+      const dialog = leaveDialog()!;
+      const press = within(dialog).getByRole('button', {
+        name: kind === 'leave' ? t.mode.backToStandard : t.mode.switchAndOpen,
+      });
+      const cancel = within(dialog).getByRole('button', { name: t.mode.cancel });
+      // 押すと、確かめ直しになる（確かめを出した後に、ファイルが変わった）。同じ要求なので、番号は同じ。
+      changeFiles(made, '/b.txt');
+      act(() => {
+        press.click();
+        cancel.click();
+      });
+      await settle();
+      // 「やめる」が番号を古くしたので、確かめ直した確かめも閉じる（押しても戻れない帯を残さない）。
+      expect(leaveDialog()).toBeNull();
+      expect(pressedMode()).toEqual(['LrexOS']);
+      expect(made.disposals).toBe(0);
+      // 新しく確かめを出して押せば、戻る（新しい確かめの番号は、今のもの）。
+      fireEvent.click(modeButton(t.mode.standard));
+      fireEvent.click(within(leaveDialog()!).getByRole('button', { name: t.mode.backToStandard }));
       await settle();
       expect(pressedMode()).toEqual([t.mode.standard]);
       expect(made.disposals).toBe(1);

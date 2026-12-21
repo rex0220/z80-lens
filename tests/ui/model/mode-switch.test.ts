@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { FilesSnapshot } from '../../../src/ui/model/files-view';
-import { recheckFiles, seeFiles } from '../../../src/ui/model/mode-switch';
+import { closesPending, recheckFiles, seeFiles } from '../../../src/ui/model/mode-switch';
 import type { SeenFiles } from '../../../src/ui/model/mode-switch';
 
 // モードを切り替える前の確かめで、失うものと、確かめた後の変更を決める（docs/architecture.md S4b-5 (a)「確かめた後の
@@ -71,4 +71,38 @@ describe('recheckFiles（押した時に、進めてよいか）', () => {
       expect(recheckFiles(seen(loss, 3), undefined)).toEqual({ loss: 'files-unknown', revision: undefined });
     },
   );
+});
+
+describe('closesPending（子の画面が確かめを閉じるときに、今の確かめも閉じるか。S4b-5 (a)。4B10-M02・4B11-M01）', () => {
+  // 要件: Stage 4b の UI-01・UI-07（離れる前の確かめ）。番号は ModeShell が返したもの（0 も番号）。
+  const pending = (ticket: number | undefined, label = 'a') => ({ label, ticket });
+
+  it('押した確かめが、まだ出ていれば閉じる（番号の有無によらない）', () => {
+    const shown = pending(3);
+    expect(closesPending(shown, shown)).toBe(true);
+    const alone = pending(undefined);
+    expect(closesPending(alone, alone)).toBe(true);
+  });
+
+  it.each([[0], [3]])('押した確かめを確かめ直した確かめ（別のもので、番号 %s が同じ）も閉じる（4B11-M01）', (ticket) => {
+    expect(closesPending(pending(ticket, 'again'), pending(ticket))).toBe(true);
+  });
+
+  it('後の要求の確かめ（番号が違う）は閉じない（4B10-M02）。1 つ違いでも、0 と 1 でも', () => {
+    expect(closesPending(pending(4), pending(3))).toBe(false);
+    expect(closesPending(pending(0), pending(1))).toBe(false);
+    expect(closesPending(pending(1), pending(0))).toBe(false);
+  });
+
+  it('番号の無い単独の利用（どれも undefined）では、押した確かめそのものだけを閉じる', () => {
+    expect(closesPending(pending(undefined, 'other'), pending(undefined))).toBe(false);
+    // 押した確かめにだけ番号が無い・今の確かめにだけ番号が無い（混ざらないが、どちらも閉じない）。
+    expect(closesPending(pending(3), pending(undefined))).toBe(false);
+    expect(closesPending(pending(undefined), pending(3))).toBe(false);
+  });
+
+  it('確かめが出ていなければ、閉じるものは無い（番号が undefined でも、同じ要求としない）', () => {
+    expect(closesPending(undefined, pending(3))).toBe(false);
+    expect(closesPending(undefined, pending(undefined))).toBe(false);
+  });
 });
