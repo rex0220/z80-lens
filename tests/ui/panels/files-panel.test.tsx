@@ -256,8 +256,14 @@ function brokenFile(name: string): FakeFile {
   };
 }
 
-/** `finish` を呼ぶまで、読み終わらないファイル。 */
-function slowFile(name: string, text: string): { file: FakeFile; finish: () => Promise<void> } {
+/**
+ * `finish` を呼ぶまで、読み終わらないファイル。`finish` に渡した `afterRead` は、読み終わりの処理（パネルの
+ * `then`）の後、描き替えの前に呼ぶ（同じ `act` の中）。
+ */
+function slowFile(
+  name: string,
+  text: string,
+): { file: FakeFile; finish: (afterRead?: () => void) => Promise<void> } {
   const bytes = utf8(text);
   let finishRead: (buffer: ArrayBuffer) => void = () => {
     throw new Error(`${name} は、まだ読み始めていない`);
@@ -276,11 +282,12 @@ function slowFile(name: string, text: string): { file: FakeFile; finish: () => P
   };
   return {
     file,
-    finish: async () => {
+    finish: async (afterRead) => {
       await act(async () => {
         finishRead(bytes.slice().buffer);
         await Promise.resolve();
         await Promise.resolve();
+        afterRead?.();
       });
     },
   };
@@ -1207,7 +1214,7 @@ describe('一覧の読み上げと読み直し（S4b-6 (a)。4B13-m01・m02）',
   });
 });
 
-describe('読み終わりで出す確かめのフォーカス（S4b-6 (c)。4B14-M01・m02）', () => {
+describe('読み終わりで出す確かめのフォーカス（S4b-6 (c)。4B14-M01・m02・4B15-M01）', () => {
   const CHANGED = '「backup.json」を読み込みます。確かめた後に、ファイルが変わりました。Export していない変更は失われます。';
 
   it('ほかの所（パスの入力欄）で打っている途中なら、フォーカスを移さず、見えない読み上げで知らせる。閉じると空にする', async () => {
@@ -1229,6 +1236,63 @@ describe('読み終わりで出す確かめのフォーカス（S4b-6 (c)。4B14
     fireEvent.click(cancelButton());
     expect(announce()).toBe('');
     expect(namesIn(bench.workbench, '/')).toEqual(['changed.txt', 'dev']);
+  });
+
+  it('押した操作の中で出す確かめは、押したボタンにフォーカスがあっても、「やめる」へ移す（4B15-M01）', () => {
+    const bench = lrexosBench();
+    renderPanel({ bench });
+    changeFiles(bench.workbench);
+    act(() => button(t.files.resetFs).focus());
+    fireEvent.click(button(t.files.resetFs));
+    expect(confirmText()).toMatch(/^初期 FS に戻します。/);
+    expect(document.activeElement).toBe(cancelButton());
+    expect(announce()).toBe('');
+  });
+
+  it('ファイルを選び終えた時の確かめは、フォーカスがどこにあっても（閉じた後の行き先はブラウザによる）、「やめる」へ移す（4B15-M01）', () => {
+    const bench = lrexosBench();
+    renderPanel({ bench });
+    changeFiles(bench.workbench);
+    act(() => pathInput().focus());
+    choose('import', fileOf('backup.json', HOME_IMAGE));
+    expect(confirmText()).toMatch(/^「backup\.json」を読み込みます。/);
+    expect(document.activeElement).toBe(cancelButton());
+    expect(announce()).toBe('');
+  });
+
+  it('読み終えた時に「Import…」にあっても、確かめを描いて移す時に、ほかの所へ移っていれば、移さずに知らせる（4B15-M01）', async () => {
+    const bench = lrexosBench();
+    renderPanel({ bench });
+    const slow = slowFile('backup.json', HOME_IMAGE);
+    choose('import', slow.file);
+    expect(slow.file.reads()).toBe(1);
+    act(() => button(IMPORT_LABEL).focus());
+    changeFiles(bench.workbench);
+    await slow.finish(() => {
+      // 読み終わりの処理の後、確かめを描く前に、利用者がパスの入力欄へ移る。
+      expect(confirmDialog()).toBeNull();
+      pathInput().focus();
+    });
+    expect(confirmText()).toBe(CHANGED);
+    expect(document.activeElement).toBe(pathInput());
+    expect(announce()).toBe(`ファイルのパネルに確かめがあります。${CHANGED}`);
+  });
+
+  it('読み終えた時にほかの所にあっても、確かめを描いて移す時に「Import…」へ戻っていれば、「やめる」へ移す（4B15-M01）', async () => {
+    const bench = lrexosBench();
+    renderPanel({ bench });
+    const slow = slowFile('backup.json', HOME_IMAGE);
+    choose('import', slow.file);
+    expect(slow.file.reads()).toBe(1);
+    act(() => pathInput().focus());
+    changeFiles(bench.workbench);
+    await slow.finish(() => {
+      expect(confirmDialog()).toBeNull();
+      button(IMPORT_LABEL).focus();
+    });
+    expect(confirmText()).toBe(CHANGED);
+    expect(document.activeElement).toBe(cancelButton());
+    expect(announce()).toBe('');
   });
 
   it('フォーカスが「Import…」にあるか、どこにも無ければ、「やめる」へ移す（知らせは空のまま）', async () => {

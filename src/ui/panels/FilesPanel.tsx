@@ -75,8 +75,8 @@ interface FilesPanelProps {
  * ファイルを置き換える前に、確かめているもの（Export していない変更があるとき）。`request` は、確かめを出した
  * 要求の番号。`seen` は、確かめの文と、その時の `revision`（押した時に比べる。S4b-6 (c)）。Import の `bytes` は、
  * もう読み終えた中身（読み終えた後に確かめ直すとき。読み直さない）。`focus` は、出した時に「やめる」へフォーカスを
- * 移すか（押した操作の中で出す確かめは移す。読み終わりで出す確かめは、ほかの所で打っている途中なら移さない。
- * S4b-6 (c)。4B14-M01）。
+ * 移すか（`'always'`: 押した操作の中で出す確かめ。いつも移す。`'if-free'`: 読み終わりで出す確かめ。移す時に、
+ * ほかの所で打っている途中なら移さない。S4b-6 (c)。4B14-M01・4B15-M01）。
  */
 type PendingReplace =
   | {
@@ -85,9 +85,11 @@ type PendingReplace =
       readonly file: BinaryFile;
       readonly bytes: Uint8Array | undefined;
       readonly seen: SeenFiles;
-      readonly focus: boolean;
+      readonly focus: ConfirmFocus;
     }
-  | { readonly kind: 'reset'; readonly request: number; readonly seen: SeenFiles; readonly focus: boolean };
+  | { readonly kind: 'reset'; readonly request: number; readonly seen: SeenFiles; readonly focus: ConfirmFocus };
+
+type ConfirmFocus = 'always' | 'if-free';
 
 const BUTTON_CLASS =
   'rounded border border-line px-2 py-1 text-sm text-ink enabled:hover:bg-raised disabled:cursor-not-allowed disabled:text-faint';
@@ -110,6 +112,9 @@ export function FilesPanel({
   const [directoryInput, setDirectoryInput] = useState(ROOT_PATH);
   const [message, setMessage] = useState<FilesMessage>();
   const [pending, setPending] = useState<PendingReplace>();
+  // フォーカスを移さずに知らせた確かめ（4B15-M01）。今の確かめと同じものの間だけ、知らせを出す（確かめ直す・
+  // 閉じると、今の確かめと違うものになるので、知らせは空になる）。
+  const [announced, setAnnounced] = useState<PendingReplace>();
   const uploadInput = useRef<HTMLInputElement>(null);
   const importInput = useRef<HTMLInputElement>(null);
   // 確かめを出すボタンと、確かめの「やめる」（フォーカスを移す先。S4b-6 (c)。4B13-M04）。
@@ -161,10 +166,17 @@ export function FilesPanel({
   );
 
   // 確かめを出した時と、確かめ直した時に、「やめる」へフォーカスを移す（消えるものがある操作なので、Enter で
-  // そのまま進まないほう。S4b-6 (c)。4B13-M04）。読み終わりで出した確かめは、`focus` が偽なら移さない（4B14-M01）。
+  // そのまま進まないほう。S4b-6 (c)。4B13-M04）。読み終わりで出した確かめ（`'if-free'`）は、移す今、フォーカスが
+  // 空いているときだけ移し、空いていなければ知らせる（読み終えた時に見ると、描くまでの間に利用者が移ったときに
+  // 奪う。4B14-M01・4B15-M01）。
   useEffect(() => {
-    if (pending?.focus === true) {
+    if (pending === undefined) {
+      return;
+    }
+    if (pending.focus === 'always' || focusIsFree(importButton.current)) {
       cancelButton.current?.focus();
+    } else {
+      setAnnounced(pending);
     }
   }, [pending]);
   /**
@@ -174,14 +186,6 @@ export function FilesPanel({
   const returnFocus = (shown: PendingReplace): void => {
     const opener = (shown.kind === 'import' ? importButton : resetButton).current;
     (opener !== null && !opener.disabled ? opener : pathInput.current)?.focus();
-  };
-  /**
-   * 読み終わりで出す確かめで、「やめる」へフォーカスを移してよいか（4B14-M01）。フォーカスが「Import…」にあるか、
-   * どこにも無いときだけ（ほかの所で打っている途中を止めない）。
-   */
-  const focusIsFree = (): boolean => {
-    const active = document.activeElement;
-    return active === null || active === document.body || active === importButton.current;
   };
 
   const openDirectory = (path: string): void => {
@@ -213,7 +217,7 @@ export function FilesPanel({
       (bytes) => {
         if (isCurrent(request)) {
           replaceAfterCheck(
-            { kind: 'import', request, file, bytes, seen, focus: focusIsFree() },
+            { kind: 'import', request, file, bytes, seen, focus: 'if-free' },
             recheckFilesAfterRead,
           );
         }
@@ -274,7 +278,7 @@ export function FilesPanel({
     const seen = seeFiles(filesNow());
     if (seen.loss !== undefined) {
       setMessage(undefined);
-      setPending({ kind: 'import', request, file, bytes: undefined, seen, focus: true });
+      setPending({ kind: 'import', request, file, bytes: undefined, seen, focus: 'always' });
       return;
     }
     readImport(request, file, seen);
@@ -285,7 +289,7 @@ export function FilesPanel({
     const seen = seeFiles(filesNow());
     if (seen.loss !== undefined) {
       setMessage(undefined);
-      setPending({ kind: 'reset', request, seen, focus: true });
+      setPending({ kind: 'reset', request, seen, focus: 'always' });
       return;
     }
     setMessage(replaceMessage(undefined, workbench.resetFs()));
@@ -330,7 +334,7 @@ export function FilesPanel({
       return;
     }
     // 押した操作の中で確かめ直すので、確かめ直しは「やめる」へフォーカスを移す。
-    replaceAfterCheck({ ...shown, request, focus: true });
+    replaceAfterCheck({ ...shown, request, focus: 'always' });
   };
 
   const cancelPending = (shown: PendingReplace): void => {
@@ -467,7 +471,7 @@ export function FilesPanel({
 
         {/* フォーカスを移さずに出した確かめの知らせ（読み終わりの確かめ。S4b-6 (c)。4B14-M01）。いつも置く。 */}
         <p role="status" data-files-announce="" className="sr-only">
-          {pending !== undefined && !pending.focus ? t.files.confirmWaiting(confirmText(pending, t.files)) : ''}
+          {pending !== undefined && announced === pending ? t.files.confirmWaiting(confirmText(pending, t.files)) : ''}
         </p>
 
         {pending === undefined ? null : (
@@ -565,6 +569,15 @@ interface FileListProps {
   readonly downloadRefusalId: string | undefined;
   readonly onOpen: (name: string) => void;
   readonly onDownload: (path: string) => void;
+}
+
+/**
+ * 読み終わりで出す確かめで、「やめる」へフォーカスを移してよいか（4B14-M01）。フォーカスが「Import…」にあるか、
+ * どこにも無いときだけ（ほかの所で打っている途中を止めない）。移す時に見る（4B15-M01）。
+ */
+function focusIsFree(importButton: HTMLButtonElement | null): boolean {
+  const active = document.activeElement;
+  return active === null || active === document.body || active === importButton;
 }
 
 /**
