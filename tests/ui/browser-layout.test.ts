@@ -49,7 +49,11 @@ const MODES: readonly BoardMode[] = ['standard', 'cpm'];
 
 describe('LAYOUT_STORAGE_KEYS', () => {
   it('モードごとに、別のキー', () => {
-    expect(LAYOUT_STORAGE_KEYS).toEqual({ standard: 'z80-lens.layout.standard', cpm: 'z80-lens.layout.cpm' });
+    expect(LAYOUT_STORAGE_KEYS).toEqual({
+      standard: 'z80-lens.layout.standard',
+      cpm: 'z80-lens.layout.cpm',
+      lrexos: 'z80-lens.layout.lrexos',
+    });
   });
 });
 

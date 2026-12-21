@@ -1,19 +1,22 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import type { ReactNode } from 'react';
 import { listenForFileDrop } from './browser-file';
 import { useCodeArrival } from './hooks/use-code-arrival';
 import { LangContext } from './hooks/use-lang';
 import { useLayoutChoice } from './hooks/use-layout-choice';
 import { useLayoutFrame } from './hooks/use-layout-frame';
 import { useLangState } from './hooks/use-lang-state';
+import { useModeSwitch } from './hooks/use-mode-switch';
 import { useWorkbench } from './hooks/use-workbench';
 import type { Lang } from './i18n';
 import type { SentProgram } from './model/com-image';
 import { isInPast } from './model/history-view';
+import type { ModeSwitchControl } from './model/mode-switch';
 import type { Workbench } from './model/workbench';
 import { DeviceRow, MemoryRow } from './panels/BoardRows';
 import { ControlPanel } from './panels/ControlPanel';
 import { CpmDropNotice, CpmEditorNote, CpmSentNotice } from './panels/CpmNotes';
-import { CpmBandConfirm, CpmSampleSelect } from './panels/CpmSwitch';
+import { CpmBandConfirm, CpmSampleSelect, ModeSwitchBand } from './panels/CpmSwitch';
 import { DisassemblyPanel } from './panels/DisassemblyPanel';
 import { DiskPanel } from './panels/DiskPanel';
 import { ExplainPanel } from './panels/ExplainPanel';
@@ -38,12 +41,13 @@ export type LeaveCpmRequest =
 /**
  * 標準モードへ切り替える前に、確かめているもの。一度に 1 つだけ出す。`leave` は、ディスクに保存していない
  * 変更があるまま、何も開かずに戻ろうとしたとき（`request` は、押した回の番号。押すたびに、帯の「やめる」へ
- * フォーカスを移す。docs/architecture.md S3c-6）。
+ * フォーカスを移す。docs/architecture.md S3c-6）。`ticket` は、この確かめを始めた時に ModeShell が返した番号
+ * （確定のときに `onLeave` へ渡す。確かめごとに持つ。docs/architecture.md S4b-5 (a)。4B9-C02）。
  */
 type PendingSwitch =
-  | { readonly kind: 'code' }
-  | { readonly kind: 'leave'; readonly request: number }
-  | { readonly kind: 'sample'; readonly id: string };
+  | { readonly kind: 'code'; readonly ticket: number | undefined }
+  | { readonly kind: 'leave'; readonly request: number; readonly ticket: number | undefined }
+  | { readonly kind: 'sample'; readonly id: string; readonly ticket: number | undefined };
 
 interface CpmAppProps {
   /** CP/M モードの Workbench（`WorkbenchOptions.cpm` を渡して作ったもの）。 */
@@ -52,8 +56,11 @@ interface CpmAppProps {
   readonly initialLang: Lang;
   /** 言語を切り替えたときに呼ぶ。描くたびに変わらない関数を渡す。 */
   readonly onLangChange?: ((lang: Lang) => void) | undefined;
-  /** 標準モードへ戻るときに呼ぶ。 */
-  readonly onLeave: (request: LeaveCpmRequest) => void;
+  /**
+   * 標準モードへ戻るときに呼ぶ。`ticket` は、戻る要求を始めた時に `modeSwitch.onLeaveStart` が返した番号
+   * （`modeSwitch` が無ければ undefined）。
+   */
+  readonly onLeave: (request: LeaveCpmRequest, ticket?: number) => void;
   /**
    * 起動のときに読んだ URL（`?mode=cpm` で始めたとき）。画面を描くまでに `#` の後ろが変わっていたら、
    * 変わったときと同じように扱う。無ければ、この確かめはしない。
@@ -64,6 +71,13 @@ interface CpmAppProps {
    * 入れたことと動かし方の帯を出す（閉じられる）。
    */
   readonly sent?: SentProgram | undefined;
+  /**
+   * モードの切り替えの状態と要求（ModeShell が渡す。docs/architecture.md S4b-5 (a)）。無ければ、モードのボタンを
+   * 止めず、ほかの OS のモードへは切り替えない。
+   */
+  readonly modeSwitch?: ModeSwitchControl | undefined;
+  /** モードについての知らせ（部品を読めなかったときなど）。ヘッダーの下に出す。 */
+  readonly modeNotice?: ReactNode;
 }
 
 /**
@@ -77,7 +91,16 @@ interface CpmAppProps {
  * - ディスクに保存していない変更があるあいだは、標準モードへ戻る前にページの中で確かめ、ページを離れる
  *   （閉じる・読み直す）前にブラウザが確かめる（`beforeunload`）
  */
-export function CpmApp({ workbench, initialLang, onLangChange, onLeave, startupHref, sent }: CpmAppProps) {
+export function CpmApp({
+  workbench,
+  initialLang,
+  onLangChange,
+  onLeave,
+  startupHref,
+  sent,
+  modeSwitch,
+  modeNotice,
+}: CpmAppProps) {
   const snapshot = useWorkbench(workbench);
   const inPast = isInPast(snapshot.history);
   const langState = useLangState(initialLang, onLangChange);
@@ -115,25 +138,37 @@ export function CpmApp({ workbench, initialLang, onLangChange, onLeave, startupH
   // 「戻る前の確かめ」を出したボタン（やめたときに、フォーカスを戻す先）と、押した回の番号。
   const leaveOpener = useRef<HTMLElement | null>(null);
   const leaveRequests = useRef(0);
+  /**
+   * 標準モードへ戻る要求を始めた（ModeShell に知らせ、読み込み中・確かめ中の切り替えを、やめてもらう）。
+   * 返った番号は、始めた確かめに覚える（docs/architecture.md S4b-5 (a)）。
+   */
+  const startLeave = (): number | undefined => modeSwitch?.onLeaveStart();
 
   /**
    * 何も開かずに、標準モードへ戻る。ディスクに保存していない変更があれば、先に確かめる（帯の「やめる」へ
    * フォーカスを移す）。`opener` は、押したボタン。
    */
   const leave = (opener: HTMLElement): void => {
+    const ticket = startLeave();
     if (diskDirty) {
       leaveOpener.current = opener;
       leaveRequests.current += 1;
-      setPending({ kind: 'leave', request: leaveRequests.current });
+      setPending({ kind: 'leave', request: leaveRequests.current, ticket });
     } else {
-      onLeave({ kind: 'plain' });
+      onLeave({ kind: 'plain' }, ticket);
     }
   };
+  const switching = useModeSwitch(modeSwitch, leave, () => setPending(undefined));
 
   // URL のソースが届いたら、サンプルの確かめを閉じて、こちらを出す。`#code=` が消えたら、こちらだけを閉じる。
-  const onCodeChange = useCallback((hasCode: boolean) => {
-    setPending((current) => (hasCode ? { kind: 'code' } : current?.kind === 'code' ? undefined : current));
-  }, []);
+  const onCodeChange = (hasCode: boolean): void => {
+    if (hasCode) {
+      const ticket = startLeave();
+      setPending({ kind: 'code', ticket });
+      return;
+    }
+    setPending((current) => (current?.kind === 'code' ? undefined : current));
+  };
   useCodeArrival(onCodeChange, startupHref);
 
   useEffect(
@@ -165,18 +200,27 @@ export function CpmApp({ workbench, initialLang, onLangChange, onLeave, startupH
             <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
               <CpmSampleSelect
                 pendingId={pending?.kind === 'sample' ? pending.id : undefined}
-                onPendingIdChange={(id) => setPending(id === undefined ? undefined : { kind: 'sample', id })}
-                onOpen={(id) => onLeave({ kind: 'sample', id })}
+                onPendingIdChange={(id) => {
+                  setPending(id === undefined ? undefined : { kind: 'sample', id, ticket: startLeave() });
+                }}
+                onOpen={(id) => onLeave({ kind: 'sample', id }, pending?.kind === 'sample' ? pending.ticket : undefined)}
                 diskDirty={diskDirty}
               />
               <LayoutSelect mode="cpm" choice={layoutChoice} onChoose={chooseLayout} />
-              <ModeToggle mode="cpm" onSelect={(_mode, opener) => leave(opener)} />
+              <ModeToggle
+                mode="cpm"
+                loading={modeSwitch?.loading !== undefined}
+                loadingMode={modeSwitch?.loading}
+                busy={modeSwitch?.confirm !== undefined}
+                onSelect={switching.select}
+              />
               <LangToggle />
             </div>
           </div>
           <ControlPanel workbench={workbench} snapshot={snapshot} />
         </header>
 
+        {modeNotice}
         {sent !== undefined && sentNotice && sentOnDisk ? (
           <CpmSentNotice program={sent} onDismiss={() => setSentNotice(false)} />
         ) : null}
@@ -186,7 +230,7 @@ export function CpmApp({ workbench, initialLang, onLangChange, onLeave, startupH
             kind={pending.kind}
             diskDirty={diskDirty}
             focusRequest={pending.kind === 'leave' ? pending.request : undefined}
-            onOpen={() => onLeave({ kind: pending.kind === 'code' ? 'code' : 'plain' })}
+            onOpen={() => onLeave({ kind: pending.kind === 'code' ? 'code' : 'plain' }, pending.ticket)}
             onCancel={() => {
               setPending(undefined);
               // 利用者が押して出した帯をやめたら、押したボタンへフォーカスを戻す。1 画面の並びで、ボタンが
@@ -202,6 +246,15 @@ export function CpmApp({ workbench, initialLang, onLangChange, onLeave, startupH
             }}
           />
         ) : null}
+        {modeSwitch?.confirm === undefined ? null : (
+          <ModeSwitchBand
+            target={modeSwitch.confirm.target}
+            loss={modeSwitch.confirm.loss}
+            focusRequest={modeSwitch.confirm.focusRequest}
+            onConfirm={modeSwitch.confirm.onConfirm}
+            onCancel={switching.cancel}
+          />
+        )}
 
         <BoardMain>
           <Slot id="explain">

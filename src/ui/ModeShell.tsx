@@ -3,9 +3,12 @@ import { PRESET_PROGRAMS } from '../roms/presets';
 import { App } from './App';
 import { CpmApp } from './CpmApp';
 import type { LeaveCpmRequest } from './CpmApp';
+import { LrexosApp } from './LrexosApp';
 import type { Lang } from './i18n';
 import { DEFAULT_COM_NAME } from './model/com-image';
 import type { ComProgram, SentProgram } from './model/com-image';
+import { recheckFiles, seeFiles } from './model/mode-switch';
+import type { ModeSwitchControl, OsMode, SwitchLoss } from './model/mode-switch';
 import { loadSample, wouldLoseEdits } from './model/sample-choice';
 import type { CpmStartFile, Workbench } from './model/workbench';
 import { ModeNotice } from './panels/ModeNotice';
@@ -27,7 +30,15 @@ export interface StandardStartup {
 }
 
 /**
- * 出している画面。2 つの画面は別の部品なので、モードを切り替えるたびに、画面は作り直される
+ * `?mode=lrexos` で起動のときに作った Workbench の入れ物（docs/architecture.md S4b-5 (a)。4B2-M07）。
+ * ModeShell は、最初の描画で読み、つないだ後に空にする（props に Workbench を直に持ち続けない）。
+ */
+export interface StartupWorkbench {
+  workbench?: Workbench | undefined;
+}
+
+/**
+ * 出している画面。3 つの画面は別の部品なので、モードを切り替えるたびに、画面は作り直される
  * （前の画面の状態は持ち越さない）。
  */
 type View =
@@ -38,42 +49,130 @@ type View =
       readonly startupHref: string | undefined;
       /** 「CP/M へ送る…」で入ったときの、A: に入れたプログラム。 */
       readonly sent: SentProgram | undefined;
+    }
+  | { readonly mode: 'lrexos'; readonly workbench: Workbench; readonly startupHref: string | undefined };
+
+/**
+ * 切り替えの状態（docs/architecture.md S4b-5 (a)）。新しい要求は `idle` からだけ始まる（読み込みの間と、確かめの間は、
+ * モードのボタンを止める）。`request` は要求の番号、`source` は出発元（要求の時に表示中の Workbench）。
+ */
+type Switching =
+  | { readonly kind: 'idle' }
+  | {
+      readonly kind: 'loading';
+      readonly request: number;
+      readonly source: Workbench;
+      readonly target: OsMode;
+      /** 「CP/M へ送る…」の回なら、A: に入れたプログラム。 */
+      readonly sent: SentProgram | undefined;
+    }
+  | {
+      readonly kind: 'confirming';
+      readonly request: number;
+      readonly source: Workbench;
+      readonly target: OsMode;
+      readonly sent: SentProgram | undefined;
+      /** 作った行き先の Workbench（確かめの間は、ModeShell が持つ）。 */
+      readonly candidate: Workbench;
+      /** 確かめに出した文の種類。 */
+      readonly loss: SwitchLoss;
+      /** その時の出発元の `revision`（lrexos から出るとき）。 */
+      readonly revision: number | undefined;
+      /**
+       * 帯の回（確かめを出し直すたびに進める）。帯は、この値が変わるたびに「やめる」へフォーカスを移し、
+       * 「切り替える」は、描いた時の値を添えて呼ぶ（古い帯からの確定を止める。4B9-C01）。
+       */
+      readonly focusRequest: number;
     };
 
+const IDLE: Switching = Object.freeze({ kind: 'idle' });
+
 interface ModeShellProps {
-  /** 標準モードの Workbench。ずっと残す（CP/M モードの間も、エディタのソースなどを持っている）。 */
+  /** 標準モードの Workbench。ずっと残す（CP/M・lrexos モードの間も、エディタのソースなどを持っている）。 */
   readonly standard: Workbench;
   /** 最初の言語。 */
   readonly initialLang: Lang;
-  /** 起動のときに、標準モードの画面に渡すもの。CP/M モードで始めたときは、`href` だけを使う。 */
+  /** 起動のときに、標準モードの画面に渡すもの。CP/M・lrexos モードで始めたときは、`href` だけを使う。 */
   readonly startup?: StandardStartup | undefined;
   /**
    * CP/M モードの Workbench を作る（部品を読んで、新しい Workbench を返す）。CP/M モードへ入るたびに呼ぶ。
    * `files` を渡したら、A: の初期ディスクに足して始める（「CP/M へ送る…」。`WorkbenchOptions.cpmFiles`）。
    */
   readonly loadCpm: (files?: readonly CpmStartFile[]) => Promise<Workbench>;
+  /** lrexos モードの Workbench を作る。lrexos モードへ入るたびに呼ぶ。無ければ、読めなかったときと同じに扱う。 */
+  readonly loadLrexos?: (() => Promise<Workbench>) | undefined;
   /**
    * 起動のときに読んでおいた CP/M モードの Workbench（`?mode=cpm`）。あれば、CP/M モードで始める。
    * 渡した Workbench は、この部品のものになる（CP/M モードを出るときと、この部品を外すときに、ここが捨てる）。
    * 渡した側は、その後は使わない（ほかの ModeShell にも渡さない）。
    */
   readonly initialCpm?: Workbench | undefined;
+  /**
+   * 起動のときに読んでおいた lrexos モードの Workbench の入れ物（`?mode=lrexos`）。中にあれば、lrexos モードで
+   * 始める。中の Workbench は、この部品のものになる（`initialCpm` と同じ）。つないだ後に、入れ物を空にする。
+   */
+  readonly initialLrexos?: StartupWorkbench | undefined;
   /** 起動のときの、モードについての知らせ。 */
   readonly initialModeNotice?: ModeNoticeKind | undefined;
   /** 部品を読めなかった理由を渡す先。 */
   readonly report?: ((error: unknown) => void) | undefined;
+  /** サイトの置き場所（`import.meta.env.BASE_URL`。lrexos モードの画面に渡す）。既定は `/`。 */
+  readonly siteBase?: string | undefined;
 }
 
 /**
- * ボードのモード（標準 / CP/M）と、2 つの Workbench を持つ（docs/architecture.md S3b-8 (a)）。
- * 出す画面は、どちらか 1 つ（標準モードの App か、CP/M モードの CpmApp）。
+ * 起動のときの入れ物を空にする（ModeShell が、最初の描画で読んだ後。4B2-M07）。入れ物は、渡した側と ModeShell が
+ * 分け持つ受け渡しの箱で、画面の状態ではない（描く値に使うのは、最初の描画の時だけ）。
+ */
+function releaseStartup(container: StartupWorkbench | undefined): void {
+  if (container !== undefined) {
+    container.workbench = undefined;
+  }
+}
+
+/** 表示中の Workbench（標準モードなら、標準モードの Workbench）。 */
+function shownWorkbench(view: View, standard: Workbench): Workbench {
+  return view.mode === 'standard' ? standard : view.workbench;
+}
+
+/** 部品を読めなかったときの知らせ（行き先と、今のモードで選ぶ。4B2-m04）。 */
+function loadFailedNotice(target: OsMode, mode: View['mode']): ModeNoticeKind {
+  if (target === 'cpm') {
+    return mode === 'lrexos' ? 'cpmLoadFailedStayLrexos' : 'cpmLoadFailed';
+  }
+  return mode === 'cpm' ? 'lrexosLoadFailedStayCpm' : 'lrexosLoadFailed';
+}
+
+/**
+ * 出る側で失うもの（docs/architecture.md S4b-5 (a)）。標準: 無し。CP/M: ディスクの保存していない変更。
+ * lrexos: Export していない変更（「分からない」も含む）と、その時の `revision`。
+ */
+function lossOf(view: View): { readonly loss: SwitchLoss; readonly revision: number | undefined } | undefined {
+  if (view.mode === 'standard') {
+    return undefined;
+  }
+  const snapshot = view.workbench.getSnapshot();
+  if (view.mode === 'cpm') {
+    return snapshot.disks.some((drive) => drive.dirty) ? { loss: 'disk', revision: undefined } : undefined;
+  }
+  const seen = seeFiles(snapshot.files);
+  return seen.loss === undefined ? undefined : { loss: seen.loss, revision: seen.revision };
+}
+
+/**
+ * ボードのモード（標準 / CP/M / lrexos）と、その Workbench を持つ（docs/architecture.md S3b-8 (a)・S4b-5 (a)）。
+ * 出す画面は、どれか 1 つ（標準モードの App、CP/M モードの CpmApp、lrexos モードの LrexosApp）。
  *
- * - **標準モードの Workbench は、ずっと残す。** CP/M モードへ入るときに、実行を止めて Reset する（履歴は消える）。
+ * - **標準モードの Workbench は、ずっと残す。** ほかのモードへ入るときに、実行を止めて Reset する（履歴は消える）。
  *   エディタのソース・ブレークポイント・メモリは残るので、戻ったときに、書きかけのソースが消えない
- * - CP/M モードの Workbench は、入るたびに `loadCpm` で新しく作り、出るとき（と、この部品を外すとき）に捨てる
- *   （ディスクの変更は消える）。`initialCpm` も、ここが捨てる（渡された Workbench は、この部品のもの）。
+ * - CP/M・lrexos モードの Workbench は、入るたびに `loadCpm`・`loadLrexos` で新しく作り、出るとき（と、この部品を
+ *   外すとき）に捨てる（ディスク・ファイルの変更は消える）。`initialCpm`・`initialLrexos` の中身も、ここが捨てる。
  *   同じ Workbench を、二度は捨てない
- * - 部品を読んでいる間は「読み込み中」を出し、読めたら切り替える。読めなければ、標準モードのまま知らせを出す
+ * - 切り替えの順: 行き先を作る（読んでいる間は「読み込み中」。今の画面は使える）→ 出る側に失うものがあれば、
+ *   出る側の画面の帯で確かめる（作った行き先は、確かめの間、ここが持つ）→ 確定で、出る側を捨て、標準モードの
+ *   Workbench を Reset し、行き先を出す。読めなければ、今のモードのまま知らせを出す
+ * - 読み込みの間と、確かめの間は、モードのボタンを止める。その間に来る要求（「CP/M へ送る…」の欄を閉じる・
+ *   出る側の画面で始めた、標準モードへ戻る要求・この部品を外す）は、要求の番号を進めて、今の切り替えをやめる
  * - 言語は、ここで今の値を覚え、作り直した画面に渡す
  * - 「CP/M へ送る…」（docs/architecture.md S3c-3）: ソースのパネルが作ったプログラムを、A: に入れた状態で
  *   CP/M モードへ入る（入り方は「CP/M」のボタンと同じ）。名前の欄の値は、ここで覚える（ページを開いているあいだ）
@@ -85,29 +184,37 @@ export function ModeShell({
   initialLang,
   startup,
   loadCpm,
+  loadLrexos,
   initialCpm,
+  initialLrexos,
   initialModeNotice,
   report = console.error,
+  siteBase,
 }: ModeShellProps) {
   const [lang, setLang] = useState(initialLang);
-  const [view, setView] = useState<View>(() =>
-    initialCpm === undefined
-      ? { mode: 'standard', startup: startup ?? {} }
-      : { mode: 'cpm', workbench: initialCpm, startupHref: startup?.href, sent: undefined },
-  );
+  const [view, setView] = useState<View>(() => {
+    if (initialCpm !== undefined) {
+      return { mode: 'cpm', workbench: initialCpm, startupHref: startup?.href, sent: undefined };
+    }
+    const startLrexos = initialLrexos?.workbench;
+    if (startLrexos !== undefined) {
+      return { mode: 'lrexos', workbench: startLrexos, startupHref: startup?.href };
+    }
+    return { mode: 'standard', startup: startup ?? {} };
+  });
   const [comName, setComName] = useState(DEFAULT_COM_NAME);
-  const [loading, setLoading] = useState(false);
+  const [switching, setSwitchingView] = useState<Switching>(IDLE);
   const [modeNotice, setModeNotice] = useState(initialModeNotice);
-  // 出している画面と、読み込み中かどうか。続けて押されたときに、描き直しを待たずに見る。
+  // 出している画面と、切り替えの状態。続けて押されたときに、描き直しを待たずに見る（描くための state は、その写し）。
   const current = useRef(view);
-  const loadingNow = useRef(false);
-  // 読み込みの回の番号と、今の読み込みが「CP/M へ送る…」のものか。欄を閉じて送りをやめたら、番号を進める
-  // （前の回の読み込みが後から終わっても、切り替えない）。
-  const loadRequest = useRef(0);
-  const sendLoading = useRef(false);
+  const switchingNow = useRef<Switching>(IDLE);
+  // 要求の番号。新しい要求・やめる要求のたびに進める（前の回の読み込みが後から終わっても、切り替えない）。
+  const requestNumber = useRef(0);
   // 画面を外した後に読み終わった Workbench は、使わずに捨てる。
   const mounted = useRef(false);
   // ここが捨てた Workbench。同じものを、二度は捨てない（後始末の確かめが 2 つ残っていても、捨てるのは 1 回）。
+  // 標準モードの Workbench は、ここへ来ない（捨てるのは、読み込む関数が作った Workbench と、起動のときに渡された
+  // CP/M・lrexos モードの Workbench だけ）。
   const [discarded] = useState(() => new WeakSet<Workbench>());
   const discard = useCallback(
     (workbench: Workbench) => {
@@ -118,115 +225,270 @@ export function ModeShell({
     },
     [discarded],
   );
+
+  const setSwitching = useCallback((next: Switching) => {
+    switchingNow.current = next;
+    if (mounted.current) {
+      setSwitchingView(next);
+    }
+  }, []);
+
   useEffect(() => {
     mounted.current = true;
+    // 起動のときの入れ物は、読んだので空にする（StrictMode が初めの値を二度読んでも、同じものを読む）。
+    releaseStartup(initialLrexos);
     return () => {
       mounted.current = false;
-      // 外すときに出していた CP/M モードの Workbench も、捨てる（連続実行のフレームの予約を残さない）。
-      // 開発のときの StrictMode は、後始末のすぐ後に、もう一度つなぐ。本当に外れたときだけ捨てるように、
-      // 今の処理が終わってから確かめる（つなぎ直した直後に外れると、確かめは 2 つ走る）。
+      // 外すときに出していた CP/M・lrexos モードの Workbench と、確かめ中の候補も、捨てる（連続実行のフレームの
+      // 予約を残さない）。開発のときの StrictMode は、後始末のすぐ後に、もう一度つなぐ。本当に外れたときだけ
+      // 捨てるように、今の処理が終わってから確かめる（つなぎ直した直後に外れると、確かめは 2 つ走る）。
       queueMicrotask(() => {
+        if (mounted.current) {
+          return;
+        }
+        // 読み込みの途中なら、読み終わったものを捨てる（番号が古くなる）。
+        requestNumber.current += 1;
         const shown = current.current;
-        if (!mounted.current && shown.mode === 'cpm') {
+        if (shown.mode !== 'standard') {
           discard(shown.workbench);
         }
+        const state = switchingNow.current;
+        if (state.kind === 'confirming') {
+          discard(state.candidate);
+        }
+        switchingNow.current = IDLE;
       });
     };
-  }, [discard]);
+  }, [discard, initialLrexos]);
 
   const show = useCallback((next: View) => {
     current.current = next;
     setView(next);
   }, []);
 
-  /** CP/M モードへ入る。`program` を渡したら、A: に入れた状態で入る（「CP/M へ送る…」）。 */
-  const enterCpm = useCallback(
-    (program?: ComProgram) => {
-      if (loadingNow.current || current.current.mode !== 'standard') {
+  /**
+   * 切り替えを確定する。出発元を捨て（標準モードの Workbench は、捨てずに Reset する）、行き先を出す。
+   */
+  const commit = useCallback(
+    (target: OsMode, candidate: Workbench, sent: SentProgram | undefined) => {
+      const shown = current.current;
+      if (shown.mode !== 'standard') {
+        discard(shown.workbench);
+      }
+      // 要件の「Reset と履歴の消去」。実行も止まる。
+      standard.reset();
+      setSwitching(IDLE);
+      show(
+        target === 'cpm'
+          ? { mode: 'cpm', workbench: candidate, startupHref: undefined, sent }
+          : { mode: 'lrexos', workbench: candidate, startupHref: undefined },
+      );
+    },
+    [discard, setSwitching, show, standard],
+  );
+
+  /**
+   * CP/M・lrexos モードへの切り替えを始める（今のモードと違う行き先。ModeToggle は、今のモードのボタンでは呼ばない）。
+   * `program` を渡したら、A: に入れた状態で CP/M モードへ入る（「CP/M へ送る…」）。読み込み中・確かめ中は、何もしない
+   * （新しい要求は `idle` からだけ。画面は、その間、モードのボタンと送りの欄を止めている）。
+   */
+  const requestMode = useCallback(
+    (target: OsMode, program?: ComProgram) => {
+      if (switchingNow.current.kind !== 'idle') {
         return;
       }
-      const request = ++loadRequest.current;
-      loadingNow.current = true;
-      sendLoading.current = program !== undefined;
-      setLoading(true);
+      const request = ++requestNumber.current;
+      const source = shownWorkbench(current.current, standard);
+      const sent = program === undefined ? undefined : { command: program.command, fileName: program.fileName };
+      setSwitching({ kind: 'loading', request, source, target, sent });
       setModeNotice(undefined);
-      void loadCpm(program === undefined ? undefined : [{ name: program.fileName, data: program.bytes }])
-        .then(
-          (workbench) => {
-            // 画面を外した後と、やめた回（`cancelSend`）の Workbench は、使わずに捨てる。標準モードの
-            // ボードにも触らない。
-            if (!mounted.current || request !== loadRequest.current) {
-              discard(workbench);
-              return;
-            }
-            loadingNow.current = false;
-            // 要件の「Reset と履歴の消去」。実行も止まる。
-            standard.reset();
-            show({
-              mode: 'cpm',
-              workbench,
-              startupHref: undefined,
-              sent: program === undefined ? undefined : { command: program.command, fileName: program.fileName },
-            });
-          },
-          (error: unknown) => {
-            report(error);
-            // やめた回の失敗は、知らせない（もう、切り替えようとしていない）。
-            if (mounted.current && request === loadRequest.current) {
-              setModeNotice('cpmLoadFailed');
-            }
-          },
-        )
-        .finally(() => {
-          // やめた回は、やめたときに戻してある（その後に始めた回の「読み込み中」を、消さない）。
-          if (request !== loadRequest.current) {
+      const loading =
+        target === 'cpm'
+          ? loadCpm(program === undefined ? undefined : [{ name: program.fileName, data: program.bytes }])
+          : loadLrexos === undefined
+            ? Promise.reject(new Error('ModeShell: loadLrexos is not given'))
+            : loadLrexos();
+      void loading.then(
+        (workbench) => {
+          const state = switchingNow.current;
+          // 画面を外した後と、やめた回（番号が古い）の Workbench は、候補にせず、すぐに捨てる。
+          if (!mounted.current || state.kind !== 'loading' || state.request !== request) {
+            discard(workbench);
             return;
           }
-          loadingNow.current = false;
-          if (mounted.current) {
-            setLoading(false);
+          // 読んでいる間にできた変更を、確かめずに捨てないように、作った後に失うものを見る。
+          const lost = lossOf(current.current);
+          if (lost === undefined) {
+            commit(target, workbench, state.sent);
+            return;
           }
-        });
+          setSwitching({
+            kind: 'confirming',
+            request,
+            source: state.source,
+            target,
+            sent: state.sent,
+            candidate: workbench,
+            loss: lost.loss,
+            revision: lost.revision,
+            focusRequest: 0,
+          });
+        },
+        (error: unknown) => {
+          report(error);
+          const state = switchingNow.current;
+          // やめた回の失敗は、知らせない（もう、切り替えようとしていない）。
+          if (mounted.current && state.kind === 'loading' && state.request === request) {
+            setSwitching(IDLE);
+            setModeNotice(loadFailedNotice(target, current.current.mode));
+          }
+        },
+      );
     },
-    [discard, loadCpm, report, show, standard],
+    [commit, discard, loadCpm, loadLrexos, report, setSwitching, standard],
   );
+
+  /**
+   * 確かめの「切り替える」。状態が確かめ中で、要求の番号が今のもの、出発元が表示中のまま、押した帯の回
+   * （`shownRound`。確かめ直すたびに進める）が今のもののときだけ、確定する（違えば、何もしない）。
+   * - 二度押しの二度目は、状態が確かめ中でないので止まる
+   * - 確かめ直した後に、描き直す前の古い帯の「切り替える」が届いても、帯の回が古いので止まる（新しい文を
+   *   見ずに確定しない。4B9-C01）
+   * - 番号と出発元は、設計の約束として確かめる（画面は、確かめの間モードのボタンを止めるので、古い帯が
+   *   残ったまま次の確かめになることは無い）
+   *
+   * lrexos から出るときは、確かめを出した時からファイルが変わっていないかを見て、変わっていれば、確定せずに、
+   * もう一度確かめる（docs/architecture.md S4b-5 (a)「確かめた後の変更」）。
+   */
+  const confirmSwitch = useCallback(
+    (request: number, shownRound: number) => {
+      const state = switchingNow.current;
+      const shown = current.current;
+      if (
+        state.kind !== 'confirming' ||
+        state.request !== request ||
+        request !== requestNumber.current ||
+        shownWorkbench(shown, standard) !== state.source ||
+        state.focusRequest !== shownRound
+      ) {
+        return;
+      }
+      if (shown.mode === 'lrexos') {
+        const again = recheckFiles({ loss: state.loss, revision: state.revision }, state.source.getSnapshot().files);
+        if (again?.loss !== undefined) {
+          setSwitching({ ...state, loss: again.loss, revision: again.revision, focusRequest: state.focusRequest + 1 });
+          return;
+        }
+      }
+      commit(state.target, state.candidate, state.sent);
+    },
+    [commit, setSwitching, standard],
+  );
+
+  /** 確かめの「やめる」。候補だけを捨てる（今のモードのまま）。 */
+  const cancelSwitch = useCallback(() => {
+    const state = switchingNow.current;
+    if (state.kind !== 'confirming') {
+      return;
+    }
+    requestNumber.current += 1;
+    discard(state.candidate);
+    setSwitching(IDLE);
+  }, [discard, setSwitching]);
 
   /**
    * 「CP/M へ送る…」の欄が閉じた。送りのための読み込みの途中なら、切り替えをやめる（読み終わった
    * Workbench は捨てる。標準モードのボードは、そのまま）。「CP/M」のボタンで始めた読み込みは、やめない。
    */
   const cancelSend = useCallback(() => {
-    if (!loadingNow.current || !sendLoading.current) {
+    const state = switchingNow.current;
+    if (state.kind !== 'loading' || state.sent === undefined) {
       return;
     }
-    loadRequest.current += 1;
-    loadingNow.current = false;
-    if (mounted.current) {
-      setLoading(false);
-    }
-  }, []);
+    requestNumber.current += 1;
+    setSwitching(IDLE);
+  }, [setSwitching]);
 
-  const leaveCpm = useCallback(
-    (request: LeaveCpmRequest) => {
+  /**
+   * CP/M・lrexos モードの画面が、標準モードへ戻る要求を始めた。要求の番号を進め、読み込み中・確かめ中の
+   * 切り替えをやめる（候補は捨てる）。返す番号を、画面が確かめに覚える。
+   */
+  const startLeave = useCallback(() => {
+    const state = switchingNow.current;
+    const ticket = ++requestNumber.current;
+    if (state.kind === 'confirming') {
+      discard(state.candidate);
+    }
+    if (state.kind !== 'idle') {
+      setSwitching(IDLE);
+    }
+    return ticket;
+  }, [discard, setSwitching]);
+
+  /**
+   * 標準モードへ戻る。画面が覚えた番号が今のもので、まだ CP/M・lrexos モードを出しているときだけ戻る
+   * （違えば、何もしない）。番号を受け取った後に表示を替える操作（切り替えの確定）は、どれも、その前に番号を
+   * 進めている（新しい要求）ので、番号が今のものなら、出発元は表示中のまま。戻るときは、読めなかった知らせも
+   * 消す（「…CP/M モードのままです」などは、標準モードの画面に合わない。4B9-M02）。
+   */
+  const leaveMode = useCallback(
+    (request: LeaveCpmRequest, ticket?: number) => {
       const shown = current.current;
-      if (shown.mode !== 'cpm') {
+      if (shown.mode === 'standard' || ticket !== requestNumber.current) {
         return;
       }
       discard(shown.workbench);
+      setModeNotice(undefined);
       show({ mode: 'standard', startup: startupFor(request, standard) });
     },
     [discard, show, standard],
   );
 
-  if (view.mode === 'cpm') {
+  const notice =
+    modeNotice === undefined ? null : <ModeNotice kind={modeNotice} onDismiss={() => setModeNotice(undefined)} />;
+  const loadingTarget = switching.kind === 'loading' ? switching.target : undefined;
+
+  if (view.mode !== 'standard') {
+    const confirming = switching.kind === 'confirming' ? switching : undefined;
+    const modeSwitch: ModeSwitchControl = {
+      loading: loadingTarget,
+      confirm:
+        confirming === undefined
+          ? undefined
+          : {
+              target: confirming.target,
+              loss: confirming.loss,
+              focusRequest: confirming.focusRequest,
+              onConfirm: () => confirmSwitch(confirming.request, confirming.focusRequest),
+              onCancel: cancelSwitch,
+            },
+      onSelect: (target) => requestMode(target),
+      onLeaveStart: startLeave,
+    };
+    if (view.mode === 'cpm') {
+      return (
+        <CpmApp
+          workbench={view.workbench}
+          initialLang={lang}
+          onLangChange={setLang}
+          onLeave={leaveMode}
+          startupHref={view.startupHref}
+          sent={view.sent}
+          modeSwitch={modeSwitch}
+          modeNotice={notice}
+        />
+      );
+    }
     return (
-      <CpmApp
+      <LrexosApp
         workbench={view.workbench}
         initialLang={lang}
         onLangChange={setLang}
-        onLeave={leaveCpm}
+        onLeave={leaveMode}
         startupHref={view.startupHref}
-        sent={view.sent}
+        modeSwitch={modeSwitch}
+        modeNotice={notice}
+        siteBase={siteBase}
       />
     );
   }
@@ -239,17 +501,32 @@ export function ModeShell({
       startupHref={view.startup.href}
       startupScreenOpen={view.startup.screenOpen}
       startupPendingSampleId={view.startup.pendingSampleId}
-      modeControl={<ModeToggle mode="standard" loading={loading} onSelect={() => enterCpm()} />}
-      comSend={{ name: comName, onNameChange: setComName, busy: loading, onSend: enterCpm, onCancel: cancelSend }}
-      modeNotice={
-        modeNotice === undefined ? null : <ModeNotice kind={modeNotice} onDismiss={() => setModeNotice(undefined)} />
+      modeControl={
+        <ModeToggle
+          mode="standard"
+          loading={loadingTarget !== undefined}
+          loadingMode={loadingTarget}
+          onSelect={(mode) => {
+            if (mode !== 'standard') {
+              requestMode(mode);
+            }
+          }}
+        />
       }
+      comSend={{
+        name: comName,
+        onNameChange: setComName,
+        busy: loadingTarget !== undefined,
+        onSend: (program) => requestMode('cpm', program),
+        onCancel: cancelSend,
+      }}
+      modeNotice={notice}
     />
   );
 }
 
 /**
- * CP/M モードから戻るときに、標準モードで開くものを決める（サンプルは、ここで載せ始める）。
+ * CP/M・lrexos モードから戻るときに、標準モードで開くものを決める（サンプルは、ここで載せ始める）。
  *
  * - サンプル: 標準モードのエディタに、失われると困る内容があれば、読み込む前に確かめる（標準モードの
  *   サンプルの選択と同じ確かめを、出した状態で始める）。無ければ、すぐに載せ始める

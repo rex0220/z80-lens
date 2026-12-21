@@ -5,6 +5,7 @@ import { LAYOUT_STORAGE_KEYS } from '../../../src/ui/browser-layout';
 import { CPM_PARTS } from '../../../src/roms/cpm';
 import { App } from '../../../src/ui/App';
 import { CpmApp } from '../../../src/ui/CpmApp';
+import { LrexosApp } from '../../../src/ui/LrexosApp';
 import { MESSAGES } from '../../../src/ui/i18n';
 import type { Lang } from '../../../src/ui/i18n';
 import { buildCpmKit } from '../../../src/ui/model/cpm-kit';
@@ -14,6 +15,7 @@ import type { BoardMode, SlotId } from '../../../src/ui/model/layout';
 import { Workbench } from '../../../src/ui/model/workbench';
 import { FakeClock } from '../../helpers/fake-clock';
 import { FakeMedia, MEDIUM_QUERY, OS_QUERY, WIDE_QUERY } from '../../helpers/fake-media';
+import { lrexosBench } from '../../helpers/lrexos-workbench';
 
 // 1 画面の並びの枠（docs/architecture.md SU2-3 (a)〜(d)）。ブラウザへの問い合わせ（matchMedia）を偽って、
 // 画面の大きさを変えたことにする。happy-dom は、位置と大きさを計算しないので、ここでは、指定と属性、
@@ -23,6 +25,8 @@ const KIT = buildCpmKit(CPM_PARTS);
 const WIDE = DEBUG_LAYOUT.shapes[0]!;
 const MEDIUM = DEBUG_LAYOUT.shapes[1]!;
 const MODES: readonly BoardMode[] = ['standard', 'cpm'];
+/** 1 画面の並びの形（3 列・2 列）を確かめるモード。lrexos モードの画面も、同じ表で確かめる（S4b-5 (c)）。 */
+const FRAME_MODES: readonly BoardMode[] = [...MODES, 'lrexos'];
 
 /** 0x0000: XOR A / 0x0001: INC A / 0x0002: OUT (0x10),A / 0x0004: JR 0x0001 */
 const COUNTER = `
@@ -51,6 +55,11 @@ async function renderMode(mode: BoardMode, lang: Lang = 'ja'): Promise<Workbench
   if (mode === 'cpm') {
     const workbench = new Workbench({ clock, assembler: createAsm80Adapter(), cpm: KIT });
     render(<CpmApp workbench={workbench} initialLang={lang} onLeave={() => undefined} />);
+    return workbench;
+  }
+  if (mode === 'lrexos') {
+    const { workbench } = lrexosBench();
+    render(<LrexosApp workbench={workbench} initialLang={lang} onLeave={() => undefined} />);
     return workbench;
   }
   const workbench = new Workbench({ clock, assembler: createAsm80Adapter() });
@@ -190,6 +199,17 @@ const EXPECTED: Readonly<Record<BoardMode, readonly Expected[]>> = {
     { id: 'memory', className: `${BASE} mt-10 invisible`, tabbed: 'main' },
     { id: 'stack', className: `${BASE} mt-10`, tabbed: 'side' },
   ],
+  lrexos: [
+    { id: 'explain', className: BASE },
+    { id: 'source', className: `${BASE} mt-10 invisible`, tabbed: 'main' },
+    { id: 'disassembly', className: BASE },
+    { id: 'cpu', className: GROUP },
+    { id: 'terminal', className: `${BASE} mt-10`, tabbed: 'main' },
+    { id: 'devices', className: `${GROUP} mt-10 invisible`, tabbed: 'side' },
+    { id: 'files', className: `${BASE} mt-10 invisible`, tabbed: 'main' },
+    { id: 'memory', className: `${BASE} mt-10 invisible`, tabbed: 'main' },
+    { id: 'stack', className: `${BASE} mt-10`, tabbed: 'side' },
+  ],
 };
 
 /** 置き場所の入る区画（3 列の形。設計の図のとおり）。 */
@@ -202,6 +222,7 @@ const REGION: Readonly<Record<SlotId, string>> = {
   devices: 'side',
   screen: 'main',
   disk: 'main',
+  files: 'main',
   memory: 'main',
   stack: 'side',
 };
@@ -210,12 +231,13 @@ const REGION: Readonly<Record<SlotId, string>> = {
 const TAB_LABELS: Readonly<Record<BoardMode, Readonly<Record<string, readonly string[]>>>> = {
   standard: { main: ['ソース', 'UART ターミナル', 'メモリ', '画面とキー'], side: ['スタック', 'デバイス'] },
   cpm: { main: ['UART ターミナル', 'メモリ', 'ディスク', 'ソース'], side: ['スタック', 'デバイス'] },
+  lrexos: { main: ['UART ターミナル', 'メモリ', 'ファイル', 'ソース'], side: ['スタック', 'デバイス'] },
 };
 
 /** 切り替えの行を、すぐ前に置く置き場所（画面の部品の順で、区画の初めのもの）。 */
 const LEADING: Readonly<Record<string, SlotId>> = { main: 'source', side: 'devices' };
 
-describe.each(MODES)('1 画面の並び: 3 列の形（%s）', (mode) => {
+describe.each(FRAME_MODES)('1 画面の並び: 3 列の形（%s）', (mode) => {
   beforeEach(() => {
     media.install([WIDE_QUERY]);
   });
@@ -330,7 +352,9 @@ describe.each(MODES)('1 画面の並び: 3 列の形（%s）', (mode) => {
     expect(tabs('main').map((button) => button.textContent)).toEqual(
       mode === 'standard'
         ? [en.source.title, en.terminal.title, en.memoryPanel.title, en.screen.title]
-        : [en.terminal.title, en.memoryPanel.title, en.disk.title, en.source.title],
+        : mode === 'cpm'
+          ? [en.terminal.title, en.memoryPanel.title, en.disk.title, en.source.title]
+          : [en.terminal.title, en.memoryPanel.title, en.files.title, en.source.title],
     );
   });
 
@@ -415,9 +439,10 @@ describe.each(MODES)('1 画面の並び: 3 列の形（%s）', (mode) => {
 const MEDIUM_TAB_LABELS: Readonly<Record<BoardMode, readonly string[]>> = {
   standard: ['ソース', '逆アセンブル', 'UART ターミナル', 'メモリ', 'スタック', 'デバイス', '画面とキー'],
   cpm: ['UART ターミナル', '逆アセンブル', 'メモリ', 'スタック', 'デバイス', 'ディスク', 'ソース'],
+  lrexos: ['UART ターミナル', '逆アセンブル', 'メモリ', 'スタック', 'デバイス', 'ファイル', 'ソース'],
 };
 
-describe.each(MODES)('1 画面の並び: 2 列の形（%s）', (mode) => {
+describe.each(FRAME_MODES)('1 画面の並び: 2 列の形（%s）', (mode) => {
   // 幅 1280〜1439 px の画面（デバッグ用の 2 列の条件にだけ当てはまる。1440 px からは、OS 用の条件にも当てはまる）。
   beforeEach(() => {
     media.install([MEDIUM_QUERY]);

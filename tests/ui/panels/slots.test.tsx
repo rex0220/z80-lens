@@ -6,6 +6,7 @@ import { createAsm80Adapter } from '../../../src/assembler';
 import { CPM_PARTS } from '../../../src/roms/cpm';
 import { App } from '../../../src/ui/App';
 import { CpmApp } from '../../../src/ui/CpmApp';
+import { LrexosApp } from '../../../src/ui/LrexosApp';
 import { buildCpmKit } from '../../../src/ui/model/cpm-kit';
 import type { LayoutFrame } from '../../../src/ui/hooks/use-layout-frame';
 import { DEBUG_LAYOUT, MODE_SLOTS, placeSlots } from '../../../src/ui/model/layout';
@@ -13,6 +14,7 @@ import type { BoardMode, SlotId } from '../../../src/ui/model/layout';
 import { Workbench } from '../../../src/ui/model/workbench';
 import { Slot, SlotFrameContext } from '../../../src/ui/panels/Slot';
 import { FakeClock } from '../../helpers/fake-clock';
+import { lrexosBench } from '../../helpers/lrexos-workbench';
 
 // パネルの置き場所（docs/architecture.md SU2-3 (a)・(f)）。
 // 画面の部品に、置き場所の名前を付ける。縦に積む並びの指定は、v1.8.0 と同じ。
@@ -205,6 +207,11 @@ async function renderMode(mode: BoardMode): Promise<Workbench> {
     render(<CpmApp workbench={workbench} initialLang="ja" onLeave={() => undefined} />);
     return workbench;
   }
+  if (mode === 'lrexos') {
+    const { workbench } = lrexosBench();
+    render(<LrexosApp workbench={workbench} initialLang="ja" onLeave={() => undefined} />);
+    return workbench;
+  }
   const workbench = new Workbench({ clock, assembler: createAsm80Adapter() });
   expect((await workbench.loadSource(LOOP)).status).toBe('loaded');
   render(<App workbench={workbench} initialLang="ja" />);
@@ -297,9 +304,25 @@ const EXPECTED: Readonly<Record<BoardMode, readonly Expected[]>> = {
     { id: 'memory', className: 'min-w-0', parent: ROW, panels: ['メモリ'] },
     { id: 'stack', className: 'min-w-0', parent: ROW, panels: ['スタック'] },
   ],
+  lrexos: [
+    { id: 'explain', className: null, parent: MAIN, panels: ['命令の解説'] },
+    { id: 'source', className: null, parent: MAIN, panels: ['ソース'] },
+    { id: 'disassembly', className: 'min-h-[26rem] min-w-0', parent: CPM_CODE, panels: ['逆アセンブル'] },
+    { id: 'cpu', className: 'grid min-w-0 content-start gap-3', parent: CPM_CODE, panels: ['フラグ', 'レジスタ'] },
+    { id: 'terminal', className: 'min-w-0', parent: ROW, panels: ['UART ターミナル'] },
+    {
+      id: 'devices',
+      className: 'grid min-w-0 content-start gap-3 sm:grid-cols-2 lg:grid-cols-1',
+      parent: ROW,
+      panels: ['LED', 'DIP スイッチ', '7 セグメント LED'],
+    },
+    { id: 'files', className: null, parent: MAIN, panels: ['ファイル'] },
+    { id: 'memory', className: 'min-w-0', parent: ROW, panels: ['メモリ'] },
+    { id: 'stack', className: 'min-w-0', parent: ROW, panels: ['スタック'] },
+  ],
 };
 
-describe.each(['standard', 'cpm'] as const)('画面の置き場所（%s）', (mode) => {
+describe.each(['standard', 'cpm', 'lrexos'] as const)('画面の置き場所（%s）', (mode) => {
   it('置き場所は 9 つ。名前と順は、並びの定義の表と同じ', async () => {
     await renderMode(mode);
     expect(slots().map((element) => element.getAttribute('data-slot'))).toEqual(MODE_SLOTS[mode]);

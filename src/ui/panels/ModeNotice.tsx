@@ -6,14 +6,22 @@ interface ModeNoticeProps {
   readonly onDismiss: () => void;
 }
 
+/** 部品を読めなかった知らせ（誤りの色で出す）。 */
+const LOAD_FAILED: ReadonlySet<ModeNoticeKind> = new Set<ModeNoticeKind>([
+  'cpmLoadFailed',
+  'cpmLoadFailedStayLrexos',
+  'lrexosLoadFailed',
+  'lrexosLoadFailedStayCpm',
+]);
+
 /**
- * ボードのモードについての、閉じられる帯（docs/architecture.md S3b-8 (b)(c)）。ヘッダーの下に置く。
- * URL の `mode` を使わなかった・分からなかったときと、CP/M モードの部品を読めなかったとき。
+ * ボードのモードについての、閉じられる帯（docs/architecture.md S3b-8 (b)(c)・S4b-5 (a)）。ヘッダーの下に置く。
+ * URL の `mode` を使わなかった・分からなかったときと、CP/M・lrexos モードの部品を読めなかったとき。
  * 文は、描くたびに今の言語の辞書から作る（言語を切り替えると、帯の文も変わる）。
  */
 export function ModeNotice({ kind, onDismiss }: ModeNoticeProps) {
   const t = useMessages();
-  const failed = kind === 'cpmLoadFailed';
+  const failed = LOAD_FAILED.has(kind);
 
   return (
     <div

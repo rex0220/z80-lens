@@ -2,13 +2,16 @@ import { memo, useCallback, useEffect, useId, useLayoutEffect, useRef, useState 
 import type { KeyboardEvent } from 'react';
 import type { UartState } from '../../core';
 import { useMessages } from '../hooks/use-lang';
-import { describeUartDrops, describeUartQueue } from '../model/device-view';
+import { describeUartDrops, describeUartQueue, inputBlockOf } from '../model/device-view';
 import { formatCount } from '../model/format';
 import { ENTER_KEY_MODES, NEWLINE_MODES, TERMINAL_LINE_HEIGHT, visibleLineWindow } from '../model/terminal';
 import type { EnterKeyMode, NewlineMode, TerminalScreen, TerminalSettings } from '../model/terminal';
-import type { Workbench } from '../model/workbench';
+import type { InputBlock, Workbench } from '../model/workbench';
 import { Panel } from './Panel';
 import { useOneScreen } from './Slot';
+
+/** lrexos モードの、ファイルの終わりを送るボタンの表示（キーの名前）。言語によらず同じ。 */
+export const END_OF_FILE_LABEL = 'Ctrl+D';
 
 interface TerminalPanelProps {
   readonly workbench: Workbench;
@@ -17,6 +20,17 @@ interface TerminalPanelProps {
   readonly uart: UartState;
   /** 履歴の過去の位置を表示中か（そのあいだは入力できない）。 */
   readonly inPast: boolean;
+  /**
+   * 入力を受けない理由（写しの `inputBlocked`。lrexos モード。docs/architecture.md S4b-4 (c)）。渡したときは、
+   * これで止める（「Reset が要る」の間も止まる）。標準・CP/M モードでは渡さない（`inPast` で止める）。
+   */
+  readonly inputBlocked?: InputBlock | undefined;
+  /**
+   * Ctrl+D（入力の終わり。`0x04`）を送れるか（lrexos モード。docs/architecture.md S4b-4 (h)・S4b-5 (b)）。
+   * 真なら、Break の隣に「Ctrl+D」のボタンを出し、ターミナルの中の Ctrl+D を送る。標準・CP/M モードでは渡さない
+   * （Ctrl+D は、今のとおり何もしない）。
+   */
+  readonly endOfFile?: boolean | undefined;
 }
 
 const ENTER_KEY_LABELS: Readonly<Record<EnterKeyMode, string>> = {
@@ -88,7 +102,11 @@ export const TerminalPanel = memo(function TerminalPanel({
   settings,
   uart,
   inPast,
+  inputBlocked,
+  endOfFile = false,
 }: TerminalPanelProps) {
+  const block = inputBlockOf(inPast, inputBlocked);
+  const blocked = block !== undefined;
   // 入力できない理由の文を、Break のボタンと入力欄から参照する（読み上げで、一緒に伝わる）。
   const noticeId = useId();
   const t = useMessages();
@@ -160,9 +178,15 @@ export const TerminalPanel = memo(function TerminalPanel({
       return;
     }
     const plain = !event.ctrlKey && !event.metaKey && !event.altKey;
-    if (event.ctrlKey && !event.metaKey && !event.altKey && event.key.toLowerCase() === 'c') {
+    const control = event.ctrlKey && !event.metaKey && !event.altKey;
+    if (control && event.key.toLowerCase() === 'c') {
       event.preventDefault();
       workbench.sendBreak();
+      setStick(true);
+    } else if (endOfFile && control && event.key.toLowerCase() === 'd') {
+      // ブラウザの Ctrl+D（ブックマーク）より先に受ける。送れたかは、画面の ^D で分かる（Workbench が書く）。
+      event.preventDefault();
+      workbench.sendEndOfFile();
       setStick(true);
     } else if (plain && event.key === 'Enter') {
       event.preventDefault();
@@ -238,13 +262,29 @@ export const TerminalPanel = memo(function TerminalPanel({
             <button
               type="button"
               onClick={() => workbench.sendBreak()}
-              disabled={inPast}
-              aria-describedby={inPast ? noticeId : undefined}
+              disabled={blocked}
+              aria-describedby={blocked ? noticeId : undefined}
               title={t.terminal.breakTitle}
               className="rounded border border-line px-3 py-1 text-sm font-semibold text-ink enabled:hover:bg-raised disabled:cursor-not-allowed disabled:text-faint"
             >
               {t.terminal.breakButton}
             </button>
+            {endOfFile ? (
+              <button
+                type="button"
+                data-terminal="end-of-file"
+                onClick={() => {
+                  workbench.sendEndOfFile();
+                  setStick(true);
+                }}
+                disabled={blocked}
+                aria-describedby={blocked ? noticeId : undefined}
+                title={t.terminal.endOfFileTitle}
+                className="rounded border border-line px-3 py-1 text-sm font-semibold text-ink enabled:hover:bg-raised disabled:cursor-not-allowed disabled:text-faint"
+              >
+                {END_OF_FILE_LABEL}
+              </button>
+            ) : null}
             <button
               type="button"
               onClick={() => workbench.clearTerminal()}
@@ -271,7 +311,7 @@ export const TerminalPanel = memo(function TerminalPanel({
               );
             }}
             className={`${oneScreen ? FRAME_SCREEN_SIZE_CLASS : SCREEN_SIZE_CLASS} overflow-auto px-2 py-1 font-mono text-sm leading-5 text-ink ${
-              inPast ? 'cursor-not-allowed' : 'cursor-text'
+              blocked ? 'cursor-not-allowed' : 'cursor-text'
             }`}
           >
             {/* 描いていない行のぶんの高さ。スクロールバーの長さと位置を、全部の行のぶんに保つ。 */}
@@ -302,8 +342,8 @@ export const TerminalPanel = memo(function TerminalPanel({
             autoComplete="off"
             autoCorrect="off"
             spellCheck={false}
-            disabled={inPast}
-            aria-describedby={inPast ? noticeId : undefined}
+            disabled={blocked}
+            aria-describedby={blocked ? noticeId : undefined}
             onKeyDown={onKeyDown}
             onChange={flushInput}
             onCompositionStart={() => {
@@ -327,7 +367,11 @@ export const TerminalPanel = memo(function TerminalPanel({
               {uart.breakDetected ? t.terminal.breakSet : '0'}
             </span>
           </span>
-          {inPast ? (
+          {block === 'reset-required' ? (
+            <span id={noticeId} data-terminal="reset-required-notice" className="ml-auto text-changed">
+              {t.terminal.resetRequiredNotice}
+            </span>
+          ) : block === 'past' ? (
             <span id={noticeId} data-terminal="past-notice" className="ml-auto text-changed">
               {t.history.pastInputNotice}
             </span>

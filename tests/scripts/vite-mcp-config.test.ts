@@ -3,8 +3,9 @@ import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSyn
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import type { Plugin } from 'vite';
 import { afterEach, describe, expect, it } from 'vitest';
-import {
+import mcpConfig, {
   BUNDLED_INSIDE_LICENSES,
   MCP_ENTRY_FILE,
   MCP_LICENSE_FILE,
@@ -227,6 +228,15 @@ describe('bundledInsideLicenses（組み立ての終わりに、ライセンス�
 
   it('ライセンスの表記が無ければ、組み立てを止める', () => {
     expect(() => generate({ 'z80-lens-mcp.mjs': { type: 'chunk', modules: {} } })).toThrow(`${MCP_LICENSE_FILE} が無い`);
+  });
+});
+
+describe('LrexOS の著作権の表示（docs/architecture.md S4b-3 (c)。4B1-M09）', () => {
+  it('MCP の組み立てには、lrexos-LICENSE.txt を出す部品を入れない（サイトだけが LrexOS を配る）', () => {
+    const names = ((mcpConfig.plugins ?? []).flat() as Plugin[]).map((plugin) => plugin.name);
+    // 空振りしない（MCP の設定のプラグインを読めている）。
+    expect(names).toContain('z80-lens:bundled-inside-licenses');
+    expect(names).not.toContain('z80-lens:lrexos-license');
   });
 });
 

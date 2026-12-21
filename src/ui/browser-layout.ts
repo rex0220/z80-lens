@@ -11,6 +11,7 @@ import type { BoardMode, LayoutChoice } from './model/layout';
 export const LAYOUT_STORAGE_KEYS: Readonly<Record<BoardMode, string>> = Object.freeze({
   standard: 'z80-lens.layout.standard',
   cpm: 'z80-lens.layout.cpm',
+  lrexos: 'z80-lens.layout.lrexos',
 });
 
 /** ここで使う、ブラウザの部分。`window` がこの形に合う（テストでは偽物を渡す）。 */

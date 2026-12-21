@@ -106,3 +106,97 @@ describe('# の後ろのソース', () => {
     expect(withoutHash(BASE)).toBe(BASE);
   });
 });
+
+// `?mode=lrexos`（docs/architecture.md S4b-5 (a)。要件: Stage 4b の UI-01）。`?mode=cpm` と同じ扱い。
+describe('起動のときのモード: lrexos', () => {
+  it.each([
+    ['mode=lrexos だけ', `${BASE}?mode=lrexos`],
+    ['言語と一緒', `${BASE}?lang=en&mode=lrexos`],
+    ['# の後ろに、code でないものがある', `${BASE}?mode=lrexos#top`],
+    ['mode が 2 つあれば、最初のもの', `${BASE}?mode=lrexos&mode=cpm`],
+  ])('%s: lrexos モード', (_, href) => {
+    expect(planStartupMode(href)).toEqual({ mode: 'lrexos', notice: undefined });
+  });
+
+  it.each([
+    ['大文字', `${BASE}?mode=LrexOS`],
+    ['前後の空白', `${BASE}?mode=lrexos%20`],
+    ['似た名前', `${BASE}?mode=lrexo`],
+    ['mode が 2 つあれば、最初のもの', `${BASE}?mode=x&mode=lrexos`],
+  ])('%s: 標準モードと警告', (_, href) => {
+    expect(planStartupMode(href)).toEqual({ mode: 'standard', notice: 'unknownMode' });
+  });
+
+  it.each([
+    ['sample', `${BASE}?mode=lrexos&sample=led-counter`],
+    ['空の sample', `${BASE}?mode=lrexos&sample=`],
+    ['#code=', `${BASE}?mode=lrexos#code=1.abc`],
+    ['?code=', `${BASE}?code=1.abc&mode=lrexos`],
+  ])('mode=lrexos と %s: 標準モードで、mode を使わなかったことを知らせる', (_, href) => {
+    expect(planStartupMode(href)).toEqual({ mode: 'standard', notice: 'modeUnused' });
+  });
+
+  it('lrexos モードで始めるときだけ、lrexos モードの部品を読む（CP/M モードの部品は読まない）', async () => {
+    const calls = { cpm: 0, lrexos: 0 };
+    const loadCpm = () => {
+      calls.cpm += 1;
+      return Promise.resolve('cpm');
+    };
+    const loadLrexos = () => {
+      calls.lrexos += 1;
+      return Promise.resolve('lrexos');
+    };
+    const reported: unknown[] = [];
+    const report = (error: unknown) => reported.push(error);
+    expect(await openStartupMode(`${BASE}?mode=lrexos`, loadCpm, report, loadLrexos)).toEqual({
+      cpm: undefined,
+      lrexos: 'lrexos',
+      notice: undefined,
+    });
+    expect(calls).toEqual({ cpm: 0, lrexos: 1 });
+    expect(await openStartupMode(`${BASE}?mode=cpm`, loadCpm, report, loadLrexos)).toEqual({ cpm: 'cpm', notice: undefined });
+    expect(await openStartupMode(BASE, loadCpm, report, loadLrexos)).toEqual({ cpm: undefined, notice: undefined });
+    expect(await openStartupMode(`${BASE}?mode=lrexos&sample=a`, loadCpm, report, loadLrexos)).toEqual({
+      cpm: undefined,
+      notice: 'modeUnused',
+    });
+    expect(calls).toEqual({ cpm: 1, lrexos: 1 });
+    expect(reported).toEqual([]);
+  });
+
+  it('読めなければ、標準モードで始めて lrexosLoadFailed を知らせる（理由は report へ。例外は外へ出さない）', async () => {
+    const failure = new Error('offline');
+    const reported: unknown[] = [];
+    const result = await openStartupMode(
+      `${BASE}?mode=lrexos`,
+      () => Promise.resolve('cpm'),
+      (error) => reported.push(error),
+      () => Promise.reject(failure),
+    );
+    expect(result).toEqual({ cpm: undefined, notice: 'lrexosLoadFailed' });
+    expect(reported).toEqual([failure]);
+  });
+
+  it('lrexos モードの部品を読む関数が無ければ、読めないときと同じ（知らせと、report に理由）', async () => {
+    const reported: unknown[] = [];
+    const result = await openStartupMode(`${BASE}?mode=lrexos`, () => Promise.resolve('cpm'), (error) => reported.push(error));
+    expect(result).toEqual({ cpm: undefined, notice: 'lrexosLoadFailed' });
+    expect(reported).toHaveLength(1);
+    expect(String(reported[0])).toContain('loadLrexos');
+  });
+
+  it('読む関数が、同期で投げても、外へ出さない', async () => {
+    const reported: unknown[] = [];
+    const failure = new Error('sync');
+    const result = await openStartupMode(
+      `${BASE}?mode=lrexos`,
+      () => Promise.resolve('cpm'),
+      (error) => reported.push(error),
+      () => {
+        throw failure;
+      },
+    );
+    expect(result).toEqual({ cpm: undefined, notice: 'lrexosLoadFailed' });
+    expect(reported).toEqual([failure]);
+  });
+});

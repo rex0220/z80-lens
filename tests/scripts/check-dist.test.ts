@@ -1,7 +1,7 @@
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { cpSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { dirname, join, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, describe, expect, it } from 'vitest';
 
@@ -17,8 +17,23 @@ const BSP_COUNTER = readFileSync(join(ROOT, 'bsp', 'sdcc', 'examples', 'counter.
 const CPM_OS = readFileSync(join(ROOT, 'os', 'cpm', 'build', 'zlos.ihx'));
 const CPM_HELLO = readFileSync(join(ROOT, 'os', 'cpm', 'build', 'hello.ihx'));
 
+const LREXOS_IHX = readFileSync(join(ROOT, 'os', 'lrexos', 'lrexos.ihx'));
+const LREXOS_ROOTFS = readFileSync(join(ROOT, 'os', 'lrexos', 'rootfs.json'));
+const LREXOS_LICENSE = readFileSync(join(ROOT, 'os', 'lrexos', 'LICENSE'));
+
 /** OS のイメージを、文字として持つ JavaScript（`?raw` で入ったときの形）。 */
 const OS_MODULE = `const hex = ${JSON.stringify(CPM_OS.toString('latin1'))};export{hex};`;
+
+/** lrexos モードの部品を、文字として持つ JavaScript（src/roms/lrexos/ が `?raw` で読んだときの形）。 */
+const LREXOS_OS_MODULE = `const osHex = ${JSON.stringify(LREXOS_IHX.toString('latin1'))};export{osHex};`;
+const LREXOS_FS_MODULE = `const initialFsText = ${JSON.stringify(LREXOS_ROOTFS.toString('utf8'))};export{initialFsText};`;
+const LREXOS_MODULE = `const osHex = ${JSON.stringify(LREXOS_IHX.toString('latin1'))};const initialFsText = ${JSON.stringify(LREXOS_ROOTFS.toString('utf8'))};export{osHex,initialFsText};`;
+
+/** src/hostfs/ の実装の目印（scripts/check-dist.mjs の HOSTFS_MARKER）。 */
+const HOSTFS_MARKER = 'This HostFS is already connected to a board';
+
+/** HostFS のサービスを持つ JavaScript（lrexos モードを選んだときに読む、組み立ての部品の形）。 */
+const HOSTFS_MODULE = `class HostFsCore{connect(link){if(this.link!==void 0)throw new Error(${JSON.stringify(HOSTFS_MARKER)});this.link=link}}export{HostFsCore};`;
 
 const INDEX_HTML = (base: string) => `<!doctype html>
 <html lang="en">
@@ -64,6 +79,8 @@ afterEach(() => {
 /**
  * 偽の dist を作る。`files` は、足すか上書きするファイル（null なら作らない）。
  * CP/M モードの OS は、後から読むファイル（`assets/cpm-abc.js`。どこからも読まれない）に 1 つ置いてある。
+ * lrexos モードの部品（OS のイメージと初期 FS）と HostFS のサービスも、後から読むファイル（`assets/lrexos-abc.js`・
+ * `assets/lrexos-kit-abc.js`）に置いてある。LrexOS の著作権の表示（`lrexos-LICENSE.txt`）は、原文のまま。
  * dist は、テストだけの一時フォルダーの中の `dist`（`../` で始まる名前は、その一時フォルダーに置く）。
  */
 function fakeDist(files: Record<string, string | Buffer | null> = {}, base = '/'): string {
@@ -73,10 +90,13 @@ function fakeDist(files: Record<string, string | Buffer | null> = {}, base = '/'
   const all: Record<string, string | Buffer | null> = {
     'index.html': INDEX_HTML(base),
     'third-party-licenses.md': LICENSES,
+    'lrexos-LICENSE.txt': LREXOS_LICENSE,
     'assets/index-abc.js': 'console.log("Z80 Lens");',
     'assets/react-abc.js': 'export const react = 1;',
     'assets/index-abc.css': 'body{color:#f8f8f2}',
     'assets/cpm-abc.js': OS_MODULE,
+    'assets/lrexos-abc.js': LREXOS_MODULE,
+    'assets/lrexos-kit-abc.js': HOSTFS_MODULE,
     ...files,
   };
   for (const [name, content] of Object.entries(all)) {
@@ -90,7 +110,12 @@ function fakeDist(files: Record<string, string | Buffer | null> = {}, base = '/'
 }
 
 function run(...args: string[]) {
-  const result = spawnSync(process.execPath, [SCRIPT, ...args], { cwd: ROOT, encoding: 'utf8', timeout: 10_000 });
+  return runScript(SCRIPT, ...args);
+}
+
+/** `script`（確かめの道具。写したものも）を動かす。 */
+function runScript(script: string, ...args: string[]) {
+  const result = spawnSync(process.execPath, [script, ...args], { cwd: ROOT, encoding: 'utf8', timeout: 10_000 });
   // 時間切れや起動の失敗を、終わりの値 1 と取り違えない。
   expect(result.error).toBeUndefined();
   expect(result.signal).toBeNull();
@@ -120,7 +145,7 @@ describe('check-dist', () => {
   it('問題が無ければ 0 で終わる', () => {
     const result = run(fakeDist());
     expect(result).toMatchObject({ status: 0, stderr: '' });
-    expect(result.stdout).toContain('問題なし（6 ファイル、公開する場所 /）');
+    expect(result.stdout).toContain('問題なし（9 ファイル、公開する場所 /）');
   });
 
   it('--base の下に置いたビルドも、その場所で確かめる', () => {
@@ -1143,5 +1168,315 @@ describe('CP/M モードの OS は、始めに読むファイルに入れない�
   it('初期ディスクのプログラム（hello.ihx）だけなら、OS とは数えない', () => {
     const result = run(fakeDist({ 'assets/index-abc.js': `const hex = ${JSON.stringify(CPM_HELLO.toString('latin1'))};` }));
     expect(result).toMatchObject({ status: 0, stderr: '' });
+  });
+});
+
+// lrexos モードの部品（docs/architecture.md S4b-3 (c)。4B1-M08）。目印は、道具とは別に、ここでも設計の取り方で作る。
+
+/** lrexos.ihx の、データが 32 バイトの最初のレコード（頭の入口の表のレコードは 2〜3 バイトと短い）。 */
+const IHX_TEXT = LREXOS_IHX.toString('latin1');
+const OS_RECORD = IHX_TEXT.split('\n').find((line) => line.slice(1, 3) === '20') ?? '';
+/** OS のイメージの目印: そのレコードの、データの部分（64 文字）の頭の 45 文字。ファイルの中の位置も。 */
+const OS_MARKER = OS_RECORD.slice(9, 9 + 45);
+const OS_MARKER_START = IHX_TEXT.indexOf(OS_RECORD) + 9;
+
+/** rootfs.json の、最初のファイルの content（Base64）。 */
+const FIRST_CONTENT =
+  (JSON.parse(LREXOS_ROOTFS.toString('utf8')) as { entries: { type: string; content?: string }[] }).entries.find(
+    (entry) => entry.type === 'file',
+  )?.content ?? '';
+/** 初期 FS の目印: content の、64 文字目からの 44 文字。ファイルの中の位置も。 */
+const FS_MARKER = FIRST_CONTENT.slice(64, 108);
+const FS_MARKER_START = LREXOS_ROOTFS.toString('latin1').indexOf(FS_MARKER);
+
+/** `text` の中の `marker` の数（重なるものも数える）。 */
+function countOf(text: string, marker: string): number {
+  let count = 0;
+  for (let at = text.indexOf(marker); at !== -1; at = text.indexOf(marker, at + 1)) {
+    count += 1;
+  }
+  return count;
+}
+
+describe('lrexos モードの部品の目印（docs/architecture.md S4b-3 (c)。4B1-m06）', () => {
+  it('OS のイメージの目印は、32 バイトのレコード（今は 0xA000 から）の 1 行の中の 16 進の文字で、JavaScript の文字列にしても変わらない', () => {
+    expect(OS_RECORD.startsWith(':20A00000')).toBe(true);
+    expect(OS_MARKER).toMatch(/^[0-9A-F]{45}$/);
+    expect(LREXOS_OS_MODULE).toContain(OS_MARKER);
+  });
+
+  it('初期 FS の目印は、Base64 の 44 文字で、rootfs.json の中で 1 つだけ。JavaScript の文字列にしても変わらない', () => {
+    expect(FS_MARKER).toMatch(/^[A-Za-z0-9+/]{44}$/);
+    expect(countOf(LREXOS_ROOTFS.toString('latin1'), FS_MARKER)).toBe(1);
+    expect(LREXOS_FS_MODULE).toContain(FS_MARKER);
+  });
+});
+
+describe('lrexos モードの部品は、始めに読むファイルに入れない（docs/architecture.md S4b-3 (c)。4B1-M08・4B6-C03）', () => {
+  const PARTS = [
+    {
+      label: 'OS のイメージ',
+      name: 'lrexos.ihx',
+      what: 'lrexos モードの OS のイメージ（lrexos.ihx）',
+      file: LREXOS_IHX,
+      marker: OS_MARKER,
+      start: OS_MARKER_START,
+      module: LREXOS_OS_MODULE,
+      other: LREXOS_FS_MODULE,
+    },
+    {
+      label: '初期 FS',
+      name: 'rootfs.json',
+      what: 'lrexos モードの初期 FS（rootfs.json）',
+      file: LREXOS_ROOTFS,
+      marker: FS_MARKER,
+      start: FS_MARKER_START,
+      module: LREXOS_FS_MODULE,
+      other: LREXOS_OS_MODULE,
+    },
+  ];
+  const IN_INITIAL = 'がある（lrexos モードの部品。始めに読むファイルには入れず、';
+
+  /**
+   * `pad` バイトを頭に足したファイルを Base64 にしたとき、当たる目印のずれ（区切りが目印の位置にそろう数）と、
+   * 見つけた形の名前。Base64 にするのは、目印の頭の 3 の倍数のバイト（44 文字なら 42）。
+   */
+  function expectedShift(part: (typeof PARTS)[number], pad: number, encoding: 'base64' | 'base64url'): string {
+    const shift = (3 - ((part.start + pad) % 3)) % 3;
+    const length = part.marker.length - (part.marker.length % 3);
+    const window = part.file.subarray(part.start + shift, part.start + shift + length);
+    // Base64 と Base64URL が同じ文字になるところでは、先に探す Base64 の名前で出る。今の 2 つの目印は ASCII の
+    // 文字だけなので、いつも同じ文字になる（`+`・`/` になるのは、0x80 以上のバイトを含むときだけ）。
+    const kind = encoding === 'base64url' && window.toString('base64') !== window.toString('base64url') ? 'Base64URL' : 'Base64';
+    return `${part.name} の ${kind}（ずれ ${shift}）`;
+  }
+
+  describe.each(PARTS)('$label（$name）', (part) => {
+    it('後から読むファイルに 1 つだけあれば 0', () => {
+      expect(run(fakeDist({ 'assets/lrexos-abc.js': part.module, 'assets/lrexos-fs-abc.js': part.other }))).toMatchObject({
+        status: 0,
+        stderr: '',
+      });
+    });
+
+    it.each(['assets/index-abc.js', 'assets/react-abc.js', 'assets/index-abc.css'])(
+      '目印を、始めに読むファイル（%s）に混ぜたら 1',
+      (initial) => {
+        const result = run(fakeDist({ [initial]: `/*${part.marker}*/` }));
+        expect(result.status).toBe(1);
+        expect(result.stderr).toContain(`${initial}: ${part.name} のバイト列${IN_INITIAL}`);
+        expect(result.stderr).toContain('問題が 1 件');
+      },
+    );
+
+    it('普通の import でたどれるファイルに混ぜても 1', () => {
+      const result = run(fakeDist({ 'assets/index-abc.js': 'import"./dep-abc.js";', 'assets/dep-abc.js': part.module }));
+      expect(result.status).toBe(1);
+      expect(result.stderr).toContain(`assets/dep-abc.js: ${part.name} のバイト列${IN_INITIAL}`);
+    });
+
+    it('目印を消したら 1（どのファイルにも無い）', () => {
+      const result = run(fakeDist({ 'assets/lrexos-abc.js': part.other }));
+      expect(result.status).toBe(1);
+      expect(result.stderr).toContain(`${part.what}が、どのファイルにも無い（lrexos モードを選んだときに読む別のファイルに、1 つだけ置く）`);
+      expect(result.stderr).toContain('問題が 1 件');
+    });
+
+    it('始めに読むファイルにだけあれば、始めのものだけを問題にする（「無い」とは言わない）', () => {
+      const result = run(fakeDist({ 'assets/index-abc.js': part.module, 'assets/lrexos-abc.js': part.other }));
+      expect(result.status).toBe(1);
+      expect(result.stderr).toContain(`assets/index-abc.js: ${part.name} のバイト列${IN_INITIAL}`);
+      expect(result.stderr).not.toContain('どのファイルにも無い');
+      expect(result.stderr).toContain('問題が 1 件');
+    });
+
+    it('後から読むファイルの 2 つにあれば 1（同じものを 2 つ置かない）', () => {
+      const result = run(fakeDist({ 'assets/lrexos-def.js': part.module }));
+      expect(result.status).toBe(1);
+      expect(result.stderr).toContain(`${part.what}が、2 個のファイルにある（1 つだけに置く）: assets/lrexos-abc.js、assets/lrexos-def.js`);
+      expect(result.stderr).toContain('問題が 1 件');
+    });
+
+    it.each([0, 1, 2])('始めに読むスタイルシートに Base64 で入っていれば 1（先頭に %i バイト足して、3 つのずれのそれぞれ）', (pad) => {
+      const shifted = Buffer.concat([Buffer.alloc(pad, 0x0a), part.file]);
+      const result = run(fakeDist({ 'assets/index-abc.css': `a{background:url(data:text/plain;base64,${shifted.toString('base64')})}` }));
+      expect(result.status).toBe(1);
+      expect(result.stderr).toContain(`assets/index-abc.css: ${expectedShift(part, pad, 'base64')}${IN_INITIAL}`);
+    });
+
+    it.each([0, 1, 2])('始めに読むモジュールに Base64URL で入っていれば 1（先頭に %i バイト足して、3 つのずれのそれぞれ）', (pad) => {
+      const shifted = Buffer.concat([Buffer.alloc(pad, 0xfb), part.file]);
+      const result = run(fakeDist({ 'assets/index-abc.js': `const data = "${shifted.toString('base64url')}";` }));
+      expect(result.status).toBe(1);
+      expect(result.stderr).toContain(`assets/index-abc.js: ${expectedShift(part, pad, 'base64url')}${IN_INITIAL}`);
+    });
+
+    it('後から読むファイルに Base64 で入っていれば、その 1 つとして数える（0）', () => {
+      const data = `export default "data:application/octet-stream;base64,${part.file.toString('base64')}";`;
+      const result = run(fakeDist({ 'assets/lrexos-abc.js': part.other, 'assets/lrexos-data-abc.js': data }));
+      expect(result).toMatchObject({ status: 0, stderr: '' });
+    });
+  });
+
+});
+
+describe('lrexos モードの部品の目印を選べなければ 1（目印の選び方の誤り。docs/architecture.md S4b-3 (c)。4B1-m06）', () => {
+  /**
+   * 確かめの道具と、道具が読むもの（ZEXDOC・BSP・CP/M の OS・os/lrexos/）を写した、一時の根のフォルダー。
+   * `lrexos` は、os/lrexos/ の中で差し替えるファイル。道具は、自分の 1 つ上のフォルダーを根として読む。
+   * 写した道具のパスを返す。
+   */
+  function fakeRoot(lrexos: Record<string, string | Buffer> = {}): string {
+    const root = mkdtempSync(join(tmpdir(), 'z80-lens-root-'));
+    made.push(root);
+    for (const path of ['scripts/check-dist.mjs', 'tests/fixtures/zexdoc', 'bsp/sdcc', 'os/cpm/build/zlos.ihx', 'os/lrexos']) {
+      const target = join(root, ...path.split('/'));
+      mkdirSync(dirname(target), { recursive: true });
+      cpSync(join(ROOT, ...path.split('/')), target, { recursive: true });
+    }
+    for (const [name, content] of Object.entries(lrexos)) {
+      writeFileSync(join(root, 'os', 'lrexos', name), content);
+    }
+    return join(root, 'scripts', 'check-dist.mjs');
+  }
+
+  /** rootfs.json の entries を `edit` で変えたもの（JSON の文字）。 */
+  function rootfsWith(edit: (entries: { path: string; type: string; content?: string }[]) => void): string {
+    const image = JSON.parse(LREXOS_ROOTFS.toString('utf8')) as { entries: { path: string; type: string; content?: string }[] };
+    edit(image.entries);
+    return JSON.stringify(image);
+  }
+
+  /** 最初のファイルの content を `content` にした rootfs.json（JSON の文字）。 */
+  function rootfsWithFirstContent(content: string): string {
+    return rootfsWith((entries) => {
+      const first = entries.find((entry) => entry.type === 'file');
+      if (first !== undefined) {
+        first.content = content;
+      }
+    });
+  }
+
+  const SELECTION = '（目印の選び方の誤り。';
+
+  it('写した道具と、そのままの os/lrexos/ なら 0（この確かめの土台）', () => {
+    expect(runScript(fakeRoot(), fakeDist())).toMatchObject({ status: 0, stderr: '' });
+  });
+
+  it('初期 FS の目印が rootfs.json の中に 2 つあれば 1（同じ中身のファイルを足す）', () => {
+    const rootfs = rootfsWith((entries) => entries.push({ path: '/home/copy', type: 'file', content: FIRST_CONTENT }));
+    const result = runScript(fakeRoot({ 'rootfs.json': rootfs }), fakeDist());
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain(`rootfs.json の目印を選べない: 目印「${FS_MARKER}」が、rootfs.json の中に 2 個ある（1 つだけのところを目印にする）${SELECTION}`);
+    expect(result.stderr).toContain('問題が 1 件');
+  });
+
+  it.each([
+    ['最初のファイルの content が短い', rootfsWithFirstContent(FIRST_CONTENT.slice(0, 107)), '最初のファイルの content が無いか、108 文字より短い'],
+    ['ファイルが無い', rootfsWith((entries) => entries.splice(0, entries.length, { path: '/bin', type: 'dir' })), '最初のファイルの content が無いか、108 文字より短い'],
+    ['JSON として読めない', '{"entries": [', 'JSON として読めない'],
+  ])('初期 FS の目印を選べなければ 1（%s）', (_label, rootfs, reason) => {
+    const result = runScript(fakeRoot({ 'rootfs.json': rootfs }), fakeDist());
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain(`rootfs.json の目印を選べない: ${reason}${SELECTION}`);
+    expect(result.stderr).toContain('問題が 1 件');
+  });
+
+  it('OS のイメージに、データが 32 バイトのレコードが無ければ 1', () => {
+    const short = IHX_TEXT.split('\n')
+      .filter((line) => line.slice(1, 3) !== '20')
+      .join('\n');
+    const result = runScript(fakeRoot({ 'lrexos.ihx': short }), fakeDist());
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain(`lrexos.ihx の目印を選べない: データが 32 バイトのレコードが無いか、データが 64 文字そろっていない${SELECTION}`);
+    expect(result.stderr).toContain('問題が 1 件');
+  });
+
+  it('データが 32 バイトの最初のレコードで、データが 64 文字そろっていなければ 1（後ろの、そろったレコードは使わない）', () => {
+    const lines = IHX_TEXT.split('\n');
+    const first = lines.findIndex((line) => line.startsWith(':20'));
+    // 63 文字（1 文字足りない）。後ろにも、データが 32 バイトのレコードが残っている。
+    lines[first] = (lines[first] ?? '').slice(0, 9 + 63);
+    expect(lines.slice(first + 1).some((line) => /^:20[0-9A-F]{70}/.test(line))).toBe(true);
+    const result = runScript(fakeRoot({ 'lrexos.ihx': lines.join('\n') }), fakeDist());
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain(`lrexos.ihx の目印を選べない: データが 32 バイトのレコードが無いか、データが 64 文字そろっていない${SELECTION}`);
+    expect(result.stderr).toContain('問題が 1 件');
+  });
+
+  it('目印は、確かめるときの os/lrexos/ から取る（取り込み直して中身が変われば、前の部品は無いものとして 1）', () => {
+    const rootfs = rootfsWithFirstContent(`${'A'.repeat(64)}${'B'.repeat(44)}${FIRST_CONTENT}`);
+    const result = runScript(fakeRoot({ 'rootfs.json': rootfs }), fakeDist());
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain('lrexos モードの初期 FS（rootfs.json）が、どのファイルにも無い');
+    expect(result.stderr).toContain('問題が 1 件');
+  });
+});
+
+describe('始めに読むファイルに、src/hostfs/ の実装を入れない（docs/architecture.md S4b-3 (c)）', () => {
+  const FOUND = `「${HOSTFS_MARKER}」がある（src/hostfs/ の実装の目印。`;
+
+  it('目印の文字は、src/ の中で src/hostfs/host-fs.ts にだけある（画面・core の文字と取り違えない）', () => {
+    const src = join(ROOT, 'src');
+    const found = readdirSync(src, { recursive: true, encoding: 'utf8' })
+      .filter((name) => lstatSync(join(src, name)).isFile() && readFileSync(join(src, name), 'latin1').includes(HOSTFS_MARKER))
+      .map((name) => name.split(sep).join('/'));
+    expect(found).toEqual(['hostfs/host-fs.ts']);
+  });
+
+  it.each(['assets/index-abc.js', 'assets/react-abc.js'])('始めに読むファイル（%s）にあれば 1', (initial) => {
+    const result = run(fakeDist({ [initial]: HOSTFS_MODULE }));
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain(`${initial}: ${FOUND}`);
+    expect(result.stderr).toContain('問題が 1 件');
+  });
+
+  it('普通の import でたどれるファイルにあっても 1（大文字と小文字によらない）', () => {
+    const result = run(
+      fakeDist({ 'assets/index-abc.js': 'import{h}from"./hostfs-abc.js";', 'assets/hostfs-abc.js': `throw new Error("${HOSTFS_MARKER.toUpperCase()}");` }),
+    );
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain(`assets/hostfs-abc.js: ${FOUND}`);
+  });
+
+  it('import() で後から読むファイルにあるのはよい（lrexos モードを選んだときに読む）', () => {
+    const result = run(fakeDist({ 'assets/index-abc.js': 'const load=()=>import("./lrexos-kit-abc.js");load();' }));
+    expect(result).toMatchObject({ status: 0, stderr: '' });
+  });
+});
+
+describe('LrexOS の著作権の表示（lrexos-LICENSE.txt。docs/architecture.md S4b-3 (c)。4B1-M09）', () => {
+  it('無ければ 1', () => {
+    const result = run(fakeDist({ 'lrexos-LICENSE.txt': null }));
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain('lrexos-LICENSE.txt が無い（普通のファイルとして）');
+    expect(result.stderr).toContain('問題が 1 件');
+  });
+
+  it('同じ名前のフォルダーは 1', () => {
+    const dir = fakeDist({ 'lrexos-LICENSE.txt': null });
+    mkdirSync(join(dir, 'lrexos-LICENSE.txt'));
+    const result = run(dir);
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain('lrexos-LICENSE.txt が無い（普通のファイルとして）');
+  });
+
+  it('フォルダーの中（assets/）にだけあっても 1（dist の頭に置く）', () => {
+    const result = run(fakeDist({ 'lrexos-LICENSE.txt': null, 'assets/lrexos-LICENSE.txt': LREXOS_LICENSE }));
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain('lrexos-LICENSE.txt が無い（普通のファイルとして）');
+  });
+
+  it.each([
+    ['改行が CRLF', LREXOS_LICENSE.toString('latin1').replaceAll('\n', '\r\n')],
+    ['終わりの改行が無い', LREXOS_LICENSE.toString('latin1').trimEnd()],
+    ['見出しが違う', LREXOS_LICENSE.toString('latin1').replace('MIT License', 'The MIT License')],
+    ['ライブラリの一覧の写し', LICENSES],
+    ['空', ''],
+  ])('原文とバイトで違えば 1（%s）', (_label, content) => {
+    const result = run(fakeDist({ 'lrexos-LICENSE.txt': content }));
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain('lrexos-LICENSE.txt が、os/lrexos/LICENSE とバイトで同じでない（LrexOS の著作権の表示。原文のまま置く）');
+    expect(result.stderr).toContain('問題が 1 件');
   });
 });

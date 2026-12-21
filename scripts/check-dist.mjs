@@ -19,7 +19,8 @@
 //    サイトが src/mcp/ を import しないことはテスト（tests/mcp/boundaries.test.ts）が見る。
 // 2. dist/ の中は、普通のファイルとフォルダーだけ（シンボリックリンクなどは置かない）。
 // 3. 要るファイル（REQUIRED_FILES）が、普通のファイルとしてある。ライセンスの表記は空でなく、
-//    主なライブラリ（REQUIRED_LICENSES）の見出し（版も空でない）がある。
+//    主なライブラリ（REQUIRED_LICENSES）の見出し（版も空でない）がある。LrexOS の著作権の表示
+//    （lrexos-LICENSE.txt）は、os/lrexos/LICENSE とバイトで同じ（docs/architecture.md S4b-3 (c)。4B1-M09）。
 // 4. index.html が読むファイル（script の src と、link の rel が RESOURCE_RELS のどれかの href）:
 //    - 少なくとも 1 つ、モジュールのスクリプト（`<script type="module" src>`）がある
 //    - ほかのサイトのもの（`https:`・`//` など）を読まない
@@ -39,6 +40,13 @@
 //    `export … from "./x.js"`）でたどれる JavaScript。`import("./x.js")` はたどらない。
 //    - 始めに読むファイルのどれにも、OS が無い
 //    - ほかのファイルのうち、OS があるのは 1 つまで（同じものを 2 つ置かない）
+// 6. lrexos モードの部品（os/lrexos/。docs/architecture.md S4b-3 (c)。4B1-M08）も、5. と同じに見る。目印は 2 つ。
+//    どちらも、改行を含まない長いデータの中から取る（文字のまま埋め込まれると、改行は `\n` に替わる。4B1-m06）:
+//    - OS のイメージ（lrexos.ihx）: データが 32 バイトの最初のレコードの、データの部分の頭の 45 文字
+//    - 初期 FS（rootfs.json）: 最初のファイルの content の値の、64 文字目からの 44 文字。rootfs.json の中で
+//      1 つだけでなければ、目印の選び方の誤りとして問題にする
+//    探す形も 5. と同じ（そのままの文字・16 進の文字・Base64・Base64URL の 3 つのずれ。CSS の `url(…?inline)` など。
+//    4B6-C03）。始めに読むファイルには、src/hostfs/ の実装（HOSTFS_MARKER の文字）も入れない。
 //
 // 使い方: node scripts/check-dist.mjs [dist のフォルダー。既定は dist] [--base /z80-lens/]
 // 問題が無ければ 0、あれば 1 で終わる（見つけたものを標準エラーに出す）。
@@ -167,6 +175,32 @@ const BSP_DISTINCT_CHARACTERS = 12;
 const CPM_OS_IMAGE = { name: 'zlos.ihx', path: join(ROOT, 'os', 'cpm', 'build', 'zlos.ihx') };
 
 /**
+ * lrexos モードの部品（取り込んだもの。サイトでは、lrexos モードを選んだときに読む別のファイルに入る。
+ * docs/architecture.md S4b-3 (c)）。OS のイメージと初期 FS。
+ */
+const LREXOS_OS_IMAGE = { name: 'lrexos.ihx', path: join(ROOT, 'os', 'lrexos', 'lrexos.ihx') };
+const LREXOS_INITIAL_FS = { name: 'rootfs.json', path: join(ROOT, 'os', 'lrexos', 'rootfs.json') };
+
+/** 初期 FS の目印の、最初のファイルの content の中の位置と長さ（LRX の頭は、アプリで共通なので避ける）。 */
+const INITIAL_FS_MARKER_START = 64;
+const INITIAL_FS_MARKER_LENGTH = 44;
+
+/**
+ * LrexOS の著作権の表示（vite.config.ts の lrexosLicense が、os/lrexos/LICENSE をそのまま出す。4B1-M09）。
+ * `name` は dist/ の中の名前、`path` は原文。
+ */
+const LREXOS_LICENSE = { name: 'lrexos-LICENSE.txt', path: join(ROOT, 'os', 'lrexos', 'LICENSE') };
+
+/**
+ * src/hostfs/ の実装の目印（docs/architecture.md S4b-3 (c)）。HostFS のサービス（src/hostfs/host-fs.ts）が、
+ * 2 度目の `connect` で投げる誤りの文。`createHostFs` が返す `connect`（ボードにつなぐ口）の中で使うので、
+ * サービスが入れば、この文も入る。文字列は、圧縮しても残る（識別子は、名前が変わるので使わない）。
+ * src/ の中では src/hostfs/ にだけある（画面・core の HostFS のデバイスには無い。npm の部品にも無い）。
+ * src/ の中で 1 か所だけであることは、tests/scripts/check-dist.test.ts が確かめる。
+ */
+const HOSTFS_MARKER = 'This HostFS is already connected to a board';
+
+/**
  * JavaScript の、普通の import の行き先（相対パス）。`from "./x.js"`（import・export）と、`import "./x.js"`。
  * `import("./x.js")` は、間に `(` があるので当たらない。文字列やコメントの中の同じ形にも当たる（始めに読む
  * ファイルを多めに数える側にずれる）。
@@ -174,7 +208,7 @@ const CPM_OS_IMAGE = { name: 'zlos.ihx', path: join(ROOT, 'os', 'cpm', 'build', 
 const STATIC_IMPORT = /\b(?:from|import)\s*(["'])(\.{1,2}\/[^"'\\\n]*)\1/g;
 
 /** dist/ に無ければならないファイル。 */
-const REQUIRED_FILES = ['index.html', 'third-party-licenses.md'];
+const REQUIRED_FILES = ['index.html', 'third-party-licenses.md', LREXOS_LICENSE.name];
 
 /** ライセンスの表記に、見出し（`## 名前 - 版`）が無ければならないライブラリ（どれも同梱する）。 */
 const REQUIRED_LICENSES = ['@asm80/core', '@codemirror/view', 'react', 'react-dom'];
@@ -281,6 +315,10 @@ const ZEXDOC_NOTE = '（ZEXDOC に関連する目印。GPL v2 の ZEXDOC が入�
 const BSP_NOTE = '（SDCC の BSP の目印。bsp/ の中身はサイトに入れない）';
 const MCP_NOTE = '（ローカル MCP サーバーの目印。src/mcp/ と MCP の SDK はサイトに入れない）';
 const CPM_NOTE = '（CP/M モードの OS。始めに読むファイルには入れず、CP/M モードを選んだときに読む別のファイルに置く）';
+const LREXOS_NOTE = '（lrexos モードの部品。始めに読むファイルには入れず、lrexos モードを選んだときに読む別のファイルに置く）';
+const HOSTFS_NOTE = '（src/hostfs/ の実装の目印。始めに読むファイルには入れず、lrexos モードを選んだときに読む別のファイルに置く）';
+/** 目印を選べないときに添える説明。 */
+const SELECTION_NOTE = '（目印の選び方の誤り。scripts/check-dist.mjs の目印の取り方を見直す。docs/architecture.md S4b-3 (c)）';
 
 /**
  * @typedef {{ label: string; bytes: Buffer; where: 'raw' | 'compact' | 'compact-lower' }} ByteMarker
@@ -289,26 +327,30 @@ const CPM_NOTE = '（CP/M モードの OS。始めに読むファイルには入
  */
 
 /**
- * ZEXDOC のファイル 1 つから、探すバイト列を作る。そのままのバイト列、16 進の文字、Base64・Base64URL にしたもの。
- * Base64 は 3 バイトずつ区切るので、区切りの位置が違う 3 通りを作る（どこから符号化しても、どれかに当たる）。
+ * ファイル 1 つの `start` からの `length` バイトから、探すバイト列を作る。そのままのバイト列、16 進の文字、
+ * Base64・Base64URL にしたもの。Base64 は 3 バイトずつ区切るので、区切りの位置が違う 3 通りを作る（どこから
+ * 符号化しても、どれかに当たる）。Base64 にするのは、3 の倍数のバイト（44 バイトなら、頭の 42 バイト）。
+ * 半端なバイトを符号化した終わりの文字と `=` は、ファイル全体を符号化したものの中の文字と合わないため。
  *
  * @param {string} name
  * @param {Buffer} content
  * @param {number} start
+ * @param {number} [length] 目印の長さ（既定は WINDOW_LENGTH）
  * @returns {ByteMarker[]}
  */
-function byteMarkers(name, content, start) {
-  if (content.length < start + WINDOW_LENGTH + 2) {
+function byteMarkers(name, content, start, length = WINDOW_LENGTH) {
+  const encodedLength = length - (length % 3);
+  if (content.length < start + Math.max(length, encodedLength + 2)) {
     throw new Error(`${name} が短すぎる（${content.length} バイト）`);
   }
-  const window = content.subarray(start, start + WINDOW_LENGTH);
+  const window = content.subarray(start, start + length);
   /** @type {ByteMarker[]} */
   const markers = [
     { label: `${name} のバイト列`, bytes: window, where: 'raw' },
     { label: `${name} の 16 進の文字`, bytes: Buffer.from(window.toString('hex')), where: 'compact-lower' },
   ];
   for (let shift = 0; shift < 3; shift += 1) {
-    const shifted = content.subarray(start + shift, start + shift + WINDOW_LENGTH);
+    const shifted = content.subarray(start + shift, start + shift + encodedLength);
     markers.push({
       label: `${name} の Base64（ずれ ${shift}）`,
       bytes: Buffer.from(shifted.toString('base64')),
@@ -362,6 +404,129 @@ function bspMarkers() {
     const content = readFileSync(path);
     return byteMarkers(name, content, bspMarkerStart(content));
   });
+}
+
+/**
+ * 始めに読むファイルに入れず、そのモードを選んだときに読む別のファイルに 1 つだけ置く部品
+ * （docs/architecture.md S3b-7・S4b-3 (c)）。
+ *
+ * @typedef {{ what: string; mode: string; note: string; markers: ByteMarker[] }} LazyPart
+ * `what` は部品の名前（問題の文の頭）、`mode` は部品を読むモード、`note` は見つけた目印に添える説明。
+ */
+
+/**
+ * lrexos.ihx の目印の位置（ファイルの頭からのバイトの数）。データが 32 バイトの最初のレコードの、データの部分の頭
+ * （頭の入口の表のレコードは 2〜3 バイトと短い）。そのレコードが無いか、データが 64 文字そろっていなければ undefined。
+ *
+ * @param {string} text ファイルを latin1 で読んだもの（位置がバイトの数と同じになる）
+ * @returns {number | undefined}
+ */
+function lrexosOsMarkerStart(text) {
+  let offset = 0;
+  for (const line of text.split('\n')) {
+    if (line.startsWith(':20')) {
+      // `:`・長さ（2 文字）・番地（4 文字）・種類（2 文字）の後ろが、データ（64 文字）。
+      return /^:20[0-9A-Fa-f]{6}[0-9A-Fa-f]{64}/.test(line) ? offset + 9 : undefined;
+    }
+    offset += line.length + 1;
+  }
+  return undefined;
+}
+
+/**
+ * rootfs.json の目印の位置（ファイルの頭からのバイトの数）。最初のファイルの content の値の、64 文字目からの 44 文字
+ * （Base64）。目印が rootfs.json の中で 1 つだけでなければ、選べない（どの部分かを言えない）。選べなければ、理由。
+ *
+ * @param {Buffer} content
+ * @returns {{ start: number } | { problem: string }}
+ */
+function initialFsMarkerStart(content) {
+  /** @type {unknown} */
+  let image;
+  try {
+    image = JSON.parse(content.toString('utf8'));
+  } catch {
+    return { problem: 'JSON として読めない' };
+  }
+  const entries = typeof image === 'object' && image !== null && 'entries' in image ? image.entries : undefined;
+  /** @type {unknown} */
+  const file = Array.isArray(entries) ? entries.find((entry) => entry?.type === 'file') : undefined;
+  const text = typeof file === 'object' && file !== null && 'content' in file ? file.content : undefined;
+  const end = INITIAL_FS_MARKER_START + INITIAL_FS_MARKER_LENGTH;
+  if (typeof text !== 'string' || text.length < end) {
+    return { problem: `最初のファイルの content が無いか、${end} 文字より短い` };
+  }
+  const marker = text.slice(INITIAL_FS_MARKER_START, end);
+  // 位置をバイトの数にするため、latin1 で読む（目印は Base64 の文字だけ）。重なるものも数える。
+  const raw = content.toString('latin1');
+  let count = 0;
+  for (let at = raw.indexOf(marker); at !== -1; at = raw.indexOf(marker, at + 1)) {
+    count += 1;
+  }
+  if (count !== 1) {
+    return { problem: `目印「${marker}」が、${LREXOS_INITIAL_FS.name} の中に ${count} 個ある（1 つだけのところを目印にする）` };
+  }
+  return { start: raw.indexOf(marker) };
+}
+
+/**
+ * lrexos モードの部品（OS のイメージと初期 FS）の目印。目印を選べなければ、`problems` に理由を入れて、その部品は
+ * 確かめない（目印の選び方の誤り）。
+ *
+ * @param {string[]} problems
+ * @returns {LazyPart[]}
+ */
+function lrexosParts(problems) {
+  /** @type {LazyPart[]} */
+  const parts = [];
+  const mode = 'lrexos モード';
+  const osImage = readFileSync(LREXOS_OS_IMAGE.path);
+  const osStart = lrexosOsMarkerStart(osImage.toString('latin1'));
+  if (osStart === undefined) {
+    problems.push(`${LREXOS_OS_IMAGE.name} の目印を選べない: データが 32 バイトのレコードが無いか、データが 64 文字そろっていない${SELECTION_NOTE}`);
+  } else {
+    parts.push({
+      what: `lrexos モードの OS のイメージ（${LREXOS_OS_IMAGE.name}）`,
+      mode,
+      note: LREXOS_NOTE,
+      markers: byteMarkers(LREXOS_OS_IMAGE.name, osImage, osStart),
+    });
+  }
+  const initialFs = readFileSync(LREXOS_INITIAL_FS.path);
+  const fsStart = initialFsMarkerStart(initialFs);
+  if ('problem' in fsStart) {
+    problems.push(`${LREXOS_INITIAL_FS.name} の目印を選べない: ${fsStart.problem}${SELECTION_NOTE}`);
+  } else {
+    parts.push({
+      what: `lrexos モードの初期 FS（${LREXOS_INITIAL_FS.name}）`,
+      mode,
+      note: LREXOS_NOTE,
+      markers: byteMarkers(LREXOS_INITIAL_FS.name, initialFs, fsStart.start, INITIAL_FS_MARKER_LENGTH),
+    });
+  }
+  return parts;
+}
+
+/**
+ * 部品 1 つの置き場所を確かめる。始めに読むファイルのどれにも無く、ほかのファイルのちょうど 1 つにあること。
+ * 始めに読むファイルにだけあるときは、始めのものだけを問題にする（「無い」とは言わない）。
+ *
+ * @param {LazyPart} part
+ * @param {ReadonlyMap<string, string>} found 目印があるファイル（dist からのパス。区切りは `/`）と、見つけた形
+ * @param {ReadonlySet<string>} initial 始めに読むファイル
+ * @returns {string[]} 問題の一覧
+ */
+function checkLazyPart({ what, mode, note }, found, initial) {
+  if (found.size === 0) {
+    // 画面は、そのモードを選んだときに部品を読む。どこにも無ければ、そのモードが動かない。
+    return [`${what}が、どのファイルにも無い（${mode}を選んだときに読む別のファイルに、1 つだけ置く）`];
+  }
+  const problems = [...found].filter(([name]) => initial.has(name)).map(([name, label]) => `${name}: ${label}がある${note}`);
+  const later = [...found.keys()].filter((name) => !initial.has(name)).sort();
+  if (later.length > 1) {
+    problems.push(`${what}が、${later.length} 個のファイルにある（1 つだけに置く）: ${later.join('、')}`);
+  }
+  return problems;
 }
 
 /**
@@ -686,10 +851,6 @@ function checkDist(dir, base) {
     ...zexdocMarkers().map((marker) => ({ ...marker, note: ZEXDOC_NOTE })),
     ...bspMarkers().map((marker) => ({ ...marker, note: BSP_NOTE })),
   ];
-  const osContent = readFileSync(CPM_OS_IMAGE.path);
-  const osMarkers = byteMarkers(CPM_OS_IMAGE.name, osContent, 0);
-  /** OS のイメージがあるファイル（dist からのパス。区切りは `/`）と、見つけた形。 @type {Map<string, string>} */
-  const osFiles = new Map();
   const textMarkers = [
     ...TEXT_MARKERS.map((marker) => ({ marker, note: ZEXDOC_NOTE, found: textFinder(marker, false) })),
     ...BSP_TEXT_MARKERS.map(({ marker, word }) => ({ marker, note: BSP_NOTE, found: textFinder(marker, word) })),
@@ -709,6 +870,22 @@ function checkDist(dir, base) {
     }
   }
 
+  /** 後から読む部品（CP/M モードの OS と、lrexos モードの部品）。 @type {LazyPart[]} */
+  const lazyParts = [
+    {
+      what: `CP/M モードの OS（${CPM_OS_IMAGE.name}）`,
+      mode: 'CP/M モード',
+      note: CPM_NOTE,
+      markers: byteMarkers(CPM_OS_IMAGE.name, readFileSync(CPM_OS_IMAGE.path), 0),
+    },
+    ...lrexosParts(problems),
+  ];
+  /** 部品ごとの、目印があるファイル（dist からのパス。区切りは `/`）と、見つけた形。 */
+  const lazyFiles = lazyParts.map(() => /** @type {Map<string, string>} */ (new Map()));
+  /** src/hostfs/ の実装の目印があるファイル（dist からのパス。区切りは `/`）。 @type {Set<string>} */
+  const hostFsFiles = new Set();
+  const hostFsMarker = HOSTFS_MARKER.toLowerCase();
+
   for (const file of files) {
     const name = relative(dir, file);
     const bytes = readFileSync(file);
@@ -718,43 +895,44 @@ function checkDist(dir, base) {
     // 空白と改行を除いたもの（折り返した Base64 や 16 進の文字を見つける）。
     const compact = Buffer.from(latin1.replace(/\s+/g, ''), 'latin1');
     const compactLower = Buffer.from(text.replace(/\s+/g, ''), 'latin1');
+    /** @param {ByteMarker['where']} where */
+    const haystackOf = (where) => (where === 'raw' ? bytes : where === 'compact' ? compact : compactLower);
     for (const { marker, note, found } of textMarkers) {
       if (found(name.toLowerCase()) || found(text)) {
         problems.push(`${name}: 「${marker}」がある${note}`);
       }
     }
     for (const { label, bytes: marker, where, note } of markers) {
-      const haystack = where === 'raw' ? bytes : where === 'compact' ? compact : compactLower;
-      if (haystack.includes(marker)) {
+      if (haystackOf(where).includes(marker)) {
         problems.push(`${name}: ${label}がある${note}`);
       }
     }
-    const osFound = osMarkers.find(({ bytes: marker, where }) =>
-      (where === 'raw' ? bytes : where === 'compact' ? compact : compactLower).includes(marker),
-    );
-    if (osFound !== undefined) {
-      osFiles.set(name.split(sep).join('/'), osFound.label);
+    lazyParts.forEach((part, index) => {
+      const partFound = part.markers.find(({ bytes: marker, where }) => haystackOf(where).includes(marker));
+      if (partFound !== undefined) {
+        lazyFiles[index]?.set(name.split(sep).join('/'), partFound.label);
+      }
+    });
+    if (text.includes(hostFsMarker)) {
+      hostFsFiles.add(name.split(sep).join('/'));
     }
   }
 
-  if (osFiles.size === 0) {
-    // 画面は、CP/M モードを選んだときに OS を読む。どこにも無ければ、CP/M モードが動かない。
-    problems.push(`CP/M モードの OS（${CPM_OS_IMAGE.name}）が、どのファイルにも無い（CP/M モードを選んだときに読む別のファイルに、1 つだけ置く）`);
-  } else {
-    const initial = isRegularFile(join(dir, 'index.html')) ? initialFiles(dir, base, names) : new Set();
-    for (const [name, label] of osFiles) {
-      if (initial.has(name)) {
-        problems.push(`${name}: ${label}がある${CPM_NOTE}`);
-      }
-    }
-    const later = [...osFiles.keys()].filter((name) => !initial.has(name)).sort();
-    if (later.length > 1) {
-      problems.push(`CP/M モードの OS（${CPM_OS_IMAGE.name}）が、${later.length} 個のファイルにある（1 つだけに置く）: ${later.join('、')}`);
-    }
+  const initial = isRegularFile(join(dir, 'index.html')) ? initialFiles(dir, base, names) : new Set();
+  lazyParts.forEach((part, index) => {
+    problems.push(...checkLazyPart(part, lazyFiles[index] ?? new Map(), initial));
+  });
+  // src/hostfs/ の実装は、後から読むファイル（lrexos モードの部品と一緒）にあってよい。始めに読むものだけを見る。
+  for (const name of [...hostFsFiles].filter((each) => initial.has(each)).sort()) {
+    problems.push(`${name}: 「${HOSTFS_MARKER}」がある${HOSTFS_NOTE}`);
   }
 
   if (isRegularFile(join(dir, 'third-party-licenses.md'))) {
     problems.push(...checkLicenses(join(dir, 'third-party-licenses.md')));
+  }
+  // LrexOS の著作権の表示は、原文のまま（バイトで同じ）置く（4B1-M09）。
+  if (isRegularFile(join(dir, LREXOS_LICENSE.name)) && !readFileSync(join(dir, LREXOS_LICENSE.name)).equals(readFileSync(LREXOS_LICENSE.path))) {
+    problems.push(`${LREXOS_LICENSE.name} が、os/lrexos/LICENSE とバイトで同じでない（LrexOS の著作権の表示。原文のまま置く）`);
   }
   if (isRegularFile(join(dir, 'index.html'))) {
     problems.push(...checkIndexReferences(dir, base, names));

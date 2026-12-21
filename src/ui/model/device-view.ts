@@ -16,6 +16,7 @@ import {
 import type { Board, UartState } from '../../core';
 import type { Messages } from '../i18n';
 import { formatCount } from './format';
+import type { InputBlock } from './workbench';
 
 /** ある時点のデバイスの状態。作った後は変わらない。 */
 export interface DeviceSnapshot {
@@ -183,4 +184,13 @@ export function describeUartDrops(uart: UartState, t: Messages['devices']): stri
     parts.push(t.uartTxDropped(formatCount(uart.txDroppedCount)));
   }
   return parts.length === 0 ? undefined : t.joinWarnings(parts);
+}
+
+/**
+ * 入力（ターミナル・Break・Ctrl+D・DIP スイッチ）を受けない理由（docs/architecture.md S4b-4 (c)）。写しの
+ * `inputBlocked` を渡されたら、それ（lrexos モード。「Reset が要る」も含む）。渡されなければ、過去の位置か
+ * （標準・CP/M モード。今のまま）。
+ */
+export function inputBlockOf(inPast: boolean, inputBlocked: InputBlock | undefined): InputBlock | undefined {
+  return inputBlocked ?? (inPast ? 'past' : undefined);
 }

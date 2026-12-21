@@ -10,7 +10,7 @@
 //   選ぶ（縦に積む並びは、表を持たない）
 
 /** ボードのモード。 */
-export type BoardMode = 'standard' | 'cpm';
+export type BoardMode = 'standard' | 'cpm' | 'lrexos';
 
 /**
  * 置き場所。
@@ -20,6 +20,7 @@ export type BoardMode = 'standard' | 'cpm';
  * - `devices`: LED・DIP スイッチ・7 セグメント LED
  * - `screen`: 画面とキー（標準モードだけ）
  * - `disk`: ディスク（CP/M モードだけ）
+ * - `files`: ファイル（lrexos モードだけ。docs/architecture.md S4b-5 (c)）
  */
 export type SlotId =
   | 'explain'
@@ -30,6 +31,7 @@ export type SlotId =
   | 'devices'
   | 'screen'
   | 'disk'
+  | 'files'
   | 'memory'
   | 'stack';
 
@@ -37,6 +39,7 @@ export type SlotId =
 export const MODE_SLOTS: Readonly<Record<BoardMode, readonly SlotId[]>> = {
   standard: ['explain', 'source', 'disassembly', 'cpu', 'terminal', 'devices', 'screen', 'memory', 'stack'],
   cpm: ['explain', 'source', 'disassembly', 'cpu', 'terminal', 'devices', 'disk', 'memory', 'stack'],
+  lrexos: ['explain', 'source', 'disassembly', 'cpu', 'terminal', 'devices', 'files', 'memory', 'stack'],
 };
 
 /** 格子の線の番号の組（始まりの線、終わりの線。1 から数える。終わりは含まない）。 */
@@ -114,7 +117,7 @@ const EXPLAIN_ROW = 'fit-content(45%)';
  */
 export const DEBUG_LAYOUT: LayoutDef = {
   id: 'debug',
-  modes: ['standard', 'cpm'],
+  modes: ['standard', 'cpm', 'lrexos'],
   shapes: [
     {
       id: 'wide',
@@ -127,7 +130,7 @@ export const DEBUG_LAYOUT: LayoutDef = {
       rows: `${EXPLAIN_ROW} minmax(0, 1fr) minmax(0, 1fr)`,
       rowCount: 3,
       regions: [
-        { id: 'explain', column: [1, 2], row: [1, 2], slots: { standard: ['explain'], cpm: ['explain'] } },
+        { id: 'explain', column: [1, 2], row: [1, 2], slots: { standard: ['explain'], cpm: ['explain'], lrexos: ['explain'] } },
         {
           id: 'main',
           label: 'main',
@@ -136,17 +139,18 @@ export const DEBUG_LAYOUT: LayoutDef = {
           slots: {
             standard: ['source', 'terminal', 'memory', 'screen'],
             cpm: ['terminal', 'memory', 'disk', 'source'],
+            lrexos: ['terminal', 'memory', 'files', 'source'],
           },
         },
-        { id: 'code', column: [2, 3], row: [1, 3], slots: { standard: ['disassembly'], cpm: ['disassembly'] } },
+        { id: 'code', column: [2, 3], row: [1, 3], slots: { standard: ['disassembly'], cpm: ['disassembly'], lrexos: ['disassembly'] } },
         {
           id: 'side',
           label: 'other',
           column: [2, 3],
           row: [3, 4],
-          slots: { standard: ['stack', 'devices'], cpm: ['stack', 'devices'] },
+          slots: { standard: ['stack', 'devices'], cpm: ['stack', 'devices'], lrexos: ['stack', 'devices'] },
         },
-        { id: 'cpu', column: [3, 4], row: [1, 4], slots: { standard: ['cpu'], cpm: ['cpu'] } },
+        { id: 'cpu', column: [3, 4], row: [1, 4], slots: { standard: ['cpu'], cpm: ['cpu'], lrexos: ['cpu'] } },
       ],
     },
     {
@@ -158,7 +162,7 @@ export const DEBUG_LAYOUT: LayoutDef = {
       rows: `${EXPLAIN_ROW} minmax(0, 1fr)`,
       rowCount: 2,
       regions: [
-        { id: 'explain', column: [1, 2], row: [1, 2], slots: { standard: ['explain'], cpm: ['explain'] } },
+        { id: 'explain', column: [1, 2], row: [1, 2], slots: { standard: ['explain'], cpm: ['explain'], lrexos: ['explain'] } },
         {
           id: 'main',
           label: 'main',
@@ -167,9 +171,10 @@ export const DEBUG_LAYOUT: LayoutDef = {
           slots: {
             standard: ['source', 'disassembly', 'terminal', 'memory', 'stack', 'devices', 'screen'],
             cpm: ['terminal', 'disassembly', 'memory', 'stack', 'devices', 'disk', 'source'],
+            lrexos: ['terminal', 'disassembly', 'memory', 'stack', 'devices', 'files', 'source'],
           },
         },
-        { id: 'cpu', column: [2, 3], row: [1, 3], slots: { standard: ['cpu'], cpm: ['cpu'] } },
+        { id: 'cpu', column: [2, 3], row: [1, 3], slots: { standard: ['cpu'], cpm: ['cpu'], lrexos: ['cpu'] } },
       ],
     },
   ],
@@ -189,7 +194,7 @@ const LEARN_EXPLAIN_ROW = 'fit-content(65%)';
  */
 export const LEARN_LAYOUT: LayoutDef = {
   id: 'learn',
-  modes: ['standard', 'cpm'],
+  modes: ['standard', 'cpm', 'lrexos'],
   shapes: [
     {
       id: 'wide',
@@ -208,17 +213,18 @@ export const LEARN_LAYOUT: LayoutDef = {
           slots: {
             standard: ['source', 'disassembly', 'memory', 'terminal'],
             cpm: ['disassembly', 'source', 'memory', 'terminal'],
+            lrexos: ['disassembly', 'source', 'memory', 'terminal'],
           },
         },
-        { id: 'explain', column: [2, 3], row: [1, 2], slots: { standard: ['explain'], cpm: ['explain'] } },
+        { id: 'explain', column: [2, 3], row: [1, 2], slots: { standard: ['explain'], cpm: ['explain'], lrexos: ['explain'] } },
         {
           id: 'side',
           label: 'other',
           column: [2, 3],
           row: [2, 3],
-          slots: { standard: ['stack', 'devices', 'screen'], cpm: ['stack', 'devices', 'disk'] },
+          slots: { standard: ['stack', 'devices', 'screen'], cpm: ['stack', 'devices', 'disk'], lrexos: ['stack', 'devices', 'files'] },
         },
-        { id: 'cpu', column: [3, 4], row: [1, 3], slots: { standard: ['cpu'], cpm: ['cpu'] } },
+        { id: 'cpu', column: [3, 4], row: [1, 3], slots: { standard: ['cpu'], cpm: ['cpu'], lrexos: ['cpu'] } },
       ],
     },
   ],
@@ -231,13 +237,13 @@ export const LEARN_LAYOUT: LayoutDef = {
 const OS_DISK_ROW = 'fit-content(60%)';
 
 /**
- * OS の操作用の並び（CP/M モードだけ。docs/architecture.md SU3-3 (c)）。2 列の形（幅 1440 px 以上）だけ。
+ * OS の操作用の並び（CP/M・lrexos モード。docs/architecture.md SU3-3 (c)・S4b-5 (c)）。2 列の形（幅 1440 px 以上）だけ。
  *
- * 左にターミナル（80 桁が、横にスクロールせずに入る幅）、右にディスクと、ほかのパネル。
+ * 左にターミナル（80 桁が、横にスクロールせずに入る幅）、右にディスク（lrexos モードはファイル）と、ほかのパネル。
  */
 export const OS_LAYOUT: LayoutDef = {
   id: 'os',
-  modes: ['cpm'],
+  modes: ['cpm', 'lrexos'],
   shapes: [
     {
       id: 'wide',
@@ -253,15 +259,15 @@ export const OS_LAYOUT: LayoutDef = {
           label: 'main',
           column: [1, 2],
           row: [1, 3],
-          slots: { standard: [], cpm: ['terminal', 'explain', 'source'] },
+          slots: { standard: [], cpm: ['terminal', 'explain', 'source'], lrexos: ['terminal', 'explain', 'source'] },
         },
-        { id: 'disk', column: [2, 3], row: [1, 2], slots: { standard: [], cpm: ['disk'] } },
+        { id: 'disk', column: [2, 3], row: [1, 2], slots: { standard: [], cpm: ['disk'], lrexos: ['files'] } },
         {
           id: 'side',
           label: 'other',
           column: [2, 3],
           row: [2, 3],
-          slots: { standard: [], cpm: ['disassembly', 'cpu', 'memory', 'stack', 'devices'] },
+          slots: { standard: [], cpm: ['disassembly', 'cpu', 'memory', 'stack', 'devices'], lrexos: ['disassembly', 'cpu', 'memory', 'stack', 'devices'] },
         },
       ],
     },

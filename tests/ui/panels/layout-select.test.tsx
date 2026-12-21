@@ -5,6 +5,7 @@ import { CPM_PARTS } from '../../../src/roms/cpm';
 import { App } from '../../../src/ui/App';
 import { LAYOUT_STORAGE_KEYS } from '../../../src/ui/browser-layout';
 import { CpmApp } from '../../../src/ui/CpmApp';
+import { LrexosApp } from '../../../src/ui/LrexosApp';
 import { MESSAGES } from '../../../src/ui/i18n';
 import type { Lang } from '../../../src/ui/i18n';
 import { buildCpmKit } from '../../../src/ui/model/cpm-kit';
@@ -14,12 +15,13 @@ import { Workbench } from '../../../src/ui/model/workbench';
 import { ModeToggle } from '../../../src/ui/panels/ModeToggle';
 import { FakeClock } from '../../helpers/fake-clock';
 import { FakeMedia, MEDIUM_QUERY, OS_QUERY, WIDE_QUERY } from '../../helpers/fake-media';
+import { lrexosBench } from '../../helpers/lrexos-workbench';
 
 // 並びの選ぶ欄と、入らない画面での文（docs/architecture.md SU3-3 (a)・(g)）。ブラウザへの問い合わせ（matchMedia）を
 // 偽って、画面の大きさを変えたことにする。
 
 const KIT = buildCpmKit(CPM_PARTS);
-const MODES: readonly BoardMode[] = ['standard', 'cpm'];
+const MODES: readonly BoardMode[] = ['standard', 'cpm', 'lrexos'];
 /** どの並びの形にも入る、広くて高い画面。 */
 const ALL = [WIDE_QUERY, MEDIUM_QUERY, OS_QUERY];
 
@@ -57,6 +59,11 @@ async function renderMode(mode: BoardMode, lang: Lang = 'ja'): Promise<Rendered>
     const workbench = new Workbench({ clock, assembler: createAsm80Adapter(), cpm: KIT });
     render(<CpmApp workbench={workbench} initialLang={lang} onLeave={() => undefined} />);
     return { workbench, clock };
+  }
+  if (mode === 'lrexos') {
+    const bench = lrexosBench();
+    render(<LrexosApp workbench={bench.workbench} initialLang={lang} onLeave={() => undefined} />);
+    return { workbench: bench.workbench, clock: bench.clock };
   }
   const workbench = new Workbench({ clock, assembler: createAsm80Adapter() });
   expect((await workbench.loadSource(COUNTER)).status).toBe('loaded');
@@ -109,6 +116,7 @@ function layout(): [string | null, string | null, string] {
 const OPTIONS: Readonly<Record<BoardMode, readonly LayoutChoice[]>> = {
   standard: ['debug', 'learn', 'stacked'],
   cpm: ['debug', 'learn', 'os', 'stacked'],
+  lrexos: ['debug', 'learn', 'os', 'stacked'],
 };
 
 describe.each(MODES)('並びの選ぶ欄（%s）', (mode) => {
@@ -280,7 +288,7 @@ describe.each(MODES)('並びの選ぶ欄（%s）', (mode) => {
   it('覚えた並びが入らなくなっても、また入っても、書かない（同じ値も書き直さない）', async () => {
     const key = LAYOUT_STORAGE_KEYS[mode];
     const cases: readonly [LayoutChoice, readonly string[], readonly string[]][] =
-      mode === 'cpm'
+      mode !== 'standard'
         ? [
             ['learn', ALL, [MEDIUM_QUERY, OS_QUERY]],
             ['os', [MEDIUM_QUERY, OS_QUERY], [MEDIUM_QUERY]],

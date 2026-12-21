@@ -78,6 +78,82 @@ describe('ライセンスの表記', () => {
   });
 });
 
+describe('LrexOS の著作権の表示（dist/lrexos-LICENSE.txt。docs/architecture.md S4b-3 (c)。4B1-M09）', () => {
+  const LICENSE = readFileSync(join(ROOT, 'os', 'lrexos', 'LICENSE'));
+  let made: string[] = [];
+
+  afterEach(() => {
+    for (const dir of made) {
+      rmSync(dir, { recursive: true, force: true });
+    }
+    made = [];
+  });
+
+  /** 出したファイル（emitFile に渡したもの）を集め、`this.error` は投げる文脈で、generateBundle を呼ぶ。 */
+  function generate(plugin: Plugin): unknown[] {
+    const emitted: unknown[] = [];
+    const context = {
+      error: (message: string): never => {
+        throw new Error(message);
+      },
+      emitFile: (file: unknown): string => {
+        emitted.push(file);
+        return 'id';
+      },
+    };
+    const hook = plugin.generateBundle;
+    const handler = typeof hook === 'function' ? hook : hook?.handler;
+    if (handler === undefined) {
+      throw new Error('generateBundle が無い');
+    }
+    (handler as (this: typeof context, options: unknown, bundle: unknown) => void).call(context, {}, {});
+    return emitted;
+  }
+
+  it('設定の plugins に入っていて、ビルドのときだけ動く', async () => {
+    const plugins = ((await loadConfig()).plugins ?? []).flat() as Plugin[];
+    const plugin = plugins.find((each) => each.name === 'z80-lens:lrexos-license');
+    expect(plugin?.apply).toBe('build');
+  });
+
+  it('os/lrexos/LICENSE の原文を、そのままのバイト列で、lrexos-LICENSE.txt として出す（third-party-licenses.md とは別）', async () => {
+    const { LREXOS_LICENSE_FILE, lrexosLicense } = await import('../../vite.config');
+    expect(LREXOS_LICENSE_FILE).toBe('lrexos-LICENSE.txt');
+    const emitted = generate(lrexosLicense());
+    expect(emitted).toEqual([{ type: 'asset', fileName: 'lrexos-LICENSE.txt', source: LICENSE }]);
+  });
+
+  it('LICENSE を読めなければ、ビルドを止める', async () => {
+    const { lrexosLicense } = await import('../../vite.config');
+    const root = mkdtempSync(join(tmpdir(), 'z80-lens-lrexos-license-'));
+    made.push(root);
+    expect(() => generate(lrexosLicense(join(root, 'LICENSE')))).toThrow('LrexOS の LICENSE を読めない（lrexos-LICENSE.txt を出せない）');
+  });
+
+  it('実際の Vite のビルドでも、dist の頭に、原文とバイトで同じファイルを 1 つ出す（設定の plugins のまま）', async () => {
+    const config = await loadConfig();
+    const root = mkdtempSync(join(tmpdir(), 'z80-lens-lrexos-license-'));
+    made.push(root);
+    const entry = join(root, 'src', 'main.js');
+    mkdirSync(dirname(entry), { recursive: true });
+    writeFileSync(entry, 'console.log(1);');
+    const result = await build({
+      root,
+      configFile: false,
+      publicDir: false,
+      logLevel: 'silent',
+      plugins: (config.plugins ?? []) as Plugin[],
+      build: { write: false, rolldownOptions: { input: entry } },
+    });
+    const outputs = (Array.isArray(result) ? result : [result]) as {
+      output: { type: 'chunk' | 'asset'; fileName: string; source?: string | Uint8Array }[];
+    }[];
+    const licenses = outputs.flatMap(({ output }) => output).filter((item) => item.fileName.endsWith('lrexos-LICENSE.txt'));
+    expect(licenses.map((item) => [item.type, item.fileName])).toEqual([['asset', 'lrexos-LICENSE.txt']]);
+    expect(Buffer.from(licenses[0]?.source ?? '').equals(LICENSE)).toBe(true);
+  });
+});
+
 describe('まとまりの分け方', () => {
   it('4 つのまとまり', async () => {
     expect((await groups()).map((group) => group.name)).toEqual(['react', 'codemirror', 'asm80', 'tiny-basic']);

@@ -138,6 +138,7 @@ function slotLabel(t: Messages, slot: SlotId): string {
     devices: t.layout.devices,
     screen: t.screen.title,
     disk: t.disk.title,
+    files: t.files.title,
     memory: t.memoryPanel.title,
     stack: t.stackPanel.title,
   };

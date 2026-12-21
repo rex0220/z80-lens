@@ -515,6 +515,14 @@ export class Workbench {
   /** 今のスナップショット。作り直すまでは、何度呼んでも同じオブジェクトを返す。 */
   readonly getSnapshot = (): WorkbenchSnapshot => this.snapshot;
 
+  /**
+   * lrexos モードの、取り込んだ LrexOS の版（部品の `version`。画面の案内に出す。docs/architecture.md S4b-6 (a)）。
+   * ほかのモードでは undefined。
+   */
+  get lrexosVersion(): string | undefined {
+    return this.lrexos?.version;
+  }
+
   // -------------------------------------------------------------------------
   // プログラム
   // -------------------------------------------------------------------------

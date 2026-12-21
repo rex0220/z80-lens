@@ -118,15 +118,20 @@ export function HistorySearchBar({ workbench, snapshot, open, id }: HistorySearc
   const errorId = `${baseId}-error`;
   const backwardReasonId = `${baseId}-backward`;
   const forwardReasonId = `${baseId}-forward`;
-  // ソースの無いモード（CP/M モード）。
-  const noSource = snapshot.mode === 'cpm';
+  // ソースの無いモード（CP/M・lrexos モード）。
+  const noSource = snapshot.mode !== 'standard';
+  // 読めない理由の文。lrexos モードの「ソースの行」は、モードの名前を替えた文（docs/architecture.md S4b-5 (b)）。
+  const describeError = (draftError: SearchDraftError): string =>
+    draftError === 'lineNoSource' && snapshot.mode === 'lrexos'
+      ? t.historySearch.lineNoSourceLrexos
+      : describeSearchDraftError(draftError, t);
   // 条件の種類そのもので探せない（CP/M モード・Intel HEX のときの「ソースの行」）なら、その理由をボタンの理由にする。
   const blocked = searchKindBlocked(draft.kind, snapshot.program?.kind === 'hex', noSource);
   const controls = buildSearchControls(
     snapshot.history,
     snapshot.running,
     text.unavailable,
-    blocked === undefined ? undefined : describeSearchDraftError(blocked, t),
+    blocked === undefined ? undefined : describeError(blocked),
   );
   const notFound =
     notFoundAt !== undefined &&
@@ -383,7 +388,7 @@ export function HistorySearchBar({ workbench, snapshot, open, id }: HistorySearc
       )}
       {error === undefined ? null : (
         <p id={errorId} role="alert" className="m-0 text-sm text-error">
-          {describeSearchDraftError(error, t)}
+          {describeError(error)}
         </p>
       )}
     </form>

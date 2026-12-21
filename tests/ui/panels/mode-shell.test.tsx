@@ -252,9 +252,9 @@ const STANDARD_PANELS = ['命令の解説', 'ソース', '逆アセンブル', '
 const CPM_PANELS = ['命令の解説', 'ソース', '逆アセンブル', 'フラグ', 'レジスタ', 'UART ターミナル', 'LED', 'DIP スイッチ', '7 セグメント LED', 'ディスク', 'ドライブ A:', 'ドライブ B:', 'メモリ', 'スタック'];
 
 describe('始めの画面', () => {
-  it('標準モード。切り替えは「標準」が押されていて、「標準」「CP/M」の順', async () => {
+  it('標準モード。切り替えは「標準」が押されていて、「標準」「CP/M」「LrexOS」の順', async () => {
     const { cpm } = await renderShell();
-    expect(within(modeGroup()).getAllByRole('button').map((button) => button.textContent)).toEqual(['標準', 'CP/M']);
+    expect(within(modeGroup()).getAllByRole('button').map((button) => button.textContent)).toEqual(['標準', 'CP/M', 'LrexOS']);
     expect(pressedMode()).toEqual(['標準']);
     expect(modeButton('標準').disabled).toBe(false);
     expect(modeButton('CP/M').disabled).toBe(false);

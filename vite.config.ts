@@ -409,8 +409,34 @@ export function forbidTestFiles(root: string = ROOT_DIR): Plugin[] {
   return [files, urls];
 }
 
+/** LrexOS の著作権の表示のファイルの名前（dist/ の中。docs/architecture.md S4b-3 (c)。4B1-M09）。 */
+export const LREXOS_LICENSE_FILE = 'lrexos-LICENSE.txt';
+
+/**
+ * LrexOS の `LICENSE` の原文（os/lrexos/LICENSE）を、ビルドのときに dist/lrexos-LICENSE.txt として出す
+ * （docs/architecture.md S4b-3 (c)。4B1-M09）。サイトは LrexOS の OS とアプリを配るので、MIT の表示を届ける。
+ * ライブラリの third-party-licenses.md（build.license。npm の部品だけを並べる）とは、別のファイル。
+ * 読んだバイト列を、そのまま出す（scripts/check-dist.mjs が、原文とバイトで比べる）。読めなければ、ビルドを止める。
+ * MCP の組み立て（vite.mcp.config.ts）は、この部品を使わない（forbidTestFiles だけを読む）。
+ */
+export function lrexosLicense(path: string = join(ROOT_DIR, 'os', 'lrexos', 'LICENSE')): Plugin {
+  return {
+    name: 'z80-lens:lrexos-license',
+    apply: 'build',
+    generateBundle() {
+      let source: Uint8Array;
+      try {
+        source = readFileSync(path);
+      } catch (error) {
+        this.error(`LrexOS の LICENSE を読めない（${LREXOS_LICENSE_FILE} を出せない）: ${error instanceof Error ? error.message : String(error)}`);
+      }
+      this.emitFile({ type: 'asset', fileName: LREXOS_LICENSE_FILE, source });
+    },
+  };
+}
+
 export default defineConfig({
-  plugins: [...forbidTestFiles(), react(), tailwindcss()],
+  plugins: [...forbidTestFiles(), react(), tailwindcss(), lrexosLicense()],
   // Worker は別にビルドする（上の plugins は効かない）。tests/ の下を読み込む Worker も止める。
   worker: { plugins: () => forbidTestFiles() },
   // 公開する場所のパス（docs/architecture.md S1-6 (a)）。手元の dev・preview は `/`、

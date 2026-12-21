@@ -143,6 +143,9 @@ export const en = {
       /** ソースの無いモード（CP/M モード）。 */
       lineNoSource: 'CP/M mode has no source, so you cannot search by source line (search by PC address instead).',
     },
+    /** lrexos モードの「ソースの行」（draftErrors.lineNoSource の代わり。docs/architecture.md S4b-5 (b)）。 */
+    lineNoSourceLrexos:
+      'LrexOS mode has no source, so you cannot search by source line (search by PC address instead).',
   },
 
   /** Watchpoint の条件の文と、入力を読めなかった理由（docs/architecture.md S2a-5）。 */
@@ -283,6 +286,8 @@ export const en = {
     status: 'Status',
     totals: 'Total',
     measuredSpeed: 'Measured speed',
+    /** lrexos モードの Reset のボタンの説明（docs/architecture.md S4b-5 (b)）。 */
+    resetTitleLrexos: 'Reloads the OS and boots it again. Files are kept; the history is cleared.',
   },
 
   /** サンプルの選択（ヘッダー）。 */
@@ -309,18 +314,30 @@ export const en = {
     titles: {
       standard: 'Standard mode (16 KB ROM and 48 KB RAM, with the editor and the samples)',
       cpm: 'CP/M mode (all 64 KB is RAM; Z80 Lens DOS with two virtual disk drives)',
+      lrexos: 'LrexOS mode (all 64 KB is RAM; the small Unix-like OS "LrexOS" with host files (HostFS))',
     },
     loading: 'Loading CP/M mode…',
+    /** lrexos モードの部品を読んでいる間。 */
+    loadingLrexos: 'Loading LrexOS mode…',
     noticeLabel: 'Mode notice',
     notices: {
       unknownMode: 'The mode value in the URL is not recognized. Opened in Standard mode.',
       modeUnused: 'The URL has code or sample, so mode was not used. Opened in Standard mode.',
       cpmLoadFailed:
         'Could not load the CP/M mode files. Still in Standard mode. Check your connection and choose it again.',
+      /** 読めなかった知らせ。行き先と今のモードで選ぶ（docs/architecture.md S4b-5 (a)。4B2-m04）。 */
+      cpmLoadFailedStayLrexos:
+        'Could not load the CP/M mode files. Still in LrexOS mode. Check your connection and choose it again.',
+      lrexosLoadFailed:
+        'Could not load the LrexOS mode files. Still in Standard mode. Check your connection and choose it again.',
+      lrexosLoadFailedStayCpm:
+        'Could not load the LrexOS mode files. Still in CP/M mode. Check your connection and choose it again.',
     },
     dismiss: 'Dismiss',
     /** エディタの代わりに出す案内。 */
     noEditor: 'The editor is not available in CP/M mode. To write and assemble source, go back to Standard mode.',
+    /** lrexos モードの、エディタの代わりの案内。 */
+    noEditorLrexos: 'The editor is not available in LrexOS mode. To write and assemble source, go back to Standard mode.',
     backToStandard: 'Back to Standard mode',
     /** CP/M モードの、サンプルの選択の最初の項目。 */
     sampleChoose: 'Choose one to open in Standard mode',
@@ -331,12 +348,40 @@ export const en = {
     switchAndOpen: 'Switch and open',
     /** 切り替える前の確かめの文の後ろに足す（ディスクに保存していない変更があるとき）。 */
     withDiskLoss: (text: string) => `${text} Unsaved disk changes will be lost.`,
+    /**
+     * 切り替える前の確かめの文の後ろに足す（lrexos モード。Export していない変更があるとき・あるか分からないとき・
+     * 確かめた後にファイルが変わったとき。docs/architecture.md S4b-5 (a)）。
+     */
+    withFilesLoss: (text: string) => `${text} Unexported file changes will be lost.`,
+    withFilesUnknown: (text: string) =>
+      `${text} Cannot tell whether the files have changed; unexported changes will be lost.`,
+    withFilesChangedSince: (text: string) =>
+      `${text} The files changed after you confirmed. Unexported changes will be lost.`,
     /** 何も開かずに戻ろうとしたときの確かめ（ディスクに保存していない変更があるとき）。 */
     leaveDirty: 'The disks have unsaved changes. They will be lost if you go back to Standard mode.',
+    /** lrexos モードから、何も開かずに戻ろうとしたときの確かめ（変更の状態ごと）。 */
+    leaveUnexported: 'The files have unexported changes. They will be lost if you go back to Standard mode.',
+    leaveUnknown:
+      'Cannot tell whether the files have changed. Unexported changes will be lost if you go back to Standard mode.',
+    leaveChangedSince:
+      'The files changed after you confirmed. Unexported changes will be lost if you go back to Standard mode.',
+    /** ファイルが変わり続けるとき（実行中）に、確かめの文の後ろに足す。 */
+    withPauseFirst: (text: string) => `${text} Pause before switching.`,
+    /** CP/M と LrexOS の間の切り替えの確かめ（出る側の画面の帯。docs/architecture.md S4b-5 (a)）。 */
+    switchLabel: 'Confirm switching the board mode',
+    switchLossDisk: (target: string) => `Switch to ${target} mode? Unsaved disk changes will be lost.`,
+    switchLossFiles: (target: string) => `Switch to ${target} mode? Unexported file changes will be lost.`,
+    switchLossUnknown: (target: string) =>
+      `Switch to ${target} mode? Cannot tell whether the files have changed; unexported changes will be lost.`,
+    switchLossChangedSince: (target: string) =>
+      `The files changed after you confirmed. Switch to ${target} mode? Unexported changes will be lost.`,
+    switchConfirm: 'Switch',
     cancel: 'Cancel',
     /** ページにファイルを落としたときの帯の名前（読み上げ）。 */
     dropLabel: 'File drop notice',
     dropNotAccepted: 'Files dropped on the page cannot be opened in CP/M mode. Add files from the Disk panel.',
+    dropNotAcceptedLrexos:
+      'Files dropped on the page cannot be opened in LrexOS mode. Add files from the Files panel.',
     /** 「CP/M へ送る…」で入ったときの帯（docs/architecture.md S3c-3 (c)）。帯の名前（読み上げ）。 */
     sentLabel: 'Program notice',
     sent: (fileName: string, command: string) =>
@@ -344,6 +389,25 @@ export const en = {
   },
 
   /** ディスクのパネル（CP/M モード。docs/architecture.md S3b-8 (b)）。 */
+  /** lrexos モードの画面（docs/architecture.md S4b-5 (b)）。 */
+  lrexos: {
+    /** 門が「Reset が要る」の間の帯。 */
+    bandLabel: 'Execution failure notice',
+    resetRequired:
+      'An error occurred during execution. Press Reset to boot the OS again (files are kept).',
+  },
+
+  /** ファイルのパネル（lrexos モード。docs/architecture.md S4b-6）。 */
+  files: {
+    title: 'Files',
+    location: 'HostFS (ports 0x40–0x4F)',
+    changed: 'Unexported changes',
+    unknown: 'Cannot tell whether there are changes (Export is recommended)',
+    note: 'Files exist only in this page. Closing or reloading the page loses unexported changes.',
+    pastNotice: 'Files are not rewound (showing the latest state).',
+    version: (version: string) => `LrexOS ${version}`,
+  },
+
   disk: {
     title: 'Disks',
     location: 'Ports 0x30–0x34',
@@ -556,6 +620,10 @@ export const en = {
     breakFlag: 'Break flag',
     breakSet: '1 (set)',
     clickToType: 'Click the screen to type. Pasting works too.',
+    /** lrexos モードの Ctrl+D のボタンの説明（docs/architecture.md S4b-5 (b)・S4b-4 (h)）。 */
+    endOfFileTitle: 'Send end of input (0x04) to the UART (Ctrl+D inside the terminal)',
+    /** 「Reset が要る」の間の、入力できない理由。 */
+    resetRequiredNotice: 'Input is not accepted until you press Reset.',
     skipped: (count: string) =>
       `${count} non-ASCII ${plural(count, 'character was', 'characters were')} not sent (the UART accepts only ASCII letters, digits and symbols).`,
   },
@@ -578,6 +646,8 @@ export const en = {
     title: 'DIP switches',
     valueTitle: 'Value returned when port 0x11 is read',
     switchLabel: (bit: string) => `Switch ${bit}`,
+    /** 「Reset が要る」の間の、押せない理由。 */
+    resetRequiredNotice: 'The switches cannot be changed until you press Reset.',
   },
 
   /** 画面（VRAM）とキー入力のパネル（docs/architecture.md S3a-4）。 */

@@ -97,6 +97,7 @@ export const ja: Messages = {
       lineHex: 'Intel HEX を載せているので、ソースの行では探せません（PC の番地で探せます）。',
       lineNoSource: 'CP/M モードにはソースが無いので、ソースの行では探せません（PC の番地で探せます）。',
     },
+    lineNoSourceLrexos: 'LrexOS モードにはソースが無いので、ソースの行では探せません（PC の番地で探せます）。',
   },
 
   watchpoints: {
@@ -206,6 +207,7 @@ export const ja: Messages = {
     status: '状態',
     totals: '累計',
     measuredSpeed: '実測の速度',
+    resetTitleLrexos: 'OS を置き直して、起動し直します。ファイルは残り、履歴は消えます。',
   },
 
   sampleSelect: {
@@ -225,18 +227,28 @@ export const ja: Messages = {
     titles: {
       standard: '標準モード（ROM 16 KB と RAM 48 KB。エディタとサンプルを使えます）',
       cpm: 'CP/M モード（64 KB すべてが RAM。Z80 Lens DOS と、2 台の仮想ディスクドライブ）',
+      lrexos: 'LrexOS モード（64 KB すべてが RAM。小さな Unix ライクな OS「LrexOS」と、ホストのファイル（HostFS））',
     },
     loading: 'CP/M モードを読み込み中…',
+    loadingLrexos: 'LrexOS モードを読み込み中…',
     noticeLabel: 'モードについての知らせ',
     notices: {
       unknownMode: 'URL の mode の値が分かりません。標準モードで開きました。',
       modeUnused: 'URL に code か sample があるので、mode は使わず、標準モードで開きました。',
       cpmLoadFailed:
         'CP/M モードの部品を読み込めませんでした。標準モードのままです。接続を確かめて、もう一度選んでください。',
+      cpmLoadFailedStayLrexos:
+        'CP/M モードの部品を読み込めませんでした。LrexOS モードのままです。接続を確かめて、もう一度選んでください。',
+      lrexosLoadFailed:
+        'LrexOS モードの部品を読み込めませんでした。標準モードのままです。接続を確かめて、もう一度選んでください。',
+      lrexosLoadFailedStayCpm:
+        'LrexOS モードの部品を読み込めませんでした。CP/M モードのままです。接続を確かめて、もう一度選んでください。',
     },
     dismiss: '閉じる',
     noEditor:
       'CP/M モードでは、エディタは使えません。ソースを書いてアセンブルするには、標準モードへ戻ってください。',
+    noEditorLrexos:
+      'LrexOS モードでは、エディタは使えません。ソースを書いてアセンブルするには、標準モードへ戻ってください。',
     backToStandard: '標準モードへ戻る',
     sampleChoose: '選ぶと標準モードで開く',
     confirmLabel: '標準モードへ切り替える前の確認',
@@ -244,14 +256,46 @@ export const ja: Messages = {
     switchForCode: 'URL のソースが届きました。標準モードへ切り替えて開きますか。',
     switchAndOpen: '切り替えて開く',
     withDiskLoss: (text) => `${text}ディスクの保存していない変更は失われます。`,
+    withFilesLoss: (text) => `${text}Export していないファイルの変更は失われます。`,
+    withFilesUnknown: (text) => `${text}変更があるか確かめられません。Export していないファイルの変更は失われます。`,
+    withFilesChangedSince: (text) => `${text}確かめた後に、ファイルが変わりました。Export していない変更は失われます。`,
     leaveDirty: 'ディスクに保存していない変更があります。標準モードへ戻ると、失われます。',
+    leaveUnexported: 'Export していないファイルの変更があります。標準モードへ戻ると、失われます。',
+    leaveUnknown: 'ファイルの変更があるか確かめられません。標準モードへ戻ると、Export していない変更は失われます。',
+    leaveChangedSince: '確かめた後に、ファイルが変わりました。標準モードへ戻ると、Export していない変更は失われます。',
+    withPauseFirst: (text) => `${text}Pause してから切り替えてください。`,
+    switchLabel: 'ボードのモードを切り替える前の確認',
+    switchLossDisk: (target) => `${target} モードへ切り替えますか。ディスクの保存していない変更は失われます。`,
+    switchLossFiles: (target) => `${target} モードへ切り替えますか。Export していないファイルの変更は失われます。`,
+    switchLossUnknown: (target) =>
+      `${target} モードへ切り替えますか。変更があるか確かめられません。Export していないファイルの変更は失われます。`,
+    switchLossChangedSince: (target) =>
+      `確かめた後に、ファイルが変わりました。${target} モードへ切り替えますか。Export していない変更は失われます。`,
+    switchConfirm: '切り替える',
     cancel: 'やめる',
     dropLabel: 'ファイルのドロップについての知らせ',
     dropNotAccepted:
       'CP/M モードでは、ページに落としたファイルは開けません。ファイルは、ディスクのパネルから入れてください。',
+    dropNotAcceptedLrexos:
+      'LrexOS モードでは、ページに落としたファイルは開けません。ファイルは、ファイルのパネルから入れてください。',
     sentLabel: 'プログラムについての知らせ',
     sent: (fileName, command) =>
       `A: に ${fileName} を入れました。Run を押して、ターミナルで ${command} と打ってください。プログラムの先頭（0x0100）で止まります。`,
+  },
+
+  lrexos: {
+    bandLabel: '実行の失敗についての知らせ',
+    resetRequired: '実行の途中で誤りが起きました。Reset で OS を起動し直してください（ファイルは残ります）。',
+  },
+
+  files: {
+    title: 'ファイル',
+    location: 'HostFS（ポート 0x40–0x4F）',
+    changed: 'Export していない変更あり',
+    unknown: '変更があるか確かめられません（Export を勧めます）',
+    note: 'ファイルは、このページの中だけにあります。ページを閉じる・読み直すと、Export していない変更は失われます。',
+    pastNotice: 'ファイルは巻き戻りません（最新の状態を出しています）。',
+    version: (version) => `LrexOS ${version}`,
   },
 
   disk: {
@@ -431,6 +475,8 @@ export const ja: Messages = {
     breakFlag: 'Break フラグ',
     breakSet: '1（立っている）',
     clickToType: '画面をクリックして入力。貼り付けもできます。',
+    endOfFileTitle: 'UART に入力の終わり（0x04）を送ります（ターミナルの中では Ctrl+D）',
+    resetRequiredNotice: 'Reset を押すまで、入力は受けません。',
     skipped: (count) =>
       `ASCII でない ${count} 文字は送りませんでした（UART へ送れるのは半角の英数字と記号だけです）。`,
   },
@@ -449,6 +495,7 @@ export const ja: Messages = {
     title: 'DIP スイッチ',
     valueTitle: 'ポート 0x11 を読むと返る値',
     switchLabel: (bit) => `スイッチ ${bit}`,
+    resetRequiredNotice: 'Reset を押すまで、スイッチは変えられません。',
   },
 
   screen: {

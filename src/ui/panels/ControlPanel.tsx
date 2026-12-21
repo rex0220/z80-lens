@@ -18,12 +18,14 @@ interface ControlPanelProps {
 interface ControlButtonProps {
   readonly onClick: () => void;
   readonly disabled?: boolean;
+  /** ボタンの説明（ツールチップ）。 */
+  readonly title?: string | undefined;
   /** 主な操作（Run）を目立たせる。 */
   readonly primary?: boolean;
   readonly children: ReactNode;
 }
 
-function ControlButton({ onClick, disabled = false, primary = false, children }: ControlButtonProps) {
+function ControlButton({ onClick, disabled = false, title, primary = false, children }: ControlButtonProps) {
   const tone = primary
     ? 'border-ok text-ok enabled:hover:bg-ok/15'
     : 'border-line text-ink enabled:hover:bg-raised';
@@ -32,6 +34,7 @@ function ControlButton({ onClick, disabled = false, primary = false, children }:
       type="button"
       onClick={onClick}
       disabled={disabled}
+      title={title}
       className={`min-w-18 rounded border px-3 py-1.5 text-sm font-semibold disabled:cursor-not-allowed disabled:border-line disabled:text-faint ${tone}`}
     >
       {children}
@@ -109,6 +112,9 @@ function ControlBar({ workbench, snapshot }: ControlPanelProps) {
   const { running, history } = snapshot;
   const t = useMessages();
   const controls = buildHistoryControls(history, running, t.history);
+  // lrexos モードで門が「Reset が要る」の間は、Step・Run と、履歴の記録の切り替えを止める（docs/architecture.md
+  // S4b-4 (c)・S4b-5 (b)。記録の切り替えは、過去位置では止めない）。標準・CP/M モードの門は、いつも開。
+  const resetRequired = snapshot.gate === 'reset-required';
   // フォーカスの移った先が、残っている帯の下に隠れないように、帯の高さを、ページのスクロールの余白にする。
   // 1 画面の並びでは、ページがスクロールせず、何も隠れないので、余白は入れない。
   const oneScreen = useOneScreen();
@@ -119,7 +125,7 @@ function ControlBar({ workbench, snapshot }: ControlPanelProps) {
   return (
     <div ref={bar} data-control="bar" className={BAR_CLASS}>
       <div ref={runRow} data-control="run" className={RUN_ROW_CLASS}>
-        <ControlButton primary onClick={() => workbench.run()} disabled={running}>
+        <ControlButton primary onClick={() => workbench.run()} disabled={running || resetRequired}>
           ▶ Run
         </ControlButton>
         <ControlButton onClick={() => workbench.pause()} disabled={!running}>
@@ -128,10 +134,15 @@ function ControlBar({ workbench, snapshot }: ControlPanelProps) {
         <ControlButton onClick={() => workbench.stepBack()} disabled={!controls.canStepBack}>
           Step Back
         </ControlButton>
-        <ControlButton onClick={() => workbench.step()} disabled={running}>
+        <ControlButton onClick={() => workbench.step()} disabled={running || resetRequired}>
           Step
         </ControlButton>
-        <ControlButton onClick={() => workbench.reset()}>Reset</ControlButton>
+        <ControlButton
+          onClick={() => workbench.reset()}
+          title={snapshot.mode === 'lrexos' ? t.controls.resetTitleLrexos : undefined}
+        >
+          Reset
+        </ControlButton>
 
         <label className="ml-2 flex items-center gap-2 text-sm text-muted">
           {t.controls.speed}
@@ -196,7 +207,7 @@ function ControlBar({ workbench, snapshot }: ControlPanelProps) {
           <input
             type="checkbox"
             checked={history.recording}
-            disabled={!controls.canToggleRecording}
+            disabled={!controls.canToggleRecording || resetRequired}
             onChange={(event) => workbench.setHistoryRecording(event.target.checked)}
             className="accent-accent disabled:cursor-not-allowed"
           />

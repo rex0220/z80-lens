@@ -1,8 +1,8 @@
 import { memo, useId } from 'react';
 import { useMessages } from '../hooks/use-lang';
-import { bitsOf } from '../model/device-view';
+import { bitsOf, inputBlockOf } from '../model/device-view';
 import { formatBinary, hex8 } from '../model/format';
-import type { Workbench } from '../model/workbench';
+import type { InputBlock, Workbench } from '../model/workbench';
 import { Panel } from './Panel';
 
 interface DipSwitchPanelProps {
@@ -11,6 +11,11 @@ interface DipSwitchPanelProps {
   readonly value: number;
   /** 履歴の過去の位置を表示中か（そのあいだは切り替えられない）。 */
   readonly inPast: boolean;
+  /**
+   * 入力を受けない理由（写しの `inputBlocked`。lrexos モード。docs/architecture.md S4b-4 (c)）。渡したときは、
+   * これで止める（「Reset が要る」の間も止まる）。標準・CP/M モードでは渡さない（`inPast` で止める）。
+   */
+  readonly inputBlocked?: InputBlock | undefined;
 }
 
 /**
@@ -21,10 +26,13 @@ export const DipSwitchPanel = memo(function DipSwitchPanel({
   workbench,
   value,
   inPast,
+  inputBlocked,
 }: DipSwitchPanelProps) {
   // 押せない理由の文を、スイッチから参照する（読み上げで、スイッチと一緒に伝わる）。
   const noticeId = useId();
   const t = useMessages();
+  const block = inputBlockOf(inPast, inputBlocked);
+  const blocked = block !== undefined;
   return (
     <Panel
       title={t.dip.title}
@@ -43,8 +51,8 @@ export const DipSwitchPanel = memo(function DipSwitchPanel({
               aria-checked={on}
               aria-label={t.dip.switchLabel(String(bit))}
               data-dip={bit}
-              disabled={inPast}
-              aria-describedby={inPast ? noticeId : undefined}
+              disabled={blocked}
+              aria-describedby={blocked ? noticeId : undefined}
               onClick={() => workbench.toggleDipSwitch(bit)}
               className={`flex h-12 w-7 flex-col rounded border bg-raised p-0.5 disabled:cursor-not-allowed disabled:opacity-60 ${
                 on ? 'justify-start border-ok' : 'justify-end border-line'
@@ -64,7 +72,11 @@ export const DipSwitchPanel = memo(function DipSwitchPanel({
           </li>
         ))}
       </ul>
-      {inPast ? (
+      {block === 'reset-required' ? (
+        <p id={noticeId} data-dip-notice="reset-required" className="m-0 mt-2 text-xs text-changed">
+          {t.dip.resetRequiredNotice}
+        </p>
+      ) : block === 'past' ? (
         <p id={noticeId} data-dip-notice="past" className="m-0 mt-2 text-xs text-changed">
           {t.history.pastInputNotice}
         </p>
