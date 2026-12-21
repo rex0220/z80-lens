@@ -1,0 +1,882 @@
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { StrictMode } from 'react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { BinaryFile } from '../../../src/ui/browser-disk-file';
+import { LangContext } from '../../../src/ui/hooks/use-lang';
+import { useWorkbench } from '../../../src/ui/hooks/use-workbench';
+import { MESSAGES } from '../../../src/ui/i18n';
+import type { Lang } from '../../../src/ui/i18n';
+import { isInPast } from '../../../src/ui/model/history-view';
+import type { Workbench } from '../../../src/ui/model/workbench';
+import { EXPORT_LABEL, FilesPanel, IMPORT_LABEL } from '../../../src/ui/panels/FilesPanel';
+import { utf8 } from '../../helpers/host-fs';
+import { FAILING_UNDO, lrexosBench, plantChange } from '../../helpers/lrexos-workbench';
+import type { LrexosBench } from '../../helpers/lrexos-workbench';
+
+// lrexos モードの「ファイル」のパネル（docs/architecture.md S4b-6・S4b-12 の「ステップ 5 で選んだ点」）。
+// 要件: Stage 4b の UI-03（ファイルを置く）・UI-04（ダウンロード）・UI-05（Import・初期 FS に戻す）・UI-06（Export）・
+// UI-07（変更の印と、失うものの確かめ）・UI-08（過去位置の注意）・UI-12（ブラウザのファイルの選択だけ）・HIS-05（操作の可否）。
+//
+// サービスは src/hostfs/ の本物（tests/helpers/lrexos-workbench.ts。OS の代わりに、小さなプログラム）。
+
+const t = MESSAGES.ja;
+
+/** `/home` と `/home/a.txt`（中身は `hello`）がある FS イメージ。 */
+const HOME_IMAGE = JSON.stringify({
+  format: 'lrexos-fs',
+  version: 1,
+  entries: [
+    { path: '/dev', type: 'dir' },
+    { path: '/home', type: 'dir' },
+    { path: '/home/a.txt', type: 'file', content: 'aGVsbG8=' },
+  ],
+});
+
+let errors: ReturnType<typeof vi.spyOn>;
+
+beforeEach(() => {
+  errors = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+});
+
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+});
+
+interface HarnessProps {
+  readonly workbench: Workbench;
+  readonly lang: Lang;
+  readonly download: (name: string, bytes: Uint8Array) => void;
+  readonly report: (error: unknown) => void;
+}
+
+/** LrexosApp と同じ渡し方で、パネルだけを描く。 */
+function Harness({ workbench, lang, download, report }: HarnessProps) {
+  const snapshot = useWorkbench(workbench);
+  return (
+    <LangContext value={{ lang, messages: MESSAGES[lang], setLang: () => undefined }}>
+      {snapshot.files === undefined ? null : (
+        <FilesPanel
+          workbench={workbench}
+          files={snapshot.files}
+          snapshotVersion={snapshot.version}
+          running={snapshot.running}
+          inPast={isInPast(snapshot.history)}
+          version="0.5.0"
+          baseUrl="/"
+          download={download}
+          report={report}
+        />
+      )}
+    </LangContext>
+  );
+}
+
+interface Rendered {
+  readonly bench: LrexosBench;
+  readonly workbench: Workbench;
+  /** ダウンロードに渡した名前と、中身（UTF-8 の文字列）。 */
+  readonly downloads: { readonly name: string; readonly text: string }[];
+  readonly reported: unknown[];
+  /** 別の Workbench か、別の言語で描き直す。 */
+  readonly rerender: (options: { workbench?: Workbench; lang?: Lang }) => void;
+  readonly unmount: () => void;
+}
+
+function renderPanel(
+  options: { bench?: LrexosBench; lang?: Lang; download?: (name: string, bytes: Uint8Array) => void } = {},
+): Rendered {
+  const bench = options.bench ?? lrexosBench();
+  const downloads: { name: string; text: string }[] = [];
+  const reported: unknown[] = [];
+  const download =
+    options.download ??
+    ((name: string, bytes: Uint8Array) => {
+      downloads.push({ name, text: new TextDecoder().decode(bytes) });
+    });
+  const report = (error: unknown) => reported.push(error);
+  const element = (workbench: Workbench, lang: Lang) => (
+    <StrictMode>
+      <Harness workbench={workbench} lang={lang} download={download} report={report} />
+    </StrictMode>
+  );
+  const view = render(element(bench.workbench, options.lang ?? 'ja'));
+  return {
+    bench,
+    workbench: bench.workbench,
+    downloads,
+    reported,
+    rerender: ({ workbench = bench.workbench, lang = options.lang ?? 'ja' }) => view.rerender(element(workbench, lang)),
+    unmount: view.unmount,
+  };
+}
+
+/** `/home` のある FS にする（Import。変更の基準も新しくなる）。 */
+function withHome(workbench: Workbench): void {
+  act(() => {
+    expect(workbench.importFs('setup.json', utf8(HOME_IMAGE))).toEqual({ status: 'done' });
+  });
+}
+
+/** Export していない変更を作る（アップロード）。 */
+function changeFiles(workbench: Workbench, name = '/changed.txt'): void {
+  act(() => {
+    expect(workbench.uploadFile(name, utf8('x'))).toMatchObject({ status: 'done' });
+  });
+}
+
+function filesPanel(): HTMLElement {
+  return screen.getByRole('region', { name: t.files.title });
+}
+
+function button(name: string, lang: Lang = 'ja'): HTMLButtonElement {
+  void lang;
+  return within(filesPanel()).getByRole<HTMLButtonElement>('button', { name });
+}
+
+function pathInput(): HTMLInputElement {
+  return within(filesPanel()).getByRole<HTMLInputElement>('textbox', { name: t.files.directory });
+}
+
+/** パスの入力欄に書いて、開く。 */
+function openPath(text: string): void {
+  fireEvent.change(pathInput(), { target: { value: text } });
+  fireEvent.click(button(t.files.open));
+}
+
+/** 一覧の名前（ディレクトリは `/` 付き）。 */
+function listed(): string[] {
+  return Array.from(filesPanel().querySelectorAll('[data-files-entry] th')).map((cell) => cell.textContent ?? '');
+}
+
+/** 一覧の大きさの欄。 */
+function sizes(): string[] {
+  return Array.from(filesPanel().querySelectorAll('[data-files-entry] td:first-of-type')).map(
+    (cell) => cell.textContent ?? '',
+  );
+}
+
+function listNotice(): string | null {
+  return filesPanel().querySelector('[data-files-list="error"], [data-files-list="empty"]')?.textContent ?? null;
+}
+
+/** 結果の知らせ（1 つ）。誤りは、すぐに読み上げる（`alert`）。ほかは、急がない読み上げ（`status`）。 */
+function message(): { kind: string | null; text: string } | null {
+  const element = filesPanel().querySelector<HTMLElement>('[data-files-message]');
+  if (element === null) {
+    return null;
+  }
+  expect(filesPanel().querySelectorAll('[data-files-message]')).toHaveLength(1);
+  expect(element.getAttribute('role')).toBe(element.dataset.filesMessage === 'error' ? 'alert' : 'status');
+  return { kind: element.dataset.filesMessage ?? null, text: element.textContent ?? '' };
+}
+
+function confirmDialog(): HTMLElement | null {
+  return screen.queryByRole('alertdialog', { name: t.files.confirmLabel });
+}
+
+function confirmText(): string {
+  return confirmDialog()?.querySelector('span')?.textContent ?? '';
+}
+
+function refusalLines(): [string, string][] {
+  return Array.from(filesPanel().querySelectorAll<HTMLElement>('[data-files-refusal]')).map((line) => [
+    line.dataset.filesRefusal ?? '',
+    line.textContent ?? '',
+  ]);
+}
+
+/** ボタンの説明（`aria-describedby` が指す行の文）。 */
+function describedBy(element: HTMLElement): string | null {
+  const id = element.getAttribute('aria-describedby');
+  return id === null ? null : (document.getElementById(id)?.textContent ?? null);
+}
+
+function choose(kind: 'upload' | 'import', file: BinaryFile): void {
+  const input = filesPanel().querySelector<HTMLInputElement>(`[data-files-input="${kind}"]`)!;
+  fireEvent.change(input, { target: { files: [file] } });
+}
+
+async function settle(): Promise<void> {
+  await act(async () => {
+    await Promise.resolve();
+    await Promise.resolve();
+    await Promise.resolve();
+  });
+}
+
+interface FakeFile extends BinaryFile {
+  /** 中身を読まれた回数。 */
+  reads(): number;
+}
+
+/** すぐに読めるファイル。`size` を渡すと、中身と違う大きさを名乗る。 */
+function fileOf(name: string, text: string, size?: number): FakeFile {
+  const bytes = utf8(text);
+  let reads = 0;
+  return {
+    name,
+    size: size ?? bytes.length,
+    arrayBuffer: () => {
+      reads += 1;
+      return Promise.resolve(bytes.slice().buffer);
+    },
+    reads: () => reads,
+  };
+}
+
+/** 読めないファイル。 */
+function brokenFile(name: string): FakeFile {
+  let reads = 0;
+  return {
+    name,
+    size: 1,
+    arrayBuffer: () => {
+      reads += 1;
+      return Promise.reject(new Error('unreadable'));
+    },
+    reads: () => reads,
+  };
+}
+
+/** `finish` を呼ぶまで、読み終わらないファイル。 */
+function slowFile(name: string, text: string): { file: FakeFile; finish: () => Promise<void> } {
+  const bytes = utf8(text);
+  let finishRead: (buffer: ArrayBuffer) => void = () => undefined;
+  let reads = 0;
+  const file: FakeFile = {
+    name,
+    size: bytes.length,
+    arrayBuffer: () => {
+      reads += 1;
+      return new Promise<ArrayBuffer>((resolve) => {
+        finishRead = resolve;
+      });
+    },
+    reads: () => reads,
+  };
+  return {
+    file,
+    finish: async () => {
+      await act(async () => {
+        finishRead(bytes.slice().buffer);
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+    },
+  };
+}
+
+/** `path` のディレクトリにある名前（パネルを通さずに、Workbench から読む）。 */
+function namesIn(workbench: Workbench, path: string): string[] {
+  const result = workbench.listFiles(path);
+  return result.ok ? result.value.map(({ name }) => name) : [];
+}
+
+/** 過去の位置へ動く。 */
+function goPast(workbench: Workbench): void {
+  act(() => {
+    workbench.step();
+    workbench.step();
+    workbench.stepBack();
+  });
+  expect(isInPast(workbench.getSnapshot().history)).toBe(true);
+}
+
+describe('一覧と、ディレクトリの移動（S4b-6 (a)）', () => {
+  it('初めは / の一覧。ディレクトリは名前の後に /、大きさは「—」。押すと、その中を出し、「上へ」で戻る（ルートでは止める）', () => {
+    const bench = lrexosBench();
+    withHome(bench.workbench);
+    renderPanel({ bench });
+    expect(pathInput().value).toBe('/');
+    expect(listed()).toEqual(['dev/', 'home/']);
+    expect(sizes()).toEqual(['—', '—']);
+    expect(button(t.files.up).disabled).toBe(true);
+    fireEvent.click(button(t.files.openDirectoryLabel('/home')));
+    expect(pathInput().value).toBe('/home');
+    expect(listed()).toEqual(['a.txt']);
+    expect(sizes()).toEqual(['5']);
+    expect(within(filesPanel()).getByRole('table', { name: t.files.listLabel('/home') })).toBeTruthy();
+    fireEvent.click(button(t.files.up));
+    expect(pathInput().value).toBe('/');
+    expect(listed()).toEqual(['dev/', 'home/']);
+  });
+
+  it('パスの入力欄: 相対のパスは今のディレクトリにつなぐ。終わりの / は除く（ルートは除かない）。空なら /', () => {
+    const bench = lrexosBench();
+    withHome(bench.workbench);
+    renderPanel({ bench });
+    openPath('home/');
+    expect(pathInput().value).toBe('/home');
+    expect(listed()).toEqual(['a.txt']);
+    openPath('');
+    expect(pathInput().value).toBe('/');
+    openPath('/home///');
+    expect(pathInput().value).toBe('/home');
+    openPath('/');
+    expect(listed()).toEqual(['dev/', 'home/']);
+  });
+
+  it('無いディレクトリは「… はありません」。「上へ」で戻れる。ファイル・形の正しくないパスは、サービスの誤りの文', () => {
+    const bench = lrexosBench();
+    withHome(bench.workbench);
+    renderPanel({ bench });
+    openPath('/home/nope');
+    expect(listNotice()).toBe('「/home/nope」はありません。');
+    expect(listed()).toEqual([]);
+    fireEvent.click(button(t.files.up));
+    expect(listed()).toEqual(['a.txt']);
+    openPath('/home/a.txt');
+    expect(listNotice()).toBe(t.files.hostErrors['not-directory']('/home/a.txt'));
+    openPath('/a//b');
+    expect(listNotice()).toBe(t.files.hostErrors['invalid-path']('/a//b'));
+  });
+
+  it('空のディレクトリは「空のディレクトリです。」', () => {
+    renderPanel();
+    openPath('/dev');
+    expect(listNotice()).toBe('空のディレクトリです。');
+  });
+
+  it('ファイルの木が変わると、読み直す。今のディレクトリが消えたら「… はありません」', () => {
+    const bench = lrexosBench();
+    withHome(bench.workbench);
+    renderPanel({ bench });
+    openPath('/home');
+    changeFiles(bench.workbench, '/home/b.txt');
+    expect(listed()).toEqual(['a.txt', 'b.txt']);
+    // 初期 FS に戻すと、/home は無くなる。
+    act(() => {
+      expect(bench.workbench.resetFs()).toEqual({ status: 'done' });
+    });
+    expect(listNotice()).toBe('「/home」はありません。');
+  });
+
+  it('revision が読めない間は、写しが新しくなるたびに読み直す。読み直しの失敗は「一覧を読めませんでした」', () => {
+    const bench = lrexosBench();
+    renderPanel({ bench });
+    const list = vi.fn(bench.fs.list);
+    bench.hooks.host.list = list;
+    bench.hooks.host.revision = () => {
+      throw new Error('revision failed');
+    };
+    act(() => bench.workbench.step());
+    const afterFirst = list.mock.calls.length;
+    expect(afterFirst).toBeGreaterThan(0);
+    act(() => bench.workbench.step());
+    expect(list.mock.calls.length).toBeGreaterThan(afterFirst);
+    bench.hooks.host.list = () => {
+      throw new Error('list failed');
+    };
+    act(() => bench.workbench.step());
+    expect(listNotice()).toBe('一覧を読めませんでした（詳しくは、ブラウザのコンソール）。');
+  });
+
+  it('revision が変わらなければ、写しが新しくなっても読み直さない', () => {
+    const bench = lrexosBench();
+    renderPanel({ bench });
+    const list = vi.fn(bench.fs.list);
+    bench.hooks.host.list = list;
+    act(() => bench.workbench.step());
+    act(() => bench.workbench.step());
+    expect(list).not.toHaveBeenCalled();
+  });
+});
+
+describe('ダウンロードと Export（UI-04・UI-06・HIS-05）', () => {
+  it('ダウンロード: パスの最後の名前と、生のバイトを渡す。過去の位置でも押せる', () => {
+    const bench = lrexosBench();
+    withHome(bench.workbench);
+    const shown = renderPanel({ bench });
+    openPath('/home');
+    goPast(bench.workbench);
+    const download = button(t.files.downloadLabel('/home/a.txt'));
+    expect(download.disabled).toBe(false);
+    fireEvent.click(download);
+    expect(shown.downloads).toEqual([{ name: 'a.txt', text: 'hello' }]);
+    expect(message()).toEqual({ kind: 'done', text: '「a.txt」のダウンロードを始めました。' });
+  });
+
+  it('Export: Import したファイルの名前と FS イメージを渡し、変更の印が消える', () => {
+    const bench = lrexosBench();
+    withHome(bench.workbench);
+    const shown = renderPanel({ bench });
+    changeFiles(bench.workbench);
+    expect(filesPanel().querySelector('[data-files="changes"]')).not.toBeNull();
+    fireEvent.click(button(EXPORT_LABEL));
+    expect(shown.downloads.map(({ name }) => name)).toEqual(['setup.json']);
+    expect(JSON.parse(shown.downloads[0]!.text)).toMatchObject({ format: 'lrexos-fs', version: 1 });
+    expect(shown.downloads[0]!.text).toContain('/changed.txt');
+    expect(message()).toEqual({ kind: 'done', text: '「setup.json」のダウンロードを始めました。' });
+    expect(filesPanel().querySelector('[data-files="changes"]')).toBeNull();
+  });
+
+  it('渡せなければ、誤りを出し、理由を渡す。変更の印は残る（Export・ダウンロード）', () => {
+    const bench = lrexosBench();
+    withHome(bench.workbench);
+    const failure = new Error('no download');
+    const shown = renderPanel({
+      bench,
+      download: () => {
+        throw failure;
+      },
+    });
+    changeFiles(bench.workbench);
+    fireEvent.click(button(EXPORT_LABEL));
+    expect(message()).toEqual({ kind: 'error', text: t.files.messages.saveFailed });
+    expect(filesPanel().querySelector('[data-files="changes"]')).not.toBeNull();
+    openPath('/home');
+    fireEvent.click(button(t.files.downloadLabel('/home/a.txt')));
+    expect(message()).toEqual({ kind: 'error', text: t.files.messages.saveFailed });
+    expect(shown.reported).toEqual([failure, failure]);
+  });
+
+  it('一覧を出した後にファイルが無くなっていたら、ダウンロードは「… はありません」。サービスの例外は「操作に失敗しました」', () => {
+    const bench = lrexosBench();
+    withHome(bench.workbench);
+    renderPanel({ bench });
+    openPath('/home');
+    bench.hooks.host.readFile = () => ({ ok: false, error: 'not-found' });
+    fireEvent.click(button(t.files.downloadLabel('/home/a.txt')));
+    expect(message()).toEqual({ kind: 'error', text: '「/home/a.txt」はありません。' });
+    bench.hooks.host.exportImage = () => {
+      throw new Error('export failed');
+    };
+    fireEvent.click(button(EXPORT_LABEL));
+    expect(message()).toEqual({ kind: 'error', text: '操作に失敗しました（詳しくは、ブラウザのコンソール）。' });
+    expect(errors).toHaveBeenCalled();
+  });
+});
+
+describe('操作の可否と、断る理由（HIS-05・S4b-6 (b)(d)）', () => {
+  it('連続実行中は、どの操作も止め、理由を 1 行に出す（ボタンの説明は、その行）。止めると戻る', () => {
+    const bench = lrexosBench();
+    withHome(bench.workbench);
+    renderPanel({ bench });
+    openPath('/home');
+    act(() => bench.workbench.run());
+    const buttons = [
+      button(t.files.upload),
+      button(EXPORT_LABEL),
+      button(IMPORT_LABEL),
+      button(t.files.resetFs),
+      button(t.files.downloadLabel('/home/a.txt')),
+    ];
+    expect(buttons.map((item) => item.disabled)).toEqual([true, true, true, true, true]);
+    expect(refusalLines()).toEqual([['cpu-running', '実行中です。Pause してください。']]);
+    expect(buttons.map(describedBy)).toEqual(new Array(5).fill('実行中です。Pause してください。'));
+    act(() => bench.workbench.pause());
+    expect(buttons.map((item) => item.disabled)).toEqual([false, false, false, false, false]);
+    expect(refusalLines()).toEqual([]);
+    expect(buttons.map((item) => item.getAttribute('aria-describedby'))).toEqual([null, null, null, null, null]);
+  });
+
+  it('過去の位置では、ファイルを置く・Import・初期 FS に戻すを止める（ダウンロード・Export は押せる）。「ファイルは巻き戻りません」も出す', () => {
+    const bench = lrexosBench();
+    renderPanel({ bench });
+    goPast(bench.workbench);
+    expect(filesPanel().querySelector('[data-files="past-notice"]')?.textContent).toBe(t.files.pastNotice);
+    expect([button(t.files.upload), button(IMPORT_LABEL), button(t.files.resetFs)].map((b) => b.disabled)).toEqual([
+      true,
+      true,
+      true,
+    ]);
+    expect(button(EXPORT_LABEL).disabled).toBe(false);
+    expect(refusalLines()).toEqual([['past', '過去の位置を見ています。最新の位置へ戻ってから行ってください。']]);
+    expect(describedBy(button(IMPORT_LABEL))).toBe('過去の位置を見ています。最新の位置へ戻ってから行ってください。');
+    expect(button(EXPORT_LABEL).getAttribute('aria-describedby')).toBeNull();
+  });
+
+  it('「Reset が要る」の間は、変える操作を止める（理由は「Reset が要ります。」）', () => {
+    const bench = lrexosBench();
+    renderPanel({ bench });
+    act(() => {
+      bench.workbench.step();
+      bench.workbench.step();
+      plantChange(bench.workbench, FAILING_UNDO);
+      bench.workbench.stepBack();
+    });
+    expect(bench.workbench.getSnapshot().gate).toBe('reset-required');
+    expect(button(t.files.upload).disabled).toBe(true);
+    expect(button(t.files.resetFs).disabled).toBe(true);
+    expect(refusalLines()).toEqual([['reset-required', 'Reset が要ります。']]);
+  });
+});
+
+describe('ファイルを置く（UI-03・UI-12）', () => {
+  it('選んだファイルを、今のディレクトリに置く。同じ名前は置き換える', async () => {
+    const bench = lrexosBench();
+    withHome(bench.workbench);
+    renderPanel({ bench });
+    openPath('/home');
+    choose('upload', fileOf('b.txt', 'bee'));
+    await settle();
+    expect(message()).toEqual({ kind: 'done', text: '/home/b.txt を置きました。' });
+    expect(listed()).toEqual(['a.txt', 'b.txt']);
+    choose('upload', fileOf('b.txt', 'bee2'));
+    await settle();
+    expect(message()).toEqual({ kind: 'done', text: '/home/b.txt を置き換えました。' });
+    expect(filesPanel().querySelector('[data-files="changes"]')?.textContent).toBe(t.files.changed);
+  });
+
+  it('1 MiB を超えるファイルは、読む前に断る。ちょうど 1 MiB は読んで置く', async () => {
+    const bench = lrexosBench();
+    renderPanel({ bench });
+    const big = fileOf('big.bin', 'x', 1024 * 1024 + 1);
+    choose('upload', big);
+    await settle();
+    expect(big.reads()).toBe(0);
+    expect(message()).toEqual({ kind: 'error', text: '「big.bin」は大きすぎます（1 MiB まで）。' });
+    const exact = fileOf('exact.bin', 'x'.repeat(1024 * 1024));
+    choose('upload', exact);
+    await settle();
+    expect(exact.reads()).toBe(1);
+    expect(message()).toEqual({ kind: 'done', text: '/exact.bin を置きました。' });
+  });
+
+  it('読めなければ「「…」を読めませんでした。」（何も置かない）', async () => {
+    const bench = lrexosBench();
+    renderPanel({ bench });
+    choose('upload', brokenFile('broken.txt'));
+    await settle();
+    expect(message()).toEqual({ kind: 'error', text: '「broken.txt」を読めませんでした。' });
+    expect(namesIn(bench.workbench, '/')).toEqual(['dev']);
+  });
+
+  it('サービスの誤りは、種類ごとの文（予約のディレクトリ・名前が長すぎる・ゲストが開いている）', async () => {
+    const bench = lrexosBench();
+    renderPanel({ bench });
+    openPath('/dev');
+    choose('upload', fileOf('x.txt', 'x'));
+    await settle();
+    expect(message()).toEqual({ kind: 'error', text: '「/dev/x.txt」は、予約のディレクトリの中なので、置けません。' });
+    openPath('/');
+    const long = 'a'.repeat(64);
+    choose('upload', fileOf(long, 'x'));
+    await settle();
+    expect(message()?.text).toBe(t.files.hostErrors['name-too-long'](`/${long}`));
+    bench.hooks.host.writeFile = () => ({ ok: false, error: 'busy' });
+    choose('upload', fileOf('open.txt', 'x'));
+    await settle();
+    expect(message()).toEqual({ kind: 'error', text: 'ゲストが開いているファイルは、置き換えられません（/open.txt）。' });
+  });
+
+  it('置く途中の予想しない例外は、ファイルが変わったかを添える（比べて同じなら「変わっていません」）', async () => {
+    const bench = lrexosBench();
+    renderPanel({ bench });
+    bench.hooks.host.writeFile = () => {
+      throw new Error('write failed');
+    };
+    choose('upload', fileOf('a.txt', 'x'));
+    await settle();
+    expect(message()).toEqual({ kind: 'error', text: '/a.txt を置く途中で誤りが起きました。ファイルは変わっていません。' });
+  });
+
+  it('置く先は、選んだ時に決める（読んでいる間に、別のディレクトリを開いても変わらない。4B1-M13）', async () => {
+    const bench = lrexosBench();
+    withHome(bench.workbench);
+    renderPanel({ bench });
+    openPath('/home');
+    const slow = slowFile('b.txt', 'bee');
+    choose('upload', slow.file);
+    openPath('/');
+    await slow.finish();
+    expect(namesIn(bench.workbench, '/home')).toEqual(['a.txt', 'b.txt']);
+    expect(namesIn(bench.workbench, '/')).toEqual(['dev', 'home']);
+    expect(message()).toEqual({ kind: 'done', text: '/home/b.txt を置きました。' });
+  });
+
+  it('読んでいる間に次の操作を始めたら、前の要求は使わない（置かない・結果を出さない）', async () => {
+    const bench = lrexosBench();
+    const shown = renderPanel({ bench });
+    const slow = slowFile('b.txt', 'bee');
+    choose('upload', slow.file);
+    fireEvent.click(button(EXPORT_LABEL));
+    await slow.finish();
+    expect(namesIn(bench.workbench, '/')).toEqual(['dev']);
+    expect(shown.downloads.map(({ name }) => name)).toEqual(['lrexos-fs.json']);
+    expect(message()).toEqual({ kind: 'done', text: '「lrexos-fs.json」のダウンロードを始めました。' });
+  });
+
+  it('ダウンロードとディレクトリの移動は、読んでいる途中の要求を捨てない', async () => {
+    const bench = lrexosBench();
+    withHome(bench.workbench);
+    renderPanel({ bench });
+    openPath('/home');
+    const slow = slowFile('b.txt', 'bee');
+    choose('upload', slow.file);
+    fireEvent.click(button(t.files.downloadLabel('/home/a.txt')));
+    fireEvent.click(button(t.files.up));
+    await slow.finish();
+    expect(namesIn(bench.workbench, '/home')).toEqual(['a.txt', 'b.txt']);
+  });
+
+  it('パネルを外した後に読み終わっても、置かない', async () => {
+    const bench = lrexosBench();
+    const shown = renderPanel({ bench });
+    const slow = slowFile('b.txt', 'bee');
+    choose('upload', slow.file);
+    shown.unmount();
+    await slow.finish();
+    expect(namesIn(bench.workbench, '/')).toEqual(['dev']);
+  });
+
+  it('Workbench が替わった後に読み終わっても、どちらにも置かない。ディレクトリは / に戻る', async () => {
+    const first = lrexosBench();
+    withHome(first.workbench);
+    const shown = renderPanel({ bench: first });
+    openPath('/home');
+    const slow = slowFile('b.txt', 'bee');
+    choose('upload', slow.file);
+    const second = lrexosBench();
+    shown.rerender({ workbench: second.workbench });
+    expect(pathInput().value).toBe('/');
+    await slow.finish();
+    expect(namesIn(first.workbench, '/home')).toEqual(['a.txt']);
+    expect(namesIn(second.workbench, '/')).toEqual(['dev']);
+    expect(message()).toBeNull();
+  });
+});
+
+describe('Import と初期 FS に戻す（UI-05・UI-07）', () => {
+  it('変更が無ければ、確かめずに読み込み、OS を起動し直す', async () => {
+    const bench = lrexosBench();
+    renderPanel({ bench });
+    choose('import', fileOf('backup.json', HOME_IMAGE));
+    await settle();
+    expect(confirmDialog()).toBeNull();
+    expect(message()).toEqual({ kind: 'done', text: '「backup.json」を読み込み、OS を起動し直しました。' });
+    expect(listed()).toEqual(['dev/', 'home/']);
+    expect(bench.workbench.getSnapshot().files?.origin).toEqual({ kind: 'imported', name: 'backup.json' });
+  });
+
+  it('変更があれば、読む前にパネルの中で確かめる。「置き換える」で読み込む。「やめる」は何もしない', async () => {
+    const bench = lrexosBench();
+    renderPanel({ bench });
+    changeFiles(bench.workbench);
+    const cancelled = fileOf('backup.json', HOME_IMAGE);
+    choose('import', cancelled);
+    expect(confirmText()).toBe('Export していない変更は失われます。');
+    expect(cancelled.reads()).toBe(0);
+    fireEvent.click(within(confirmDialog()!).getByRole('button', { name: t.files.cancel }));
+    await settle();
+    expect(confirmDialog()).toBeNull();
+    expect(cancelled.reads()).toBe(0);
+    expect(namesIn(bench.workbench, '/')).toEqual(['changed.txt', 'dev']);
+    const file = fileOf('backup.json', HOME_IMAGE);
+    choose('import', file);
+    fireEvent.click(within(confirmDialog()!).getByRole('button', { name: t.files.replace }));
+    await settle();
+    expect(file.reads()).toBe(1);
+    expect(message()?.text).toBe('「backup.json」を読み込み、OS を起動し直しました。');
+    expect(namesIn(bench.workbench, '/')).toEqual(['dev', 'home']);
+  });
+
+  it('8 MiB を超えるファイルは、確かめを出さずに、読む前に断る。ちょうど 8 MiB は確かめる', async () => {
+    const bench = lrexosBench();
+    renderPanel({ bench });
+    changeFiles(bench.workbench);
+    const big = fileOf('big.json', HOME_IMAGE, 8 * 1024 * 1024 + 1);
+    choose('import', big);
+    await settle();
+    expect(confirmDialog()).toBeNull();
+    expect(big.reads()).toBe(0);
+    expect(message()).toEqual({ kind: 'error', text: '「big.json」は大きすぎます（8 MiB まで）。' });
+    choose('import', fileOf('edge.json', HOME_IMAGE, 8 * 1024 * 1024));
+    expect(confirmDialog()).not.toBeNull();
+    expect(message()).toBeNull();
+  });
+
+  it('確かめの後にファイルが変わると、読み込まずに確かめ直す。読んだ中身は読み直さない', async () => {
+    const bench = lrexosBench();
+    renderPanel({ bench });
+    changeFiles(bench.workbench);
+    const file = fileOf('backup.json', HOME_IMAGE);
+    choose('import', file);
+    changeFiles(bench.workbench, '/later.txt');
+    fireEvent.click(within(confirmDialog()!).getByRole('button', { name: t.files.replace }));
+    await settle();
+    expect(confirmText()).toBe('確かめた後に、ファイルが変わりました。Export していない変更は失われます。');
+    expect(namesIn(bench.workbench, '/')).toEqual(['changed.txt', 'dev', 'later.txt']);
+    fireEvent.click(within(confirmDialog()!).getByRole('button', { name: t.files.replace }));
+    await settle();
+    expect(file.reads()).toBe(1);
+    expect(namesIn(bench.workbench, '/')).toEqual(['dev', 'home']);
+  });
+
+  it('変更が無いと見て読んでいる間に変わると、読み終えた後に確かめる', async () => {
+    const bench = lrexosBench();
+    renderPanel({ bench });
+    const slow = slowFile('backup.json', HOME_IMAGE);
+    choose('import', slow.file);
+    expect(confirmDialog()).toBeNull();
+    changeFiles(bench.workbench);
+    await slow.finish();
+    expect(confirmText()).toBe('確かめた後に、ファイルが変わりました。Export していない変更は失われます。');
+    expect(namesIn(bench.workbench, '/')).toEqual(['changed.txt', 'dev']);
+  });
+
+  it('「変更あり」の文で押した後に revision が読めなくなると、「分からない」の文で確かめ直す。その文で押すと進む', async () => {
+    const bench = lrexosBench();
+    renderPanel({ bench });
+    changeFiles(bench.workbench);
+    choose('import', fileOf('backup.json', HOME_IMAGE));
+    bench.hooks.host.revision = () => {
+      throw new Error('revision failed');
+    };
+    // 写しが新しくなると、読めないことが分かる（確かめは、知らせた写しを読む。モードの切り替えと同じ）。
+    act(() => bench.workbench.step());
+    expect(confirmText()).toBe('Export していない変更は失われます。');
+    fireEvent.click(within(confirmDialog()!).getByRole('button', { name: t.files.replace }));
+    await settle();
+    expect(confirmText()).toBe('変更があるか確かめられません。Export していない変更は失われます。');
+    fireEvent.click(within(confirmDialog()!).getByRole('button', { name: t.files.replace }));
+    await settle();
+    expect(confirmDialog()).toBeNull();
+    expect(message()?.text).toBe('「backup.json」を読み込み、OS を起動し直しました。');
+  });
+
+  it('始めから「分からない」なら、その文で確かめる', async () => {
+    const bench = lrexosBench();
+    renderPanel({ bench });
+    bench.hooks.host.revision = () => {
+      throw new Error('revision failed');
+    };
+    act(() => bench.workbench.step());
+    fireEvent.click(button(t.files.resetFs));
+    expect(confirmText()).toBe('変更があるか確かめられません。Export していない変更は失われます。');
+  });
+
+  it('確かめの「置き換える」を、描き直す前に二度押しても、読み込みは 1 回', async () => {
+    const bench = lrexosBench();
+    renderPanel({ bench });
+    changeFiles(bench.workbench);
+    const importFs = vi.spyOn(bench.workbench, 'importFs');
+    const file = fileOf('backup.json', HOME_IMAGE);
+    choose('import', file);
+    const replace = within(confirmDialog()!).getByRole('button', { name: t.files.replace });
+    act(() => {
+      replace.click();
+      replace.click();
+    });
+    await settle();
+    expect(file.reads()).toBe(1);
+    expect(importFs).toHaveBeenCalledTimes(1);
+  });
+
+  it('古い確かめの「やめる」「置き換える」は、後の確かめを閉じない・使わない', async () => {
+    const bench = lrexosBench();
+    renderPanel({ bench });
+    changeFiles(bench.workbench);
+    const file = fileOf('backup.json', HOME_IMAGE);
+    choose('import', file);
+    const oldCancel = within(confirmDialog()!).getByRole('button', { name: t.files.cancel });
+    const oldReplace = within(confirmDialog()!).getByRole('button', { name: t.files.replace });
+    const reset = button(t.files.resetFs);
+    act(() => {
+      reset.click();
+      oldCancel.click();
+      oldReplace.click();
+    });
+    await settle();
+    expect(file.reads()).toBe(0);
+    expect(confirmText()).toBe('Export していない変更は失われます。');
+    fireEvent.click(within(confirmDialog()!).getByRole('button', { name: t.files.replace }));
+    expect(message()?.text).toBe('初期 FS に戻し、OS を起動し直しました。');
+    expect(namesIn(bench.workbench, '/')).toEqual(['dev']);
+  });
+
+  it('Import の誤りは、種類ごとの文と、entries の番号とパス。何も変わらない', async () => {
+    const bench = lrexosBench();
+    renderPanel({ bench });
+    const revision = bench.workbench.getSnapshot().files?.revision;
+    const badType = JSON.stringify({
+      format: 'lrexos-fs',
+      version: 1,
+      entries: [
+        { path: '/dev', type: 'dir' },
+        { path: '/x', type: 'link' },
+      ],
+    });
+    choose('import', fileOf('bad.json', badType));
+    await settle();
+    expect(message()).toEqual({
+      kind: 'error',
+      text: '「bad.json」は読み込めません。type が "file"・"dir" ではありません。（entries[1]: /x）',
+    });
+    choose('import', fileOf('broken.json', '{'));
+    await settle();
+    expect(message()?.text).toBe('「broken.json」は読み込めません。JSON として正しくありません。');
+    choose('import', fileOf('nodev.json', '{"format":"lrexos-fs","version":1,"entries":[]}'));
+    await settle();
+    expect(message()?.text).toBe('「nodev.json」は読み込めません。予約のディレクトリがありません。（/dev）');
+    expect(bench.workbench.getSnapshot().files?.revision).toBe(revision);
+    expect(bench.workbench.getSnapshot().files?.origin).toEqual({ kind: 'initial' });
+  });
+
+  it('起動し直しに失敗したら、誤りとして、Reset を促す（Import・初期 FS に戻す）', async () => {
+    const bench = lrexosBench();
+    renderPanel({ bench });
+    bench.hooks.guest.reset = () => {
+      throw new Error('service reset failed');
+    };
+    choose('import', fileOf('backup.json', HOME_IMAGE));
+    await settle();
+    expect(message()).toEqual({
+      kind: 'error',
+      text: '「backup.json」を読み込みましたが、OS の起動に失敗しました。Reset を押してください。',
+    });
+  });
+
+  it('置き換えの予想しない例外は、木を替えたかで文を変える（比べて同じなら「変わっていません」）', async () => {
+    const bench = lrexosBench();
+    renderPanel({ bench });
+    bench.hooks.host.importImage = () => {
+      throw new Error('import failed');
+    };
+    choose('import', fileOf('backup.json', HOME_IMAGE));
+    await settle();
+    expect(message()).toEqual({ kind: 'error', text: '読み込みに失敗しました。ファイルは変わっていません。' });
+    fireEvent.click(button(t.files.resetFs));
+    expect(message()).toEqual({ kind: 'error', text: '初期 FS に戻せませんでした。ファイルは変わっていません。' });
+  });
+
+  it('初期 FS に戻す: 変更が無ければ、すぐに戻す。変更があれば確かめる', () => {
+    const bench = lrexosBench();
+    withHome(bench.workbench);
+    renderPanel({ bench });
+    fireEvent.click(button(t.files.resetFs));
+    expect(confirmDialog()).toBeNull();
+    expect(message()).toEqual({ kind: 'done', text: '初期 FS に戻し、OS を起動し直しました。' });
+    expect(listed()).toEqual(['dev/']);
+    changeFiles(bench.workbench);
+    fireEvent.click(button(t.files.resetFs));
+    expect(message()).toBeNull();
+    expect(confirmText()).toBe('Export していない変更は失われます。');
+    fireEvent.click(within(confirmDialog()!).getByRole('button', { name: t.files.replace }));
+    expect(message()?.text).toBe('初期 FS に戻し、OS を起動し直しました。');
+    expect(listed()).toEqual(['dev/']);
+  });
+
+  it('Workbench が替わると、出している確かめを閉じる', () => {
+    const bench = lrexosBench();
+    const shown = renderPanel({ bench });
+    changeFiles(bench.workbench);
+    fireEvent.click(button(t.files.resetFs));
+    expect(confirmDialog()).not.toBeNull();
+    shown.rerender({ workbench: lrexosBench().workbench });
+    expect(confirmDialog()).toBeNull();
+  });
+});
+
+describe('言語', () => {
+  it('言語を替えると、出している文も替わる（英語）', () => {
+    const bench = lrexosBench();
+    const shown = renderPanel({ bench });
+    fireEvent.click(button(t.files.resetFs));
+    expect(message()?.text).toBe('初期 FS に戻し、OS を起動し直しました。');
+    shown.rerender({ lang: 'en' });
+    const en = MESSAGES.en;
+    expect(within(screen.getByRole('region', { name: en.files.title })).getByText(en.files.messages.reset)).toBeTruthy();
+  });
+});

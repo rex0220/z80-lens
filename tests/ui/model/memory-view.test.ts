@@ -18,6 +18,7 @@ import {
   topAddressOfScroll,
   visibleRowWindow,
 } from '../../../src/ui/model/memory-view';
+import { namedRegions, rowRegion } from '../../../src/ui/model/memory-view';
 import type { MemoryCellKind } from '../../../src/ui/model/memory-view';
 
 /** 枠の高さ: ちょうど 16 行ぶん。 */
@@ -403,4 +404,43 @@ describe('parseAddressInput', () => {
       expect(parseAddressInput(text)).toBeUndefined();
     },
   );
+});
+
+describe('rowRegion・namedRegions（lrexos モードの番地の領域。docs/architecture.md S4b-7・S4b-12）', () => {
+  // 要件: Stage 4b の Z-07（メモリのパネルの領域の名前）。
+  it('lrexos モード: 行の先頭の番地の領域。境（0x00F0/0x0100、0x9FF0/0xA000、0xEFF0/0xF000、0xFBF0/0xFC00）と両端', () => {
+    expect(
+      [0x0000, 0x00F0, 0x0100, 0x9FF0, 0xA000, 0xEFF0, 0xF000, 0xFBF0, 0xFC00, 0xFFF0].map((address) =>
+        rowRegion(address, 'lrexos'),
+      ),
+    ).toEqual([
+      'zero-page',
+      'zero-page',
+      'application',
+      'application',
+      'os-code',
+      'os-code',
+      'os-data',
+      'os-data',
+      'os-stack',
+      'os-stack',
+    ]);
+  });
+
+  it('ほかのモードでは undefined（「領域」の列は、今のまま種類を出す）', () => {
+    expect(rowRegion(0xF000, 'standard')).toBeUndefined();
+    expect(rowRegion(0x0000, 'cpm')).toBeUndefined();
+  });
+
+  it('跳ぶボタン: lrexos モードは 5 つの領域（先頭の番地の順）。ほかのモードは undefined', () => {
+    expect(namedRegions('lrexos')?.map(({ name, start }) => [name, start])).toEqual([
+      ['zero-page', 0x0000],
+      ['application', 0x0100],
+      ['os-code', 0xA000],
+      ['os-data', 0xF000],
+      ['os-stack', 0xFC00],
+    ]);
+    expect(namedRegions('standard')).toBeUndefined();
+    expect(namedRegions('cpm')).toBeUndefined();
+  });
 });

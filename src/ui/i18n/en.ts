@@ -406,6 +406,122 @@ export const en = {
     note: 'Files exist only in this page. Closing or reloading the page loses unexported changes.',
     pastNotice: 'Files are not rewound (showing the latest state).',
     version: (version: string) => `LrexOS ${version}`,
+    /** 今いるディレクトリの入力欄と、そのボタン。 */
+    directory: 'Directory',
+    open: 'Open',
+    up: 'Up',
+    upTitle: 'Open the parent directory',
+    /** 一覧の表の名前（読み上げ）。 */
+    listLabel: (path: string) => `Contents of ${path}`,
+    columns: { name: 'Name', size: 'Bytes', download: 'Download' },
+    openDirectoryLabel: (path: string) => `Open ${path}`,
+    empty: 'The directory is empty.',
+    listFailed: 'Could not read the list (see the browser console for details).',
+    download: 'Download',
+    downloadLabel: (path: string) => `Download ${path}`,
+    downloadTitle: 'Download this file as it is (the raw bytes). The files do not change.',
+    upload: 'Put a file…',
+    uploadTitle: (directory: string) =>
+      `Put a file from your computer into ${directory} (up to 1 MiB). A file with the same name is replaced.`,
+    exportTitle:
+      'Download all files as one FS image (JSON). Import restores them. Unexported changes are cleared once the download starts.',
+    importTitle: 'Replace all files with an FS image (JSON, up to 8 MiB) and restart the OS.',
+    resetFs: 'Restore the initial FS',
+    resetFsTitle: 'Replace all files with the initial FS and restart the OS.',
+    /** 置き換える前の確かめ（Import・初期 FS に戻す）。 */
+    confirmLabel: 'Confirm before replacing the files',
+    confirm: {
+      files: 'Unexported changes will be lost.',
+      'files-unknown': 'Cannot tell whether there are changes. Unexported changes will be lost.',
+      'files-changed-since': 'The files changed after the check. Unexported changes will be lost.',
+    },
+    replace: 'Replace',
+    cancel: 'Cancel',
+    /** 操作を断る理由（docs/architecture.md S4b-6 (d)）。 */
+    refusals: {
+      past: 'You are viewing a past position. Return to the latest position first.',
+      'reset-required': 'Reset is required.',
+      'step-in-progress': 'An instruction or a HostFS operation is in progress.',
+      'cpu-running': 'Running. Press Pause first.',
+      'transfer-in-progress':
+        'The guest is in the middle of a data transfer with HostFS. Run until the transfer finishes.',
+      'not-connected': 'HostFS is not connected.',
+    },
+    /** サービスが値で返した誤り（`path` は、そのパス）。 */
+    hostErrors: {
+      'invalid-path': (path: string) => `"${path}" is not a valid path.`,
+      'name-too-long': (path: string) =>
+        `"${path}" has a name or path that is too long (names up to 63 bytes, paths up to 127 bytes).`,
+      'not-found': (path: string) => `"${path}" does not exist.`,
+      'not-directory': (path: string) => `"${path}" is not a directory (or a name on the way is a file).`,
+      'is-directory': (path: string) => `"${path}" is a directory.`,
+      reserved: (path: string) => `"${path}" is inside a reserved directory, so nothing can be put there.`,
+      busy: (path: string) => `A file the guest has open cannot be replaced (${path}).`,
+      'file-too-large': (path: string) => `"${path}" exceeds the limit for one file (1 MiB).`,
+      'too-many-entries': (path: string) =>
+        `"${path}" cannot be created: the limit on files and directories (1,024) has been reached.`,
+      'no-space': (path: string) => `"${path}" cannot be put: it would exceed the limit for all files (4 MiB).`,
+    },
+    /** 操作の結果（docs/architecture.md S4b-6 (c)）。 */
+    messages: {
+      uploaded: (path: string) => `Put ${path}.`,
+      replacedFile: (path: string) => `Replaced ${path}.`,
+      imported: (name: string) => `Loaded "${name}" and restarted the OS.`,
+      reset: 'Restored the initial FS and restarted the OS.',
+      downloadStarted: (name: string) => `Started downloading "${name}".`,
+      importRebootFailed: (name: string) => `Loaded "${name}", but the OS failed to start. Press Reset.`,
+      resetRebootFailed: 'Restored the initial FS, but the OS failed to start. Press Reset.',
+      importFailed: {
+        unchanged: (_name: string) => 'Loading failed. The files have not changed.',
+        changed: (name: string) => `Loaded "${name}", but an error occurred on the way. Press Reset.`,
+        unknown: (_name: string) =>
+          'An error occurred while loading. It is not known whether the files changed. Press Reset.',
+      },
+      resetFailed: {
+        unchanged: 'Could not restore the initial FS. The files have not changed.',
+        changed: 'Restored the initial FS, but an error occurred on the way. Press Reset.',
+        unknown: 'An error occurred while restoring the initial FS. It is not known whether the files changed. Press Reset.',
+      },
+      uploadFailed: (path: string, change: string) => `An error occurred while putting ${path}. ${change}`,
+      uploadChange: {
+        unchanged: 'The files have not changed.',
+        changed: 'The files may have changed.',
+        unknown: 'It is not known whether the files changed.',
+      },
+      tooLarge: (name: string, limit: string) => `"${name}" is too large (the limit is ${limit}).`,
+      readFailed: (name: string) => `Could not read "${name}".`,
+      saveFailed: 'Could not start the download (see the browser console for details).',
+      failed: 'The operation failed (see the browser console for details).',
+      imageInvalid: (name: string, reason: string) => `"${name}" cannot be loaded. ${reason}`,
+      imageInvalidPath: (name: string, reason: string, path: string) => `"${name}" cannot be loaded. ${reason} (${path})`,
+      imageInvalidAt: (name: string, reason: string, index: number, path: string | undefined) =>
+        `"${name}" cannot be loaded. ${reason} (entries[${index}]${path === undefined ? '' : `: ${path}`})`,
+      /** FS イメージの誤りの種類ごとの文（UI-05）。 */
+      imageErrors: {
+        'too-large': 'It is larger than 8 MiB.',
+        'invalid-utf8': 'It is not valid UTF-8.',
+        'invalid-json': 'It is not valid JSON.',
+        'invalid-root': 'The top level is not an object.',
+        'invalid-root-keys': 'The top-level keys are not exactly format, version and entries.',
+        'invalid-format': 'format is not "lrexos-fs".',
+        'invalid-version': 'version is not 1.',
+        'invalid-entries': 'entries is not an array.',
+        'too-many-entries': 'There are more than 1,024 entries.',
+        'invalid-entry': 'An entry is not an object.',
+        'invalid-type': 'type is not "file" or "dir".',
+        'invalid-entry-keys': 'The keys of an entry do not match its type.',
+        'invalid-path': 'path is not a valid path.',
+        'name-too-long': 'A name is longer than 63 bytes, or the path is longer than 127 bytes.',
+        'invalid-content': 'content is not valid base64.',
+        'file-too-large': 'A file is larger than 1 MiB.',
+        'duplicate-path': 'Another entry has the same path.',
+        'missing-parent': 'The parent directory is missing.',
+        'too-deep': 'Directories are nested more than 16 deep.',
+        'no-space': 'The files total more than 4 MiB.',
+        'reserved-missing': 'A reserved directory is missing.',
+        'reserved-not-empty': 'A reserved directory has entries in it.',
+      },
+    },
   },
 
   disk: {
@@ -581,6 +697,14 @@ export const en = {
     },
     noAccess: 'No memory access',
     writes: 'Writes (before → after):',
+    /** lrexos モードの番地の領域の名前（「領域」の列と、跳ぶボタン。docs/architecture.md S4b-7）。 */
+    regions: {
+      'zero-page': 'Zero page (entry table)',
+      application: 'Application area',
+      'os-code': 'OS code and constants',
+      'os-data': 'OS variables and buffers',
+      'os-stack': 'OS stack',
+    },
   },
 
   /** スタックのパネル。 */

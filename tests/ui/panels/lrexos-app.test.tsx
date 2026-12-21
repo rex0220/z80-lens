@@ -335,6 +335,147 @@ describe('ファイルのパネル（ステップ 4 の最小の部品）', () =
   });
 });
 
+describe('メモリのパネルの領域の名前（S4b-7・ステップ 5）', () => {
+  function memoryPanel(): HTMLElement {
+    return panel(t.memoryPanel.title);
+  }
+
+  /** 行 `address` の「領域」の列のセル。 */
+  function regionCell(address: string): HTMLElement {
+    const cell = memoryPanel().querySelector<HTMLElement>(`tr[data-row-address="${address}"] > td`);
+    if (cell === null) {
+      throw new Error(`No memory row: ${address}`);
+    }
+    return cell;
+  }
+
+  function jumpTo(address: string): void {
+    fireEvent.change(within(memoryPanel()).getByRole('textbox', { name: t.memoryPanel.address }), {
+      target: { value: address },
+    });
+    fireEvent.click(within(memoryPanel()).getByRole('button', { name: t.memoryPanel.go }));
+  }
+
+  function jumpLabels(): string[] {
+    return within(memoryPanel())
+      .getAllByRole('button', { name: /^(?!PC$|SP$).+ [0-9A-F]{4}$/ })
+      .map((button) => button.textContent ?? '');
+  }
+
+  it('「領域」の列は、行の先頭の番地の領域の名前（title は種類の RAM）。4 つの境の両側', () => {
+    renderLrexos();
+    const regions = t.memoryPanel.regions;
+    expect([regionCell('00F0').textContent, regionCell('0100').textContent]).toEqual([
+      regions['zero-page'],
+      regions.application,
+    ]);
+    expect(regionCell('0100').title).toBe('RAM');
+    const pairs: [string, string, string, string][] = [
+      ['9FF0', 'A000', regions.application, regions['os-code']],
+      ['EFF0', 'F000', regions['os-code'], regions['os-data']],
+      ['FBF0', 'FC00', regions['os-data'], regions['os-stack']],
+    ];
+    for (const [before, after, beforeName, afterName] of pairs) {
+      jumpTo(before);
+      expect([regionCell(before).textContent, regionCell(after).textContent]).toEqual([beforeName, afterName]);
+      expect(regionCell(after).title).toBe('RAM');
+    }
+  });
+
+  it('跳ぶボタンは、5 つの領域（名前と先頭の番地）。メモリの割り当てのボタン（RAM 0000）は出さない。押すと、その行へ', () => {
+    renderLrexos();
+    const regions = t.memoryPanel.regions;
+    expect(jumpLabels()).toEqual([
+      `${regions['zero-page']} 0000`,
+      `${regions.application} 0100`,
+      `${regions['os-code']} A000`,
+      `${regions['os-data']} F000`,
+      `${regions['os-stack']} FC00`,
+    ]);
+    expect(within(memoryPanel()).queryByRole('button', { name: 'RAM 0000' })).toBeNull();
+    const stack = within(memoryPanel()).getByRole<HTMLButtonElement>('button', { name: `${regions['os-stack']} FC00` });
+    expect(stack.title).toBe(t.memoryPanel.jumpTo('FC00'));
+    fireEvent.click(stack);
+    expect(regionCell('FC00').textContent).toBe(regions['os-stack']);
+  });
+
+  it('英語の画面', () => {
+    renderLrexos({ lang: 'en' });
+    const en = MESSAGES.en;
+    const memory = screen.getByRole('region', { name: en.memoryPanel.title });
+    expect(memory.querySelector('tr[data-row-address="0000"] > td')?.textContent).toBe('Zero page (entry table)');
+    expect(within(memory).getByRole('button', { name: 'OS stack FC00' })).toBeDefined();
+  });
+
+  it('CP/M モードは今のまま（列は種類の RAM、跳ぶボタンはメモリの割り当て）', () => {
+    const workbench = new Workbench({ clock: new FakeClock(), assembler: createAsm80Adapter(), cpm: buildCpmKit(CPM_PARTS) });
+    render(<CpmApp workbench={workbench} initialLang="ja" onLeave={() => undefined} />);
+    expect(memoryPanel().querySelector('tr[data-row-address="0100"] > td')?.textContent).toBe('RAM');
+    expect(memoryPanel().querySelector('tr[data-row-address="0100"] > td')?.hasAttribute('title')).toBe(false);
+    expect(jumpLabels()).toEqual(['RAM 0000']);
+  });
+});
+
+/** ページを離れようとする（beforeunload）。止めたか、returnValue に入れた値。 */
+function tryUnload(): { prevented: boolean; values: unknown[] } {
+  const event = new Event('beforeunload', { cancelable: true });
+  const values: unknown[] = [];
+  Object.defineProperty(event, 'returnValue', {
+    get: () => values.at(-1),
+    set: (value: unknown) => {
+      values.push(value);
+    },
+    configurable: true,
+  });
+  window.dispatchEvent(event);
+  return { prevented: event.defaultPrevented, values };
+}
+
+describe('ページを離れる前の確かめ（beforeunload。S4b-5 (b)・UI-07）', () => {
+  it('変更が無ければ、止めない', () => {
+    renderLrexos();
+    expect(tryUnload()).toEqual({ prevented: false, values: [] });
+  });
+
+  it('描いた後に変わっても、離れる時の値で決める: 変更ありで止める。Export すると、止めない', () => {
+    const { workbench } = renderLrexos();
+    changeFiles(workbench);
+    expect(tryUnload()).toEqual({ prevented: true, values: [''] });
+    act(() => {
+      expect(workbench.exportFs(() => undefined)).toMatchObject({ status: 'done' });
+    });
+    expect(tryUnload()).toEqual({ prevented: false, values: [] });
+  });
+
+  it('分からない（revision が読めない）ときも、止める', () => {
+    const { bench, workbench } = renderLrexos();
+    bench.hooks.host.revision = () => {
+      throw new Error('revision failed');
+    };
+    act(() => workbench.step());
+    expect(workbench.getSnapshot().files?.changes).toBe('unknown');
+    expect(tryUnload()).toEqual({ prevented: true, values: [''] });
+  });
+
+  it('画面を外すと、聞くのをやめる', () => {
+    const { workbench } = renderLrexos();
+    changeFiles(workbench);
+    cleanup();
+    expect(tryUnload()).toEqual({ prevented: false, values: [] });
+  });
+
+  it('Workbench を替えると、新しい Workbench の値で決める', () => {
+    const first = lrexosBench();
+    const second = lrexosBench();
+    const view = render(<LrexosApp workbench={first.workbench} initialLang="ja" onLeave={() => undefined} />);
+    changeFiles(first.workbench);
+    view.rerender(<LrexosApp workbench={second.workbench} initialLang="ja" onLeave={() => undefined} />);
+    expect(tryUnload()).toEqual({ prevented: false, values: [] });
+    changeFiles(second.workbench);
+    expect(tryUnload()).toEqual({ prevented: true, values: [''] });
+  });
+});
+
 describe('標準モードへ戻る前の確かめ（S4b-5 (a)・(b)）', () => {
   it('CP/M の画面だけを描いたとき（ModeShell が無い）は、ほかの OS のモードを押しても何もしない（標準モードへ戻る確かめも閉じない）', () => {
     const workbench = new Workbench({ clock: new FakeClock(), assembler: createAsm80Adapter(), cpm: buildCpmKit(CPM_PARTS) });

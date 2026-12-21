@@ -120,3 +120,57 @@ export function fsImageFileName(origin: LrexosFsOrigin): string {
 export function lastPathName(path: string): string {
   return path.slice(path.lastIndexOf('/') + 1);
 }
+
+/** ルートのパス。 */
+export const ROOT_PATH = '/';
+
+/**
+ * ファイルを置くときの、読む前の大きさの上限（1 ファイル。1 MiB）。`src/hostfs/` の `HOST_FS_MAX_FILE_BYTES` と同じ値
+ * （画面は始めに読むファイルに入るので、`src/hostfs/` の値を読まない。テストで比べる。docs/architecture.md S4b-12）。
+ * 早く断るためだけで、決めるのはサービス。
+ */
+export const UPLOAD_FILE_LIMIT_BYTES = 1024 * 1024;
+
+/** Import するときの、読む前の大きさの上限（FS イメージ。8 MiB）。`HOST_FS_MAX_IMAGE_BYTES` と同じ値（同上）。 */
+export const IMPORT_IMAGE_LIMIT_BYTES = 8 * 1024 * 1024;
+
+/** Import のファイルの選択で、選べるファイル（`<input accept>`）。 */
+export const FS_IMAGE_ACCEPT = `${FS_IMAGE_EXTENSION},application/json`;
+
+/** 上限の文（`1 MiB`・`8 MiB`）。どちらの上限も、MiB の整数。 */
+export function formatLimit(bytes: number): string {
+  return `${bytes / (1024 * 1024)} MiB`;
+}
+
+/** ディレクトリ `directory`（絶対のパス）の中の、名前 `name` のパス。 */
+export function joinPath(directory: string, name: string): string {
+  return directory === ROOT_PATH ? `${ROOT_PATH}${name}` : `${directory}/${name}`;
+}
+
+/** 1 つ上のディレクトリ（`/home/a` → `/home`、`/home` → `/`、`/` → `/`）。 */
+export function parentPath(path: string): string {
+  const at = path.lastIndexOf('/');
+  return at <= 0 ? ROOT_PATH : path.slice(0, at);
+}
+
+/**
+ * パスの入力欄の文から、開くディレクトリのパスを決める（docs/architecture.md S4b-12）。`/` で始まらなければ、今の
+ * ディレクトリ `current` からの相対のパスとして、つなぐ。終わりの `/` は除く（ルートは除かない）。空なら `/`。
+ * ほかの形（`.`・`..`・空の名前）は、そのまま返す（パスの決まりは、サービスが確かめる）。
+ */
+export function resolveDirectoryInput(current: string, input: string): string {
+  if (input === '') {
+    return ROOT_PATH;
+  }
+  const absolute = input.startsWith('/') ? input : joinPath(current, input);
+  let end = absolute.length;
+  while (end > 1 && absolute[end - 1] === '/') {
+    end -= 1;
+  }
+  return absolute.slice(0, end);
+}
+
+/** 選んだファイルが、読む前の上限 `limit` を超えるか。 */
+export function exceedsLimit(file: { readonly size: number }, limit: number): boolean {
+  return file.size > limit;
+}

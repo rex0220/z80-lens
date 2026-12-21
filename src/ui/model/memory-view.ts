@@ -1,6 +1,8 @@
 // メモリダンプの表示内容。64KB を 16 バイト × 4096 行として扱い、見えている行だけを組み立てる。
 
-import type { MemoryRegion } from '../../core';
+import type { BoardMode, MemoryRegion } from '../../core';
+import { LREXOS_REGIONS, memoryRegion } from '../../explain';
+import type { LrexosRegion } from '../../explain';
 import type { MemoryAccessKind, MemoryAccessMap } from './memory-access';
 
 /** 1 行に並べるバイト数。 */
@@ -20,6 +22,19 @@ export const MEMORY_OVERSCAN_ROWS = 4;
 
 /** アドレスが属する領域の種類。 */
 export type MemoryCellKind = 'rom' | 'ram' | 'unmapped';
+
+/**
+ * 行（先頭の番地 `address`）の、名前のある番地の領域（lrexos モードの「領域」の列。docs/architecture.md S4b-7）。
+ * 領域の境は 0x100 の倍数なので、16 バイトの行は 1 つの領域に収まる。ほかのモードは undefined（今のまま「RAM」など）。
+ */
+export function rowRegion(address: number, mode: BoardMode): LrexosRegion | undefined {
+  return memoryRegion(address, mode);
+}
+
+/** 跳ぶボタンに並べる、名前のある領域（lrexos モードの 5 つ）。ほかのモードは undefined（メモリの割り当てを並べる）。 */
+export function namedRegions(mode: BoardMode): readonly { readonly name: LrexosRegion; readonly start: number }[] | undefined {
+  return mode === 'lrexos' ? LREXOS_REGIONS : undefined;
+}
 
 /** アドレスから領域の種類を引く関数を作る。 */
 export function createRegionLookup(

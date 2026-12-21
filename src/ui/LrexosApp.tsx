@@ -61,11 +61,13 @@ interface LrexosAppProps {
 /**
  * lrexos モードの画面全体（docs/architecture.md S4b-5 (b)）。CP/M モードの画面（CpmApp）と同じ作りで、違うのは:
  *
- * - 「ディスク」のパネルの場所に、「ファイル」のパネル（S4b-6。ステップ 4 は、最小の部品）
+ * - 「ディスク」のパネルの場所に、「ファイル」のパネル（S4b-6）
  * - ターミナルの Ctrl+D（キーとボタン）で、ファイルの終わり（`0x04`）を送る
  * - 門が「Reset が要る」の間は、ヘッダーの下に閉じられない帯を出し、Step・Run・入力を止める
  * - 標準モードへ戻る前の確かめは、Export していないファイルの変更（「分からない」も含む）で出す。押した時に、
  *   確かめを出した時からファイルが変わっていれば、確定せずに、もう一度確かめる（S4b-5 (a)）
+ * - ページを離れる前（`beforeunload`）にも、Export していない変更（「分からない」も含む）があれば、ブラウザに
+ *   確かめさせる（出すかは、ブラウザが決める。S4b-5 (b)）
  */
 export function LrexosApp({
   workbench,
@@ -90,6 +92,22 @@ export function LrexosApp({
   if (pending?.kind === 'leave' && snapshot.files?.changes === 'none') {
     setPending(undefined);
   }
+  // ページを離れる前に、Export していない変更（「分からない」も含む）があれば、ブラウザに確かめさせる。いつも聞き、
+  // イベントの時に、最新の写しを読む（描いた時の値を閉じ込めない。docs/architecture.md S4b-5 (b)・S4b-12）。
+  useEffect(() => {
+    const onBeforeUnload = (event: BeforeUnloadEvent): void => {
+      const changes = workbench.getSnapshot().files?.changes;
+      if (changes === undefined || changes === 'none') {
+        return;
+      }
+      event.preventDefault();
+      // 古いブラウザは、この値を見る（CpmApp と同じ）。
+      event.returnValue = '';
+    };
+    window.addEventListener('beforeunload', onBeforeUnload);
+    return () => window.removeEventListener('beforeunload', onBeforeUnload);
+  }, [workbench]);
+
   // 実行中は、ファイルが変わり続けることがある。失うものを書いた確かめに、「Pause してから」を添える。
   const pauseFirstFor = (seen: SeenFiles): boolean => snapshot.running && seen.loss !== undefined;
 
@@ -289,7 +307,10 @@ export function LrexosApp({
           <Slot id="files">
             {snapshot.files === undefined ? null : (
               <FilesPanel
+                workbench={workbench}
                 files={snapshot.files}
+                snapshotVersion={snapshot.version}
+                running={snapshot.running}
                 inPast={inPast}
                 version={workbench.lrexosVersion ?? ''}
                 baseUrl={siteBase}

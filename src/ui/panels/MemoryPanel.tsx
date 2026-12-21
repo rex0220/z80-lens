@@ -19,14 +19,17 @@ import {
   buildMemoryRow,
   createRegionLookup,
   isDataAccess,
+  namedRegions,
   parseAddressInput,
   rowOfAddress,
+  rowRegion,
   scrollTopOfRow,
   scrollTopToReveal,
   topAddressOfScroll,
   visibleRowWindow,
 } from '../model/memory-view';
 import type { MemoryCellKind, MemoryRow } from '../model/memory-view';
+import type { LrexosRegion } from '../../explain';
 import { MAX_WATCHPOINTS, sameWatchTarget } from '../model/watchpoints';
 import type { AddWatchpointResult, Watchpoint } from '../model/watchpoints';
 import type { Workbench, WorkbenchSnapshot } from '../model/workbench';
@@ -65,6 +68,8 @@ interface RowProps {
   readonly target: number | undefined;
   /** 1 命令ぶんの動きの番号。番号があるときだけ、読み書きしたバイトを短く縁取る。 */
   readonly effect: number | undefined;
+  /** 名前のある番地の領域（lrexos モード。「領域」の列に、種類の代わりに出す）。ほかのモードは undefined。 */
+  readonly region: LrexosRegion | undefined;
 }
 
 /**
@@ -72,7 +77,7 @@ interface RowProps {
  * 1 命令ぶんの動きの番号が変わったときも描き直す（連続実行中は番号が無いので、変わらない）。
  */
 const MemoryTableRow = memo(
-  function MemoryTableRow({ row, target, effect }: RowProps) {
+  function MemoryTableRow({ row, target, effect, region }: RowProps) {
     const t = useMessages();
     const kind = row.cells[0]?.kind ?? 'unmapped';
     return (
@@ -80,7 +85,12 @@ const MemoryTableRow = memo(
         <th scope="row" className={`px-2 py-0 text-left font-semibold ${KIND_TEXT[kind]}`}>
           {hex16(row.address)}
         </th>
-        <td className={`py-0 pr-2 font-sans text-xs ${KIND_TEXT[kind]}`}>{KIND_LABELS[kind]}</td>
+        <td
+          title={region === undefined ? undefined : KIND_LABELS[kind]}
+          className={`py-0 pr-2 font-sans text-xs ${KIND_TEXT[kind]}`}
+        >
+          {region === undefined ? KIND_LABELS[kind] : t.memoryPanel.regions[region]}
+        </td>
         {row.cells.map((cell, offset) => (
           <td
             key={effectKey(String(cell.address), effect, isDataAccess(cell.access))}
@@ -112,7 +122,8 @@ const MemoryTableRow = memo(
     previous.row.address === next.row.address &&
     previous.row.signature === next.row.signature &&
     previous.target === next.target &&
-    previous.effect === next.effect,
+    previous.effect === next.effect &&
+    previous.region === next.region,
 );
 
 interface JumpButtonProps {
@@ -170,6 +181,7 @@ export function MemoryPanel({ workbench, snapshot }: MemoryPanelProps) {
   const { lastStep, cpu, running } = snapshot;
   const effect = pendingEffect(snapshot.effect, finishedEffect);
   const regions = memory.regions();
+  const named = namedRegions(snapshot.mode);
   const kindOf = useMemo(() => createRegionLookup(regions), [regions]);
   const accessMap = useMemo(() => buildAccessMap(lastStep), [lastStep]);
   const summary = useMemo(() => summarizeAccesses(accessMap), [accessMap]);
@@ -348,14 +360,24 @@ export function MemoryPanel({ workbench, snapshot }: MemoryPanelProps) {
           <div className="flex flex-wrap items-center gap-2">
             <JumpButton label="PC" address={cpu.PC} onJump={jumpTo} />
             <JumpButton label="SP" address={cpu.SP} onJump={jumpTo} />
-            {regions.map((region) => (
-              <JumpButton
-                key={region.start}
-                label={`${region.name ?? KIND_LABELS[region.kind]} ${hex16(region.start)}`}
-                address={region.start}
-                onJump={jumpTo}
-              />
-            ))}
+            {/* lrexos モードは、名前のある 5 つの領域（docs/architecture.md S4b-7）。ほかは、メモリの割り当て。 */}
+            {named === undefined
+              ? regions.map((region) => (
+                  <JumpButton
+                    key={region.start}
+                    label={`${region.name ?? KIND_LABELS[region.kind]} ${hex16(region.start)}`}
+                    address={region.start}
+                    onJump={jumpTo}
+                  />
+                ))
+              : named.map((region) => (
+                  <JumpButton
+                    key={region.start}
+                    label={`${t.memoryPanel.regions[region.name]} ${hex16(region.start)}`}
+                    address={region.start}
+                    onJump={jumpTo}
+                  />
+                ))}
           </div>
 
           <label className="flex items-center gap-2 text-sm text-muted">
@@ -443,6 +465,7 @@ export function MemoryPanel({ workbench, snapshot }: MemoryPanelProps) {
                   key={row.address}
                   row={row}
                   effect={effect}
+                  region={rowRegion(row.address, snapshot.mode)}
                   target={
                     target !== undefined && rowOfAddress(target) === rowOfAddress(row.address)
                       ? target
