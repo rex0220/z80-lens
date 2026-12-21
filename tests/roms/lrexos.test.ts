@@ -17,8 +17,9 @@ import type { ModuleReference } from '../helpers/import-scan';
 //   （Vite は `./x.js` から `./x.ts` を読む。4B4-C01）
 // - src/ のモジュールの参照は、どれも文字列で書き、`import.meta.glob` を使わない（行き先を読めない参照では、上の
 //   確かめができない。CP/M の部品も同じ。4B4-C02。docs/architecture.md S4b-12）
-// - src/ に置くファイルは、検査で読む `.ts`・`.tsx` と、モジュールを読めない `.css`・`.json` だけ（`.mjs` などを
-//   置くと、検査が読まずに、そこから組み立てを読める。4B5-C02）
+// - src/ に置くファイルは、検査で読む `.ts`・`.tsx` と、名前で決めた CSS・tsconfig だけ。シンボリックリンクは
+//   置かない（`.mjs`・`package.json`・リンクを経ると、検査が読まずに、組み立てを読める。4B5-C02・4B6-C01・C02）
+// - src/ の CSS は、ファイルを読まない（`url(` などで、os/lrexos/ の成果物を始めに読む CSS に埋め込める。4B6-C03）
 // 要件: Stage 4b の Z-05・REL-04・TST-03。
 const ROOT_DIR = fileURLToPath(new URL('../..', import.meta.url));
 const SRC_DIR = join(ROOT_DIR, 'src');
@@ -64,8 +65,50 @@ interface Found extends ModuleReference {
 /** 検査で読むファイル（`.d.ts` を含む）。 */
 const SCANNED = /\.tsx?$/;
 
-/** src/ に置いてよい、モジュールを読めないファイル（Tailwind の CSS・tsconfig）。 */
-const INERT = /\.(?:css|json)$/;
+/**
+ * src/ に置いてよい、検査で読まないファイル（src/ からのパス。Tailwind の CSS と tsconfig）。足すときは、ここに足す
+ * （`.json` を一律に許すと、`package.json` で、ディレクトリの行き先を組み立てに向けられる。4B6-C02）。
+ */
+const INERT_FILES: readonly string[] = ['mcp/tsconfig.json', 'ui/theme.css', 'ui/tsconfig.json'];
+
+/** src/ の中のものの種類（リンクは辿らない）。 */
+type EntryKind = 'file' | 'directory' | 'other';
+
+/** src/ の中のすべてのもの（src/ からのパス。区切りは `/`）と、その種類。 */
+function srcEntries(): { path: string; kind: EntryKind }[] {
+  return readdirSync(SRC_DIR, { recursive: true, encoding: 'utf8' })
+    .map((path) => {
+      const stat = lstatSync(join(SRC_DIR, path));
+      const kind: EntryKind = stat.isFile() ? 'file' : stat.isDirectory() ? 'directory' : 'other';
+      return { path: path.split(sep).join('/'), kind };
+    })
+    .sort((a, b) => (a.path < b.path ? -1 : 1));
+}
+
+/** 置いてはいけないもの: リンクなど（普通のファイルでも、本当のディレクトリでもない）と、決めていないファイル。 */
+function misplaced(entries: readonly { path: string; kind: EntryKind }[]): string[] {
+  return entries
+    .filter(({ path, kind }) => kind === 'other' || (kind === 'file' && !SCANNED.test(path) && !INERT_FILES.includes(path)))
+    .map(({ path, kind }) => (kind === 'other' ? `${path}（リンクなど）` : path));
+}
+
+/**
+ * CSS の中の、ファイルを読む書き方: `url(`・`image-set(`、エスケープ（`\75 rl(` のように書ける）、`'tailwindcss'` の
+ * `@import` のほかの `@import`・`@plugin`・`@config`・`@reference`（4B6-C03）。
+ */
+function cssLoads(text: string): string[] {
+  const found = [...text.matchAll(/\b(?:url|image-set)\s*\(/gi)].map((match) => match[0]);
+  if (text.includes('\\')) {
+    found.push('\\');
+  }
+  for (const match of text.matchAll(/@(import|plugin|config|reference)\b\s*([^;{]*)/gi)) {
+    const rule = `@${(match[1] ?? '').toLowerCase()} ${(match[2] ?? '').trim()}`;
+    if (rule !== "@import 'tailwindcss'") {
+      found.push(rule);
+    }
+  }
+  return found;
+}
 
 /** src/ のすべてのファイル（`.ts`・`.tsx`）の、ほかのモジュールへの参照。 */
 function allReferences(): Found[] {
@@ -206,25 +249,56 @@ describe('遅延読み込み（src/roms/lrexos/ と組み立ては import() だ�
     expect(froms).toContain('ui/model/lrexos-kit.ts');
   });
 
-  it('src/ のファイルは、検査で読む .ts・.tsx と、モジュールを読めない .css・.json だけ（4B5-C02）', () => {
-    const files = readdirSync(SRC_DIR, { recursive: true, encoding: 'utf8' }).filter((path) => lstatSync(join(SRC_DIR, path)).isFile());
-    expect(files.filter((path) => SCANNED.test(path)).length).toBeGreaterThan(0);
-    expect(files.filter((path) => !SCANNED.test(path) && !INERT.test(path)).map((path) => path.split(sep).join('/'))).toEqual([]);
+  it('src/ の中は、検査で読む .ts・.tsx と、決めた CSS・tsconfig と、本当のディレクトリだけ（4B5-C02・4B6-C01・C02）', () => {
+    const entries = srcEntries();
+    expect(entries.filter(({ kind, path }) => kind === 'file' && SCANNED.test(path)).length).toBeGreaterThan(0);
+    expect(misplaced(entries)).toEqual([]);
+    const present = new Set(entries.filter(({ kind }) => kind === 'file').map(({ path }) => path));
+    expect(INERT_FILES.filter((path) => !present.has(path))).toEqual([]);
   });
 
   it.each([
-    ['ui/bridge.mts', false],
-    ['ui/bridge.mjs', false],
-    ['ui/bridge.js', false],
-    ['ui/bridge.jsx', false],
-    ['ui/bridge.cts', false],
-    ['ui/bridge.vue', false],
-    ['ui/App.tsx', true],
-    ['roms/lrexos/raw-text.d.ts', true],
-    ['ui/theme.css', true],
-    ['ui/tsconfig.json', true],
-  ])('%s を src/ に置いてよいか: %s（規則そのもの）', (path, allowed) => {
-    expect(SCANNED.test(path) || INERT.test(path)).toBe(allowed);
+    ['ui/bridge.mts', 'file', false],
+    ['ui/bridge.mjs', 'file', false],
+    ['ui/bridge.js', 'file', false],
+    ['ui/bridge.jsx', 'file', false],
+    ['ui/bridge.cts', 'file', false],
+    ['ui/bridge.vue', 'file', false],
+    ['ui/bridge/package.json', 'file', false],
+    ['ui/other.css', 'file', false],
+    ['ui/other.json', 'file', false],
+    ['ui/bridge.ts', 'other', false],
+    ['ui/linked', 'other', false],
+    ['ui/App.tsx', 'file', true],
+    ['roms/lrexos/raw-text.d.ts', 'file', true],
+    ['ui/theme.css', 'file', true],
+    ['ui/tsconfig.json', 'file', true],
+    ['mcp/tsconfig.json', 'file', true],
+    ['ui/model', 'directory', true],
+  ] as const)('%s（%s）を src/ に置いてよいか: %s（規則そのもの）', (path, kind, allowed) => {
+    expect(misplaced([{ path, kind }])).toEqual(allowed ? [] : [kind === 'other' ? `${path}（リンクなど）` : path]);
+  });
+
+  it('src/ の CSS は、ファイルを読まない（url(・image-set(・エスケープ・tailwindcss のほかの @import など。4B6-C03）', () => {
+    const css = INERT_FILES.filter((path) => path.endsWith('.css'));
+    expect(css.length).toBeGreaterThan(0);
+    expect(css.flatMap((path) => cssLoads(readFileSync(join(SRC_DIR, path), 'utf8')).map((load) => `${path}: ${load}`))).toEqual([]);
+  });
+
+  it.each([
+    ['.probe { background: url(../../os/lrexos/rootfs.json?inline); }', ['url(']],
+    ['.probe { background: URL ( "x.png" ); }', ['URL (']],
+    ['.probe { background: image-set("x.png" 1x); }', ['image-set(']],
+    ['.probe { background: -webkit-image-set("x.png" 1x); }', ['image-set(']],
+    ['.probe { background: \\75 rl(x.png); }', ['\\']],
+    ["@import './other.css';", ["@import './other.css'"]],
+    ["@IMPORT 'tailwindcss' layer(base);", ["@import 'tailwindcss' layer(base)"]],
+    ["@plugin './p.js';", ["@plugin './p.js'"]],
+    ["@config './tailwind.config.js';", ["@config './tailwind.config.js'"]],
+    ["@reference '../x.css';", ["@reference '../x.css'"]],
+    ["@import 'tailwindcss';\n@source not '../../os';\n.a { color: red; }", []],
+  ] as const)('CSS %j で、ファイルを読む書き方は %j（規則そのもの）', (text, expected) => {
+    expect(cssLoads(text)).toEqual(expected);
   });
 
   it('src/ のモジュールの参照は、どれも文字列で書いた行き先で、import.meta.glob は無い（4B4-C02）', () => {

@@ -115,7 +115,8 @@ function isImportMeta(node: unknown, property: string): boolean {
   if (!isNode(member) || member.type !== 'MemberExpression') {
     return false;
   }
-  const named = member.computed === true ? literalOf(member.property) === property : isIdentifier(member.property, property);
+  // 計算するキーも、包む式を外す（`import.meta['glob' as const]`。4B6-m01）
+  const named = member.computed === true ? literalOf(calleeOf(member.property)) === property : isIdentifier(member.property, property);
   if (!named) {
     return false;
   }

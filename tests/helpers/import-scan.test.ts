@@ -181,7 +181,10 @@ describe('moduleReferences（構文木で読む。S2c2-3）', () => {
     "import.meta!.glob('./k/*.ts')",
     "(import.meta as ImportMeta).glob('./k/*.ts')",
     "import.meta['glob']('./k/*.ts')",
-  ])('包んだ glob %j も拾う（4B5-C01）', (source) => {
+    "import.meta['glob' as const]('./k/*.ts')",
+    'import.meta[`glob`](\'./k/*.ts\')',
+    "import.meta[('glob')]('./k/*.ts')",
+  ])('包んだ glob %j も拾う（4B5-C01・4B6-m01）', (source) => {
     expect(shapesOf(source)).toEqual([value('glob', './k/*.ts')]);
   });
 
@@ -192,7 +195,8 @@ describe('moduleReferences（構文木で読む。S2c2-3）', () => {
     "new URL('./k.ts', import.meta!.url)",
     "new (URL)('./k.ts', import.meta.url)",
     "new URL!('./k.ts', import.meta.url)",
-  ])('包んだ new URL %j も拾う（4B5-C01）', (source) => {
+    "new URL('./k.ts', import.meta['url' as const])",
+  ])('包んだ new URL %j も拾う（4B5-C01・4B6-m01）', (source) => {
     expect(shapesOf(source)).toEqual([value('url', './k.ts')]);
   });
 

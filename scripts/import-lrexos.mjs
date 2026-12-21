@@ -446,7 +446,8 @@ function remaining(osDir, ops) {
  *
  * @param {string} osDir
  * @param {FileOps} ops
- * @returns {string[]} 片づけたことの行（何もしなければ空）。
+ * @returns {string[]} 片づけたことの行（何もしなければ空）。途中で失敗したときは返さない（済んだ操作の行は出さず、
+ *   投げる文の、残っているものの一覧で分かる。4B6-m02）。
  * @throws {CheckError} 片づけ（有無の確かめを含む）が失敗したとき（何が残っているかを含む）。
  */
 export function recover(osDir, ops) {
@@ -496,7 +497,8 @@ export function recover(osDir, ops) {
 }
 
 /**
- * 今の os/lrexos/ を確かめる。組のほかのものや、普通のファイルでない README.md があれば、置き換えると失うので断る。
+ * 今の os/lrexos/ を確かめる。組のほかのものや、組の名前でも普通のファイルでないもの（README.md を含む 6 つの
+ * どれも。4B5-C03）があれば、置き換えると失うので断る。
  *
  * @param {string} current
  * @param {FileOps} ops
