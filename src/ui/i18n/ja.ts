@@ -322,6 +322,7 @@ export const ja: Messages = {
       reset: '初期 FS に戻します。',
     },
     confirmText: (target, loss) => `${target}${loss}`,
+    confirmWaiting: (text) => `ファイルのパネルに確かめがあります。${text}`,
     confirm: {
       files: 'Export していない変更は失われます。',
       'files-unknown': '変更があるか確かめられません。Export していない変更は失われます。',

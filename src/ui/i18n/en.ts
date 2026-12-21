@@ -437,6 +437,8 @@ export const en = {
     },
     /** 確かめの文（何を置き換えるか `target` と、失うもの `loss`）。 */
     confirmText: (target: string, loss: string) => `${target} ${loss}`,
+    /** 読み終わりで出した確かめを、フォーカスを移さずに知らせる文（読み上げだけ。4B14-M01）。 */
+    confirmWaiting: (text: string) => `A confirmation is waiting in the Files panel. ${text}`,
     confirm: {
       files: 'Unexported changes will be lost.',
       'files-unknown': 'Cannot tell whether there are changes. Unexported changes will be lost.',

@@ -181,6 +181,11 @@ function confirmText(): string {
   return dialog === null ? '' : (describedBy(dialog) ?? '');
 }
 
+/** フォーカスを移さずに出した確かめの知らせ（見えない読み上げの要素）。 */
+function announce(): string | null {
+  return filesPanel().querySelector('[data-files-announce]')?.textContent ?? null;
+}
+
 /** 確かめの「置き換える」。 */
 function replaceButton(): HTMLButtonElement {
   return within(confirmDialog()!).getByRole<HTMLButtonElement>('button', { name: t.files.replace });
@@ -254,7 +259,9 @@ function brokenFile(name: string): FakeFile {
 /** `finish` を呼ぶまで、読み終わらないファイル。 */
 function slowFile(name: string, text: string): { file: FakeFile; finish: () => Promise<void> } {
   const bytes = utf8(text);
-  let finishRead: (buffer: ArrayBuffer) => void = () => undefined;
+  let finishRead: (buffer: ArrayBuffer) => void = () => {
+    throw new Error(`${name} は、まだ読み始めていない`);
+  };
   let reads = 0;
   const file: FakeFile = {
     name,
@@ -281,7 +288,9 @@ function slowFile(name: string, text: string): { file: FakeFile; finish: () => P
 
 /** `fail` を呼ぶまで、読み終わらず、呼ぶと読めないファイル。 */
 function slowBrokenFile(name: string): { file: FakeFile; fail: () => Promise<void> } {
-  let failRead: (error: Error) => void = () => undefined;
+  let failRead: (error: Error) => void = () => {
+    throw new Error(`${name} は、まだ読み始めていない`);
+  };
   let reads = 0;
   const file: FakeFile = {
     name,
@@ -915,18 +924,21 @@ describe('Import の要求の固定（S4b-6 (c)。4B13-M05）', () => {
     const importFs = vi.spyOn(bench.workbench, 'importFs');
     let slow = slowFile('old.json', HOME_IMAGE);
     choose('import', slow.file);
+    expect(slow.file.reads()).toBe(1);
     fireEvent.click(button(EXPORT_LABEL));
     await slow.finish();
     expect(importFs).not.toHaveBeenCalled();
     expect(message()?.text).toBe('「lrexos-fs.json」のダウンロードを始めました。');
     slow = slowFile('old.json', HOME_IMAGE);
     choose('import', slow.file);
+    expect(slow.file.reads()).toBe(1);
     fireEvent.click(button(t.files.resetFs));
     await slow.finish();
     expect(importFs).not.toHaveBeenCalled();
     expect(message()?.text).toBe('初期 FS に戻し、OS を起動し直しました。');
     slow = slowFile('old.json', HOME_IMAGE);
     choose('import', slow.file);
+    expect(slow.file.reads()).toBe(1);
     choose('import', fileOf('new.json', HOME_IMAGE));
     await settle();
     await slow.finish();
@@ -942,11 +954,13 @@ describe('Import の要求の固定（S4b-6 (c)。4B13-M05）', () => {
     const newImport = vi.spyOn(other.workbench, 'importFs');
     const slow = slowFile('old.json', HOME_IMAGE);
     choose('import', slow.file);
+    expect(slow.file.reads()).toBe(1);
     shown.rerender({ workbench: other.workbench });
     await slow.finish();
     expect(message()).toBeNull();
     const later = slowFile('later.json', HOME_IMAGE);
     choose('import', later.file);
+    expect(later.file.reads()).toBe(1);
     shown.unmount();
     await later.finish();
     expect(oldImport).not.toHaveBeenCalled();
@@ -960,6 +974,7 @@ describe('Import の要求の固定（S4b-6 (c)。4B13-M05）', () => {
     renderPanel({ bench });
     const broken = slowBrokenFile('old.json');
     choose('import', broken.file);
+    expect(broken.file.reads()).toBe(1);
     choose('import', fileOf('new.json', HOME_IMAGE));
     await settle();
     expect(message()?.text).toBe('「new.json」を読み込み、OS を起動し直しました。');
@@ -1188,6 +1203,168 @@ describe('一覧の読み上げと読み直し（S4b-6 (a)。4B13-m01・m02）',
     expect(listNotice()).toBe(t.files.listFailed);
     openPath('/');
     expect(listNotice()).toBeNull();
+    expect(listed()).toEqual(['dev/']);
+  });
+});
+
+describe('読み終わりで出す確かめのフォーカス（S4b-6 (c)。4B14-M01・m02）', () => {
+  const CHANGED = '「backup.json」を読み込みます。確かめた後に、ファイルが変わりました。Export していない変更は失われます。';
+
+  it('ほかの所（パスの入力欄）で打っている途中なら、フォーカスを移さず、見えない読み上げで知らせる。閉じると空にする', async () => {
+    const bench = lrexosBench();
+    renderPanel({ bench });
+    const status = filesPanel().querySelector('[data-files-announce]');
+    expect(announce()).toBe('');
+    const slow = slowFile('backup.json', HOME_IMAGE);
+    choose('import', slow.file);
+    expect(slow.file.reads()).toBe(1);
+    act(() => pathInput().focus());
+    changeFiles(bench.workbench);
+    await slow.finish();
+    expect(confirmText()).toBe(CHANGED);
+    expect(document.activeElement).toBe(pathInput());
+    expect(announce()).toBe(`ファイルのパネルに確かめがあります。${CHANGED}`);
+    expect(filesPanel().querySelector('[data-files-announce]')).toBe(status);
+    expect(filesPanel().querySelector('[data-files-announce]')?.getAttribute('role')).toBe('status');
+    fireEvent.click(cancelButton());
+    expect(announce()).toBe('');
+    expect(namesIn(bench.workbench, '/')).toEqual(['changed.txt', 'dev']);
+  });
+
+  it('フォーカスが「Import…」にあるか、どこにも無ければ、「やめる」へ移す（知らせは空のまま）', async () => {
+    const bench = lrexosBench();
+    renderPanel({ bench });
+    const first = slowFile('backup.json', HOME_IMAGE);
+    choose('import', first.file);
+    expect(first.file.reads()).toBe(1);
+    act(() => button(IMPORT_LABEL).focus());
+    changeFiles(bench.workbench);
+    await first.finish();
+    expect(confirmText()).toBe(CHANGED);
+    expect(document.activeElement).toBe(cancelButton());
+    expect(announce()).toBe('');
+    fireEvent.click(cancelButton());
+    fireEvent.click(button(EXPORT_LABEL));
+    expect(bench.workbench.getSnapshot().files?.changes).toBe('none');
+    const second = slowFile('backup.json', HOME_IMAGE);
+    choose('import', second.file);
+    expect(second.file.reads()).toBe(1);
+    act(() => (document.activeElement as HTMLElement | null)?.blur());
+    expect(document.activeElement).toBe(document.body);
+    changeFiles(bench.workbench, '/later.txt');
+    await second.finish();
+    expect(document.activeElement).toBe(cancelButton());
+    expect(announce()).toBe('');
+  });
+
+  it('知らせた確かめで「置き換える」を押し、また変わっていれば、押した操作の中で確かめ直すので、「やめる」へ移す', async () => {
+    const bench = lrexosBench();
+    renderPanel({ bench });
+    const importFs = vi.spyOn(bench.workbench, 'importFs');
+    const slow = slowFile('backup.json', HOME_IMAGE);
+    choose('import', slow.file);
+    expect(slow.file.reads()).toBe(1);
+    act(() => pathInput().focus());
+    changeFiles(bench.workbench);
+    await slow.finish();
+    expect(document.activeElement).toBe(pathInput());
+    changeFiles(bench.workbench, '/later.txt');
+    fireEvent.click(replaceButton());
+    expect(importFs).not.toHaveBeenCalled();
+    expect(confirmText()).toBe(CHANGED);
+    expect(document.activeElement).toBe(cancelButton());
+    expect(announce()).toBe('');
+  });
+
+  it('読む前の確かめで押した後（フォーカスは「Import…」へ戻る）に、読み終わりで確かめ直すと、「やめる」へ移す', async () => {
+    const bench = lrexosBench();
+    renderPanel({ bench });
+    changeFiles(bench.workbench);
+    const slow = slowFile('backup.json', HOME_IMAGE);
+    choose('import', slow.file);
+    fireEvent.click(replaceButton());
+    expect(document.activeElement).toBe(button(IMPORT_LABEL));
+    changeFiles(bench.workbench, '/later.txt');
+    await slow.finish();
+    expect(confirmText()).toBe(CHANGED);
+    expect(document.activeElement).toBe(cancelButton());
+  });
+
+  it('やめた時に、確かめを出したボタンが止まっていれば（実行中）、パスの入力欄へ戻す（Esc でも）', () => {
+    const bench = lrexosBench();
+    renderPanel({ bench });
+    changeFiles(bench.workbench);
+    fireEvent.click(button(t.files.resetFs));
+    act(() => bench.workbench.run());
+    expect(button(t.files.resetFs).disabled).toBe(true);
+    fireEvent.click(cancelButton());
+    expect(confirmDialog()).toBeNull();
+    expect(document.activeElement).toBe(pathInput());
+    act(() => bench.workbench.pause());
+    fireEvent.click(button(t.files.resetFs));
+    act(() => bench.workbench.run());
+    fireEvent.keyDown(confirmDialog()!, { key: 'Escape' });
+    expect(confirmDialog()).toBeNull();
+    expect(document.activeElement).toBe(pathInput());
+    act(() => bench.workbench.pause());
+  });
+});
+
+describe('Import を読んでいる間に断る状態になる（S4b-6 (b)。4B14-M02）', () => {
+  it.each([
+    ['実行中', 'run', '実行中です。Pause してください。'],
+    ['過去の位置', 'past', '過去の位置を見ています。最新の位置へ戻ってから行ってください。'],
+    ['「Reset が要る」', 'reset-required', 'Reset が要ります。'],
+  ] as const)('%s になると、読み終えても置き換えず、理由を出す（ファイルと origin はそのまま）', async (_label, state, text) => {
+    const bench = lrexosBench();
+    renderPanel({ bench });
+    const importFs = vi.spyOn(bench.workbench, 'importFs');
+    const before = bench.workbench.getSnapshot().files?.revision;
+    const slow = slowFile('backup.json', HOME_IMAGE);
+    choose('import', slow.file);
+    expect(slow.file.reads()).toBe(1);
+    if (state === 'run') {
+      act(() => bench.workbench.run());
+    } else if (state === 'past') {
+      goPast(bench.workbench);
+    } else {
+      act(() => {
+        bench.workbench.step();
+        bench.workbench.step();
+        plantChange(bench.workbench, FAILING_UNDO);
+        bench.workbench.stepBack();
+      });
+      expect(bench.workbench.getSnapshot().gate).toBe('reset-required');
+    }
+    await slow.finish();
+    expect(importFs).toHaveBeenCalledTimes(1);
+    expect(confirmDialog()).toBeNull();
+    expect(message()).toEqual({ kind: 'error', text });
+    expect(namesIn(bench.workbench, '/')).toEqual(['dev']);
+    expect(bench.workbench.getSnapshot().files).toMatchObject({ origin: { kind: 'initial' }, revision: before });
+    if (state === 'run') {
+      act(() => bench.workbench.pause());
+    }
+  });
+});
+
+describe('一覧の読み上げの要素（S4b-6 (a)。4B14-m01）', () => {
+  it('いつも置いた 1 つの要素の文だけを替える（一覧があるときは空）', () => {
+    const bench = lrexosBench();
+    renderPanel({ bench });
+    const status = filesPanel().querySelector('[data-files-list-status]');
+    expect(status?.getAttribute('role')).toBe('status');
+    expect(status?.textContent).toBe('');
+    expect(listed()).toEqual(['dev/']);
+    openPath('/nope');
+    expect(filesPanel().querySelector('[data-files-list-status]')).toBe(status);
+    expect(status?.textContent).toBe('「/nope」はありません。');
+    openPath('/dev');
+    expect(filesPanel().querySelector('[data-files-list-status]')).toBe(status);
+    expect(status?.textContent).toBe('空のディレクトリです。');
+    openPath('/');
+    expect(filesPanel().querySelector('[data-files-list-status]')).toBe(status);
+    expect(status?.textContent).toBe('');
     expect(listed()).toEqual(['dev/']);
   });
 });

@@ -74,7 +74,9 @@ interface FilesPanelProps {
 /**
  * ファイルを置き換える前に、確かめているもの（Export していない変更があるとき）。`request` は、確かめを出した
  * 要求の番号。`seen` は、確かめの文と、その時の `revision`（押した時に比べる。S4b-6 (c)）。Import の `bytes` は、
- * もう読み終えた中身（読み終えた後に確かめ直すとき。読み直さない）。
+ * もう読み終えた中身（読み終えた後に確かめ直すとき。読み直さない）。`focus` は、出した時に「やめる」へフォーカスを
+ * 移すか（押した操作の中で出す確かめは移す。読み終わりで出す確かめは、ほかの所で打っている途中なら移さない。
+ * S4b-6 (c)。4B14-M01）。
  */
 type PendingReplace =
   | {
@@ -83,8 +85,9 @@ type PendingReplace =
       readonly file: BinaryFile;
       readonly bytes: Uint8Array | undefined;
       readonly seen: SeenFiles;
+      readonly focus: boolean;
     }
-  | { readonly kind: 'reset'; readonly request: number; readonly seen: SeenFiles };
+  | { readonly kind: 'reset'; readonly request: number; readonly seen: SeenFiles; readonly focus: boolean };
 
 const BUTTON_CLASS =
   'rounded border border-line px-2 py-1 text-sm text-ink enabled:hover:bg-raised disabled:cursor-not-allowed disabled:text-faint';
@@ -113,6 +116,8 @@ export function FilesPanel({
   const importButton = useRef<HTMLButtonElement>(null);
   const resetButton = useRef<HTMLButtonElement>(null);
   const cancelButton = useRef<HTMLButtonElement>(null);
+  // フォーカスを戻す先のボタンが止まっているときの、代わりの戻し先（4B14-m02）。
+  const pathInput = useRef<HTMLInputElement>(null);
   // 「開く」を押した回（同じパスでも、一覧を読み直す。4B13-m02）。
   const [reload, setReload] = useState(0);
 
@@ -156,15 +161,28 @@ export function FilesPanel({
   );
 
   // 確かめを出した時と、確かめ直した時に、「やめる」へフォーカスを移す（消えるものがある操作なので、Enter で
-  // そのまま進まないほう。S4b-6 (c)。4B13-M04）。
+  // そのまま進まないほう。S4b-6 (c)。4B13-M04）。読み終わりで出した確かめは、`focus` が偽なら移さない（4B14-M01）。
   useEffect(() => {
-    if (pending !== undefined) {
+    if (pending?.focus === true) {
       cancelButton.current?.focus();
     }
   }, [pending]);
-  /** 確かめを出したボタン（「やめる」「置き換える」を押した後に、フォーカスを戻す）。 */
-  const openerOf = (shown: PendingReplace): HTMLButtonElement | null =>
-    (shown.kind === 'import' ? importButton : resetButton).current;
+  /**
+   * 「やめる」「置き換える」を押した後に、確かめを出したボタンへフォーカスを戻す。そのボタンが止まっていれば
+   * （実行中など。止まったボタンはフォーカスを受けない）、パスの入力欄へ（4B14-m02）。
+   */
+  const returnFocus = (shown: PendingReplace): void => {
+    const opener = (shown.kind === 'import' ? importButton : resetButton).current;
+    (opener !== null && !opener.disabled ? opener : pathInput.current)?.focus();
+  };
+  /**
+   * 読み終わりで出す確かめで、「やめる」へフォーカスを移してよいか（4B14-M01）。フォーカスが「Import…」にあるか、
+   * どこにも無いときだけ（ほかの所で打っている途中を止めない）。
+   */
+  const focusIsFree = (): boolean => {
+    const active = document.activeElement;
+    return active === null || active === document.body || active === importButton.current;
+  };
 
   const openDirectory = (path: string): void => {
     setDirectory(path);
@@ -194,7 +212,10 @@ export function FilesPanel({
     void readBytes(file).then(
       (bytes) => {
         if (isCurrent(request)) {
-          replaceAfterCheck({ kind: 'import', request, file, bytes, seen }, recheckFilesAfterRead);
+          replaceAfterCheck(
+            { kind: 'import', request, file, bytes, seen, focus: focusIsFree() },
+            recheckFilesAfterRead,
+          );
         }
       },
       () => {
@@ -253,7 +274,7 @@ export function FilesPanel({
     const seen = seeFiles(filesNow());
     if (seen.loss !== undefined) {
       setMessage(undefined);
-      setPending({ kind: 'import', request, file, bytes: undefined, seen });
+      setPending({ kind: 'import', request, file, bytes: undefined, seen, focus: true });
       return;
     }
     readImport(request, file, seen);
@@ -264,7 +285,7 @@ export function FilesPanel({
     const seen = seeFiles(filesNow());
     if (seen.loss !== undefined) {
       setMessage(undefined);
-      setPending({ kind: 'reset', request, seen });
+      setPending({ kind: 'reset', request, seen, focus: true });
       return;
     }
     setMessage(replaceMessage(undefined, workbench.resetFs()));
@@ -303,18 +324,19 @@ export function FilesPanel({
       return;
     }
     const request = begin();
-    openerOf(shown)?.focus();
+    returnFocus(shown);
     if (shown.kind === 'import' && shown.bytes === undefined) {
       readImport(request, shown.file, shown.seen);
       return;
     }
-    replaceAfterCheck({ ...shown, request });
+    // 押した操作の中で確かめ直すので、確かめ直しは「やめる」へフォーカスを移す。
+    replaceAfterCheck({ ...shown, request, focus: true });
   };
 
   const cancelPending = (shown: PendingReplace): void => {
     if (isCurrent(shown.request)) {
       begin();
-      openerOf(shown)?.focus();
+      returnFocus(shown);
     }
   };
 
@@ -359,6 +381,7 @@ export function FilesPanel({
           <label className="flex min-w-0 items-center gap-2 text-muted">
             {t.files.directory}
             <input
+              ref={pathInput}
               type="text"
               value={directoryInput}
               spellCheck={false}
@@ -441,6 +464,11 @@ export function FilesPanel({
             {describeFilesRefusal(reason, t.files.refusals)}
           </p>
         ))}
+
+        {/* フォーカスを移さずに出した確かめの知らせ（読み終わりの確かめ。S4b-6 (c)。4B14-M01）。いつも置く。 */}
+        <p role="status" data-files-announce="" className="sr-only">
+          {pending !== undefined && !pending.focus ? t.files.confirmWaiting(confirmText(pending, t.files)) : ''}
+        </p>
 
         {pending === undefined ? null : (
           <div
@@ -539,22 +567,61 @@ interface FileListProps {
   readonly onDownload: (path: string) => void;
 }
 
-/** 一覧（名前・大きさ・ダウンロード）。ディレクトリは、名前の後に `/`。押すと、その中を出す。 */
+/**
+ * 一覧（名前・大きさ・ダウンロード）。ディレクトリは、名前の後に `/`。押すと、その中を出す。一覧の誤りと
+ * 「空のディレクトリです。」は、いつも置いた 1 つの急がない読み上げの要素に出す（一覧があるときは空。文だけを
+ * 替える。S4b-6 (a)。4B14-m01）。
+ */
 function FileList({ directory, listing, t, downloadRefusalId, onOpen, onDownload }: FileListProps) {
-  if (!listing.ok) {
-    return (
-      <p role="status" data-files-list="error" className="m-0 break-words text-sm text-changed">
-        {listing.error === 'failed' ? t.listFailed : describeHostError(listing.error, directory, t.hostErrors)}
+  const notice = !listing.ok
+    ? {
+        kind: 'error' as const,
+        text: listing.error === 'failed' ? t.listFailed : describeHostError(listing.error, directory, t.hostErrors),
+      }
+    : listing.value.length === 0
+      ? { kind: 'empty' as const, text: t.empty }
+      : undefined;
+  return (
+    <>
+      <p
+        role="status"
+        data-files-list-status=""
+        data-files-list={notice?.kind}
+        className={
+          notice === undefined
+            ? 'sr-only'
+            : notice.kind === 'error'
+              ? 'm-0 break-words text-sm text-changed'
+              : 'm-0 text-sm text-faint'
+        }
+      >
+        {notice?.text}
       </p>
-    );
-  }
-  if (listing.value.length === 0) {
-    return (
-      <p role="status" data-files-list="empty" className="m-0 text-sm text-faint">
-        {t.empty}
-      </p>
-    );
-  }
+      {listing.ok && listing.value.length > 0 ? (
+        <FileTable
+          directory={directory}
+          entries={listing.value}
+          t={t}
+          downloadRefusalId={downloadRefusalId}
+          onOpen={onOpen}
+          onDownload={onDownload}
+        />
+      ) : null}
+    </>
+  );
+}
+
+interface FileTableProps {
+  readonly directory: string;
+  readonly entries: Extract<ListFilesResult, { readonly ok: true }>['value'];
+  readonly t: Messages['files'];
+  readonly downloadRefusalId: string | undefined;
+  readonly onOpen: (name: string) => void;
+  readonly onDownload: (path: string) => void;
+}
+
+/** 一覧の表（名前・大きさ・ダウンロード）。 */
+function FileTable({ directory, entries, t, downloadRefusalId, onOpen, onDownload }: FileTableProps) {
   return (
     <div className="max-h-48 overflow-y-auto rounded border border-line">
       <table
@@ -576,7 +643,7 @@ function FileList({ directory, listing, t, downloadRefusalId, onOpen, onDownload
           </tr>
         </thead>
         <tbody>
-          {listing.value.map((entry) => {
+          {entries.map((entry) => {
             const path = joinPath(directory, entry.name);
             return (
               <tr key={entry.name} data-files-entry={entry.kind}>
