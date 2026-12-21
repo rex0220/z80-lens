@@ -15,12 +15,12 @@ export const MODE_PARAM = 'mode';
  * - `unknownMode`: `mode` の値が分からない（標準モードで開いた）
  * - `modeUnused`: `mode=cpm`・`mode=lrexos` と一緒に `code`・`sample` があった（そちらを標準モードで開いた）
  * - `cpmLoadFailed`: CP/M モードの部品を読めなかった（標準モードのまま）
- * - `lrexosLoadFailed`: lrexos モードの部品を読めなかった（標準モードのまま）
+ * - `lrexosLoadFailed`: lrexos モードを始められなかった（部品を読めない・`Workbench` を作れない。標準モードのまま）
  *
  * モードの切り替えで読めなかったときの、今のモードが標準でない知らせ（docs/architecture.md S4b-5 (a)。4B2-m04）:
  *
  * - `cpmLoadFailedStayLrexos`: CP/M モードの部品を読めなかった（lrexos モードのまま）
- * - `lrexosLoadFailedStayCpm`: lrexos モードの部品を読めなかった（CP/M モードのまま）
+ * - `lrexosLoadFailedStayCpm`: lrexos モードを始められなかった（CP/M モードのまま）
  */
 export type ModeNoticeKind =
   | 'unknownMode'

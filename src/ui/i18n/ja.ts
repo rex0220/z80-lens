@@ -240,9 +240,9 @@ export const ja: Messages = {
       cpmLoadFailedStayLrexos:
         'CP/M モードの部品を読み込めませんでした。LrexOS モードのままです。接続を確かめて、もう一度選んでください。',
       lrexosLoadFailed:
-        'LrexOS モードの部品を読み込めませんでした。標準モードのままです。接続を確かめて、もう一度選んでください。',
+        'LrexOS モードを開始できませんでした。標準モードのままです。もう一度選んでください。',
       lrexosLoadFailedStayCpm:
-        'LrexOS モードの部品を読み込めませんでした。CP/M モードのままです。接続を確かめて、もう一度選んでください。',
+        'LrexOS モードを開始できませんでした。CP/M モードのままです。もう一度選んでください。',
     },
     dismiss: '閉じる',
     noEditor:

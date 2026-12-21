@@ -180,19 +180,35 @@ describe('取り込んだ成果物（os/lrexos/）とマニフェスト', () => 
     expect(readdirSync(join(ROOT_DIR, 'os')).filter((name) => name.startsWith('lrexos.'))).toEqual([]);
   });
 
-  it('README.md の版・コミット・SDCC の版は、マニフェストと同じ（英・日の欄のそれぞれに 1 回だけ。4B1-m05・4B17-m04）', () => {
+  it('README.md の版・コミット・SDCC の版は、マニフェストと同じ（英・日の欄のそれぞれに 1 回だけ。4B1-m05・4B17-m04・4B18-M03）', () => {
     // 改行は、CRLF・CR の作業コピーでも同じに読む。
     const text = readBytes('README.md').toString('utf8').replace(/\r\n?/g, '\n');
-    const fields: readonly (readonly [RegExp, string])[] = [
-      [/^\| LrexOS version \| (.*) \|$/gm, MANIFEST.version],
-      [/^\| LrexOS commit \| `(.*)` \|$/gm, MANIFEST.commit],
-      [/^\| Built with \| SDCC (\S+) \(`make dist` in the LrexOS repository\) \|$/gm, MANIFEST.sdcc],
-      [/^- 版: (.*)$/gm, MANIFEST.version],
-      [/^- コミット: `(.*)`$/gm, MANIFEST.commit],
-      [/^- ビルド: SDCC (\S+)（LrexOS のリポジトリの `make dist`）$/gm, MANIFEST.sdcc],
+    const lines = text.split('\n');
+    // 項目の名前で、候補の行を探す（表のセル・箇条の前後の空白は問わない）。候補が 1 行だけのときに、形と値を見る。
+    const tableValues = (name: string): string[] =>
+      lines.flatMap((line) => {
+        if (!/^\s*\|/.test(line)) {
+          return [];
+        }
+        const cells = line.trim().replace(/^\|/, '').replace(/\|$/, '').split('|').map((cell) => cell.trim());
+        return cells[0]?.replace(/\s+/g, ' ').toLowerCase() === name.toLowerCase() ? [cells.slice(1).join('|')] : [];
+      });
+    const listValues = (name: string): string[] =>
+      lines.flatMap((line) => {
+        const match = /^\s*[-*+]\s*([^:：]+?)\s*[:：]\s*(.*?)\s*$/.exec(line);
+        return match?.[1] === name ? [match[2] ?? ''] : [];
+      });
+    const fields: readonly (readonly [string, readonly string[], RegExp, string])[] = [
+      ['英の LrexOS version', tableValues('LrexOS version'), /^(.*)$/, MANIFEST.version],
+      ['英の LrexOS commit', tableValues('LrexOS commit'), /^`(.*)`$/, MANIFEST.commit],
+      ['英の Built with', tableValues('Built with'), /^SDCC (\S+) \(`make dist` in the LrexOS repository\)$/, MANIFEST.sdcc],
+      ['日の版', listValues('版'), /^(.*)$/, MANIFEST.version],
+      ['日のコミット', listValues('コミット'), /^`(.*)`$/, MANIFEST.commit],
+      ['日のビルド', listValues('ビルド'), /^SDCC (\S+)（LrexOS のリポジトリの `make dist`）$/, MANIFEST.sdcc],
     ];
-    for (const [pattern, value] of fields) {
-      expect([...text.matchAll(pattern)].map((match) => match[1]), String(pattern)).toEqual([value]);
+    for (const [label, values, form, value] of fields) {
+      expect(values, label).toHaveLength(1);
+      expect(form.exec(values[0] ?? '')?.[1], label).toBe(value);
     }
     // 補助: 欄のほかにも、古い版・コミットを書いていない。版は 数.数.数（前の v・後ろの文の終わりの . は付いてよい）、
     // コミットは 16 進の 7〜40 文字で、英字を含む語（大文字も。数字だけの語は、ふつうの数として除く）。

@@ -109,7 +109,8 @@ export const FAILED_ALLOCATION_LENGTH = 1_000_000;
 /**
  * `action` の間だけ、`FAILED_ALLOCATION_LENGTH` 以上の長さの `Uint16Array` を作ると、ブラウザが確保に失敗したときと
  * 同じ `RangeError`（`Array buffer allocation failed`）を投げるようにする（lrexos モードの履歴の確保の失敗を起こす。
- * docs/architecture.md S4b-8・4B17-M05）。終わったら、もとに戻す。
+ * docs/architecture.md S4b-8・4B17-M05）。終わったら、もとに戻す。`action` は同期の処理だけにする（非同期の関数を
+ * 渡すと、最初の `await` の後には、もう戻っている。4B18）。
  */
 export function withFailedAllocation<T>(action: () => T): T {
   const original = globalThis.Uint16Array;

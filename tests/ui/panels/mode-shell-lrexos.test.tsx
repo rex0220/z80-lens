@@ -1050,6 +1050,33 @@ describe('読み込めなかった知らせ（行き先と今のモードの 4 �
     expect(modeNotice()).toBeNull();
   });
 
+  it('LrexOS の 2 つの文は、部品を読めないときにも、履歴を確保できないときにも合う（接続のことを書かない）。CP/M の文は今のまま（S4b-5 (a)。4B18）', () => {
+    expect(MESSAGES.ja.mode.notices.lrexosLoadFailed).toBe(
+      'LrexOS モードを開始できませんでした。標準モードのままです。もう一度選んでください。',
+    );
+    expect(MESSAGES.ja.mode.notices.lrexosLoadFailedStayCpm).toBe(
+      'LrexOS モードを開始できませんでした。CP/M モードのままです。もう一度選んでください。',
+    );
+    expect(MESSAGES.en.mode.notices.lrexosLoadFailed).toBe(
+      'Could not start LrexOS mode. Still in Standard mode. Choose it again.',
+    );
+    expect(MESSAGES.en.mode.notices.lrexosLoadFailedStayCpm).toBe(
+      'Could not start LrexOS mode. Still in CP/M mode. Choose it again.',
+    );
+    expect(MESSAGES.ja.mode.notices.cpmLoadFailed).toBe(
+      'CP/M モードの部品を読み込めませんでした。標準モードのままです。接続を確かめて、もう一度選んでください。',
+    );
+    expect(MESSAGES.en.mode.notices.cpmLoadFailed).toBe(
+      'Could not load the CP/M mode files. Still in Standard mode. Check your connection and choose it again.',
+    );
+    expect(MESSAGES.ja.mode.notices.cpmLoadFailedStayLrexos).toBe(
+      'CP/M モードの部品を読み込めませんでした。LrexOS モードのままです。接続を確かめて、もう一度選んでください。',
+    );
+    expect(MESSAGES.en.mode.notices.cpmLoadFailedStayLrexos).toBe(
+      'Could not load the CP/M mode files. Still in LrexOS mode. Check your connection and choose it again.',
+    );
+  });
+
   it('次に選び直すと、知らせを消す', async () => {
     const shell = await renderShell({ hold: true });
     fireEvent.click(modeButton('LrexOS'));
