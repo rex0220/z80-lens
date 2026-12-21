@@ -112,9 +112,10 @@ export function FilesPanel({
   const [directoryInput, setDirectoryInput] = useState(ROOT_PATH);
   const [message, setMessage] = useState<FilesMessage>();
   const [pending, setPending] = useState<PendingReplace>();
-  // フォーカスを移さずに知らせた確かめ（4B15-M01）。今の確かめと同じものの間だけ、知らせを出す（確かめ直す・
-  // 閉じると、今の確かめと違うものになるので、知らせは空になる）。
-  const [announced, setAnnounced] = useState<PendingReplace>();
+  // フォーカスを移さずに知らせた確かめの、要求の番号（4B15-M01）。今の確かめの番号と同じ間だけ、知らせを出す
+  // （確かめ直す・閉じると、今の確かめが替わるので、知らせは空になる）。要求の番号は、確かめごとに違う（1 つの
+  // 要求から出す確かめは 1 つだけ）。確かめそのものは覚えない（読んだ中身を、閉じた後まで残さない。4B16-m01）。
+  const [announced, setAnnounced] = useState<number>();
   const uploadInput = useRef<HTMLInputElement>(null);
   const importInput = useRef<HTMLInputElement>(null);
   // 確かめを出すボタンと、確かめの「やめる」（フォーカスを移す先。S4b-6 (c)。4B13-M04）。
@@ -176,7 +177,7 @@ export function FilesPanel({
     if (pending.focus === 'always' || focusIsFree(importButton.current)) {
       cancelButton.current?.focus();
     } else {
-      setAnnounced(pending);
+      setAnnounced(pending.request);
     }
   }, [pending]);
   /**
@@ -471,7 +472,7 @@ export function FilesPanel({
 
         {/* フォーカスを移さずに出した確かめの知らせ（読み終わりの確かめ。S4b-6 (c)。4B14-M01）。いつも置く。 */}
         <p role="status" data-files-announce="" className="sr-only">
-          {pending !== undefined && announced === pending ? t.files.confirmWaiting(confirmText(pending, t.files)) : ''}
+          {pending !== undefined && announced === pending.request ? t.files.confirmWaiting(confirmText(pending, t.files)) : ''}
         </p>
 
         {pending === undefined ? null : (
