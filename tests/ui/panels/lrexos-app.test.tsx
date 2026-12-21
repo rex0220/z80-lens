@@ -153,9 +153,11 @@ describe('画面の作り', () => {
     expect(document.querySelector('[data-slot="source"]')?.textContent).toContain(t.mode.noEditorLrexos);
   });
 
-  it('Reset のボタンの説明は「OS を置き直して、起動し直します。ファイルは残り、履歴は消えます。」', () => {
+  it('Reset のボタンの説明は、OS が起動の入口で待つことと、Run で起動することを言う（S4b-5 (b)。S4b-37）', () => {
     renderLrexos();
-    expect(controlButton('Reset').title).toBe(t.controls.resetTitleLrexos);
+    expect(controlButton('Reset').title).toBe(
+      'OS を起動の入口に戻します。Run で起動します。ファイルは残り、履歴は消えます。',
+    );
   });
 
   it('CP/M モードの Reset には、その説明を付けない', () => {
@@ -168,7 +170,9 @@ describe('画面の作り', () => {
   it('英語の画面', () => {
     renderLrexos({ lang: 'en' });
     const en = MESSAGES.en;
-    expect(controlButton('Reset').title).toBe(en.controls.resetTitleLrexos);
+    expect(controlButton('Reset').title).toBe(
+      'Puts the OS back at its start. Press Run to boot it. Files are kept; the history is cleared.',
+    );
     expect(screen.getByRole('region', { name: en.files.title })).toBeDefined();
     expect(document.querySelector('[data-slot="source"]')?.textContent).toContain(en.mode.noEditorLrexos);
   });

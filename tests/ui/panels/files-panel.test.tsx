@@ -700,7 +700,7 @@ describe('Import と初期 FS に戻す（UI-05・UI-07）', () => {
     choose('import', fileOf('backup.json', HOME_IMAGE));
     await settle();
     expect(confirmDialog()).toBeNull();
-    expect(message()).toEqual({ kind: 'done', text: '「backup.json」を読み込み、OS を起動し直しました。' });
+    expect(message()).toEqual({ kind: 'done', text: '「backup.json」を読み込み、OS を起動の入口に戻しました。Run で起動します。' });
     expect(listed()).toEqual(['dev/', 'home/']);
     expect(bench.workbench.getSnapshot().files?.origin).toEqual({ kind: 'imported', name: 'backup.json' });
   });
@@ -723,7 +723,7 @@ describe('Import と初期 FS に戻す（UI-05・UI-07）', () => {
     fireEvent.click(within(confirmDialog()!).getByRole('button', { name: t.files.replace }));
     await settle();
     expect(file.reads()).toBe(1);
-    expect(message()?.text).toBe('「backup.json」を読み込み、OS を起動し直しました。');
+    expect(message()?.text).toBe('「backup.json」を読み込み、OS を起動の入口に戻しました。Run で起動します。');
     expect(namesIn(bench.workbench, '/')).toEqual(['dev', 'home']);
   });
 
@@ -788,7 +788,7 @@ describe('Import と初期 FS に戻す（UI-05・UI-07）', () => {
     fireEvent.click(within(confirmDialog()!).getByRole('button', { name: t.files.replace }));
     await settle();
     expect(confirmDialog()).toBeNull();
-    expect(message()?.text).toBe('「backup.json」を読み込み、OS を起動し直しました。');
+    expect(message()?.text).toBe('「backup.json」を読み込み、OS を起動の入口に戻しました。Run で起動します。');
   });
 
   it('始めから「分からない」なら、その文で確かめる', async () => {
@@ -837,7 +837,7 @@ describe('Import と初期 FS に戻す（UI-05・UI-07）', () => {
     expect(file.reads()).toBe(0);
     expect(confirmText()).toBe('初期 FS に戻します。Export していない変更は失われます。');
     fireEvent.click(within(confirmDialog()!).getByRole('button', { name: t.files.replace }));
-    expect(message()?.text).toBe('初期 FS に戻し、OS を起動し直しました。');
+    expect(message()?.text).toBe('初期 FS に戻し、OS を起動の入口に戻しました。Run で起動します。');
     expect(namesIn(bench.workbench, '/')).toEqual(['dev']);
   });
 
@@ -902,14 +902,14 @@ describe('Import と初期 FS に戻す（UI-05・UI-07）', () => {
     renderPanel({ bench });
     fireEvent.click(button(t.files.resetFs));
     expect(confirmDialog()).toBeNull();
-    expect(message()).toEqual({ kind: 'done', text: '初期 FS に戻し、OS を起動し直しました。' });
+    expect(message()).toEqual({ kind: 'done', text: '初期 FS に戻し、OS を起動の入口に戻しました。Run で起動します。' });
     expect(listed()).toEqual(['dev/']);
     changeFiles(bench.workbench);
     fireEvent.click(button(t.files.resetFs));
     expect(message()).toBeNull();
     expect(confirmText()).toBe('初期 FS に戻します。Export していない変更は失われます。');
     fireEvent.click(within(confirmDialog()!).getByRole('button', { name: t.files.replace }));
-    expect(message()?.text).toBe('初期 FS に戻し、OS を起動し直しました。');
+    expect(message()?.text).toBe('初期 FS に戻し、OS を起動の入口に戻しました。Run で起動します。');
     expect(listed()).toEqual(['dev/']);
   });
 
@@ -942,7 +942,7 @@ describe('Import の要求の固定（S4b-6 (c)。4B13-M05）', () => {
     fireEvent.click(button(t.files.resetFs));
     await slow.finish();
     expect(importFs).not.toHaveBeenCalled();
-    expect(message()?.text).toBe('初期 FS に戻し、OS を起動し直しました。');
+    expect(message()?.text).toBe('初期 FS に戻し、OS を起動の入口に戻しました。Run で起動します。');
     slow = slowFile('old.json', HOME_IMAGE);
     choose('import', slow.file);
     expect(slow.file.reads()).toBe(1);
@@ -950,7 +950,7 @@ describe('Import の要求の固定（S4b-6 (c)。4B13-M05）', () => {
     await settle();
     await slow.finish();
     expect(importFs.mock.calls.map(([name]) => name)).toEqual(['new.json']);
-    expect(message()?.text).toBe('「new.json」を読み込み、OS を起動し直しました。');
+    expect(message()?.text).toBe('「new.json」を読み込み、OS を起動の入口に戻しました。Run で起動します。');
   });
 
   it('Workbench が替わる・パネルを外すと、読んでいる途中の Import は、前の Workbench も新しい Workbench も変えない', async () => {
@@ -984,9 +984,9 @@ describe('Import の要求の固定（S4b-6 (c)。4B13-M05）', () => {
     expect(broken.file.reads()).toBe(1);
     choose('import', fileOf('new.json', HOME_IMAGE));
     await settle();
-    expect(message()?.text).toBe('「new.json」を読み込み、OS を起動し直しました。');
+    expect(message()?.text).toBe('「new.json」を読み込み、OS を起動の入口に戻しました。Run で起動します。');
     await broken.fail();
-    expect(message()?.text).toBe('「new.json」を読み込み、OS を起動し直しました。');
+    expect(message()?.text).toBe('「new.json」を読み込み、OS を起動の入口に戻しました。Run で起動します。');
   });
 });
 
@@ -1024,7 +1024,7 @@ describe('読む前の「分からない」の確かめ（S4b-6 (c)。4B13-C01�
     expect(importFs).toHaveBeenCalledTimes(1);
     expect(again.file.reads()).toBe(1);
     expect(confirmDialog()).toBeNull();
-    expect(message()?.text).toBe('「backup.json」を読み込み、OS を起動し直しました。');
+    expect(message()?.text).toBe('「backup.json」を読み込み、OS を起動の入口に戻しました。Run で起動します。');
   });
 
   it('読んでいる間に revision が読めるようになったら、今の写しで決める: 変更が無ければ、そのまま読み込む。変更があれば「変更あり」の文で確かめる', async () => {
@@ -1045,7 +1045,7 @@ describe('読む前の「分からない」の確かめ（S4b-6 (c)。4B13-C01�
     expect(bench.workbench.getSnapshot().files?.changes).toBe('none');
     await first.finish();
     expect(confirmDialog()).toBeNull();
-    expect(message()?.text).toBe('「backup.json」を読み込み、OS を起動し直しました。');
+    expect(message()?.text).toBe('「backup.json」を読み込み、OS を起動の入口に戻しました。Run で起動します。');
     unreadable();
     const second = slowFile('second.json', HOME_IMAGE);
     choose('import', second.file);
@@ -1056,7 +1056,7 @@ describe('読む前の「分からない」の確かめ（S4b-6 (c)。4B13-C01�
     expect(confirmText()).toBe('「second.json」を読み込みます。Export していない変更は失われます。');
     expect(namesIn(bench.workbench, '/')).toEqual(['dev', 'during.txt', 'home']);
     fireEvent.click(replaceButton());
-    expect(message()?.text).toBe('「second.json」を読み込み、OS を起動し直しました。');
+    expect(message()?.text).toBe('「second.json」を読み込み、OS を起動の入口に戻しました。Run で起動します。');
     expect(namesIn(bench.workbench, '/')).toEqual(['dev', 'home']);
   });
 });
@@ -1125,7 +1125,7 @@ describe('操作の可否（S4b-6 (b)。4B13-M03）', () => {
     expect(confirmText()).toBe('初期 FS に戻します。Export していない変更は失われます。');
     act(() => bench.workbench.pause());
     fireEvent.click(replaceButton());
-    expect(message()?.text).toBe('初期 FS に戻し、OS を起動し直しました。');
+    expect(message()?.text).toBe('初期 FS に戻し、OS を起動の入口に戻しました。Run で起動します。');
   });
 });
 
@@ -1162,7 +1162,7 @@ describe('確かめの形（S4b-6 (c)。4B13-M04）', () => {
     fireEvent.click(replaceButton());
     expect(document.activeElement).toBe(button(IMPORT_LABEL));
     await settle();
-    expect(message()?.text).toBe('「backup.json」を読み込み、OS を起動し直しました。');
+    expect(message()?.text).toBe('「backup.json」を読み込み、OS を起動の入口に戻しました。Run で起動します。');
   });
 
   it('確かめの文の頭は、何を置き換えるか（Import と初期 FS に戻すで違う。英語も）', () => {
@@ -1438,7 +1438,7 @@ describe('言語', () => {
     const bench = lrexosBench();
     const shown = renderPanel({ bench });
     fireEvent.click(button(t.files.resetFs));
-    expect(message()?.text).toBe('初期 FS に戻し、OS を起動し直しました。');
+    expect(message()?.text).toBe('初期 FS に戻し、OS を起動の入口に戻しました。Run で起動します。');
     shown.rerender({ lang: 'en' });
     const en = MESSAGES.en;
     expect(within(screen.getByRole('region', { name: en.files.title })).getByText(en.files.messages.reset)).toBeTruthy();

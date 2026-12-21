@@ -23,9 +23,9 @@ export type FilesRefusal = HostFsChangeRefusal;
 export type FilesMessage =
   /** ファイルを置いた（`replaced` は、同じ名前のファイルを置き換えたか）。 */
   | { readonly kind: 'uploaded'; readonly path: string; readonly replaced: boolean }
-  /** FS イメージを読み込み、OS を起動し直した。 */
+  /** FS イメージを読み込み、OS を起動の入口に戻した（Run で起動する）。 */
   | { readonly kind: 'imported'; readonly name: string }
-  /** 初期 FS に戻し、OS を起動し直した。 */
+  /** 初期 FS に戻し、OS を起動の入口に戻した（Run で起動する）。 */
   | { readonly kind: 'reset' }
   /** ダウンロード（ファイル 1 つか、Export）を始めた（保存できたかは、分からない。UI-06）。 */
   | { readonly kind: 'download-started'; readonly name: string }

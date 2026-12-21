@@ -144,13 +144,32 @@ describe('文', () => {
     const cases: [FilesMessage, string][] = [
       [{ kind: 'uploaded', path: '/home/a.txt', replaced: false }, '/home/a.txt を置きました。'],
       [{ kind: 'uploaded', path: '/home/a.txt', replaced: true }, '/home/a.txt を置き換えました。'],
-      [{ kind: 'imported', name: 'b.json' }, '「b.json」を読み込み、OS を起動し直しました。'],
-      [{ kind: 'reset' }, '初期 FS に戻し、OS を起動し直しました。'],
+      [{ kind: 'imported', name: 'b.json' }, '「b.json」を読み込み、OS を起動の入口に戻しました。Run で起動します。'],
+      [{ kind: 'reset' }, '初期 FS に戻し、OS を起動の入口に戻しました。Run で起動します。'],
       [{ kind: 'download-started', name: 'lrexos-fs.json' }, '「lrexos-fs.json」のダウンロードを始めました。'],
     ];
     for (const [message, text] of cases) {
       expect(describeFilesMessage(message, ja)).toBe(text);
     }
+  });
+
+  it('置き換えの後の文とボタンの説明は、OS が起動の入口で待つことと、Run で起動することを言う（S4b-6 (c)。S4b-37）', () => {
+    expect(ja.importTitle).toBe(
+      'すべてのファイルを、FS イメージ（JSON。8 MiB まで）の中身に置き換え、OS を起動の入口に戻します。Run で起動します。',
+    );
+    expect(ja.resetFsTitle).toBe('すべてのファイルを初期 FS に戻し、OS を起動の入口に戻します。Run で起動します。');
+    expect(en.importTitle).toBe(
+      'Replace all files with an FS image (JSON, up to 8 MiB) and put the OS back at its start. Press Run to boot it.',
+    );
+    expect(en.resetFsTitle).toBe(
+      'Replace all files with the initial FS and put the OS back at its start. Press Run to boot it.',
+    );
+    expect(describeFilesMessage({ kind: 'imported', name: 'b.json' }, en)).toBe(
+      'Loaded "b.json" and put the OS back at its start. Press Run to boot it.',
+    );
+    expect(describeFilesMessage({ kind: 'reset' }, en)).toBe(
+      'Restored the initial FS and put the OS back at its start. Press Run to boot it.',
+    );
   });
 
   it('断る理由は、6 つとも、日英で別の文（S4b-6 (d)）', () => {

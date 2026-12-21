@@ -207,7 +207,7 @@ export const ja: Messages = {
     status: '状態',
     totals: '累計',
     measuredSpeed: '実測の速度',
-    resetTitleLrexos: 'OS を置き直して、起動し直します。ファイルは残り、履歴は消えます。',
+    resetTitleLrexos: 'OS を起動の入口に戻します。Run で起動します。ファイルは残り、履歴は消えます。',
   },
 
   sampleSelect: {
@@ -313,9 +313,10 @@ export const ja: Messages = {
       `パソコンのファイルを、${directory} に置きます（1 MiB まで）。同じ名前のファイルは置き換えます。`,
     exportTitle:
       'すべてのファイルを、1 つの FS イメージ（JSON）としてダウンロードします。Import で元に戻せます。ダウンロードを始めたところで、Export していない変更の印は消えます。',
-    importTitle: 'すべてのファイルを、FS イメージ（JSON。8 MiB まで）の中身に置き換え、OS を起動し直します。',
+    importTitle:
+      'すべてのファイルを、FS イメージ（JSON。8 MiB まで）の中身に置き換え、OS を起動の入口に戻します。Run で起動します。',
     resetFs: '初期 FS に戻す',
-    resetFsTitle: 'すべてのファイルを初期 FS に戻し、OS を起動し直します。',
+    resetFsTitle: 'すべてのファイルを初期 FS に戻し、OS を起動の入口に戻します。Run で起動します。',
     confirmLabel: 'ファイルを置き換える前の確認',
     confirmTarget: {
       import: (name) => `「${name}」を読み込みます。`,
@@ -353,8 +354,8 @@ export const ja: Messages = {
     messages: {
       uploaded: (path) => `${path} を置きました。`,
       replacedFile: (path) => `${path} を置き換えました。`,
-      imported: (name) => `「${name}」を読み込み、OS を起動し直しました。`,
-      reset: '初期 FS に戻し、OS を起動し直しました。',
+      imported: (name) => `「${name}」を読み込み、OS を起動の入口に戻しました。Run で起動します。`,
+      reset: '初期 FS に戻し、OS を起動の入口に戻しました。Run で起動します。',
       downloadStarted: (name) => `「${name}」のダウンロードを始めました。`,
       importRebootFailed: (name) => `「${name}」を読み込みましたが、OS の起動に失敗しました。Reset を押してください。`,
       resetRebootFailed: '初期 FS に戻しましたが、OS の起動に失敗しました。Reset を押してください。',

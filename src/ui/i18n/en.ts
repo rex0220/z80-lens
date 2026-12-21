@@ -287,7 +287,7 @@ export const en = {
     totals: 'Total',
     measuredSpeed: 'Measured speed',
     /** lrexos モードの Reset のボタンの説明（docs/architecture.md S4b-5 (b)）。 */
-    resetTitleLrexos: 'Reloads the OS and boots it again. Files are kept; the history is cleared.',
+    resetTitleLrexos: 'Puts the OS back at its start. Press Run to boot it. Files are kept; the history is cleared.',
   },
 
   /** サンプルの選択（ヘッダー）。 */
@@ -425,9 +425,10 @@ export const en = {
       `Put a file from your computer into ${directory} (up to 1 MiB). A file with the same name is replaced.`,
     exportTitle:
       'Download all files as one FS image (JSON). Import restores them. Unexported changes are cleared once the download starts.',
-    importTitle: 'Replace all files with an FS image (JSON, up to 8 MiB) and restart the OS.',
+    importTitle:
+      'Replace all files with an FS image (JSON, up to 8 MiB) and put the OS back at its start. Press Run to boot it.',
     resetFs: 'Restore the initial FS',
-    resetFsTitle: 'Replace all files with the initial FS and restart the OS.',
+    resetFsTitle: 'Replace all files with the initial FS and put the OS back at its start. Press Run to boot it.',
     /** 置き換える前の確かめ（Import・初期 FS に戻す）。 */
     confirmLabel: 'Confirm before replacing the files',
     /** 確かめの文の頭（何を置き換えるか。4B13-M04）。 */
@@ -475,8 +476,8 @@ export const en = {
     messages: {
       uploaded: (path: string) => `Put ${path}.`,
       replacedFile: (path: string) => `Replaced ${path}.`,
-      imported: (name: string) => `Loaded "${name}" and restarted the OS.`,
-      reset: 'Restored the initial FS and restarted the OS.',
+      imported: (name: string) => `Loaded "${name}" and put the OS back at its start. Press Run to boot it.`,
+      reset: 'Restored the initial FS and put the OS back at its start. Press Run to boot it.',
       downloadStarted: (name: string) => `Started downloading "${name}".`,
       importRebootFailed: (name: string) => `Loaded "${name}", but the OS failed to start. Press Reset.`,
       resetRebootFailed: 'Restored the initial FS, but the OS failed to start. Press Reset.',
