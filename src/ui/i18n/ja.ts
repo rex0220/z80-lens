@@ -317,6 +317,11 @@ export const ja: Messages = {
     resetFs: '初期 FS に戻す',
     resetFsTitle: 'すべてのファイルを初期 FS に戻し、OS を起動し直します。',
     confirmLabel: 'ファイルを置き換える前の確認',
+    confirmTarget: {
+      import: (name) => `「${name}」を読み込みます。`,
+      reset: '初期 FS に戻します。',
+    },
+    confirmText: (target, loss) => `${target}${loss}`,
     confirm: {
       files: 'Export していない変更は失われます。',
       'files-unknown': '変更があるか確かめられません。Export していない変更は失われます。',

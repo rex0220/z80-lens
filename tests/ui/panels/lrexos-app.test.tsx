@@ -476,6 +476,54 @@ describe('ページを離れる前の確かめ（beforeunload。S4b-5 (b)・UI-0
   });
 });
 
+describe('続けて押したクリック（S4b-6 (c)。4B13-M01）', () => {
+  it('標準モードへ戻る確かめ直しに、続けて押したクリック（ダブルクリックの 2 回目）が当たっても、戻らない', () => {
+    const { workbench, leaves } = renderLrexos();
+    changeFiles(workbench);
+    fireEvent.click(editorBack());
+    changeFiles(workbench, '/b.txt');
+    const back = () => within(leaveDialog()!).getByRole('button', { name: t.mode.backToStandard });
+    fireEvent.click(back(), { detail: 1 });
+    expect(confirmText(leaveDialog()!)).toBe(t.mode.leaveChangedSince);
+    fireEvent.click(back(), { detail: 2 });
+    expect(leaves).toEqual([]);
+    fireEvent.click(back(), { detail: 1 });
+    expect(leaves.map(([request]) => request)).toEqual([{ kind: 'plain' }]);
+  });
+
+  it('サンプルの確かめ直しでも、続けて押したクリックでは開かない', () => {
+    const { workbench, leaves } = renderLrexos();
+    fireEvent.change(screen.getByRole('combobox', { name: t.sampleSelect.label }), { target: { value: LED.id } });
+    changeFiles(workbench);
+    const open = () =>
+      within(screen.getByRole('alertdialog', { name: t.mode.confirmLabel })).getByRole('button', {
+        name: t.mode.switchAndOpen,
+      });
+    fireEvent.click(open(), { detail: 1 });
+    expect(confirmText(screen.getByRole('alertdialog', { name: t.mode.confirmLabel }))).toBe(
+      t.mode.withFilesChangedSince(t.mode.switchForSample(LED.title.ja)),
+    );
+    fireEvent.click(open(), { detail: 2 });
+    expect(leaves).toEqual([]);
+    fireEvent.click(open(), { detail: 1 });
+    expect(leaves.map(([request]) => request)).toEqual([{ kind: 'sample', id: LED.id }]);
+  });
+
+  it('CP/M モードの画面の確かめは、今のまま（続けて押したクリックも受ける）', () => {
+    const workbench = new Workbench({ clock: new FakeClock(), assembler: createAsm80Adapter(), cpm: buildCpmKit(CPM_PARTS) });
+    const leaves: LeaveCpmRequest[] = [];
+    render(<CpmApp workbench={workbench} initialLang="ja" onLeave={(request) => leaves.push(request)} />);
+    fireEvent.change(screen.getByRole('combobox', { name: t.sampleSelect.label }), { target: { value: LED.id } });
+    fireEvent.click(
+      within(screen.getByRole('alertdialog', { name: t.mode.confirmLabel })).getByRole('button', {
+        name: t.mode.switchAndOpen,
+      }),
+      { detail: 2 },
+    );
+    expect(leaves).toEqual([{ kind: 'sample', id: LED.id }]);
+  });
+});
+
 describe('標準モードへ戻る前の確かめ（S4b-5 (a)・(b)）', () => {
   it('CP/M の画面だけを描いたとき（ModeShell が無い）は、ほかの OS のモードを押しても何もしない（標準モードへ戻る確かめも閉じない）', () => {
     const workbench = new Workbench({ clock: new FakeClock(), assembler: createAsm80Adapter(), cpm: buildCpmKit(CPM_PARTS) });

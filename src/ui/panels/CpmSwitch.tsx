@@ -2,6 +2,7 @@ import { useEffect, useId, useRef } from 'react';
 import { PRESET_PROGRAMS } from '../../roms/presets';
 import { useLang, useMessages } from '../hooks/use-lang';
 import type { Messages } from '../i18n';
+import { isRepeatClick } from '../model/mode-switch';
 import type { OsMode, SwitchLoss } from '../model/mode-switch';
 import { modeLabel } from './ModeToggle';
 
@@ -37,6 +38,12 @@ interface CpmSampleSelectProps {
   readonly loss?: SwitchLoss | undefined;
   /** 確かめの文に「Pause してから」を足すか（lrexos モードの実行中）。 */
   readonly pauseFirst?: boolean | undefined;
+  /**
+   * 続けて押したクリック（ダブルクリックの 2 回目から）を、進めるボタンで受けないか（lrexos モード。押した時に
+   * 確かめ直すので、2 回目が確かめ直しに当たらないように。docs/architecture.md S4b-6 (c)。4B13-M01）。CP/M モードは
+   * 渡さない（今のまま）。
+   */
+  readonly ignoreRepeatClicks?: boolean | undefined;
 }
 
 /**
@@ -50,6 +57,7 @@ export function CpmSampleSelect({
   diskDirty,
   loss,
   pauseFirst = false,
+  ignoreRepeatClicks = false,
 }: CpmSampleSelectProps) {
   const { lang, messages: t } = useLang();
   const pending = PRESET_PROGRAMS.find((sample) => sample.id === pendingId);
@@ -78,6 +86,7 @@ export function CpmSampleSelect({
           label={t.mode.confirmLabel}
           text={withLoss(t, t.mode.switchForSample(pending.title[lang]), shownLoss, pauseFirst)}
           openLabel={t.mode.switchAndOpen}
+          ignoreRepeatClicks={ignoreRepeatClicks}
           onOpen={() => onOpen(pending.id)}
           onCancel={() => onPendingIdChange(undefined)}
         />
@@ -104,6 +113,12 @@ interface CpmBandConfirmProps {
    * 帯では渡さない（ターミナルに打っている途中に、フォーカスを取らない）。
    */
   readonly focusRequest?: number | undefined;
+  /**
+   * 続けて押したクリック（ダブルクリックの 2 回目から）を、進めるボタンで受けないか（lrexos モード。押した時に
+   * 確かめ直すので、2 回目が確かめ直しに当たらないように。docs/architecture.md S4b-6 (c)。4B13-M01）。CP/M モードは
+   * 渡さない（今のまま）。
+   */
+  readonly ignoreRepeatClicks?: boolean | undefined;
   readonly onOpen: () => void;
   readonly onCancel: () => void;
 }
@@ -133,6 +148,7 @@ export function CpmBandConfirm({
   loss,
   pauseFirst = false,
   focusRequest,
+  ignoreRepeatClicks = false,
   onOpen,
   onCancel,
 }: CpmBandConfirmProps) {
@@ -149,6 +165,7 @@ export function CpmBandConfirm({
         text={text}
         openLabel={kind === 'code' ? t.mode.switchAndOpen : t.mode.backToStandard}
         focusRequest={focusRequest}
+        ignoreRepeatClicks={ignoreRepeatClicks}
         onOpen={onOpen}
         onCancel={onCancel}
       />
@@ -165,6 +182,12 @@ interface ModeSwitchBandProps {
   readonly pauseFirst?: boolean | undefined;
   /** 確かめを出した回の番号（出たとき・出し直したときに、「やめる」へフォーカスを移す）。 */
   readonly focusRequest: number;
+  /**
+   * 続けて押したクリック（ダブルクリックの 2 回目から）を、進めるボタンで受けないか（lrexos モード。押した時に
+   * 確かめ直すので、2 回目が確かめ直しに当たらないように。docs/architecture.md S4b-6 (c)。4B13-M01）。CP/M モードは
+   * 渡さない（今のまま）。
+   */
+  readonly ignoreRepeatClicks?: boolean | undefined;
   readonly onConfirm: () => void;
   readonly onCancel: () => void;
 }
@@ -173,7 +196,15 @@ interface ModeSwitchBandProps {
  * CP/M と lrexos の間の切り替えの確かめ（出る側の画面の帯。docs/architecture.md S4b-5 (a)）。「…は失われます。」
  * 「切り替える」「やめる」。確かめの状態は ModeShell が持ち、出る側の画面は、これを描くだけ。
  */
-export function ModeSwitchBand({ target, loss, pauseFirst = false, focusRequest, onConfirm, onCancel }: ModeSwitchBandProps) {
+export function ModeSwitchBand({
+  target,
+  loss,
+  pauseFirst = false,
+  focusRequest,
+  ignoreRepeatClicks = false,
+  onConfirm,
+  onCancel,
+}: ModeSwitchBandProps) {
   const t = useMessages();
   const name = modeLabel(target, t.mode.standard);
   const text =
@@ -194,6 +225,7 @@ export function ModeSwitchBand({ target, loss, pauseFirst = false, focusRequest,
         text={pauseFirst ? t.mode.withPauseFirst(text) : text}
         openLabel={t.mode.switchConfirm}
         focusRequest={focusRequest}
+        ignoreRepeatClicks={ignoreRepeatClicks}
         onOpen={onConfirm}
         onCancel={onCancel}
       />
@@ -209,6 +241,8 @@ interface SwitchConfirmProps {
   readonly openLabel: string;
   /** 「やめる」へフォーカスを移す合図（`CpmBandConfirmProps.focusRequest`）。 */
   readonly focusRequest?: number | undefined;
+  /** 続けて押したクリックを、進めるボタンで受けないか（`CpmBandConfirmProps.ignoreRepeatClicks`）。 */
+  readonly ignoreRepeatClicks: boolean;
   readonly onOpen: () => void;
   readonly onCancel: () => void;
 }
@@ -217,7 +251,15 @@ interface SwitchConfirmProps {
  * モードを切り替える前の確認（文と、進めるボタン・「やめる」）。文は、確認の説明としてつなぐ
  * （`aria-describedby`）。確認の中にフォーカスがあるあいだは、Esc でやめる。
  */
-function SwitchConfirm({ label, text, openLabel, focusRequest, onOpen, onCancel }: SwitchConfirmProps) {
+function SwitchConfirm({
+  label,
+  text,
+  openLabel,
+  focusRequest,
+  ignoreRepeatClicks,
+  onOpen,
+  onCancel,
+}: SwitchConfirmProps) {
   const t = useMessages();
   const textId = useId();
   const cancelButton = useRef<HTMLButtonElement>(null);
@@ -245,7 +287,11 @@ function SwitchConfirm({ label, text, openLabel, focusRequest, onOpen, onCancel 
       </span>
       <button
         type="button"
-        onClick={onOpen}
+        onClick={(event) => {
+          if (!(ignoreRepeatClicks && isRepeatClick(event.detail))) {
+            onOpen();
+          }
+        }}
         className="rounded border border-changed px-2 py-1 font-semibold text-changed hover:bg-changed/15"
       >
         {openLabel}

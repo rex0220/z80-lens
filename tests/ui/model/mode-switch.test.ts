@@ -1,6 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import type { FilesSnapshot } from '../../../src/ui/model/files-view';
-import { closesPending, recheckFiles, seeFiles } from '../../../src/ui/model/mode-switch';
+import {
+  closesPending,
+  isRepeatClick,
+  recheckFiles,
+  recheckFilesAfterRead,
+  seeFiles,
+} from '../../../src/ui/model/mode-switch';
 import type { SeenFiles } from '../../../src/ui/model/mode-switch';
 
 // モードを切り替える前の確かめで、失うものと、確かめた後の変更を決める（docs/architecture.md S4b-5 (a)「確かめた後の
@@ -104,5 +110,47 @@ describe('closesPending（子の画面が確かめを閉じるときに、今の
   it('確かめが出ていなければ、閉じるものは無い（番号が undefined でも、同じ要求としない）', () => {
     expect(closesPending(undefined, pending(3))).toBe(false);
     expect(closesPending(undefined, pending(undefined))).toBe(false);
+  });
+});
+
+describe('recheckFilesAfterRead（Import のファイルを読み終えた後に、進めてよいか。S4b-6 (c)。4B13-C01）', () => {
+  const unknown: SeenFiles = { loss: 'files-unknown', revision: undefined };
+
+  it('読む前に「分からない」の文で押した: 今の写しで、もう一度確かめる（変更あり・分からない）', () => {
+    expect(recheckFilesAfterRead(unknown, files('unknown', undefined))).toEqual(unknown);
+    expect(recheckFilesAfterRead(unknown, files('changed', 9))).toEqual({ loss: 'files', revision: 9 });
+  });
+
+  it('読む前に「分からない」の文で押した: 今、失うものが無ければ進める（ファイルの無いモードも）', () => {
+    expect(recheckFilesAfterRead(unknown, files('none', 9))).toBeUndefined();
+    expect(recheckFilesAfterRead(unknown, undefined)).toBeUndefined();
+  });
+
+  it.each([
+    [{ loss: 'files', revision: 4 }, files('changed', 4)],
+    [{ loss: 'files', revision: 4 }, files('changed', 5)],
+    [{ loss: 'files', revision: 4 }, files('unknown', undefined)],
+    [{ loss: undefined, revision: 4 }, files('none', 4)],
+    [{ loss: undefined, revision: 4 }, files('changed', 5)],
+    [{ loss: 'files-changed-since', revision: 5 }, files('changed', 5)],
+  ] as const)('ほかは recheckFiles と同じ（%o・%o）', (seen, now) => {
+    expect(recheckFilesAfterRead(seen, now)).toEqual(recheckFiles(seen, now));
+  });
+
+  it('読み終えた後の確かめ（「分からない」）で押したときは recheckFiles で見るので、確かめは 2 回で終わる', () => {
+    const afterRead = recheckFilesAfterRead(unknown, files('unknown', undefined));
+    expect(afterRead).toEqual(unknown);
+    expect(recheckFiles(afterRead!, files('unknown', undefined))).toBeUndefined();
+  });
+});
+
+describe('isRepeatClick（続けて押したクリック。S4b-6 (c)。4B13-M01）', () => {
+  it.each([
+    [0, false],
+    [1, false],
+    [2, true],
+    [3, true],
+  ] as const)('detail %d → %s（0 はキーボード）', (detail, repeat) => {
+    expect(isRepeatClick(detail)).toBe(repeat);
   });
 });

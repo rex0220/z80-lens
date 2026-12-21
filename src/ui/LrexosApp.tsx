@@ -224,6 +224,7 @@ export function LrexosApp({
                 diskDirty={false}
                 loss={pending?.kind === 'sample' ? pending.seen.loss : undefined}
                 pauseFirst={pending?.kind === 'sample' && pauseFirstFor(pending.seen)}
+                ignoreRepeatClicks
               />
               <LayoutSelect mode="lrexos" choice={layoutChoice} onChoose={chooseLayout} />
               <ModeToggle
@@ -249,6 +250,7 @@ export function LrexosApp({
             loss={pending.seen.loss}
             pauseFirst={pauseFirstFor(pending.seen)}
             focusRequest={pending.kind === 'leave' ? pending.request : undefined}
+            ignoreRepeatClicks
             onOpen={() => confirmPending(pending)}
             onCancel={() => {
               closePending(pending);
@@ -270,6 +272,7 @@ export function LrexosApp({
             loss={modeSwitch.confirm.loss}
             pauseFirst={snapshot.running}
             focusRequest={modeSwitch.confirm.focusRequest}
+            ignoreRepeatClicks
             onConfirm={modeSwitch.confirm.onConfirm}
             onCancel={switching.cancel}
           />

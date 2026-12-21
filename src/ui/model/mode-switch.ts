@@ -104,3 +104,29 @@ export function recheckFiles(seen: SeenFiles, files: FilesSnapshot | undefined):
   }
   return revision === seen.revision ? undefined : { loss: 'files-changed-since', revision };
 }
+
+/**
+ * Import のファイルを読み終えた後に、置き換えてよいかを決める（docs/architecture.md S4b-6 (c)。4B13-C01）。
+ * `seen` は、読む前に出した確かめ（か、確かめを出さなかったとき）に見たもの。
+ *
+ * - 「分からない」の文で押した（読む前）: 押した後の変更を比べられないので、今の写しで、もう一度確かめる。今、
+ *   失うものが無ければ進める。読み終えた後の確かめで押したときは `recheckFiles` で見る（同期で置き換える）ので、
+ *   `revision` が読めない間も、確かめは、ここで出す 1 回で終わる
+ * - ほか: `recheckFiles` と同じ
+ */
+export function recheckFilesAfterRead(seen: SeenFiles, files: FilesSnapshot | undefined): SeenFiles | undefined {
+  if (seen.loss !== 'files-unknown') {
+    return recheckFiles(seen, files);
+  }
+  const now = seeFiles(files);
+  return now.loss === undefined ? undefined : now;
+}
+
+/**
+ * 続けて押したクリック（ダブルクリックの 2 回目から）か。`detail` は `MouseEvent.detail`（押した回数。キーボードで
+ * 押したときは 0）。確かめ直しのある確かめの進めるボタンは、これを受けない（1 回目で描き直した確かめ直しに、
+ * 2 回目が当たらないように。docs/architecture.md S4b-6 (c)。4B13-M01）。
+ */
+export function isRepeatClick(detail: number): boolean {
+  return detail > 1;
+}

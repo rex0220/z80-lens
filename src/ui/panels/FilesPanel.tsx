@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, useRef, useState } from 'react';
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { RefObject } from 'react';
 import { downloadBytes, readBytes } from '../browser-disk-file';
 import type { BinaryFile } from '../browser-disk-file';
@@ -26,8 +26,8 @@ import {
 } from '../model/files-view';
 import type { FilesSnapshot, ListFilesResult } from '../model/files-view';
 import { formatCount } from '../model/format';
-import { recheckFiles, seeFiles } from '../model/mode-switch';
-import type { SeenFiles, SwitchLoss } from '../model/mode-switch';
+import { isRepeatClick, recheckFiles, recheckFilesAfterRead, seeFiles } from '../model/mode-switch';
+import type { SeenFiles } from '../model/mode-switch';
 import type { Workbench } from '../model/workbench';
 import { Panel } from './Panel';
 
@@ -109,6 +109,12 @@ export function FilesPanel({
   const [pending, setPending] = useState<PendingReplace>();
   const uploadInput = useRef<HTMLInputElement>(null);
   const importInput = useRef<HTMLInputElement>(null);
+  // 確かめを出すボタンと、確かめの「やめる」（フォーカスを移す先。S4b-6 (c)。4B13-M04）。
+  const importButton = useRef<HTMLButtonElement>(null);
+  const resetButton = useRef<HTMLButtonElement>(null);
+  const cancelButton = useRef<HTMLButtonElement>(null);
+  // 「開く」を押した回（同じパスでも、一覧を読み直す。4B13-m02）。
+  const [reload, setReload] = useState(0);
 
   // 別の Workbench を受け取ったら（モードを替えた）、前の確かめ・結果・ディレクトリを捨てる。
   const [owner, setOwner] = useState(workbench);
@@ -122,8 +128,10 @@ export function FilesPanel({
 
   // 要求の番号（docs/architecture.md S4b-6 (c)）。操作を始める・確かめを押す・やめる・Workbench が替わる・
   // パネルを外すと進める。読み終わったときに、番号が今のものでなければ、使わない（結果も出さない）。
+  // Workbench が替わる・外すときは、描き替えを画面に出すのと同じ時（レイアウトの後始末）に進める（後の
+  // 受け身の後始末を待つ間に、古い読み込みが終わっても、使わないように。4B13-M02）。
   const requests = useRef(0);
-  useEffect(
+  useLayoutEffect(
     () => () => {
       requests.current += 1;
     },
@@ -139,18 +147,36 @@ export function FilesPanel({
   /** 今のファイルの状態（確かめを出す時・押した時に読む。描いた時の値を使わない）。 */
   const filesNow = () => workbench.getSnapshot().files;
 
-  // 一覧は、Workbench・パス・`revision` が変わったときだけ読み直す。`revision` が読めない間は、写しの版で。
+  // 一覧は、Workbench・パス・`revision`・「開く」を押した回が変わったときだけ読み直す。`revision` が読めない間は、
+  // 写しの版で。
   const listKey = files.revision === undefined ? `v${snapshotVersion}` : `r${files.revision}`;
-  const listing = useMemo(() => readList(workbench, directory, listKey), [workbench, directory, listKey]);
+  const listing = useMemo(
+    () => readList(workbench, directory, `${listKey}:${reload}`),
+    [workbench, directory, listKey, reload],
+  );
+
+  // 確かめを出した時と、確かめ直した時に、「やめる」へフォーカスを移す（消えるものがある操作なので、Enter で
+  // そのまま進まないほう。S4b-6 (c)。4B13-M04）。
+  useEffect(() => {
+    if (pending !== undefined) {
+      cancelButton.current?.focus();
+    }
+  }, [pending]);
+  /** 確かめを出したボタン（「やめる」「置き換える」を押した後に、フォーカスを戻す）。 */
+  const openerOf = (shown: PendingReplace): HTMLButtonElement | null =>
+    (shown.kind === 'import' ? importButton : resetButton).current;
 
   const openDirectory = (path: string): void => {
     setDirectory(path);
     setDirectoryInput(path);
   };
 
-  /** 置き換える。確かめた後にファイルが変わっていれば、置き換えずに、もう一度確かめる（S4b-6 (c)）。 */
-  const replaceAfterCheck = (target: PendingReplace): void => {
-    const again = recheckFiles(target.seen, filesNow());
+  /**
+   * 置き換える。確かめた後にファイルが変わっていれば、置き換えずに、もう一度確かめる（S4b-6 (c)）。`check` は
+   * 見直し方（読み終えた直後の Import は `recheckFilesAfterRead`。4B13-C01）。
+   */
+  const replaceAfterCheck = (target: PendingReplace, check = recheckFiles): void => {
+    const again = check(target.seen, filesNow());
     if (again !== undefined) {
       setMessage(undefined);
       setPending({ ...target, seen: again });
@@ -168,7 +194,7 @@ export function FilesPanel({
     void readBytes(file).then(
       (bytes) => {
         if (isCurrent(request)) {
-          replaceAfterCheck({ kind: 'import', request, file, bytes, seen });
+          replaceAfterCheck({ kind: 'import', request, file, bytes, seen }, recheckFilesAfterRead);
         }
       },
       () => {
@@ -181,6 +207,12 @@ export function FilesPanel({
 
   const chooseUpload = (file: BinaryFile | undefined): void => {
     if (file === undefined) {
+      return;
+    }
+    // 選択の画面を開いている間に、断る状態になったかもしれない。断るなら読まない（前の要求も捨てない。4B13-M03）。
+    const refusal = filesNow()?.uploadRefusal;
+    if (refusal !== undefined) {
+      setMessage({ kind: 'error', error: 'refused', reason: refusal });
       return;
     }
     const request = begin();
@@ -206,6 +238,11 @@ export function FilesPanel({
 
   const chooseImport = (file: BinaryFile | undefined): void => {
     if (file === undefined) {
+      return;
+    }
+    const refusal = filesNow()?.replaceRefusal;
+    if (refusal !== undefined) {
+      setMessage({ kind: 'error', error: 'refused', reason: refusal });
       return;
     }
     const request = begin();
@@ -257,12 +294,16 @@ export function FilesPanel({
     }
   };
 
-  /** 確かめで「置き換える」を押した。押した確かめは使い終わり、続きは新しい要求で行う。 */
+  /**
+   * 確かめで「置き換える」を押した。押した確かめは使い終わり、続きは新しい要求で行う。フォーカスは、確かめを出した
+   * ボタンへ戻す（確かめ直すときは、また「やめる」へ移す）。
+   */
   const confirmPending = (shown: PendingReplace): void => {
     if (!isCurrent(shown.request)) {
       return;
     }
     const request = begin();
+    openerOf(shown)?.focus();
     if (shown.kind === 'import' && shown.bytes === undefined) {
       readImport(request, shown.file, shown.seen);
       return;
@@ -273,6 +314,7 @@ export function FilesPanel({
   const cancelPending = (shown: PendingReplace): void => {
     if (isCurrent(shown.request)) {
       begin();
+      openerOf(shown)?.focus();
     }
   };
 
@@ -311,6 +353,7 @@ export function FilesPanel({
           onSubmit={(event) => {
             event.preventDefault();
             openDirectory(resolveDirectoryInput(directory, directoryInput));
+            setReload((count) => count + 1);
           }}
         >
           <label className="flex min-w-0 items-center gap-2 text-muted">
@@ -369,6 +412,7 @@ export function FilesPanel({
           </button>
           <button
             type="button"
+            ref={importButton}
             title={t.files.importTitle}
             disabled={replaceRefusal !== undefined}
             aria-describedby={reasonId(replaceRefusal)}
@@ -379,6 +423,7 @@ export function FilesPanel({
           </button>
           <button
             type="button"
+            ref={resetButton}
             title={t.files.resetFsTitle}
             disabled={replaceRefusal !== undefined}
             aria-describedby={reasonId(replaceRefusal)}
@@ -398,17 +443,38 @@ export function FilesPanel({
         ))}
 
         {pending === undefined ? null : (
-          <div role="alertdialog" aria-label={t.files.confirmLabel} className="flex flex-wrap items-center gap-2 text-sm">
-            <span className="text-changed">{confirmText(pending.seen.loss, t.files)}</span>
+          <div
+            role="alertdialog"
+            aria-label={t.files.confirmLabel}
+            aria-describedby={`${baseId}-confirm`}
+            onKeyDown={(event) => {
+              if (event.key === 'Escape') {
+                event.preventDefault();
+                cancelPending(pending);
+              }
+            }}
+            className="flex flex-wrap items-center gap-2 text-sm"
+          >
+            <span id={`${baseId}-confirm`} className="text-changed">
+              {confirmText(pending, t.files)}
+            </span>
+            {/* 続けて押したクリックは受けない（確かめ直しに当たらないように。S4b-6 (c)。4B13-M01）。 */}
             <button
               type="button"
-              onClick={() => confirmPending(pending)}
-              className="rounded border border-changed px-2 py-1 font-semibold text-changed hover:bg-changed/15"
+              disabled={replaceRefusal !== undefined}
+              aria-describedby={reasonId(replaceRefusal)}
+              onClick={(event) => {
+                if (!isRepeatClick(event.detail)) {
+                  confirmPending(pending);
+                }
+              }}
+              className="rounded border border-changed px-2 py-1 font-semibold text-changed enabled:hover:bg-changed/15 disabled:cursor-not-allowed disabled:border-line disabled:text-faint"
             >
               {t.files.replace}
             </button>
             <button
               type="button"
+              ref={cancelButton}
               onClick={() => cancelPending(pending)}
               className="rounded border border-line px-2 py-1 text-ink hover:bg-raised"
             >
@@ -444,9 +510,17 @@ export function FilesPanel({
   );
 }
 
-/** 確かめの文（失うもの。確かめを出すのは、ファイルの失うものがあるときだけ）。 */
-function confirmText(loss: SwitchLoss | undefined, t: Messages['files']): string {
-  return loss === 'files-unknown' || loss === 'files-changed-since' ? t.confirm[loss] : t.confirm.files;
+/**
+ * 確かめの文: 何を置き換えるかと、失うもの（確かめを出すのは、ファイルの失うものがあるときだけ。S4b-6 (c)。
+ * 4B13-M04）。
+ */
+function confirmText(shown: PendingReplace, t: Messages['files']): string {
+  const target = shown.kind === 'import' ? t.confirmTarget.import(shown.file.name) : t.confirmTarget.reset;
+  const loss = shown.seen.loss;
+  return t.confirmText(
+    target,
+    loss === 'files-unknown' || loss === 'files-changed-since' ? t.confirm[loss] : t.confirm.files,
+  );
 }
 
 /** ディレクトリ `directory` の一覧。`key` は、読み直す合図（中身は、Workbench が持つ）。 */
@@ -469,14 +543,14 @@ interface FileListProps {
 function FileList({ directory, listing, t, downloadRefusalId, onOpen, onDownload }: FileListProps) {
   if (!listing.ok) {
     return (
-      <p data-files-list="error" className="m-0 break-words text-sm text-changed">
+      <p role="status" data-files-list="error" className="m-0 break-words text-sm text-changed">
         {listing.error === 'failed' ? t.listFailed : describeHostError(listing.error, directory, t.hostErrors)}
       </p>
     );
   }
   if (listing.value.length === 0) {
     return (
-      <p data-files-list="empty" className="m-0 text-sm text-faint">
+      <p role="status" data-files-list="empty" className="m-0 text-sm text-faint">
         {t.empty}
       </p>
     );

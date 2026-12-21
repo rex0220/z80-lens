@@ -445,6 +445,25 @@ describe('確かめた後の変更（4B2-C01・4B3-C01）', () => {
     expect(shell.cpm.made.map(({ disposals }) => disposals)).toEqual([0]);
   });
 
+  it('確かめ直した「切り替える」に、続けて押したクリック（ダブルクリックの 2 回目）が当たっても、確定しない（4B13-M01）', async () => {
+    const shell = await renderShell({ startIn: 'lrexos' });
+    const made = shell.lrexos.made[0]!;
+    changeFiles(made);
+    await select('CP/M');
+    changeFiles(made, '/b.txt');
+    const confirm = () => within(switchDialog()).getByRole('button', { name: t.mode.switchConfirm });
+    fireEvent.click(confirm(), { detail: 1 });
+    await settle();
+    expect(confirmText(switchDialog())).toBe(t.mode.switchLossChangedSince('CP/M'));
+    fireEvent.click(confirm(), { detail: 2 });
+    await settle();
+    expect(pressedMode()).toEqual(['LrexOS']);
+    expect(shell.lrexos.made.map(({ disposals }) => disposals)).toEqual([0]);
+    fireEvent.click(confirm(), { detail: 1 });
+    await settle();
+    expect(pressedMode()).toEqual(['CP/M']);
+  });
+
   it.each(['changed', 'unreadable'] as const)(
     '確かめ直した後、描き直す前に、古い帯の「切り替える」がもう一度届いても、確定しない（%s。4B9-C01）',
     async (how) => {

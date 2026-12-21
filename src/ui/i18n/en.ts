@@ -430,6 +430,13 @@ export const en = {
     resetFsTitle: 'Replace all files with the initial FS and restart the OS.',
     /** 置き換える前の確かめ（Import・初期 FS に戻す）。 */
     confirmLabel: 'Confirm before replacing the files',
+    /** 確かめの文の頭（何を置き換えるか。4B13-M04）。 */
+    confirmTarget: {
+      import: (name: string) => `This imports "${name}".`,
+      reset: 'This restores the initial FS.',
+    },
+    /** 確かめの文（何を置き換えるか `target` と、失うもの `loss`）。 */
+    confirmText: (target: string, loss: string) => `${target} ${loss}`,
     confirm: {
       files: 'Unexported changes will be lost.',
       'files-unknown': 'Cannot tell whether there are changes. Unexported changes will be lost.',
