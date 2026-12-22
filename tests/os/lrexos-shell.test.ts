@@ -49,7 +49,7 @@ function run(machine: LrexosMachine, command: string): string {
 describe('起動', () => {
   it('部品の初期 FS で起動して、プロンプトを出す（版は、マニフェストの版）', () => {
     const machine = new LrexosMachine();
-    expect(lrexosKit().version).toBe('0.5.0');
+    expect(lrexosKit().version).toBe('1.0.0');
     expect(machine.run()).toBe(banner('HostFS (protocol 1)'));
     expect(machine.board.cpu.pc).toBe(consoleWaitAddress());
   });
@@ -157,6 +157,18 @@ describe('サンプルアプリ（S4b-38。LrexOS の docs/syscall.md の 8.1）
     machine.run();
     expect(run(machine, 'memo call Alice at 3')).toBe(PROMPT);
     expect(run(machine, 'memo')).toBe(`buy milk\ncall Alice at 3\n${PROMPT}`);
+  });
+
+  it('memo > /dev/led: LF で終わらないメモの、数でない最後の行の失敗を知らせる（LrexOS v1.0.0 から。S4b-42）', () => {
+    const machine = new LrexosMachine();
+    machine.run();
+    const put = (text: string): unknown =>
+      machine.fs?.writeFile('/home/memo.txt', Uint8Array.from(text, (c) => c.charCodeAt(0)));
+    expect(put('300')).toMatchObject({ ok: true });
+    expect(run(machine, 'memo > /dev/led')).toBe(`memo: Invalid argument\n${PROMPT}`);
+    expect(put('42')).toMatchObject({ ok: true });
+    expect(run(machine, 'memo > /dev/led')).toBe(PROMPT);
+    expect(machine.board.leds.value).toBe(42);
   });
 
   it('primes: 1000 までの 168 個を、パイプで wc に渡す', () => {

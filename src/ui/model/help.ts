@@ -118,7 +118,7 @@ export function parseHelpText(text: string): readonly HelpPart[] {
  * LrexOS の操作マニュアルのリンクが指す版（LrexOS のリポジトリのタグ）。取り込んでいる LrexOS の版にそろえる
  * （os/lrexos/manifest.json。tests/scripts/repository-files.test.ts が比べる）。
  */
-export const LREXOS_MANUAL_VERSION = '0.5.0';
+export const LREXOS_MANUAL_VERSION = '1.0.0';
 
 const README_URLS: Readonly<Record<Lang, string>> = Object.freeze({
   en: 'https://github.com/rex0220/z80-lens/blob/main/README.md',

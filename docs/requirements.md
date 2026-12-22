@@ -537,7 +537,7 @@ LrexOS のリポジトリのテスト（Z80 の C プログラムから、階層
 一般の利用者が、公開サイトで lrexos モードを選んで LrexOS を起動し、シェルでファイルを作り、FS 全体を Export し、Import で復元できるようにする（LrexOS の Phase 5a の完了条件）。
 
 - **LrexOS の取り込み（Z-05・REL-04・TST-03）:**
-  - `os/lrexos/` には、LrexOS の `make dist` が作る成果物（OS のイメージ（Intel HEX）・記号の一覧・初期 FS のイメージ（JSON）・マニフェスト）と、LrexOS の `LICENSE` の写しだけを置く。ソースは置かない。取り込むのは、LrexOS v0.5.0 の成果物とする。初期 FS には、LrexOS のサンプルアプリ（`led`・`guess`・`memo`・`primes`。LrexOS の要件書 0.22 の 8.3 節）も入る（2026-12-22 のオーナーの判断）。
+  - `os/lrexos/` には、LrexOS の `make dist` が作る成果物（OS のイメージ（Intel HEX）・記号の一覧・初期 FS のイメージ（JSON）・マニフェスト）と、LrexOS の `LICENSE` の写しだけを置く。ソースは置かない。取り込むのは、LrexOS v0.5.0 の成果物とする（v2.2.0 からは、LrexOS v1.0.0 の成果物。「版」の行のとおり）。初期 FS には、LrexOS のサンプルアプリ（`led`・`guess`・`memo`・`primes`。LrexOS の要件書 0.22 の 8.3 節）も入る（2026-12-22 のオーナーの判断）。
   - マニフェストには、LrexOS の版・コミットの SHA・各ファイルの SHA-256・SDCC の版を書く。取り込みの道具は、ファイルが 1 つでも欠けているか、ハッシュが 1 つでも合わなければ、何も取り込まない。
   - Z80-Lens のテストと CI は、取り込んだ成果物を使う。SDCC も、LrexOS のリポジトリも使わない。
   - サイトでは、lrexos モードを選んだときに初めて読む（CP/M モードと同じ遅延読み込み）。始めに読むファイルに入らないことを、`check:dist` で確かめる。
