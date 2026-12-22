@@ -48,7 +48,7 @@ export const helpEn: HelpTexts = {
         {
           action: 'Press [Run]',
           result:
-            'The program keeps running. The [LED] panel (under the [Devices] tab in a wide window) counts in binary. [Speed] sets the speed.',
+            'The program keeps running. The [LED] panel (under the [Devices] tab, if there is one) counts in binary. [Speed] sets the speed.',
         },
         {
           action: 'Press [Pause]',
@@ -56,7 +56,7 @@ export const helpEn: HelpTexts = {
         },
         {
           action: 'Choose another program in [Sample]',
-          result: 'Press [Step] or [Run] to try it from the beginning. If you have changed the source, you are asked first.',
+          result: 'Press [Step] or [Run] to try it from the beginning. If your changes to the source would be lost, you are asked first.',
         },
         {
           action: 'Change the [Source] and press [Assemble]',
@@ -73,7 +73,7 @@ export const helpEn: HelpTexts = {
         },
         {
           action: 'Type `LED` and press {Enter}',
-          result: 'The [LED] panel (under the [Devices] tab in a wide window) counts. To stop, go back to the terminal, click it and press {Enter} again. You return to `A>`.',
+          result: 'The [LED] panel (under the [Devices] tab, if there is one) counts. To stop, go back to the terminal, click it and press {Enter} again. You return to `A>`.',
         },
         {
           action: 'Press [Pause], then press [Step] a few times',
@@ -94,7 +94,7 @@ export const helpEn: HelpTexts = {
           result: 'Answer 8 questions with `y` or `n`, and it finds your number.',
         },
         {
-          action: 'Type `echo Hello > /home/hello.txt` and press {Enter}, then type `cat /home/hello.txt` and press {Enter} (if a file with that name already exists, its contents are lost, so use another name)',
+          action: 'Make a file (if a file with the same name already exists, its contents are lost, so use another name): type `echo Hello > /home/hello.txt` and press {Enter}, then type `cat /home/hello.txt` and press {Enter}',
           result:
             'The first command makes a file, and the second shows its text, `Hello`. You also find the file in the [Files] panel, under `home`.',
         },
@@ -106,7 +106,7 @@ export const helpEn: HelpTexts = {
     },
     notes: [
       'Close this help to try a step. When you open it again, you can read on from the same place.',
-      'In a wide window, some panels are behind tabs. If you cannot find a panel, click the tab with its name.',
+      'Depending on the [Layout], some panels are behind tabs. If you cannot find a panel, click the tab with its name.',
       'To see how to start another mode, switch with [Standard], [CP/M] or [LrexOS] at the top of the page, then open this help.',
     ],
   },
@@ -142,7 +142,7 @@ export const helpEn: HelpTexts = {
       },
       devices: {
         name: '[LED], [DIP switches], [7-segment LED]',
-        text: 'Parts on the board. Click a DIP switch to change it. In a wide window they are under the [Devices] tab.',
+        text: 'Parts on the board. Click a DIP switch to change it. If there is a [Devices] tab, they are under it.',
       },
       screen: {
         name: '[Screen and keys]',
@@ -199,7 +199,7 @@ export const helpEn: HelpTexts = {
           {
             name: '[Search]',
             text:
-              'Finds a point in the history, such as "when did the CPU write to this address?". Choose a condition and press [Find previous] or [Find next] to go there.',
+              'Finds a point in the history, such as "when did the CPU write to this address?". Choose a condition and press [Find previous] or [Find next] to go there. Writes that did not change the value, such as writes to ROM, are found too.',
           },
         ],
       },

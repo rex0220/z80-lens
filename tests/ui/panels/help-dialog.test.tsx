@@ -247,8 +247,8 @@ describe('開く・閉じる', () => {
    */
   const press = (from: Point, to: Point, captured = false): void => {
     const [down, up] = [elementAt(from), elementAt(to)];
-    fireEvent.pointerDown(down, { clientX: from[0], clientY: from[1] });
-    fireEvent.pointerUp(captured ? down : up, { clientX: to[0], clientY: to[1] });
+    fireEvent.pointerDown(down, { isPrimary: true, clientX: from[0], clientY: from[1] });
+    fireEvent.pointerUp(captured ? down : up, { isPrimary: true, clientX: to[0], clientY: to[1] });
     fireEvent.click(down === up ? down : dialog(), { clientX: to[0], clientY: to[1] });
   };
   const closers: readonly (readonly [string, () => void])[] = [
@@ -256,7 +256,7 @@ describe('開く・閉じる', () => {
     ['「閉じる」', () => fireEvent.click(within(dialog()).getByText('閉じる'))],
     ['背景のクリック', () => press(OUTSIDE, OUTSIDE)],
     ['Escape', pressEscape],
-    ['`cancel` を出さずにブラウザが閉じたとき', () => {
+    ['`cancel` の無い閉じ方（守り）', () => {
       act(() => dialog().close());
       deliverClose();
     }],
@@ -303,6 +303,21 @@ describe('開く・閉じる', () => {
   });
 
   it.each([
+    ['中', INSIDE, OUTSIDE, true],
+    ['背景', OUTSIDE, INSIDE, false],
+  ] as const)('初めの指を%sに置いているあいだに、2 本目の指が触れても、初めの指だけで決める', async (_label, first, second, stays) => {
+    await renderShell();
+    const element = open();
+    const at = ([clientX, clientY]: Point, isPrimary: boolean) => ({ isPrimary, clientX, clientY });
+    fireEvent.pointerDown(elementAt(first), at(first, true));
+    fireEvent.pointerDown(elementAt(second), at(second, false));
+    fireEvent.pointerUp(elementAt(second), at(second, false));
+    fireEvent.pointerUp(elementAt(first), at(OUTSIDE, true));
+    fireEvent.click(element, at(OUTSIDE, true));
+    expect(dialogOrNull() !== null).toBe(stays);
+  });
+
+  it.each([
     ['左の外', [RECT.left - 1, 200], false],
     ['左の端', [RECT.left, 200], true],
     ['右の端', [RECT.right - 1, 200], true],
@@ -315,8 +330,8 @@ describe('開く・閉じる', () => {
     await renderShell();
     const element = open();
     // 箱の角は丸いので、四角の中でも、ダイアログの要素そのものに届く所がある。要素ではなく、座標で決める。
-    fireEvent.pointerDown(element, { clientX, clientY });
-    fireEvent.pointerUp(element, { clientX, clientY });
+    fireEvent.pointerDown(element, { isPrimary: true, clientX, clientY });
+    fireEvent.pointerUp(element, { isPrimary: true, clientX, clientY });
     fireEvent.click(element, { clientX, clientY });
     expect(dialogOrNull() !== null).toBe(stays);
   });

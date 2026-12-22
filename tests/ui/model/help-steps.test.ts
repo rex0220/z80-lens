@@ -311,10 +311,16 @@ describe('LrexOS モード', () => {
     const path = file.typed[1]!.replace(/^cat /, '');
     expect(path.startsWith(`/${directory}/`)).toBe(true);
     expect(state().files?.changes).toBe('changed');
-    // 同じ名前のファイルがあれば、前の中身は消える（注意として書いたこと）。
+    // 同じ名前のファイルがあれば、前の中身は消える。その注意は、日英とも、初めのコマンドより前にある。
+    const contents = (): string[] => os.enter(file.typed[1]!).split('\n');
     os.enter(`echo Old text > ${path}`);
+    expect(contents()).toContain('Old text');
     os.enter(file.typed[0]!);
-    expect(os.enter(file.typed[1]!)).not.toContain('Old text');
+    const replaced = contents();
+    expect(replaced).toContain(content);
+    expect(replaced).not.toContain('Old text');
+    expect(HELP_TEXTS.ja.start.steps.lrexos[4]?.action).toMatch(/^[^`]*中身が消える[^`]*別の名前[^`]*`echo /);
+    expect(HELP_TEXTS.en.start.steps.lrexos[4]?.action).toMatch(/^[^`]*contents are lost[^`]*another name[^`]*`echo /);
 
     // 6. Pause と Export: 実行中は断られ、止めれば、作ったファイルの入った 1 つのファイルになる。
     steps.next(['[Pause]', '[ファイル]', '[Export]'], ['[Pause]', '[Export]', '[Files]']);
@@ -372,6 +378,20 @@ describe('「戻る・止める・探す」に書いた、つまずきやすい�
     expect(isInPast(state().history)).toBe(false);
     expect(state().cpu).toEqual(latest);
     expect(workbench.typeText('A')).toMatchObject({ refused: false });
+  });
+
+  it('書き込みの検索は、値が変わらなかった書き込み（ROM への書き込みなど）も見つける', async () => {
+    const { workbench, state } = created();
+    workbench.setSource('        LD   A,0x5A\n        LD   (0),A\n        HALT\n');
+    await workbench.assemble();
+    const before = workbench.board.memory.read(0);
+    expect(before).not.toBe(0x5A);
+    workbench.step();
+    workbench.step();
+    workbench.step();
+    expect(workbench.board.memory.read(0)).toBe(before);
+    expect(workbench.searchHistory({ kind: 'memory', access: 'write', start: 0, end: 0 }, 'backward')).toBe('moved');
+    expect(state().history.position).toBe(2);
   });
 
   it.each([

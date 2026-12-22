@@ -23,7 +23,7 @@
 | 流れ星キャッチの遊びの追加（Stage 4 中の例外） | **実装完了・Codex レビュー済み・公開済み（v1.11.0）**（SC-5 のステップ 0〜2 が完了。Codex のレビューの指摘に対応した（SC-8。Critical は 0 件）。実装の記録は SC-7、版は SC-9。2026-12-21 に設計の合意。確認事項は、すべて勧める案。要件は、要件書の「Stage 4 中の例外」の節（オーナーの判断）。目標の版は 1.11.0。経緯は SC-0、範囲は SC-1、設計は SC-3、テストは SC-4、計画は SC-5、確認事項は SC-6） |
 | CP/M のサンプルの追加（Stage 4 中の例外） | **設計の合意は 2026-12-22。ステップ 1（CP/M のサンプル 3 本）を実装し、Codex のレビュー（4B20 の A。5 件をすべて採って直した。CS-8）を受けて直した（`65a5a3f`）。確かめ直しも済み（ステップ 4。S4b-38）**（要件は、要件書の「Stage 4 中の例外: CP/M のサンプルの追加」。範囲は CS-1、設計は CS-3、テストは CS-4、計画は CS-5、確認事項は CS-6、ステップ 1 の記録は CS-7、レビューへの対応は CS-8。v2.0.0 として公開済み） |
 | Stage 4b: lrexos モードの公開 | **設計（2026-12-21）。Codex の設計レビュー（4B1。25 件をすべて採って直した。S4b-13）の後。オーナーが合意した（S4b-11）。Codex の再レビュー（4B2。S4b-14）と差分のレビュー（4B3。S4b-15）の後。LrexOS の Step 3（`make dist`。S4b-10 のステップ 1）は済んだ（LrexOS の `1eefbd9`）。ステップ 2（取り込み・部品・結合テスト・境界のテスト）を、ブランチ `stage-4b` で実装した（S4b-16）。Codex のコードレビュー（4B4。14 件をすべて採って直した。S4b-17）を受けて直し、コミットした（`5bf11ce`）。Codex の再レビュー（4B5。9 件をすべて採って直した。S4b-18）を受けて直し、コミットした（`04375b7`）。Codex の差分のレビュー（4B6。6 件をすべて採って直した。S4b-19）を受けて直し、コミットした（`1b7f623`）。ステップ 3（`revision`・`RunScheduler` の知らせ・`Workbench` の lrexos モード・解説の層）を実装し（S4b-20）、Codex のコードレビュー（4B7。8 件をすべて採って直した。S4b-21）を受けて直し、コミットした（`721bd99`）。Codex の差分のレビュー（4B8。4 件をすべて採って直した。S4b-22）を受けて直し、コミットした（`5001493`）。ステップ 4（画面その 1: `ModeShell` の切り替えの状態・3 つのモードのボタン・`?mode=lrexos`・`LrexosApp`・並び・Ctrl+D・帯・`check:dist` の lrexos の確かめ）を実装し（S4b-23）、Codex のコードレビュー（4B9。8 件をすべて採って直した。S4b-24）を受けて直し、コミットした（`84ed9f4`）。Codex の差分のレビュー（4B10。3 件をすべて採って直した。S4b-25）を受けて直し、コミットした（`f5677f8`）。Codex の差分のレビュー（4B11。3 件をすべて採って直した。S4b-26）を受けて直し、コミットした（`b0dae59`）。Codex の差分のレビュー（4B12。Minor 1 件（文書）を採って直した。S4b-27）で、ステップ 5 に進んでよい、となり、文書を直してコミットした（`c49ca50`）。ステップ 5（画面その 2: ファイルのパネル・要求の固定と確かめ・`beforeunload`・メモリのパネルの領域の名前・辞書の残り）を実装し（S4b-28）、コミットした（`34800c2`）。Codex のコードレビュー（4B13。9 件をすべて採って直した。S4b-29）を受けて直し（`c9acf1a`）、差分のレビュー（4B14。5 件をすべて採って直した。S4b-30）を受けて直し（`bd768bc`）、差分のレビュー（4B15。2 件をすべて採って直した。S4b-31）を受けて直し（`e962f2e`）、差分のレビュー（4B16。S4b-32）で、ステップ 6 に進んでよい、となった（Minor の 2 件は直した。`3c2267c`）。ステップ 6（仕上げ: README・`os/lrexos/README.md`・LrexOS の操作マニュアル・ブラウザでの確かめ・履歴の容量の測定（500,000 のまま）・設計とコードの突き合わせ・最後の成果物の確かめ）を行い、コミットした（S4b-33。`c6aa392`）。Codex のステップ 6 のレビュー（4B17。12 件をすべて採って直した。S4b-34）を受けて直し、コミットした（`1eb322d`）。Codex の差分のレビュー（4B18。9 件をすべて採って直した。S4b-35）を受けて直し、LrexOS モードを始められなかったときの知らせの文を替えて、コミットした（`47289fe`）。Codex の差分のレビュー（4B19。3 件をすべて採って直した。S4b-36）を受けて直し、コミットした（`e0094ad`）。ステップ 7 の (1) 受け入れは済んだ（2026-12-22。S4b-37。画面の文の直しは `38852d4`）。(2) LrexOS の公開、(3) v2.0.0 の公開、(4) 公開サイトでの確かめも済んだ（2026-12-22。S4b-41）。残るのは、(5) LrexOS の Phase 5a を閉じること。**（要件は、要件書の Stage 4b の節（`b4da769`。回帰の完了条件の文は `4e2092c` で直した）。範囲は S4b-1、今の作りと測った値は S4b-2、取り込みは S4b-3、`Workbench` は S4b-4、画面は S4b-5・S4b-6、解説の層は S4b-7、履歴の容量は S4b-8、テストは S4b-9、計画は S4b-10、確認事項は S4b-11、選んだ点は S4b-12、各ステップの記録は S4b-16 から（ステップ 3 は S4b-20、ステップ 4 は S4b-23、ステップ 5 は S4b-28、ステップ 6 は S4b-33）、ステップ 2 のコードレビューへの対応は S4b-17〜S4b-19、ステップ 3 のコードレビューへの対応は S4b-21・S4b-22、ステップ 4 のコードレビューへの対応は S4b-24〜S4b-27、ステップ 5 のコードレビューへの対応は S4b-29〜S4b-32、ステップ 6 のレビューへの対応は S4b-34〜S4b-36、受け入れの記録は S4b-37、LrexOS のサンプルアプリの取り込み直しと、確かめ直しは S4b-38（どちらも済み。2026-12-22）、そのレビューへの対応は S4b-39、公開の前の、題の部分の直しは S4b-40、版 2.0.0 と公開の記録は S4b-41。**v2.0.0 として公開済み。LrexOS の Phase 5a（v0.5.0）も閉じた。**） |
-| 使い方の案内（HELP。v2.1.0） | **設計の合意は 2026-12-22（確認事項は、すべて勧める案）。ステップ 1（説明の文と、文のテスト）・ステップ 2（`?` のボタンとダイアログ）・ステップ 3（仕上げ）が済み、Codex のレビュー（ステップ 4）の指摘に対応した（HL-9）**（要件は、要件書の「使い方の案内（HELP。目標版: v2.1.0）」。範囲は HL-1、設計は HL-3、説明の文は HL-4、計画は HL-6、確認事項は HL-7） |
+| 使い方の案内（HELP。v2.1.0） | **設計の合意は 2026-12-22（確認事項は、すべて勧める案）。ステップ 1（説明の文と、文のテスト）・ステップ 2（`?` のボタンとダイアログ）・ステップ 3（仕上げ）が済み、Codex のレビューと差分のレビュー（ステップ 4）の指摘に対応した（HL-9）**（要件は、要件書の「使い方の案内（HELP。目標版: v2.1.0）」。範囲は HL-1、設計は HL-3、説明の文は HL-4、計画は HL-6、確認事項は HL-7） |
 
 ---
 
@@ -14336,7 +14336,7 @@ LrexOS の公開と、題の部分の直し（S4b-40）の後、オーナーが 
 
 ## 使い方の案内（HELP。v2.1.0）
 
-**状況: 設計の合意は 2026-12-22（確認事項は、すべて勧める案。HL-7）。ステップ 1（説明の文と、文のテスト）・ステップ 2（`?` のボタンとダイアログ）・ステップ 3（仕上げ）が済み、Codex のレビュー（ステップ 4）の指摘に対応した（2026-12-22。HL-9）。残りは、公開。** 要件は、要件書の「使い方の案内（HELP。目標版: v2.1.0）」（2026-12-22。`3be627e`）。目標の版は v2.1.0。LrexOS v1.0.0 の取り込みは、その後の v2.2.0。
+**状況: 設計の合意は 2026-12-22（確認事項は、すべて勧める案。HL-7）。ステップ 1（説明の文と、文のテスト）・ステップ 2（`?` のボタンとダイアログ）・ステップ 3（仕上げ）が済み、Codex のレビューと差分のレビュー（ステップ 4）の指摘に対応した（2026-12-22。HL-9）。残りは、公開。** 要件は、要件書の「使い方の案内（HELP。目標版: v2.1.0）」（2026-12-22。`3be627e`）。目標の版は v2.1.0。LrexOS v1.0.0 の取り込みは、その後の v2.2.0。
 
 ### HL-1. 範囲
 
@@ -14404,8 +14404,8 @@ LrexOS の公開と、題の部分の直し（S4b-40）の後、オーナーが 
 
 * ブラウザの `<dialog>` を、描いた直後に `showModal()` で開く。後ろの操作とフォーカスを止めるのは、ブラウザに任せる。題（`<h2>`）を `aria-labelledby` で名前にする。
 * 開いたら、選んでいるタブにフォーカスを置く（すぐに ← → で替えられる）。
-* **閉じる道は 1 つにする:** ×・「閉じる」・背景のクリック・Escape（`cancel` の出来事）は、同じ関数を呼ぶ。その場で `dialog.close()` を呼び、状態を直し、`?` にフォーカスを戻す（クリックでボタンにフォーカスが移らないブラウザがあるので、戻す先は自分で決める）。`close` の出来事は待たない。閉じた後の別の仕事として届くので、その間にモードが切り替わると、状態は開いたままで、新しい画面で案内がまた開く（HL-9 のステップ 4）。`cancel` を出さずに閉じるブラウザのために `close` でも同じ関数を呼び、2 回目からは何もしない。
-* **背景のクリック** は、押した所も離した所も背景のときだけ、閉じると見なす（コマンドを選んでコピーしようとして、枠の外で離しても閉じない）。背景かどうかは、ポインターの座標が、ダイアログの四角の外にあるかで決める（指とペンでは、離した出来事が、押した所の要素に届くため）。`<dialog>` 自身には余白を付けず、中の箱が全体を覆う。
+* **閉じる道は 1 つにする:** ×・「閉じる」・背景のクリック・Escape（`cancel` の出来事）は、同じ関数を呼ぶ。その場で `dialog.close()` を呼び、状態を直し、`?` にフォーカスを戻す（クリックでボタンにフォーカスが移らないブラウザがあるので、戻す先は自分で決める）。`close` の出来事は待たない。閉じた後の別の仕事として届くので、その間にモードが切り替わると、状態は開いたままで、新しい画面で案内がまた開く（HL-9 のステップ 4）。`close` でも同じ関数を呼び、2 回目からは何もしない。これは、`cancel` の無い閉じ方で、状態だけが開いたまま残らないための守り（Chrome 159 の Escape では、どの開き方でも `cancel` が先に来た）。
+* **背景のクリック** は、押した所も離した所も背景のときだけ、閉じると見なす（コマンドを選んでコピーしようとして、枠の外で離しても閉じない）。背景かどうかは、ポインターの座標が、ダイアログの四角の外にあるかで決める（指とペンでは、離した出来事が、押した所の要素に届くため）。2 本目からの指は数えない。`<dialog>` 自身には余白を付けず、中の箱が全体を覆う。
 * 後ろのページのスクロールは止めない。止めると、スクロールバーの分だけ後ろの並びが動くブラウザがある。中身のスクロールが後ろに伝わらないように、`overscroll-contain` を付ける。
 
 #### (d) タブと、中身
@@ -14438,7 +14438,7 @@ LrexOS の公開と、題の部分の直し（S4b-40）の後、オーナーが 
 
 ### HL-4. 説明の文
 
-太字は画面にある名前、`等幅` は打つ文字か画面に出る文字。2026-12-22 に、Codex のレビューを受けて、日本語と英語の 18 の文ずつを直した（HL-9 のステップ 4）。
+太字は画面にある名前、`等幅` は打つ文字か画面に出る文字。2026-12-22 に、Codex のレビューを受けて、日本語と英語の 18 の文ずつを直し、差分のレビューで、さらに 7 つずつを直した（HL-9 のステップ 4）。
 
 #### (a) 枠の文
 
@@ -14471,9 +14471,9 @@ LrexOS の公開と、題の部分の直し（S4b-40）の後、オーナーが 
 | 1 | **Step** を押す | 命令が 1 つだけ動きます。**命令の解説** に、何をした命令かが出ます。 |
 | 2 | **Step** を、もう何回か押す | 変わった **レジスタ** と **フラグ** に色が付きます。**逆アセンブル** では、次に動く命令に印が付きます。 |
 | 3 | **Step Back** を押す | 1 命令前に戻ります。レジスタもメモリも、その時の値に戻ります。 |
-| 4 | **Run** を押す | 続けて動きます。**LED** のパネル（広い画面では、**デバイス** のタブ）が、数を 2 進数で数えます。速さは **速度** で変えられます。 |
+| 4 | **Run** を押す | 続けて動きます。**LED** のパネル（**デバイス** のタブがあれば、その中）が、数を 2 進数で数えます。速さは **速度** で変えられます。 |
 | 5 | **Pause** を押す | 止まります。止まった所から、また **Step** と **Step Back** で 1 命令ずつ見られます。 |
-| 6 | **サンプル** で、ほかのプログラムを選ぶ | 選んだプログラムが載ります。**Step** か **Run** で、初めから試せます。ソースを書き換えた後なら、載せる前に確かめます。 |
+| 6 | **サンプル** で、ほかのプログラムを選ぶ | 選んだプログラムが載ります。**Step** か **Run** で、初めから試せます。書き換えたソースが消えるときは、先に確かめます。 |
 | 7 | **ソース** を書き換えて、**Assemble** を押す | 書いたプログラムが載ります。間違いがあれば、行の番号と理由が出ます（ボードは前のままです）。 |
 
 | # | Do this | What you see |
@@ -14481,9 +14481,9 @@ LrexOS の公開と、題の部分の直し（S4b-40）の後、オーナーが 
 | 1 | Press **Step** | One instruction runs. **Instruction explanation** says what it did. |
 | 2 | Press **Step** a few more times | The **Registers** and **Flags** that changed are colored. In **Disassembly**, a mark shows the instruction that runs next. |
 | 3 | Press **Step Back** | You go back one instruction. Registers and memory return to their values at that time. |
-| 4 | Press **Run** | The program keeps running. The **LED** panel (under the **Devices** tab in a wide window) counts in binary. **Speed** sets the speed. |
+| 4 | Press **Run** | The program keeps running. The **LED** panel (under the **Devices** tab, if there is one) counts in binary. **Speed** sets the speed. |
 | 5 | Press **Pause** | It stops. From there you can use **Step** and **Step Back** again, one instruction at a time. |
-| 6 | Choose another program in **Sample** | Press **Step** or **Run** to try it from the beginning. If you have changed the source, you are asked first. |
+| 6 | Choose another program in **Sample** | Press **Step** or **Run** to try it from the beginning. If your changes to the source would be lost, you are asked first. |
 | 7 | Change the **Source** and press **Assemble** | Your program is loaded. If there is a mistake, you see the line number and the reason, and the board stays as it was. |
 
 **CP/M モード**
@@ -14496,7 +14496,7 @@ LrexOS の公開と、題の部分の直し（S4b-40）の後、オーナーが 
 | 1 | **Run** を押す | OS が起動し、**UART ターミナル** に `A>` が出ます。 |
 | 2 | ターミナルをクリックし、`HELP` と打って <kbd>Enter</kbd> を押す | 使えるコマンドの一覧が出ます。 |
 | 3 | `DIR` と打って <kbd>Enter</kbd> を押す | ディスク A: のファイルの一覧が出ます。`COM` と付くものは、名前を打つと動くプログラムです。 |
-| 4 | `LED` と打って <kbd>Enter</kbd> を押す | **LED** のパネル（広い画面では、**デバイス** のタブ）が、数を数えます。ターミナルに戻ってクリックし、もう一度 <kbd>Enter</kbd> を押すと終わり、`A>` に戻ります。 |
+| 4 | `LED` と打って <kbd>Enter</kbd> を押す | **LED** のパネル（**デバイス** のタブがあれば、その中）が、数を数えます。ターミナルに戻ってクリックし、もう一度 <kbd>Enter</kbd> を押すと終わり、`A>` に戻ります。 |
 | 5 | **Pause** を押し、**Step** を何回か押す | OS の命令が 1 つずつ動き、**命令の解説** に出ます。**Step Back** で戻れます。**Run** で、また続きが動きます。 |
 
 | # | Do this | What you see |
@@ -14504,7 +14504,7 @@ LrexOS の公開と、題の部分の直し（S4b-40）の後、オーナーが 
 | 1 | Press **Run** | The system starts, and `A>` appears in the **UART terminal**. |
 | 2 | Click the terminal, type `HELP` and press <kbd>Enter</kbd> | You see the list of commands. |
 | 3 | Type `DIR` and press <kbd>Enter</kbd> | You see the files on disk A:. A file marked `COM` is a program. Type its name to run it. |
-| 4 | Type `LED` and press <kbd>Enter</kbd> | The **LED** panel (under the **Devices** tab in a wide window) counts. To stop, go back to the terminal, click it and press <kbd>Enter</kbd> again. You return to `A>`. |
+| 4 | Type `LED` and press <kbd>Enter</kbd> | The **LED** panel (under the **Devices** tab, if there is one) counts. To stop, go back to the terminal, click it and press <kbd>Enter</kbd> again. You return to `A>`. |
 | 5 | Press **Pause**, then press **Step** a few times | The system runs one instruction at a time, and **Instruction explanation** describes each. **Step Back** goes back. **Run** continues. |
 
 **LrexOS モード**
@@ -14518,7 +14518,7 @@ LrexOS の公開と、題の部分の直し（S4b-40）の後、オーナーが 
 | 2 | ターミナルをクリックし、`help` と打って <kbd>Enter</kbd> を押す | 使えるコマンドの一覧が出ます。 |
 | 3 | `ls -1 /bin` と打って <kbd>Enter</kbd> を押す | 名前を打つと動くプログラムが、1 行に 1 つ出ます。`led`・`guess`・`memo`・`primes` は、試すためのサンプルです。 |
 | 4 | 0〜255 の数を 1 つ思い浮かべて、`guess` と打ち、<kbd>Enter</kbd> を押す | 8 つの質問に `y` か `n` で答えると、その数を当てます。 |
-| 5 | `echo Hello > /home/hello.txt` と打って <kbd>Enter</kbd> を押し、次に `cat /home/hello.txt` と打って <kbd>Enter</kbd> を押す（同じ名前のファイルがもうあれば、中身が消えるので、別の名前にする） | ファイルができ、中身の `Hello` が出ます。**ファイル** のパネルで `home` を開くと、そこにもあります。 |
+| 5 | ファイルを作る（同じ名前のファイルがもうあれば、中身が消えるので、別の名前にする）: `echo Hello > /home/hello.txt` と打って <kbd>Enter</kbd> を押し、次に `cat /home/hello.txt` と打って <kbd>Enter</kbd> を押す | ファイルができ、中身の `Hello` が出ます。**ファイル** のパネルで `home` を開くと、そこにもあります。 |
 | 6 | **Pause** を押し、**ファイル** の **Export** を押す | すべてのファイルが、1 つのファイルになって、ダウンロードされます。次に来たときに、**Import…** で戻せます。 |
 
 | # | Do this | What you see |
@@ -14527,7 +14527,7 @@ LrexOS の公開と、題の部分の直し（S4b-40）の後、オーナーが 
 | 2 | Click the terminal, type `help` and press <kbd>Enter</kbd> | You see the list of commands. |
 | 3 | Type `ls -1 /bin` and press <kbd>Enter</kbd> | You see the programs you can run by name, one per line. `led`, `guess`, `memo` and `primes` are samples to try. |
 | 4 | Think of a number from 0 to 255, type `guess` and press <kbd>Enter</kbd> | Answer 8 questions with `y` or `n`, and it finds your number. |
-| 5 | Type `echo Hello > /home/hello.txt` and press <kbd>Enter</kbd>, then type `cat /home/hello.txt` and press <kbd>Enter</kbd> (if a file with that name already exists, its contents are lost, so use another name) | The first command makes a file, and the second shows its text, `Hello`. You also find the file in the **Files** panel, under `home`. |
+| 5 | Make a file (if a file with the same name already exists, its contents are lost, so use another name): type `echo Hello > /home/hello.txt` and press <kbd>Enter</kbd>, then type `cat /home/hello.txt` and press <kbd>Enter</kbd> | The first command makes a file, and the second shows its text, `Hello`. You also find the file in the **Files** panel, under `home`. |
 | 6 | Press **Pause**, then press **Export** in **Files** | All the files are downloaded to your computer as one file. Next time, bring them back with **Import…**. |
 
 **手順の下の補足**（どのモードでも同じ）
@@ -14535,7 +14535,7 @@ LrexOS の公開と、題の部分の直し（S4b-40）の後、オーナーが 
 | 日本語 | 英語 |
 | :--- | :--- |
 | この案内を閉じて試し、もう一度開くと、続きから読めます。 | Close this help to try a step. When you open it again, you can read on from the same place. |
-| 広い画面では、いくつかのパネルをタブで切り替えます。見あたらないパネルは、その名前のタブを押してください。 | In a wide window, some panels are behind tabs. If you cannot find a panel, click the tab with its name. |
+| **並び** によっては、いくつかのパネルをタブで切り替えます。見あたらないパネルは、その名前のタブを押してください。 | Depending on the **Layout**, some panels are behind tabs. If you cannot find a panel, click the tab with its name. |
 | ほかのモードの始め方は、画面の上の **標準**・**CP/M**・**LrexOS** で切り替えてから、この案内を開くと見られます。 | To see how to start another mode, switch with **Standard**, **CP/M** or **LrexOS** at the top of the page, then open this help. |
 
 #### (c) 画面の見かた
@@ -14553,7 +14553,7 @@ LrexOS の公開と、題の部分の直し（S4b-40）の後、オーナーが 
 | すべて | **メモリ** | 番地ごとの値。命令が読んだ所と書いた所に、色が付きます。 |
 | すべて | **スタック** | `PUSH` や `CALL` が積んだ値。`POP` や `RET` が取り出します。 |
 | すべて | **UART ターミナル** | プログラムと文字をやり取りする所。クリックすると、キーボードから打てます。 |
-| すべて | **LED**・**DIP スイッチ**・**7 セグメント LED** | ボードに付いた部品。DIP スイッチは、クリックで切り替えます。広い画面では、**デバイス** のタブにあります。 |
+| すべて | **LED**・**DIP スイッチ**・**7 セグメント LED** | ボードに付いた部品。DIP スイッチは、クリックで切り替えます。**デバイス** のタブがあれば、その中にあります。 |
 | 標準 | **画面とキー** | 128 × 64 ドットの画面と、8 つのキー。ゲームのサンプル「流れ星キャッチ（画面とキー）」で使います。 |
 | CP/M | **ディスク** | A: と B: の中のファイル。パソコンからファイルを追加したり、ディスクを保存したりできます。 |
 | LrexOS | **ファイル** | LrexOS のファイル。パソコンからファイルを追加したり、すべてを保存したりできます。 |
@@ -14570,7 +14570,7 @@ LrexOS の公開と、題の部分の直し（S4b-40）の後、オーナーが 
 | **Memory** | The value at each address. The places the instruction read and wrote are colored. |
 | **Stack** | The values that `PUSH` and `CALL` put there. `POP` and `RET` take them off. |
 | **UART terminal** | Where you exchange text with the program. Click it, then type on your keyboard. |
-| **LED**, **DIP switches**, **7-segment LED** | Parts on the board. Click a DIP switch to change it. In a wide window they are under the **Devices** tab. |
+| **LED**, **DIP switches**, **7-segment LED** | Parts on the board. Click a DIP switch to change it. If there is a **Devices** tab, they are under it. |
 | **Screen and keys** | A 128 × 64 dot screen and 8 keys, used by the sample game "Star catch (screen and keys)". |
 | **Disks** | The files on A: and B:. You can add files from your computer and save the disks. |
 | **Files** | The files of LrexOS. You can put files from your computer here and save them all. |
@@ -14609,7 +14609,7 @@ LrexOS の公開と、題の部分の直し（S4b-40）の後、オーナーが 
 
 | 操作・項目 | 説明 |
 | :--- | :--- |
-| **検索** | 「この番地に書き込んだのはいつか」などを、履歴の中から探します。条件を選んで **前を探す** か **次を探す** を押すと、その時点に移ります。 |
+| **検索** | 「この番地に書き込んだのはいつか」などを、履歴の中から探します。条件を選んで **前を探す** か **次を探す** を押すと、その時点に移ります。ROM への書き込みのように、値が変わらなかったものも見つかります。 |
 
 **Go back**
 
@@ -14633,7 +14633,7 @@ You can go back over the last 10,000 instructions (500,000 in LrexOS mode). Pres
 
 | Item | Description |
 | :--- | :--- |
-| **Search** | Finds a point in the history, such as "when did the CPU write to this address?". Choose a condition and press **Find previous** or **Find next** to go there. |
+| **Search** | Finds a point in the history, such as "when did the CPU write to this address?". Choose a condition and press **Find previous** or **Find next** to go there. Writes that did not change the value, such as writes to ROM, are found too. |
 
 #### (e) モードと保存
 
@@ -14708,7 +14708,8 @@ README（英・日）の「キーボードの操作」の表と、行も文も�
 * 手順の文から `` `…` `` を取り出して、そのまま打つ（文とテストに、同じコマンドを 2 回書かない）。「すること」のボタン・コマンド・キーの並びは、日英の両方を、テストに書いた並びと比べる。「見えるもの」の `` `…` `` は、打った後の画面か、その操作でできたものにあることを見る。
 * 標準: `Workbench` で、1〜7 の順に動かす（Step・Step Back・Run・Pause・サンプルの読み込み・書き換えて Assemble・誤りのある Assemble で、CPU・メモリ・デバイス・履歴・載っているプログラムが変わらない）。
 * CP/M・LrexOS: 本物の部品（`os/cpm/`・`os/lrexos/`）で起動し、手順のとおりに打つ。`guess` は、8 つの答えで数を当てるまで。LrexOS は、Pause の後の Export に `/home/hello.txt` が入ることまで。
-* 「戻る・止める・探す」のうち、つまずきやすい所: 今いる命令のブレークポイント、最新の時点に着くまでの入力、履歴の消え方。
+* 「戻る・止める・探す」のうち、つまずきやすい所: 今いる命令のブレークポイント、最新の時点に着くまでの入力、履歴の消え方、書き込みの検索が ROM への書き込みも見つけること。
+* 同じ名前のファイルの注意は、日英とも、初めのコマンドより前にある。
 
 **(c) README と同じこと** — `tests/scripts/repository-files.test.ts`
 
@@ -14718,13 +14719,13 @@ README（英・日）の「キーボードの操作」の表と、行も文も�
 **(d) 画面** — `tests/ui/panels/help-dialog.test.tsx`
 
 * 3 つのモードで、`?` が題の部分の最後にある。名前とツールチップが、言語に従う。初めは開いていない。
-* `showModal()` で、1 回だけ開く → 選んでいるタブにフォーカス。×・「閉じる」・背景・Escape で閉じ、`?` にフォーカスが戻る。中で押して背景で離しても（指でも）閉じない。
-* **`close` の出来事は、本物のブラウザと同じく、後から届ける**（happy-dom は、その場で出す）。届く前にモードが切り替わっても、また開かない。遅れて届いても、何も変わらない。
+* `showModal()` で、1 回だけ開く → 選んでいるタブにフォーカス。×・「閉じる」・背景・Escape で閉じ、`?` にフォーカスが戻る。中で押して背景で離しても（指でも）閉じない。2 本目の指が触れても、初めの指だけで決める。
+* **`close` の出来事は、本物のブラウザと同じく、後から届ける**（happy-dom は、その場で出す）。×・「閉じる」・背景・Escape では、届く前にモードが切り替わっても、また開かない。遅れて届いても、何も変わらない。
 * タブの ← → Home End とクリック。開き直すと、前のタブ。モードを切り替えても、同じタブで、中身は新しいモードのもの。開いたまま画面が作り直されても、開いている。失うものの確かめが要る切り替えなら、確かめは後ろに出て、閉じると答えられる。
 * 開く・閉じる・タブを替える前後で、`Workbench` のスナップショット（実行・履歴・ソース・ターミナル・ファイル）が同じ。連続実行中に開いても、実行が続き、ダイアログは描き直されない。
 * 大きさのクラスが、どのタブでも同じ。
 
-**(e) ドロップ** — `tests/ui/panels/file-drop.test.tsx` に足す: 案内の中と背景に来たファイルは受けず、中の要素へも伝えない（4 つの出来事）。閉じれば、今までどおり受ける。3 つのモードで受けないことは、`help-dialog.test.tsx` で見る。
+**(e) ドロップ** — `tests/ui/panels/file-drop.test.tsx` に足す: 案内の中と背景に来たファイルは受けず、中の要素へも伝えない（4 つの出来事。ただし、運んでいる数が 0 のときの `dragleave` だけは、案内の外と同じく、そのまま通す）。閉じれば、今までどおり受ける。3 つのモードで受けないことは、`help-dialog.test.tsx` で見る。
 
 **今までのもの:** 境界のテスト（`src/ui/i18n/` は自分の中だけを import する、`src/ui/model/` は React に依存しない）、全テスト、`typecheck`・`lint`・`build`・`check:dist`・`build:mcp`、4 MHz の連続実行。
 
@@ -14873,3 +14874,22 @@ README（英・日）の「キーボードの操作」の表と、行も文も�
 * **わざと壊して確かめた**（22 とおり）: 21 とおりは、テストが気づいた。気づかなかった 1 つは、押した所だけを要素で見分ける形。違いが出るのは、箱の丸い角で押して、外で離したときだけなので、テストは足さない。
 * **本物のブラウザ**（ビルドしたもの）: Chrome 159 で、上の M01・m01・m02・B の M01 が直ったことを見た。ステップ 3 の 24 とおり（744 の確かめ）と、WebKit の 12 とおりも、問題は無い。Safari そのものと Firefox は、見ていない（ステップ 3 と同じ）。
 * `typecheck`・`lint`・`build`・`check:dist`（14 ファイル）・`build:mcp` は問題なし。テストは 296 ファイルで、13,467 件が通り、1 件を飛ばす。`index` は 498.57 kB（目安まで 1.4 kB）、`help` は 22.50 kB。
+
+**差分のレビュー（HR2。`d8603cc..b63de97`。2026-12-22）**: Critical 1・Major 4・Minor 4。前回の 21 件は、直った 16・一部だけ 5。「指摘を直してから」。9 件を、コードと本物の Chrome で確かめ、7 件を直し、2 件（M01・M02）は動きを変えない。
+
+| 指摘 | 確かめた結果と、したこと |
+| :--- | :--- |
+| C01 上書きの注意が、消えるコマンドより後にある | そのとおり。注意を、コマンドの前に移した。注意が前にあることも、テストで見る |
+| M01 `cancel` の無い閉じ方では、`close` が届く前にモードが切り替わると、案内がまた開く | **動きは変えない。** Chrome 159 の Escape では、マウスで開いてもスクリプトで開いても、必ず `cancel` が先に来た。ほかに `cancel` の無い閉じ方は、この画面に無い。起きても、案内がもう一度開くだけで、ボードにも編集にも触らない。「`cancel` を出さないブラウザがある」と書いたコードの説明は、確かめていないことだったので直した |
+| M02 閉じた直後にモードが切り替わると、`?` に戻したフォーカスを失う | **この版では変えない。** モードを切り替えると、フォーカスは、Run やモードのボタンにあっても失われる（Chrome で見た）。画面を作り直すためで、案内より前からの動き。直すなら、モードの切り替えの全体で直す |
+| M03 2 本目の指が、押した所の印を書き換える | そのとおり（上の表の M02 の「記録しない」は、不十分だった）。初めの指（`isPrimary`）の出来事だけを見る |
+| M04 検索は、ROM への書き込みも見つける | 上の表では「書かない」としたが、書くことにした。「値が変わらなかったものも見つかります」の 1 文を足した |
+| m01 広い画面でも、縦に積む並びにはデバイスのタブが無い | 「デバイスのタブがあれば、その中」に直した。同じ言い方をしていた、デバイスの行と補足の 2 も直した |
+| m02 サンプルの確かめの条件が、広すぎる | 「書き換えたソースが消えるときは」に直した |
+| m03 HL-5 (e) が、`dragleave` の例外を書いていない | 書いた |
+| m04 上書きのテストが、元の中身を書けたことを見ていない | 書けたことと、替わった後の中身の、両方を見る |
+
+* 直した文は、日英で 7 つずつ。HL-4 とコードは 1 字も違わない（336 の文）。「はじめに」は、1440 × 900 で、どのモードでもスクロールせずに見える。
+* `help-dialog.test.tsx` は 61 件、`help-steps.test.ts` は 8 件になった。わざと壊す確かめは、今回の直しの 5 とおりに、すべて気づいた。
+* 本物のブラウザ: Chrome 159 で、中を押している間に 2 本目の指で背景に触れても、閉じない。24 とおり（744 の確かめ）と WebKit の 12 とおりも、問題は無い。
+* `typecheck`・`lint`・`build`・`check:dist`（14 ファイル）・`build:mcp` は問題なし。テストは 296 ファイルで、13,470 件が通り、1 件を飛ばす。`index` は 498.60 kB、`help` は 22.7 kB。

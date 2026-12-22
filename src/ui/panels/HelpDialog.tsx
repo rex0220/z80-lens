@@ -274,14 +274,19 @@ export function HelpDialog({ mode, lang, tab, startTop, onTabChange, onClose }: 
       ref={dialog}
       aria-labelledby={`${id}title`}
       className={DIALOG_CLASS}
-      // Escape。続けて押したときなど、`cancel` を出さずに閉じるブラウザがあるので、`close` でも受ける。
+      // Escape。`close` は、ほかの道で閉じたときの守り（親の状態だけが、開いたまま残らないように）。
       onCancel={finish}
       onClose={finish}
+      // クリックになるのは、初めの指だけ。2 本目からの指が触れても、印を変えない。
       onPointerDown={(event) => {
-        onBackdrop.current = isOutside(event);
+        if (event.isPrimary) {
+          onBackdrop.current = isOutside(event);
+        }
       }}
       onPointerUp={(event) => {
-        onBackdrop.current &&= isOutside(event);
+        if (event.isPrimary) {
+          onBackdrop.current &&= isOutside(event);
+        }
       }}
       onClick={(event) => {
         // 中で押して外で離したクリック（文字を選んだときなど）も、この要素に届く。押した所と離した所で見分ける。
