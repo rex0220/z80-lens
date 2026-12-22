@@ -108,18 +108,21 @@ describe('サンプルアプリ（S4b-38。LrexOS の docs/syscall.md の 8.1）
     const machine = new LrexosMachine();
     machine.run();
     const { board } = machine;
+    // 起動した時の 0 と、led が初めに書く 0 を見分けるため、先に 255 にしておく（4B20B-m03）
+    expect(run(machine, 'echo 255 > /dev/led')).toBe(PROMPT);
+    expect(board.leds.value).toBe(255);
     board.uart.receive(Array.from('led\r', (character) => character.charCodeAt(0)));
     // 1 つ進むのに約 507,000 T ステート（4 MHz で約 0.13 秒）。5 になるまで走らせて、変わった値を集める
     const seen = [board.leds.value];
     let output = '';
-    for (let spent = 0; spent < 10_000_000 && board.leds.value < 5; ) {
+    for (let spent = 0; spent < 10_000_000 && board.leds.value !== 5; ) {
       spent += runBatch(board, { maxTStates: 10_000 }).tStates;
       output += String.fromCharCode(...board.uart.takeOutput());
       if (board.leds.value !== seen.at(-1)) {
         seen.push(board.leds.value);
       }
     }
-    expect(seen).toEqual([0, 1, 2, 3, 4, 5]);
+    expect(seen).toEqual([255, 0, 1, 2, 3, 4, 5]);
     expect(lf(output)).toBe('led\nCounting on the LEDs. Press Ctrl-C to stop.\n');
     board.uart.sendBreak();
     expect(machine.run()).toBe(`^C\n${PROMPT}`);

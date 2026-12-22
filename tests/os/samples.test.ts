@@ -70,9 +70,30 @@ function send(machine: Machine, text: string): void {
   expect(machine.board.uart.receive(Array.from(bytesOf(text)))).toBe(text.length);
 }
 
-/** 名前を打って、プログラムが説明を出し、最初の値をポートに出すところまで動かす。それまでに出た文字を返す。 */
-function start(machine: Machine, name: SampleName): string {
-  send(machine, `${name}\r`);
+/** Enter キーが送るバイト（ターミナルの設定の 3 つ。CR+LF は、2 バイトが一度に届く）。 */
+const ENTER_KEYS: readonly (readonly [string, string])[] = [
+  ['CR', '\r'],
+  ['LF', '\n'],
+  ['CR+LF', '\r\n'],
+];
+
+/** SEG7 の 0〜F の形（ソースの `TABLE` の行の値）。 */
+function shapesIn(source: string): number[] {
+  const lines = source.split('\n');
+  const first = lines.findIndex((line) => line.startsWith('TABLE:'));
+  return lines
+    .slice(first, first + 2)
+    .flatMap((line) => [...(line.split(';')[0] ?? '').matchAll(/0x([0-9A-F]{2})/g)].map(([, digits]) => Number.parseInt(digits ?? '', 16)));
+}
+
+const SHAPES = shapesIn(sourceOf('SEG7'));
+
+/**
+ * 名前を打って、プログラムが説明を出し、最初の値をポートに出すところまで動かす。それまでに出た文字を返す。
+ * `after` は、名前の後に一度に届くもの（ふつうは Enter の CR）。
+ */
+function start(machine: Machine, name: SampleName, after = '\r'): string {
+  send(machine, `${name}${after}`);
   let output = '';
   for (let spent = 0; spent < CLOCK_HZ; spent += 1_000) {
     runBatch(machine.board, { maxTStates: 1_000 });
@@ -127,9 +148,8 @@ describe('ソース（.ASM）', () => {
 });
 
 describe('LED', () => {
-  const machine = booted();
-
   it('説明を 1 行出して、0 から順に数え、255 の次は 0 に戻る', () => {
+    const machine = booted();
     expect(start(machine, 'LED')).toBe(`LED\r\r\n${MESSAGES.LED}`);
     expect(machine.board.leds.value).toBe(0);
     const values = changes(machine, () => machine.board.leds.value, 257, 66_000).map(({ value }) => value);
@@ -137,6 +157,8 @@ describe('LED', () => {
   }, 60_000);
 
   it('進む間隔は、4 MHz で 0.1〜0.15 秒', () => {
+    const machine = booted();
+    start(machine, 'LED');
     for (const interval of intervals(changes(machine, () => machine.board.leds.value, 4, 1_000))) {
       expect(interval).toBeGreaterThan(CLOCK_HZ * 0.1);
       expect(interval).toBeLessThan(CLOCK_HZ * 0.15);
@@ -158,17 +180,6 @@ describe('DIP', () => {
 });
 
 describe('SEG7', () => {
-  /** 0〜F の形（ソースの `TABLE` の行の値）。 */
-  function shapesIn(source: string): number[] {
-    const lines = source.split('\n');
-    const first = lines.findIndex((line) => line.startsWith('TABLE:'));
-    return lines
-      .slice(first, first + 2)
-      .flatMap((line) => [...(line.split(';')[0] ?? '').matchAll(/0x([0-9A-F]{2})/g)].map(([, digits]) => Number.parseInt(digits ?? '', 16)));
-  }
-
-  const SHAPES = shapesIn(sourceOf('SEG7'));
-
   it('形の表は、標準モードのサンプルと同じ 16 個', () => {
     expect(SHAPES).toHaveLength(16);
     expect(new Set(SHAPES).size).toBe(16);
@@ -201,6 +212,40 @@ describe('SEG7', () => {
   });
 });
 
+describe('始まり方（3 本とも）', () => {
+  /** 動いているプログラムの出す値が、4 MHz の 0.6 秒の間に変わる（DIP は、スイッチを変える）。 */
+  function expectRunning(machine: Machine, name: SampleName): void {
+    const before = [machine.board.leds.value, ...machine.board.sevenSegment.getState().digits];
+    if (name === 'DIP') {
+      machine.board.dip.setValue(0x11);
+    }
+    runBatch(machine.board, { maxTStates: CLOCK_HZ * 0.6 });
+    expect([machine.board.leds.value, ...machine.board.sevenSegment.getState().digits]).not.toEqual(before);
+    expect(String.fromCharCode(...machine.board.uart.takeOutput())).toBe('');
+  }
+
+  // CCP は CR で行を終えるので、CR+LF の LF は、受信に残ったまま、プログラムが始まる（4B20A-M01）。
+  it.each(NAMES.flatMap((name) => ENTER_KEYS.map(([label, enter]) => [name, label, enter] as const)))(
+    '%s は、Enter が %s でも、始まって動き続け、同じ Enter で終わる',
+    (name, _label, enter) => {
+      const machine = booted();
+      expect(start(machine, name, enter)).toBe(`${name}\r\r\n${MESSAGES[name]}`);
+      expectRunning(machine, name);
+      expect(machine.type(enter)).toBe('\r\nA>');
+      expect(machine.line('TYPE KEEP.TXT')).toBe('TYPE KEEP.TXT\r\r\nkeep\r\n\r\nA>');
+    },
+  );
+
+  it.each(NAMES)('%s は、名前と一緒に貼り付けた続きの行で終わらない。続きの行は、コマンドにもならない', (name) => {
+    const machine = booted();
+    const before = Array.from(machine.disk.readMedium(0));
+    expect(start(machine, name, '\rERA *.*\rY\r')).toBe(`${name}\r\r\n${MESSAGES[name]}`);
+    expectRunning(machine, name);
+    expect(machine.type('\r')).toBe('\r\nA>');
+    expect(Array.from(machine.disk.readMedium(0))).toEqual(before);
+  });
+});
+
 describe('終わり方（3 本とも）', () => {
   const INPUTS: readonly (readonly [string, string])[] = [
     ['Enter だけ', '\r'],
@@ -223,7 +268,8 @@ describe('終わり方（3 本とも）', () => {
     },
   );
 
-  it.each(NAMES)('%s は、Enter から 4 MHz で 0.26 秒までに終わる', (name) => {
+  // 入力を見るのは、1 つ進むごと。読み捨てる文字が多いと、その分だけ長くなる。
+  it.each(NAMES)('%s は、Enter だけなら、4 MHz で 0.26 秒までに終わる', (name) => {
     const machine = booted();
     start(machine, name);
     send(machine, '\r');
@@ -235,27 +281,68 @@ describe('終わり方（3 本とも）', () => {
     expect(spent).toBeLessThan(CLOCK_HZ * 0.26);
   });
 
-  it('終わったあと、LED と 7 セグメントは最後の値のまま。もう一度動かすと、0 から始まる', () => {
+  it.each(NAMES)('%s は、1 文字ずつ打つと、最初の 1 文字で終わる。続きは、A> に入る', (name) => {
     const machine = booted();
-    start(machine, 'LED');
-    changes(machine, () => machine.board.leds.value, 5, 66_000);
-    machine.type('\r');
-    const last = machine.board.leds.value;
-    expect(last).toBeGreaterThanOrEqual(5);
-    machine.line('DIR');
-    expect(machine.board.leds.value).toBe(last);
-    start(machine, 'LED');
-    expect(machine.board.leds.value).toBe(0);
-    expect(changes(machine, () => machine.board.leds.value, 2, 66_000).map(({ value }) => value)).toEqual([1, 2]);
-    machine.type('\r');
+    start(machine, name);
+    // ターミナルは、打った文字を 1 つずつ送る（Enter を待たない）。
+    const [first = '', ...rest] = 'TYPE KEEP.TXT\r';
+    expect(machine.type(first)).toBe('\r\nA>');
+    expect(rest.map((character) => machine.type(character)).join('')).toBe('YPE KEEP.TXT\r\r\nYPE?\r\nA>');
+    expect(machine.line('TYPE KEEP.TXT')).toBe('TYPE KEEP.TXT\r\r\nkeep\r\n\r\nA>');
+  });
+});
 
-    start(machine, 'SEG7');
-    changes(machine, () => machine.board.sevenSegment.getState().digits[3] ?? 0, 3, 66_000);
-    machine.type('\r');
-    const shape = machine.board.sevenSegment.getState().digits[3];
-    expect(shape).not.toBe(0);
-    machine.line('DIR');
-    expect(machine.board.sevenSegment.getState().digits[3]).toBe(shape);
+describe('終わった後の表示と、2 回目の実行（3 本とも）', () => {
+  /** LED と 7 セグメントに、今出ている値。 */
+  function shown(machine: Machine): { readonly leds: number; readonly digits: readonly number[] } {
+    return { leds: machine.board.leds.value, digits: [...machine.board.sevenSegment.getState().digits] };
+  }
+
+  /** 動いている間に、値を 3 つ進める（DIP は、スイッチを 3 回変える）。進むたびの値を返す。 */
+  function advance(machine: Machine, name: SampleName): number[] {
+    if (name === 'DIP') {
+      return [0x12, 0x25, 0xA5].map((value) => {
+        machine.board.dip.setValue(value);
+        runBatch(machine.board, { maxTStates: 5_000 });
+        return machine.board.leds.value;
+      });
+    }
+    const read = name === 'LED' ? () => machine.board.leds.value : () => machine.board.sevenSegment.getState().digits[3] ?? -1;
+    return changes(machine, read, 3, 1_000).map(({ value }) => value);
+  }
+
+  const RUNS: readonly {
+    readonly name: SampleName;
+    readonly first: ReturnType<typeof shown>;
+    readonly steps: readonly number[];
+    readonly last: ReturnType<typeof shown>;
+  }[] = [
+    { name: 'LED', first: { leds: 0, digits: [0, 0, 0, 0] }, steps: [1, 2, 3], last: { leds: 3, digits: [0, 0, 0, 0] } },
+    // スイッチ 7 が入っている 0xA5 は、反転して 0x5A
+    { name: 'DIP', first: { leds: 0, digits: [0, 0, 0, 0] }, steps: [0x12, 0x25, 0x5A], last: { leds: 0x5A, digits: [0, 0, 0, 0] } },
+    {
+      name: 'SEG7',
+      first: { leds: 0, digits: [0, 0, 0, SHAPES[0] ?? -1] },
+      steps: SHAPES.slice(1, 4),
+      last: { leds: 0, digits: [0, 0, 0, SHAPES[3] ?? -1] },
+    },
+  ];
+
+  it.each(RUNS)('$name は、終わる直前の値を残し、次に動かすと、初めの値から始まる', ({ name, first, steps, last }) => {
+    const machine = booted();
+    for (let run = 0; run < 2; run += 1) {
+      machine.board.dip.setValue(0);
+      start(machine, name);
+      expect(shown(machine)).toEqual(first);
+      expect(advance(machine, name)).toEqual(steps);
+      expect(shown(machine)).toEqual(last);
+      expect(machine.type('\r')).toBe('\r\nA>');
+      expect(shown(machine)).toEqual(last);
+      // 終わった後は、スイッチを変えても、ほかのコマンドを動かしても、変わらない。
+      machine.board.dip.setValue(0x0F);
+      expect(machine.line('DIR')).toContain('KEEP     TXT');
+      expect(shown(machine)).toEqual(last);
+    }
     expect(listFiles(machine.disk.readMedium(0))).toHaveLength(4);
     expect(readFile(machine.disk.readMedium(0), 'KEEP.TXT')).toBeDefined();
   });
