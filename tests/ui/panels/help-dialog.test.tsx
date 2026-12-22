@@ -51,8 +51,9 @@ interface Shell {
   /** 初めに出しているモードの Workbench と、その時計。 */
   readonly workbench: Workbench;
   readonly clock: FakeClock;
-  /** 待たせている CP/M の読み込みを終わらせる。 */
+  /** 待たせている CP/M・LrexOS の読み込みを終わらせる。 */
   finishCpm(): Promise<void>;
+  finishLrexos(): Promise<void>;
 }
 
 async function renderShell(mode: BoardMode = 'standard', lang: Lang = 'ja'): Promise<Shell> {
@@ -63,13 +64,21 @@ async function renderShell(mode: BoardMode = 'standard', lang: Lang = 'ja'): Pro
   const cpm = mode === 'cpm' ? new Workbench({ ...options, cpm: KIT }) : undefined;
   const bench = mode === 'lrexos' ? lrexosBench() : undefined;
   const waiting: ((workbench: Workbench) => void)[] = [];
+  const waitingLrexos: ((workbench: Workbench) => void)[] = [];
+  const finish = async (resolve: ((workbench: Workbench) => void) | undefined, made: Workbench): Promise<void> => {
+    await act(async () => {
+      resolve?.(made);
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+  };
   render(
     <StrictMode>
       <ModeShell
         standard={standard}
         initialLang={lang}
         loadCpm={() => new Promise((resolve) => waiting.push(resolve))}
-        loadLrexos={() => Promise.resolve(lrexosBench().workbench)}
+        loadLrexos={() => new Promise((resolve) => waitingLrexos.push(resolve))}
         initialCpm={cpm}
         initialLrexos={{ workbench: bench?.workbench }}
       />
@@ -78,13 +87,8 @@ async function renderShell(mode: BoardMode = 'standard', lang: Lang = 'ja'): Pro
   return {
     workbench: cpm ?? bench?.workbench ?? standard,
     clock,
-    finishCpm: async () => {
-      await act(async () => {
-        waiting.shift()?.(new Workbench({ ...options, cpm: KIT }));
-        await Promise.resolve();
-        await Promise.resolve();
-      });
-    },
+    finishCpm: () => finish(waiting.shift(), new Workbench({ ...options, cpm: KIT })),
+    finishLrexos: () => finish(waitingLrexos.shift(), lrexosBench().workbench),
   };
 }
 
@@ -412,6 +416,27 @@ describe('後ろの画面', () => {
     expect(dialogOrNull()).toBeNull();
     expect(document.activeElement).toBe(helpButton());
     expect(helpButton().isConnected).toBe(true);
+  });
+
+  it('失うものの確かめが要る切り替えなら、確かめは後ろに出て、案内は今のモードのまま。閉じると、確かめに答えられる', async () => {
+    const { workbench, finishLrexos } = await renderShell('cpm');
+    act(() => {
+      expect(workbench.addDiskFile(0, 'NOTE.TXT', Uint8Array.of(0x41))).toMatchObject({ ok: true });
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'LrexOS' }));
+    open();
+    await finishLrexos();
+    const band = (): Element | null => document.querySelector('[data-mode-switch]');
+    expect(dialog().open).toBe(true);
+    expect(title()).toBe(HELP_TEXTS.ja.titles.cpm);
+    expect(band()).not.toBeNull();
+    expect(dialog().contains(band())).toBe(false);
+    pressEscape();
+    expect(dialogOrNull()).toBeNull();
+    expect(band()).not.toBeNull();
+    fireEvent.click(within(band() as HTMLElement).getByRole('button', { name: MESSAGES.ja.mode.switchConfirm }));
+    open();
+    expect(title()).toBe(HELP_TEXTS.ja.titles.lrexos);
   });
 
   it.each(MODES)('%s: 開く・タブを替える・閉じる、のどれも、ボードと画面の状態を変えない', async (mode) => {

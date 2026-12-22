@@ -105,6 +105,14 @@ describe('使い方の案内と README（docs/architecture.md HL-5 (c)）', () =
     expect(lineOf(columns)).toBe(header);
   });
 
+  it.each([
+    ['en', README_EN, 'Features', '- **Built-in help**: `?` '],
+    ['ja', README_JA, '特徴', '- **使い方の案内**: ヘッダーの右端の `?` で'],
+  ] as const)('%s: 「特徴」に、`?` の説明がある（要件の「使い方の案内」の 6）', (_lang, text, heading, start) => {
+    const section = sections(text).find((each) => each.startsWith(`${heading}\n`)) ?? '';
+    expect(section.split('\n').filter((line) => line.startsWith(start))).toHaveLength(1);
+  });
+
   it('LrexOS の操作マニュアルのリンクは、取り込んでいる版のタグを指す', () => {
     const manifest = JSON.parse(read('os/lrexos/manifest.json')) as { readonly version?: unknown };
     expect(LREXOS_MANUAL_VERSION).toBe(manifest.version);
