@@ -8,7 +8,8 @@ import { isRelativeImportInside, listImports, listTypeScriptFiles } from '../hel
 // - import してよいのは src/roms/ の中だけ（型と、サンプル同士の集約）
 // - core・assembler・UI・npm パッケージ・Node.js は import しない
 // - CP/M モードの部品（src/roms/cpm/index.ts。docs/architecture.md S3b-7）だけは、リポジトリの os/cpm/ の
-//   ビルド済みの 3 つと README.TXT を、文字として読む（決めた 4 つの行き先だけ。`?raw` も含めて、そのままの文字）
+//   ビルド済みの 3 つと README.TXT、アセンブリのサンプルのソースとビルド済み（samples/ の 6 つ。CS-3）を、文字として
+//   読む（決めた 10 の行き先だけ。`?raw` も含めて、そのままの文字）
 // - lrexos モードの部品（src/roms/lrexos/index.ts。docs/architecture.md S4b-3 (c)）だけは、os/lrexos/ の OS のイメージ・
 //   初期 FS・マニフェストを、文字として読む（決めた 3 つの行き先だけ）。許す一覧は、CP/M と lrexos で別々に持つ
 //   （CP/M の部品が os/lrexos/ を読む、なども断る。S4b-9 (b)）
@@ -23,6 +24,12 @@ const CPM_PART_FILES: ReadonlySet<string> = new Set([
   '../../../os/cpm/build/hello.ihx?raw',
   '../../../os/cpm/build/copy.ihx?raw',
   '../../../os/cpm/disk/README.TXT?raw',
+  '../../../os/cpm/samples/LED.ASM?raw',
+  '../../../os/cpm/samples/DIP.ASM?raw',
+  '../../../os/cpm/samples/SEG7.ASM?raw',
+  '../../../os/cpm/samples/led.ihx?raw',
+  '../../../os/cpm/samples/dip.ihx?raw',
+  '../../../os/cpm/samples/seg7.ihx?raw',
 ]);
 
 /** lrexos モードの部品が、文字として読むファイル（src/roms/lrexos/index.ts に書く行き先）。 */
@@ -58,6 +65,12 @@ describe('規則そのもの（検査が空振りしないことの確認）', (
     ['cpm/index.ts', '../../../os/cpm/build/hello.ihx?raw'],
     ['cpm/index.ts', '../../../os/cpm/build/copy.ihx?raw'],
     ['cpm/index.ts', '../../../os/cpm/disk/README.TXT?raw'],
+    ['cpm/index.ts', '../../../os/cpm/samples/LED.ASM?raw'],
+    ['cpm/index.ts', '../../../os/cpm/samples/DIP.ASM?raw'],
+    ['cpm/index.ts', '../../../os/cpm/samples/SEG7.ASM?raw'],
+    ['cpm/index.ts', '../../../os/cpm/samples/led.ihx?raw'],
+    ['cpm/index.ts', '../../../os/cpm/samples/dip.ihx?raw'],
+    ['cpm/index.ts', '../../../os/cpm/samples/seg7.ihx?raw'],
     ['lrexos/index.ts', '../../../os/lrexos/lrexos.ihx?raw'],
     ['lrexos/index.ts', '../../../os/lrexos/manifest.json?raw'],
     ['lrexos/index.ts', '../../../os/lrexos/rootfs.json?raw'],
@@ -86,6 +99,12 @@ describe('規則そのもの（検査が空振りしないことの確認）', (
     ['cpm/index.ts', '../../../os/cpm/src/bdos.c?raw'],
     ['cpm/index.ts', '../../../os/cpm/apps/hello.c?raw'],
     ['cpm/index.ts', '../../../os/cpm/Makefile?raw'],
+    ['cpm/index.ts', '../../../os/cpm/samples/led.ihx'],
+    ['cpm/index.ts', '../../../os/cpm/samples/LED.ASM?url'],
+    ['cpm/index.ts', '../../../os/cpm/samples/led.asm?raw'],
+    ['cpm/index.ts', '../../../os/cpm/samples/OTHER.ASM?raw'],
+    ['samples/index.ts', '../../../os/cpm/samples/LED.ASM?raw'],
+    ['lrexos/index.ts', '../../../os/cpm/samples/led.ihx?raw'],
     ['cpm/index.ts', '../../../bsp/sdcc/examples/hello.ihx?raw'],
     ['cpm/index.ts', '../../core'],
     ['cpm/index.ts', '../../disk'],

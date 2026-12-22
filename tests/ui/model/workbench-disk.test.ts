@@ -5,6 +5,7 @@ import { CPM_PARTS } from '../../../src/roms/cpm';
 import { buildCpmKit } from '../../../src/ui/model/cpm-kit';
 import { Workbench } from '../../../src/ui/model/workbench';
 import { FakeClock } from '../../helpers/fake-clock';
+import { INITIAL_DISK_NAMES } from '../../helpers/initial-disk';
 
 // CP/M モードの Workbench の、ディスクの操作（docs/architecture.md S3b-8 (a)）。本物のボード・本物の OS・偽の時計。
 
@@ -134,7 +135,7 @@ describe('イメージを開く', () => {
       actual: size,
     });
     expect(disks()).toBe(before);
-    expect(names(0)).toEqual(['COPY.COM', 'HELLO.COM', 'README.TXT']);
+    expect(names(0)).toEqual(INITIAL_DISK_NAMES);
     expect(notified()).toBe(count);
   });
 
@@ -164,7 +165,7 @@ describe('初期ディスク・空のディスクにする', () => {
     workbench.addDiskFile(0, 'x.txt', bytesOf('x'));
     workbench.resetDisk(0, 'blank');
     expect(workbench.resetDisk(0, 'initial')).toBe(true);
-    expect(names(0)).toEqual(['COPY.COM', 'HELLO.COM', 'README.TXT']);
+    expect(names(0)).toEqual(INITIAL_DISK_NAMES);
     expect(Array.from(workbench.readDisk(0))).toEqual(Array.from(KIT.createInitialDisk()));
     expect(disks()[0]).toMatchObject({ origin: { kind: 'initial' }, dirty: false });
   });
@@ -172,7 +173,7 @@ describe('初期ディスク・空のディスクにする', () => {
   it('B: も、初期ディスクにできる', () => {
     const { disks, names, workbench } = created();
     expect(workbench.resetDisk(1, 'initial')).toBe(true);
-    expect(names(1)).toEqual(['COPY.COM', 'HELLO.COM', 'README.TXT']);
+    expect(names(1)).toEqual(INITIAL_DISK_NAMES);
     expect(disks()[1]?.origin).toEqual({ kind: 'initial' });
   });
 });
@@ -202,7 +203,7 @@ describe('ファイルを入れる', () => {
   it('同じ名前のファイルがあれば、置き換える', () => {
     const { names, workbench } = created();
     expect(workbench.addDiskFile(0, 'README.TXT', bytesOf('new'))).toEqual({ ok: true, name: 'README.TXT', replaced: true });
-    expect(names(0)).toEqual(['COPY.COM', 'HELLO.COM', 'README.TXT']);
+    expect(names(0)).toEqual(INITIAL_DISK_NAMES);
     expect(Array.from(readFile(workbench.readDisk(0), 'README.TXT') ?? []).slice(0, 4)).toEqual([...bytesOf('new'), 0x1A]);
   });
 
@@ -562,7 +563,7 @@ describe('Reset と履歴', () => {
     workbench.stepBack();
     expect(workbench.board.history.isAtLatest).toBe(false);
     expect(disks()).toBe(after);
-    expect(names(0)).toEqual(['COPY.COM', 'HELLO.COM']);
+    expect(names(0)).toEqual(INITIAL_DISK_NAMES.filter((name) => name !== 'README.TXT'));
   });
 });
 
@@ -586,7 +587,7 @@ describe('履歴の過去の位置では、受けない（何も変えない・�
     expect(workbench.resetDisk(0, 'blank')).toBe(false);
     expect(workbench.resetDisk(1, 'initial')).toBe(false);
     expect(disks()).toBe(before);
-    expect(names(0)).toHaveLength(3);
+    expect(names(0)).toEqual(INITIAL_DISK_NAMES);
     expect(names(1)).toEqual([]);
     expect(notified()).toBe(count);
   });
@@ -617,7 +618,7 @@ describe('履歴の過去の位置では、受けない（何も変えない・�
 
   it('中身を読むのは、過去の位置でもできる', () => {
     const { workbench } = inPast();
-    expect(listFiles(workbench.readDisk(0))).toHaveLength(3);
+    expect(listFiles(workbench.readDisk(0)).map(({ name }) => name)).toEqual(INITIAL_DISK_NAMES);
   });
 
   it('最新の位置へ戻れば、受ける', () => {
@@ -722,7 +723,7 @@ describe('ファイルを 1 つ読む（readDiskFile。S3c-5）', () => {
 
   it('履歴の過去の位置でも読める（いつも、今の中身）', () => {
     const { workbench } = inPast();
-    expect(workbench.readDiskFile(0, 'README.TXT')?.length).toBe(640);
+    expect(workbench.readDiskFile(0, 'README.TXT')?.length).toBe(896);
     expect(workbench.board.history.isAtLatest).toBe(false);
   });
 

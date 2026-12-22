@@ -37,7 +37,7 @@
     │   ├── architecture.md          # 詳細設計書（Claude Code 作成・更新）
     │   └── codex-review-prompt.md   # Codex レビュー用テンプレート
     ├── os/
-    │   ├── cpm/                     # CP/M 2.2 互換の小さな OS「Z80 Lens DOS」（C と薄いアセンブリ・SDCC。ソース・Makefile・ビルド済み。Stage 3b）
+    │   ├── cpm/                     # CP/M 2.2 互換の小さな OS「Z80 Lens DOS」（C と薄いアセンブリ・SDCC。ソース・Makefile・ビルド済み。Stage 3b）。`samples/` は、初期ディスクに入れるアセンブリのサンプル（ソースと、テストが作るビルド済み）
     │   └── lrexos/                  # LrexOS のビルド済みの成果物とマニフェスト（OS のイメージ・記号の一覧・初期 FS・LICENSE。scripts/import-lrexos.mjs で取り込む。手で書き換えない。Stage 4b）
     ├── src/
     │   ├── core/                    # 純粋 TS（React/DOM 依存禁止）

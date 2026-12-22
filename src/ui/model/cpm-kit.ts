@@ -4,7 +4,7 @@
 // （src/roms/cpm/）には依存せず、引数で受け取る（読むのは、CP/M モードを選んだとき。src/ui/cpm-kit-loader.ts）。
 
 import type { ProgramImage } from '../../core';
-import { buildDisk } from '../../disk';
+import { DISK_RECORD_SIZE, buildDisk } from '../../disk';
 import { parseIntelHex } from '../../loader';
 import type { IntelHexProgram } from '../../loader';
 
@@ -25,6 +25,8 @@ export interface CpmKitParts {
   readonly programs: readonly { readonly name: string; readonly hex: string }[];
   /** 初期ディスクに入れるテキスト（ASCII。改行は CR LF にして入れる）。 */
   readonly texts: readonly { readonly name: string; readonly text: string }[];
+  /** 初期ディスクに入れるアセンブリのソース（ASCII。改行は CR LF にし、レコードの余りを空白で埋めて入れる）。 */
+  readonly sources: readonly { readonly name: string; readonly text: string }[];
 }
 
 /** 組み立てた部品。 */
@@ -38,7 +40,8 @@ export interface CpmKit {
 const TAB = 0x09;
 const LF = 0x0A;
 const CR = 0x0D;
-const FIRST_PRINTABLE = 0x20;
+const SPACE = 0x20;
+const FIRST_PRINTABLE = SPACE;
 const LAST_PRINTABLE = 0x7E;
 
 function readHex(label: string, hex: string): IntelHexProgram {
@@ -80,6 +83,19 @@ function textBytes(name: string, text: string): Uint8Array {
 }
 
 /**
+ * アセンブリのソースのバイト列。`textBytes` の終わりに、レコードの大きさの倍数になるまで空白を足す。
+ *
+ * 余りが無いので、ディスクの詰め物（`0x1A`）が付かない。`0x1A` の残ったソースは、このサイトのアセンブラが
+ * 断る（空白だけの行は断らない）。取り出したファイルを、標準モードのエディタに貼って組み立てられる。
+ */
+function sourceBytes(name: string, text: string): Uint8Array {
+  const bytes = textBytes(name, text);
+  const padded = new Uint8Array(Math.ceil(bytes.length / DISK_RECORD_SIZE) * DISK_RECORD_SIZE).fill(SPACE);
+  padded.set(bytes);
+  return padded;
+}
+
+/**
  * 部品を組み立てる。
  *
  * @throws 部品が壊れている場合（Intel HEX を読めない、置く番地が違う、ASCII でないテキスト、ディスクに入らない）。
@@ -89,6 +105,7 @@ export function buildCpmKit(parts: CpmKitParts): CpmKit {
   const initialDisk = buildDisk([
     ...parts.programs.map(({ name, hex }) => ({ name, data: programBytes(name, hex) })),
     ...parts.texts.map(({ name, text }) => ({ name, data: textBytes(name, text) })),
+    ...parts.sources.map(({ name, text }) => ({ name, data: sourceBytes(name, text) })),
   ]);
   return { os, createInitialDisk: () => initialDisk.slice() };
 }

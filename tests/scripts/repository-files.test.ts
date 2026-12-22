@@ -7,6 +7,7 @@ import { PRESET_PROGRAMS } from '../../src/roms/presets';
 import { SAMPLE_PROGRAMS } from '../../src/roms/samples';
 import { COM_EXTENSION, DEFAULT_COM_NAME } from '../../src/ui/model/com-image';
 import { MODE_PARAM } from '../../src/ui/url-mode';
+import { INITIAL_DISK_NAMES } from '../helpers/initial-disk';
 import { codeBlocks, inlineCode, keys, links, sections, tableRows } from '../helpers/markdown';
 import { OS_BASE, TPA } from '../os/machine';
 
@@ -138,8 +139,8 @@ describe('README の CP/M モード（docs/architecture.md S3b-11 のステッ�
   });
 
   it.each(READMES)('%s に書いた初期ディスクのファイルは、部品のファイル', (_name, text) => {
-    const names = [...CPM_PARTS.programs, ...CPM_PARTS.texts].map(({ name }) => name);
-    expect(names.sort()).toEqual(['COPY.COM', 'HELLO.COM', 'README.TXT']);
+    const names = [...CPM_PARTS.programs, ...CPM_PARTS.texts, ...CPM_PARTS.sources].map(({ name }) => name);
+    expect(names.sort()).toEqual(INITIAL_DISK_NAMES);
     for (const name of names) {
       expect(inlineCode(cpmSection(text))).toContain(name);
     }

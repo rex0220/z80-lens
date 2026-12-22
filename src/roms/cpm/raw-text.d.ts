@@ -10,3 +10,8 @@ declare module '*.TXT?raw' {
   const content: string;
   export default content;
 }
+
+declare module '*.ASM?raw' {
+  const content: string;
+  export default content;
+}

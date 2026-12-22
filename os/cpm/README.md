@@ -24,7 +24,8 @@ make clean    # remove intermediate files (obj/); build/ is kept
 
 - No SDCC library and no SDCC startup code is linked (`--nostdlib`, `--no-std-crt0`). The C code does not use 16-bit multiplication or division from the library, or global variables with an initial value.
 - `make` also writes `build/sources.cksum`, the checksums of the sources that the built files came from. `npm run test` fails if a source was changed and `make` was not run.
-- After `make`, `npm run build` puts the new system into the web app. The web app reads the files in `build/` and `disk/`, and nothing else from this folder.
+- After `make`, `npm run build` puts the new system into the web app. The web app reads the files in `build/`, `disk/` and `samples/`, and nothing else from this folder.
+- `make` does not build the assembly samples in `samples/`. `npm run test` assembles each `.ASM` file with the assembler of Z80 Lens and compares the result with the `.ihx` file next to it. After you change a source, run `npx vitest run tests/os/samples.test.ts -u` at the top of the repository to write the `.ihx` files again.
 
 ## Files
 
@@ -39,6 +40,8 @@ make clean    # remove intermediate files (obj/); build/ is kept
 | `apps/com_crt0.s`, `apps/cpm.h` | Startup code and a header for `.COM` programs in C |
 | `apps/hello.c`, `apps/copy.c` | The sample programs on the initial disk |
 | `disk/README.TXT` | The text file on the initial disk |
+| `samples/LED.ASM`, `samples/DIP.ASM`, `samples/SEG7.ASM` | The assembly samples on the initial disk. The disk has both the source and the `.COM` file |
+| `samples/led.ihx`, `samples/dip.ihx`, `samples/seg7.ihx` | Built files of the assembly samples |
 | `build/` | Built files: `zlos.ihx` (the system), `hello.ihx`, `copy.ihx`, their symbol lists (`.noi`) and `sources.cksum` |
 
 ## Memory
@@ -169,9 +172,10 @@ TEXT:   DB   "Hello from the editor!",0x0D,0x0A,"$"
 - The source must start at `0x0100` and end at `0xCFFF` or below. Space in the middle (a `DS` without a fill value, or a second `ORG`) is `0x00` in the file; such a `DS` at the end is not in the file. A `DS` with a fill value (`DS 3,0xAA`) puts those bytes in the file, wherever it is.
 - `RET` goes back to the prompt (through a warm boot, like `JP 0`). The program starts with a small stack of the system (64 bytes); set `SP` yourself if you need more, and then end with `JP 0`.
 - In the explanation of Z80 Lens, a `CALL 0x0005` shows the name of the function, as in the table above.
+- The initial disk has three samples in this form: `LED.COM`, `DIP.COM` and `SEG7.COM`, with their source. To change one, press **Save** next to `LED.ASM` in the **Disks** panel, open the downloaded file in a text editor, copy all of it, paste it into the editor of Z80 Lens (Standard mode) and press **Send to CP/M…**. If you choose the name `LED`, your program takes the place of the `LED.COM` on disk A:.
 
 ### Getting a file out
 
-Each file in the list of the **Disks** panel has a **Save** button. It downloads that one file as it is on the disk. CP/M keeps the size of a file in records of 128 bytes, so the downloaded file is a multiple of 128 bytes. A file that the site put on the disk (the initial disk, **Add file…**, **Send to CP/M…**) has the rest of its last record filled with `0x1A` (`TYPE` stops at the first `0x1A`); when its length is a multiple of 128, there is no padding. What a program wrote with BDOS 21 comes out as the program wrote it, whatever the program left after its data.
+Each file in the list of the **Disks** panel has a **Save** button. It downloads that one file as it is on the disk. CP/M keeps the size of a file in records of 128 bytes, so the downloaded file is a multiple of 128 bytes. A file that the site put on the disk (the initial disk, **Add file…**, **Send to CP/M…**) has the rest of its last record filled with `0x1A` (`TYPE` stops at the first `0x1A`); when its length is a multiple of 128, there is no padding. The `.ASM` files of the initial disk are filled with spaces instead, because the assembler of Z80 Lens does not accept `0x1A`; delete the `0x1A` at the end of any other source before you paste it. What a program wrote with BDOS 21 comes out as the program wrote it, whatever the program left after its data.
 
 The list shows each name as it is in the directory. The BDOS does not change the name in an FCB, so a program can make a file with small letters in its name. The CCP makes what you type capital letters, so a command cannot name such a file (`TYPE out.txt` looks for `OUT.TXT`). `DIR` still lists it, and a wildcard still matches it: `ERA *.*` erases it too. **Save** gets it.

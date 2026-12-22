@@ -12,6 +12,7 @@ import {
   diskImageFileName,
   driveLetter,
 } from '../../../src/ui/model/disk-view';
+import { INITIAL_DISK_NAMES } from '../../helpers/initial-disk';
 
 // ディスクのパネルに出すものと、ホストのファイルの確かめ（docs/architecture.md S3b-8 (a)(b)）。
 
@@ -52,9 +53,9 @@ describe('保存するときの名前', () => {
 });
 
 describe('ディスクの中身', () => {
-  it('初期ディスク: 3 つのファイル（名前の順）と、空き', () => {
+  it('初期ディスク: ファイル（名前の順）と、空き', () => {
     const view = buildDiskView(KIT.createInitialDisk());
-    expect(view.files.map(({ name }) => name)).toEqual(['COPY.COM', 'HELLO.COM', 'README.TXT']);
+    expect(view.files.map(({ name }) => name)).toEqual(INITIAL_DISK_NAMES);
     for (const file of view.files) {
       expect(file.size).toBeGreaterThan(0);
       expect(file.size % 128).toBe(0);

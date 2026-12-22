@@ -116,6 +116,10 @@ describe('os/cpm のファイル', () => {
     expect(readdirSync(join(OS_DIR, 'disk')).sort()).toEqual(['README.TXT']);
   });
 
+  it('アセンブリのサンプル（samples/）は、ソース 3 つと、そのビルド済みだけ（中身は tests/os/samples.test.ts）', () => {
+    expect(readdirSync(join(OS_DIR, 'samples')).sort()).toEqual(['DIP.ASM', 'LED.ASM', 'SEG7.ASM', 'dip.ihx', 'led.ihx', 'seg7.ihx']);
+  });
+
   it('どのソースと Makefile も、先頭の行が MIT のライセンスの印', () => {
     expect(MAKEFILE.split('\n')[0]).toBe('# SPDX-License-Identifier: MIT');
     for (const path of [...SOURCES.map((name) => `src/${name}`), ...APP_SOURCES.map((name) => `apps/${name}`)]) {
@@ -549,6 +553,9 @@ describe('README の日英（os/cpm/）', () => {
       expect(paths).toContain(`apps/${name}`);
     }
     expect(paths).toContain('disk/README.TXT');
+    for (const name of readdirSync(join(OS_DIR, 'samples'))) {
+      expect(paths).toContain(`samples/${name}`);
+    }
     // build/ の中身も、文に書いたとおり。
     for (const name of readdirSync(join(OS_DIR, 'build'))) {
       expect(inlineCode(EN).some((code) => code === name || code === `build/${name}` || (name.endsWith('.noi') && code === '.noi'))).toBe(true);

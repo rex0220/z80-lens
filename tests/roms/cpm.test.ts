@@ -8,10 +8,10 @@ import type { ModuleReference } from '../helpers/import-scan';
 
 // CP/M モードの部品（src/roms/cpm/。docs/architecture.md S3b-7）:
 //
-// - 中身は、リポジトリに置いたファイル（os/cpm/build/ の 3 つと os/cpm/disk/README.TXT）そのまま
-// - src/ の中で、リポジトリの os/cpm/ を指すのは src/roms/cpm/index.ts だけ（決めた 4 つ。規則は tests/roms/boundaries.test.ts）。
+// - 中身は、リポジトリに置いたファイル（os/cpm/build/ の 3 つ・os/cpm/disk/README.TXT・os/cpm/samples/ の 6 つ）そのまま
+// - src/ の中で、リポジトリの os/cpm/ を指すのは src/roms/cpm/index.ts だけ（決めた 10。規則は tests/roms/boundaries.test.ts）。
 //   os/ を指すのは、ほかに、lrexos モードの部品の src/roms/lrexos/index.ts の 3 つだけ（Stage 4b。docs/architecture.md
-//   S4b-9 (b)。CP/M の 4 つの期待は変えない。lrexos の部品そのものは tests/roms/lrexos.test.ts）
+//   S4b-9 (b)。lrexos の部品そのものは tests/roms/lrexos.test.ts）
 // - src/roms/cpm/ を読むのは、src/ui/cpm-kit-loader.ts の `import()` だけ（普通の import で読むと、始めに読む
 //   ファイルに OS が入る。できあがったものは scripts/check-dist.mjs が見る）
 const ROOT_DIR = fileURLToPath(new URL('../..', import.meta.url));
@@ -78,10 +78,13 @@ describe('部品の中身', () => {
     expect(CPM_PARTS.osHex.startsWith(':')).toBe(true);
   });
 
-  it('プログラムは HELLO.COM・COPY.COM の順で、ビルド済みのファイルそのまま', () => {
+  it('プログラムは HELLO・COPY・LED・DIP・SEG7 の順で、ビルド済みのファイルそのまま', () => {
     expect(CPM_PARTS.programs).toEqual([
       { name: 'HELLO.COM', hex: readRepositoryFile('os/cpm/build/hello.ihx') },
       { name: 'COPY.COM', hex: readRepositoryFile('os/cpm/build/copy.ihx') },
+      { name: 'LED.COM', hex: readRepositoryFile('os/cpm/samples/led.ihx') },
+      { name: 'DIP.COM', hex: readRepositoryFile('os/cpm/samples/dip.ihx') },
+      { name: 'SEG7.COM', hex: readRepositoryFile('os/cpm/samples/seg7.ihx') },
     ]);
   });
 
@@ -90,9 +93,18 @@ describe('部品の中身', () => {
     expect(CPM_PARTS.texts[0]?.text).toContain('Z80 Lens DOS');
   });
 
-  it('3 つの Intel HEX は、互いに違う（取り違えていない）', () => {
+  it('アセンブリのソースは LED・DIP・SEG7 の順で、リポジトリのファイルそのまま', () => {
+    expect(CPM_PARTS.sources).toEqual([
+      { name: 'LED.ASM', text: readRepositoryFile('os/cpm/samples/LED.ASM') },
+      { name: 'DIP.ASM', text: readRepositoryFile('os/cpm/samples/DIP.ASM') },
+      { name: 'SEG7.ASM', text: readRepositoryFile('os/cpm/samples/SEG7.ASM') },
+    ]);
+  });
+
+  it('6 つの Intel HEX は、互いに違う（取り違えていない）', () => {
     const texts = [CPM_PARTS.osHex, ...CPM_PARTS.programs.map(({ hex }) => hex)];
-    expect(new Set(texts).size).toBe(3);
+    expect(texts).toHaveLength(6);
+    expect(new Set(texts).size).toBe(6);
   });
 });
 
@@ -159,7 +171,7 @@ describe('src/ から os/ と部品への参照', () => {
     expect(allReferences().length).toBeGreaterThan(100);
   });
 
-  it('os/ を指すのは src/roms/cpm/index.ts の、普通の import の 4 つと、src/roms/lrexos/index.ts の 3 つだけ', () => {
+  it('os/ を指すのは src/roms/cpm/index.ts の、普通の import の 10 と、src/roms/lrexos/index.ts の 3 つだけ', () => {
     const found = allReferences()
       .filter(({ file, specifier }) => pointsToOs(file, specifier))
       .map(({ from, specifier, kind, typeOnly }) => ({ from, specifier, kind, typeOnly }));
@@ -169,6 +181,12 @@ describe('src/ から os/ と部品への参照', () => {
         '../../../os/cpm/build/hello.ihx?raw',
         '../../../os/cpm/build/zlos.ihx?raw',
         '../../../os/cpm/disk/README.TXT?raw',
+        '../../../os/cpm/samples/DIP.ASM?raw',
+        '../../../os/cpm/samples/LED.ASM?raw',
+        '../../../os/cpm/samples/SEG7.ASM?raw',
+        '../../../os/cpm/samples/dip.ihx?raw',
+        '../../../os/cpm/samples/led.ihx?raw',
+        '../../../os/cpm/samples/seg7.ihx?raw',
       ].map((specifier) => ({ from: 'roms/cpm/index.ts', specifier, kind: 'import', typeOnly: false })),
       ...[
         '../../../os/lrexos/lrexos.ihx?raw',
@@ -185,8 +203,8 @@ describe('src/ から os/ と部品への参照', () => {
     expect(found).toEqual([{ from: 'ui/cpm-kit-loader.ts', specifier: '../roms/cpm', kind: 'dynamic-import', literal: true }]);
   });
 
-  it('src/roms/cpm/ の中の参照は、os/ の 4 つだけ（ほかの部品を巻き込まない）', () => {
+  it('src/roms/cpm/ の中の参照は、os/ の 10 だけ（ほかの部品を巻き込まない）', () => {
     const inside = allReferences().filter(({ file }) => isInside(CPM_PARTS_DIR, file));
-    expect(inside.map(({ from }) => from)).toEqual(Array.from({ length: 4 }, () => 'roms/cpm/index.ts'));
+    expect(inside.map(({ from }) => from)).toEqual(Array.from({ length: 10 }, () => 'roms/cpm/index.ts'));
   });
 });

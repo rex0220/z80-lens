@@ -9,6 +9,7 @@ import { MEMORY_RANGES, memoryRangesOf } from '../../../src/ui/model/flow-view';
 import { CPM_SPEED_ID, Workbench } from '../../../src/ui/model/workbench';
 import { MESSAGES } from '../../../src/ui/i18n';
 import { FakeClock } from '../../helpers/fake-clock';
+import { INITIAL_DISK_NAMES } from '../../helpers/initial-disk';
 
 // CP/M モードの Workbench（docs/architecture.md S3b-8 (a)）。本物のボード・本物の OS のイメージ・偽の時計で、
 // 起動、Reset、標準モードだけの操作を断ること、解説と図がボードの形から出ることを確かめる。
@@ -66,7 +67,7 @@ describe('作ったとき', () => {
 
   it('A: に初期ディスク、B: に空のディスク', () => {
     const { disk } = created();
-    expect(listFiles(disk(0)).map(({ name }) => name)).toEqual(['COPY.COM', 'HELLO.COM', 'README.TXT']);
+    expect(listFiles(disk(0)).map(({ name }) => name)).toEqual(INITIAL_DISK_NAMES);
     expect(Array.from(disk(0))).toEqual(Array.from(KIT.createInitialDisk()));
     expect(Array.from(disk(1))).toEqual(Array.from(createBlankDisk()));
   });
@@ -86,9 +87,9 @@ describe('作ったとき', () => {
     const second = created();
     first.workbench.typeText('ERA README.TXT\r');
     first.clock.frames(SETTLE_FRAMES);
-    expect(listFiles(first.disk(0)).map(({ name }) => name)).toEqual(['COPY.COM', 'HELLO.COM']);
-    expect(listFiles(second.disk(0)).map(({ name }) => name)).toEqual(['COPY.COM', 'HELLO.COM', 'README.TXT']);
-    expect(listFiles(KIT.createInitialDisk())).toHaveLength(3);
+    expect(listFiles(first.disk(0)).map(({ name }) => name)).toEqual(INITIAL_DISK_NAMES.filter((name) => name !== 'README.TXT'));
+    expect(listFiles(second.disk(0)).map(({ name }) => name)).toEqual(INITIAL_DISK_NAMES);
+    expect(listFiles(KIT.createInitialDisk())).toHaveLength(INITIAL_DISK_NAMES.length);
   });
 
   it('標準モード（部品を渡さない）は、今までどおり', () => {
@@ -117,7 +118,12 @@ describe('動かす', () => {
     const { clock, workbench, tail } = started();
     expect(workbench.typeText('DIR\r').sent).toBe(4);
     clock.frames(SETTLE_FRAMES);
-    expect(tail(2)).toEqual(['A: HELLO    COM : COPY     COM : README   TXT', 'A>']);
+    expect(tail(4)).toEqual([
+      'A: HELLO    COM : COPY     COM : LED      COM : DIP      COM',
+      'A: SEG7     COM : README   TXT : LED      ASM : DIP      ASM',
+      'A: SEG7     ASM',
+      'A>',
+    ]);
     workbench.typeText('HELLO WORLD\r');
     clock.frames(SETTLE_FRAMES);
     expect(tail(4)).toEqual(['Hello from C on Z80 Lens DOS!', 'Arguments: WORLD', '', 'A>']);

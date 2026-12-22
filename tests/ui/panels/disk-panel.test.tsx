@@ -18,6 +18,7 @@ import { isInPast } from '../../../src/ui/model/history-view';
 import { Workbench } from '../../../src/ui/model/workbench';
 import { DiskPanel } from '../../../src/ui/panels/DiskPanel';
 import { FakeClock } from '../../helpers/fake-clock';
+import { INITIAL_DISK_NAMES } from '../../helpers/initial-disk';
 import { langWrapper } from '../../helpers/lang-wrapper';
 
 // 「ディスク」のパネルと、ディスクに保存していない変更があるときの確かめ（docs/architecture.md S3b-8 (b)(c)）。
@@ -308,10 +309,10 @@ describe('ドライブの表示', () => {
   it('A: は初期ディスク。ファイルの名前・バイト数と、個数・空き', () => {
     renderPanel();
     expect(origin('A')).toEqual({ kind: 'initial', text: '初期ディスク' });
-    expect(INITIAL_FILES.map(({ name }) => name)).toEqual(['COPY.COM', 'HELLO.COM', 'README.TXT']);
+    expect(INITIAL_FILES.map(({ name }) => name)).toEqual(INITIAL_DISK_NAMES);
     expect(files('A')).toEqual(EXPECTED_INITIAL_ROWS);
     expect(within(card('A')).getAllByRole('columnheader').map((cell) => cell.textContent)).toEqual(['ファイル', 'バイト数', '保存']);
-    expect(summary('A')).toBe(`3 個のファイル、空き ${INITIAL_FREE_KB} KB`);
+    expect(summary('A')).toBe(`${INITIAL_DISK_NAMES.length} 個のファイル、空き ${INITIAL_FREE_KB} KB`);
     expect(dirtyBadge('A')).toBeNull();
     expect(message('A')).toBeUndefined();
     expect(confirm('A')).toBeNull();
@@ -404,14 +405,14 @@ describe('ディスクの中身が変わったとき', () => {
       clock.frames(SETTLE_FRAMES);
     });
     command('ERA README.TXT');
-    expect(files('A')).toEqual(EXPECTED_INITIAL_ROWS.slice(0, 2));
-    expect(summary('A')).toMatch(/^2 個のファイル、空き \d+ KB$/);
+    expect(files('A')).toEqual(EXPECTED_INITIAL_ROWS.filter(([name]) => name !== 'README.TXT'));
+    expect(summary('A')).toMatch(/^8 個のファイル、空き \d+ KB$/);
     expect(dirtyBadge('A')?.textContent).toBe('変更あり');
     expect(dirtyBadge('A')?.title).toBe('入れてから（保存してから）後に、中身が変わっています。「イメージを保存」で残せます。');
     expect(origin('A')).toEqual({ kind: 'initial', text: '初期ディスク' });
     expect(dirtyBadge('B')).toBeNull();
     command('COPY HELLO.COM B:HI.COM');
-    expect(files('B')).toEqual([['HI.COM', EXPECTED_INITIAL_ROWS[1]![1]]]);
+    expect(files('B')).toEqual([['HI.COM', EXPECTED_INITIAL_ROWS.find(([name]) => name === 'HELLO.COM')![1]]]);
     expect(dirtyBadge('B')?.textContent).toBe('変更あり');
   });
 
@@ -492,7 +493,7 @@ describe('イメージを開く', () => {
       role: 'alert',
       text: `「bad.img」は、ディスクのイメージとして開けません（${size.toLocaleString('en-US')} バイト。開けるのは 256,256 バイトのイメージだけです）。ディスクはそのままです。`,
     });
-    expect(names(0)).toHaveLength(3);
+    expect(names(0)).toEqual(INITIAL_DISK_NAMES);
     expect(origin('A').kind).toBe('initial');
   });
 
@@ -503,7 +504,7 @@ describe('イメージを開く', () => {
     expect(file.reads()).toBe(1);
     expect(message('A')).toMatchObject({ kind: 'error', role: 'alert' });
     expect(message('A')?.text).toContain('「liar.img」は、ディスクのイメージとして開けません（10 バイト。');
-    expect(names(0)).toHaveLength(3);
+    expect(names(0)).toEqual(INITIAL_DISK_NAMES);
   });
 
   it('読めなければ、知らせる', async () => {
@@ -598,7 +599,7 @@ describe('保存していない変更があるディスクを、入れ替える�
   it.each([
     ['A', '空のディスクにする', '空のディスクにしました。', []],
     ['B', '空のディスクにする', '空のディスクにしました。', []],
-    ['A', '初期ディスクに戻す', '初期ディスクに戻しました。', ['COPY.COM', 'HELLO.COM', 'README.TXT']],
+    ['A', '初期ディスクに戻す', '初期ディスクに戻しました。', INITIAL_DISK_NAMES],
   ] as const)('%s: の「%s」も、先に確かめる', (letter, name, done, after) => {
     const { names, workbench } = renderPanel();
     const drive = letter === 'A' ? 0 : 1;
@@ -629,7 +630,7 @@ describe('保存していない変更があるディスクを、入れ替える�
     expect(message('A')?.text).toBe('空のディスクにしました。');
     fireEvent.click(button('A', '初期ディスクに戻す'));
     expect(confirm('A')).toBeNull();
-    expect(names(0)).toHaveLength(3);
+    expect(names(0)).toEqual(INITIAL_DISK_NAMES);
     expect(origin('A')).toEqual({ kind: 'initial', text: '初期ディスク' });
     expect(message('A')?.text).toBe('初期ディスクに戻しました。');
     expect(workbench.getSnapshot().disks.map(({ dirty }) => dirty)).toEqual([false, false]);
@@ -647,7 +648,7 @@ describe('保存していない変更があるディスクを、入れ替える�
     expect(message('A')).toBeUndefined();
     fireEvent.click(button('A', '初期ディスクに戻す'));
     fireEvent.click(within(confirm('A')!).getByRole('button', { name: '入れ替える' }));
-    expect(names(0)).toEqual(['COPY.COM', 'HELLO.COM', 'README.TXT']);
+    expect(names(0)).toEqual(INITIAL_DISK_NAMES);
     expect(message('A')?.text).toBe('初期ディスクに戻しました。');
   });
 
@@ -692,7 +693,7 @@ describe('ファイルを入れる', () => {
     expect(origin('B')).toEqual({ kind: 'blank', text: '空のディスク' });
     expect(confirm('B')).toBeNull();
     expect(message('A')).toBeUndefined();
-    expect(names(0)).toHaveLength(3);
+    expect(names(0)).toEqual(INITIAL_DISK_NAMES);
   });
 
   it('同じ名前のファイルは置き換える（確かめない）', async () => {
@@ -700,7 +701,7 @@ describe('ファイルを入れる', () => {
     const file = fileOf('readme.txt', bytesOf('new'));
     await choose('A', 'file', file);
     expect(message('A')).toEqual({ kind: 'done', role: 'status', text: 'README.TXT を置き換えました。' });
-    expect(names(0)).toEqual(['COPY.COM', 'HELLO.COM', 'README.TXT']);
+    expect(names(0)).toEqual(INITIAL_DISK_NAMES);
     await choose('A', 'file', file);
     expect(file.reads()).toBe(2);
     expect(input('A', 'file').value).toBe('');
@@ -737,7 +738,7 @@ describe('ファイルを入れる', () => {
       role: 'alert',
       text: '「big.bin」は入りません（ディスクの空きが足りません）。ディスクはそのままです。',
     });
-    expect(names(0)).toHaveLength(3);
+    expect(names(0)).toEqual(INITIAL_DISK_NAMES);
     expect(dirtyBadge('A')).toBeNull();
   });
 
@@ -784,7 +785,7 @@ describe('イメージを保存する', () => {
     expect(saved).toHaveLength(1);
     expect(saved[0]?.name).toBe('z80-lens-a.img');
     expect(saved[0]?.bytes).toHaveLength(DISK_IMAGE_SIZE);
-    expect(listFiles(saved[0]!.bytes).map(({ name }) => name)).toEqual(['COPY.COM', 'HELLO.COM', 'MINE.TXT', 'README.TXT']);
+    expect(listFiles(saved[0]!.bytes).map(({ name }) => name)).toEqual([...INITIAL_DISK_NAMES, 'MINE.TXT'].sort());
     expect(message('A')).toEqual({ kind: 'done', role: 'status', text: '「z80-lens-a.img」のダウンロードを始めました。' });
     expect(dirtyBadge('A')).toBeNull();
     expect(origin('A')).toEqual({ kind: 'image', text: 'z80-lens-a.img' });
@@ -917,7 +918,7 @@ describe('履歴の過去の位置', () => {
         expect(item.disabled).toBe(!item.hasAttribute('data-disk-save-file'));
       }
     }
-    expect(saveButtons('A')).toHaveLength(3);
+    expect(saveButtons('A')).toHaveLength(INITIAL_DISK_NAMES.length);
     expect(saveButtons('B')).toHaveLength(1);
     expect(files('A')).toEqual(EXPECTED_INITIAL_ROWS);
     expect(files('B')).toEqual([['MINE.TXT', '128']]);
@@ -1197,7 +1198,7 @@ describe('イメージを読んでいるあいだに、ディスクが変わっ�
     expect(dirtyBadge('A')).not.toBeNull();
     await slow.finish();
     // 黙って入れ替えない。
-    expect(names(0)).toEqual(['COPY.COM', 'HELLO.COM']);
+    expect(names(0)).toEqual(INITIAL_DISK_NAMES.filter((name) => name !== 'README.TXT'));
     expect(origin('A').kind).toBe('initial');
     expect(message('A')).toBeUndefined();
     const dialog = confirm('A')!;
@@ -1206,7 +1207,7 @@ describe('イメージを読んでいるあいだに、ディスクが変わっ�
 
     fireEvent.click(within(dialog).getByRole('button', { name: 'やめる' }));
     expect(confirm('A')).toBeNull();
-    expect(names(0)).toEqual(['COPY.COM', 'HELLO.COM']);
+    expect(names(0)).toEqual(INITIAL_DISK_NAMES.filter((name) => name !== 'README.TXT'));
     expect(dirtyBadge('A')).not.toBeNull();
     expect(message('A')).toBeUndefined();
     expect(slow.file.reads()).toBe(1);
@@ -1711,11 +1712,9 @@ describe('ファイルを 1 つずつ保存する（S3c-5）', () => {
       'バイト数',
       '保存',
     ]);
-    expect(saveButtons('A').map((item) => [item.textContent, item.getAttribute('aria-label'), item.disabled])).toEqual([
-      ['保存', 'COPY.COM を保存', false],
-      ['保存', 'HELLO.COM を保存', false],
-      ['保存', 'README.TXT を保存', false],
-    ]);
+    expect(saveButtons('A').map((item) => [item.textContent, item.getAttribute('aria-label'), item.disabled])).toEqual(
+      INITIAL_DISK_NAMES.map((name) => ['保存', `${name} を保存`, false]),
+    );
     expect(saveButton('A', 'README.TXT').title).toBe(
       'このファイルを、ディスクにあるままダウンロードします（128 バイトの倍数。最後のレコードの詰め物も、そのまま）。ディスクは変わりません。',
     );
@@ -1883,11 +1882,9 @@ describe('ファイルを 1 つずつ保存する（S3c-5）', () => {
 
   it('英語の表示', () => {
     const { saved } = renderPanel('en');
-    expect(saveButtons('A').map((item) => [item.textContent, item.getAttribute('aria-label')])).toEqual([
-      ['Save', 'Save COPY.COM'],
-      ['Save', 'Save HELLO.COM'],
-      ['Save', 'Save README.TXT'],
-    ]);
+    expect(saveButtons('A').map((item) => [item.textContent, item.getAttribute('aria-label')])).toEqual(
+      INITIAL_DISK_NAMES.map((name) => ['Save', `Save ${name}`]),
+    );
     expect(saveButton('A', 'README.TXT').title).toBe(
       'Downloads this file as it is on the disk (a multiple of 128 bytes; any padding in the last record is kept). The disk is not changed.',
     );

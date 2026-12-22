@@ -8,6 +8,7 @@ import { buildCpmKit } from '../../../src/ui/model/cpm-kit';
 import { Workbench } from '../../../src/ui/model/workbench';
 import type { CpmStartFile } from '../../../src/ui/model/workbench';
 import { FakeClock } from '../../helpers/fake-clock';
+import { INITIAL_DISK_NAMES } from '../../helpers/initial-disk';
 
 // 「CP/M へ送る…」の Workbench の側（docs/architecture.md S3c-3 (b)(c)）: ボードに載せないアセンブル
 // （`assembleCom`）と、初期ディスクにファイルを足して始める CP/M モード（`cpmFiles`）。
@@ -373,13 +374,13 @@ describe('cpmFiles: 作ったとき', () => {
   it('A: の初期ディスクに、ファイルを足して始める', async () => {
     const data = await comBytes(HELLO);
     const { workbench, names } = cpm([{ name: 'PROG.COM', data }]);
-    expect(names(0)).toEqual(['COPY.COM', 'HELLO.COM', 'PROG.COM', 'README.TXT']);
+    expect(names(0)).toEqual([...INITIAL_DISK_NAMES, 'PROG.COM'].sort());
     const stored = readFile(workbench.readDisk(0), 'PROG.COM');
     expect(stored?.length).toBe(128);
     expect(Array.from(stored?.subarray(0, data.length) ?? [])).toEqual(Array.from(data));
     expect(Array.from(stored?.subarray(data.length) ?? []).every((byte) => byte === DISK_PADDING_BYTE)).toBe(true);
     // 部品の初期ディスクは、変えていない。B: は空のまま。
-    expect(listFiles(KIT.createInitialDisk()).map(({ name }) => name)).toEqual(['COPY.COM', 'HELLO.COM', 'README.TXT']);
+    expect(listFiles(KIT.createInitialDisk()).map(({ name }) => name)).toEqual(INITIAL_DISK_NAMES);
     expect(Array.from(workbench.readDisk(1))).toEqual(Array.from(createBlankDisk()));
   });
 
@@ -414,7 +415,7 @@ describe('cpmFiles: 作ったとき', () => {
 
   it('同じ名前のファイルは、置き換える', () => {
     const { workbench, names, snapshot } = cpm([{ name: 'HELLO.COM', data: Uint8Array.from([0xC9, 0x76]) }]);
-    expect(names(0)).toEqual(['COPY.COM', 'HELLO.COM', 'README.TXT']);
+    expect(names(0)).toEqual(INITIAL_DISK_NAMES);
     const stored = readFile(workbench.readDisk(0), 'HELLO.COM');
     expect(stored?.length).toBe(128);
     expect([stored?.[0], stored?.[1]]).toEqual([0xC9, 0x76]);
@@ -426,7 +427,7 @@ describe('cpmFiles: 作ったとき', () => {
       { name: 'TWO.COM', data: Uint8Array.from([0xC9]) },
       { name: 'ONE.COM', data: Uint8Array.from([0xC9]) },
     ]);
-    expect(names(0)).toEqual(['COPY.COM', 'HELLO.COM', 'ONE.COM', 'README.TXT', 'TWO.COM']);
+    expect(names(0)).toEqual([...INITIAL_DISK_NAMES, 'ONE.COM', 'TWO.COM'].sort());
     expect(snapshot().disks[0]?.origin).toEqual({ kind: 'initial', added: ['TWO.COM', 'ONE.COM'] });
   });
 
@@ -445,7 +446,7 @@ describe('cpmFiles: 作ったとき', () => {
   it('渡さない・空の並びなら、今までと同じ（素の初期ディスク。ブレークポイントも無い）', () => {
     for (const files of [undefined, []]) {
       const { names, snapshot } = cpm(files);
-      expect(names(0)).toEqual(['COPY.COM', 'HELLO.COM', 'README.TXT']);
+      expect(names(0)).toEqual(INITIAL_DISK_NAMES);
       expect(snapshot().disks[0]?.origin).toEqual({ kind: 'initial' });
       expect(snapshot().disks[0]?.origin).not.toHaveProperty('added');
       expect(snapshot().disks[0]?.dirty).toBe(false);
@@ -518,7 +519,7 @@ describe('cpmFiles: その後の操作', () => {
   it('「初期ディスクに戻す」は、素の初期ディスクにする（足したファイルも消える）', () => {
     const { workbench, names, snapshot } = cpm([{ name: 'PROG.COM', data: Uint8Array.from([0xC9]) }]);
     expect(workbench.resetDisk(0, 'initial')).toBe(true);
-    expect(names(0)).toEqual(['COPY.COM', 'HELLO.COM', 'README.TXT']);
+    expect(names(0)).toEqual(INITIAL_DISK_NAMES);
     expect(snapshot().disks[0]?.origin).toEqual({ kind: 'initial' });
     expect(snapshot().disks[0]?.dirty).toBe(false);
   });

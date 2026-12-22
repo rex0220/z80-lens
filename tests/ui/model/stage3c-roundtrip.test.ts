@@ -11,6 +11,7 @@ import { buildCpmKit } from '../../../src/ui/model/cpm-kit';
 import { buildExplainBand } from '../../../src/ui/model/explain-text';
 import { Workbench } from '../../../src/ui/model/workbench';
 import { FakeClock } from '../../helpers/fake-clock';
+import { INITIAL_DISK_NAMES } from '../../helpers/initial-disk';
 
 // Stage 3c の往復（要件の完了条件。docs/architecture.md S3c-7）: 標準モードのエディタのソースをアセンブルして
 // `.COM` にし、CP/M モードの A: に入れて実行し、プログラムが作ったファイルを取り出す。途中の `CALL 0x0005` で、
@@ -266,7 +267,7 @@ describe('エディタのソース → .COM → CP/M モードで実行 → で�
     const lowered = SOURCE.replace('"OUT     TXT"', '"out     txt"');
     const { cpm, command, dispose } = await ranProgram(lowered);
     const names = (): string[] => listFiles(cpm.readDisk(0)).map(({ name }) => name);
-    expect(names()).toEqual(['COPY.COM', 'HELLO.COM', 'PROG.COM', 'README.TXT', 'out.txt']);
+    expect(names()).toEqual([...INITIAL_DISK_NAMES, 'PROG.COM', 'out.txt'].sort());
 
     // 打った名前は、CCP が大文字にする: `OUT.TXT` を探して、見つからない。
     expect(command('TYPE out.txt').slice(-3)).toEqual(['A>TYPE out.txt', 'No file', 'A>']);
@@ -275,13 +276,18 @@ describe('エディタのソース → .COM → CP/M モードで実行 → で�
     expect(names()).toContain('out.txt');
 
     // DIR の一覧には、ディレクトリにあるままの文字で出る。
-    const listed = command('DIR').slice(-4);
+    const listed = command('DIR').slice(-5);
     expect(listed[0]).toBe('A>DIR');
-    expect(listed[3]).toBe('A>');
-    expect(`${listed[1]} : ${listed[2]}`.split(' : ').map((item) => item.replace(/^A: /, ''))).toContain('out      txt');
+    expect(listed[4]).toBe('A>');
+    expect(listed.slice(1, 4).join(' : ').split(' : ').map((item) => item.replace(/^A: /, ''))).toContain('out      txt');
     // ワイルドカードは、どの文字にも合う。
     expect(command('DIR ???.TXT').slice(-3)).toEqual(['A>DIR ???.TXT', 'No file', 'A>']);
-    expect(command('DIR ???.???').slice(-3)).toEqual(['A>DIR ???.???', 'A: out      txt', 'A>']);
+    expect(command('DIR ???.???').slice(-4)).toEqual([
+      'A>DIR ???.???',
+      'A: LED      COM : DIP      COM : LED      ASM : DIP      ASM',
+      'A: out      txt',
+      'A>',
+    ]);
 
     // ERA *.* は、確かめてから、小文字の名前のファイルも消す。
     expect(command('ERA *.*').at(-1)).toBe('ALL (Y/N)?');
@@ -320,6 +326,63 @@ describe('エディタのソース → .COM → CP/M モードで実行 → で�
     const band = buildExplainBand({ lastStep, cpu, running, speedId, mode }, MESSAGES.ja.explain);
     expect(band.kind).toBe('explained');
     expect(band.kind === 'explained' && band.lines.values.some((line) => line.startsWith('BDOS'))).toBe(false);
+  });
+});
+
+describe('初期ディスクのサンプル（CS-3）: 取り出したソース → 標準モードのエディタ → .COM → CP/M モード', () => {
+  it.each(['LED', 'DIP', 'SEG7'])('A: から取り出した %s.ASM を貼って組み立てると、A: の .COM と同じバイト列', async (name) => {
+    const cpm = new Workbench({ clock: new FakeClock(), assembler: createAsm80Adapter(), cpm: KIT });
+    const source = String.fromCharCode(...(cpm.readDiskFile(0, `${name}.ASM`) ?? []));
+    expect(source).toContain(`${name}.COM - `);
+    const standard = new Workbench({ clock: new FakeClock(), assembler: createAsm80Adapter() });
+    standard.setSource(source);
+    const outcome = await standard.assembleCom();
+    const image = outcome.status === 'assembled' ? comImageOf(outcome.segments) : undefined;
+    if (image === undefined || !image.ok) {
+      throw new Error(`The source cannot be sent: ${JSON.stringify(outcome)}`);
+    }
+    const stored = Array.from(cpm.readDiskFile(0, `${name}.COM`) ?? []);
+    expect(Array.from(image.bytes)).toEqual(stored.slice(0, image.bytes.length));
+    expect(stored.slice(image.bytes.length).every((byte) => byte === 0x1A)).toBe(true);
+    standard.dispose();
+    cpm.dispose();
+  });
+
+  it('直した LED.ASM を LED の名前で送ると、A: の LED.COM と入れ替わって動く（os/cpm の README に書いた手順）', async () => {
+    for (const path of OS_README_PATHS) {
+      const line = readmeLineWith(path, '`SEG7.COM`');
+      expect(line, path).toContain('`LED.ASM`');
+      expect(line, path).toContain('`LED`');
+    }
+    const clock = new FakeClock();
+    const assembler = createAsm80Adapter();
+    const first = new Workbench({ clock, assembler, cpm: KIT });
+    const source = String.fromCharCode(...(first.readDiskFile(0, 'LED.ASM') ?? []));
+    first.dispose();
+    const changed = source.replace('Counting on the LEDs.', 'Changed.').replace('COUNT:  DB   0', 'COUNT:  DB   0xA5');
+    expect(changed).not.toBe(source);
+    const standard = new Workbench({ clock, assembler });
+    standard.setSource(changed);
+    const outcome = await standard.assembleCom();
+    const image = outcome.status === 'assembled' ? comImageOf(outcome.segments) : undefined;
+    const name = comFileNameOf('LED');
+    if (image === undefined || !image.ok || !name.ok) {
+      throw new Error(`The source cannot be sent: ${JSON.stringify(outcome)}`);
+    }
+    const cpm = new Workbench({ clock, assembler, cpm: KIT, cpmFiles: [{ name: name.fileName, data: image.bytes }] });
+    expect(listFiles(cpm.readDisk(0)).map((file) => file.name)).toEqual(INITIAL_DISK_NAMES);
+    cpm.toggleBreakpoint(0x0100);
+    cpm.run();
+    clock.frames(SETTLE_FRAMES);
+    cpm.typeText('LED\r');
+    clock.frames(5);
+    expect(cpm.getSnapshot().terminal.lines.at(-1)).toBe('Changed. Press Enter to stop.');
+    expect(cpm.board.leds.value).toBeGreaterThanOrEqual(0xA5);
+    cpm.typeText('\r');
+    clock.frames(SETTLE_FRAMES);
+    expect(cpm.getSnapshot().terminal.lines.slice(-2)).toEqual(['Changed. Press Enter to stop.', 'A>']);
+    standard.dispose();
+    cpm.dispose();
   });
 });
 
