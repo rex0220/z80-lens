@@ -138,7 +138,11 @@ export function App({
           >
             <div className="flex flex-wrap items-baseline gap-x-3">
               <h1 className="m-0 text-xl font-bold">Z80 Lens</h1>
-              <p className="m-0 text-sm text-muted">See inside every instruction.</p>
+              {/*
+                1 画面の並びになる幅の始めのほう（80〜90rem）では、副題を出さない。サンプル・HEX・並び・モード・言語を
+                題と同じ 1 行に収めて、下の区画の高さを減らさないため（docs/architecture.md S4b-40）。
+              */}
+              <p className="m-0 text-sm text-muted xl:max-[90rem]:hidden">See inside every instruction.</p>
             </div>
             <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
               <SampleSelect

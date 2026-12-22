@@ -95,6 +95,14 @@ describe.each(MODES)('操作の帯の骨組み（%s）', (mode) => {
     expect(within(part('title')).getByRole('heading', { level: 1 }).textContent).toBe('Z80 Lens');
   });
 
+  it('副題は、標準モードの、1 画面の並びの幅の始めのほう（80〜90rem）だけ、出さない（S4b-40）', async () => {
+    await renderMode(mode);
+    const tagline = within(part('title')).getByText('See inside every instruction.');
+    // 題の部分に置くものがいちばん多いのは、標準モード（「Intel HEX を開く…」）。ほかのモードは、1 行に収まる。
+    const hiding = classes(tagline).filter((name) => /hidden|sr-only/.test(name));
+    expect(hiding).toEqual(mode === 'standard' ? ['xl:max-[90rem]:hidden'] : []);
+  });
+
   it('残す部分に入っているのは、実行の行と履歴の行だけ', async () => {
     await renderMode(mode);
     const bar = part('bar');
