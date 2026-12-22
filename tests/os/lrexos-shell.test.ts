@@ -1,8 +1,9 @@
 // LrexOS（os/lrexos/）の起動・シェル・外部コマンドを、lrexos モードのボードで動かす（docs/architecture.md S4b-3 (e)）。
 // 要件: Stage 4b の Z-05・TST-03（取り込んだ成果物だけで動く）。期待する出力は、LrexOS のテスト（tests/z80/）と
-// 操作マニュアルのとおり。
+// 操作マニュアルのとおり。サンプルアプリ（S4b-38）は、1 本に 1 つずつ動かす（細かい場合分けは、LrexOS の側のテストが見る）。
 import { describe, expect, it } from 'vitest';
-import { consoleWaitAddress, LrexosMachine, lrexosKit, PROMPT } from './lrexos-machine';
+import { runBatch } from '../../src/core';
+import { consoleWaitAddress, lf, LrexosMachine, lrexosKit, PROMPT } from './lrexos-machine';
 
 /** 起動の表示（LrexOS の docs/architecture.md の 3.7）。`storage` は HostFS の状態。 */
 function banner(storage: string): string {
@@ -72,12 +73,16 @@ describe('シェルと外部コマンド', () => {
     expect(run(machine, 'help')).toBe(`${HELP}${PROMPT}`);
   });
 
-  it('ls /bin（初期 FS の外部コマンドが、名前の順に並ぶ）', () => {
-    expect(run(machine, 'ls /bin')).toBe(`cat  cp  grep  head  hello  hexdump  ls  mkdir  rm  uname  wc\n${PROMPT}`);
+  it('ls /bin（初期 FS の外部コマンド 11 本とサンプルアプリ 4 本が、名前の順に並ぶ）', () => {
+    expect(run(machine, 'ls /bin')).toBe(
+      `cat  cp  grep  guess  head  hello  hexdump  led  ls  memo  mkdir  primes  rm  uname  wc\n${PROMPT}`,
+    );
   });
 
   it('cat /home/readme.txt（初期 FS の案内）', () => {
-    expect(run(machine, 'cat /home/readme.txt')).toBe(`Welcome to LrexOS.\nType "help" to see the commands.\n${PROMPT}`);
+    expect(run(machine, 'cat /home/readme.txt')).toBe(
+      `Welcome to LrexOS.\nType "help" to see the commands.\nTry the samples: led, guess, memo, primes\n${PROMPT}`,
+    );
   });
 
   it('hello（引数なし・あり）', () => {
@@ -85,8 +90,8 @@ describe('シェルと外部コマンド', () => {
     expect(run(machine, 'hello a b')).toBe(`Hello from a C application!\na\nb\n${PROMPT}`);
   });
 
-  it('wc（行・語・バイトの数。案内は 2 行・9 語・52 バイト）', () => {
-    expect(run(machine, 'wc /home/readme.txt')).toBe(`      2       9      52 /home/readme.txt\n${PROMPT}`);
+  it('wc（行・語・バイトの数。案内は 3 行・16 語・94 バイト）', () => {
+    expect(run(machine, 'wc /home/readme.txt')).toBe(`      3      16      94 /home/readme.txt\n${PROMPT}`);
   });
 
   it('パイプ（ls -1 /bin | grep he）', () => {
@@ -95,5 +100,66 @@ describe('シェルと外部コマンド', () => {
 
   it('無いコマンドは、誤りを出してシェルに戻る', () => {
     expect(run(machine, 'nosuch')).toBe(`nosuch: No such file or directory\n${PROMPT}`);
+  });
+});
+
+describe('サンプルアプリ（S4b-38。LrexOS の docs/syscall.md の 8.1）', () => {
+  it('led: 案内の文の後、LED が 0 から 1 つずつ進む。Ctrl+C で戻り、LED は最後の値のまま', () => {
+    const machine = new LrexosMachine();
+    machine.run();
+    const { board } = machine;
+    board.uart.receive(Array.from('led\r', (character) => character.charCodeAt(0)));
+    // 1 つ進むのに約 507,000 T ステート（4 MHz で約 0.13 秒）。5 になるまで走らせて、変わった値を集める
+    const seen = [board.leds.value];
+    let output = '';
+    for (let spent = 0; spent < 10_000_000 && board.leds.value < 5; ) {
+      spent += runBatch(board, { maxTStates: 10_000 }).tStates;
+      output += String.fromCharCode(...board.uart.takeOutput());
+      if (board.leds.value !== seen.at(-1)) {
+        seen.push(board.leds.value);
+      }
+    }
+    expect(seen).toEqual([0, 1, 2, 3, 4, 5]);
+    expect(lf(output)).toBe('led\nCounting on the LEDs. Press Ctrl-C to stop.\n');
+    board.uart.sendBreak();
+    expect(machine.run()).toBe(`^C\n${PROMPT}`);
+    expect(board.leds.value).toBe(5);
+    expect(machine.fs?.handles()).toEqual([]);
+  });
+
+  it('guess: 200 を、8 回の質問で当てる。尋ねている数と、当てた数が LED に出る', () => {
+    const machine = new LrexosMachine();
+    machine.run();
+    expect(run(machine, 'guess')).toBe(
+      'Think of a number from 0 to 255. I will find it in 8 questions.\n' +
+        'Answer y (yes) or n (no), and press Enter.\nIs it 128 or more? ',
+    );
+    const asked = [128, 192, 224, 208, 200, 204, 202, 201];
+    asked.forEach((number, index) => {
+      expect(machine.board.leds.value).toBe(number);
+      const next = asked[index + 1];
+      expect(run(machine, number <= 200 ? 'y' : 'n')).toBe(
+        next === undefined ? `Your number is 200.\n${PROMPT}` : `Is it ${next} or more? `,
+      );
+    });
+    expect(machine.board.leds.value).toBe(200);
+  });
+
+  it('memo: 無いときの案内、追記。Reset の後も残る', () => {
+    const machine = new LrexosMachine();
+    machine.run();
+    expect(run(machine, 'memo')).toBe(`No memos yet. Try: memo buy milk\n${PROMPT}`);
+    expect(run(machine, 'memo buy milk')).toBe(PROMPT);
+    machine.reset();
+    machine.run();
+    expect(run(machine, 'memo call Alice at 3')).toBe(PROMPT);
+    expect(run(machine, 'memo')).toBe(`buy milk\ncall Alice at 3\n${PROMPT}`);
+  });
+
+  it('primes: 1000 までの 168 個を、パイプで wc に渡す', () => {
+    const machine = new LrexosMachine();
+    machine.run();
+    expect(run(machine, 'primes 10')).toBe(`2\n3\n5\n7\n${PROMPT}`);
+    expect(run(machine, 'primes 1000 | wc')).toBe(`    168     168     643\n${PROMPT}`);
   });
 });

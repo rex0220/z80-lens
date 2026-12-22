@@ -152,7 +152,7 @@ TEXT:   DB   "Hello from the editor!",0x0D,0x0A,"$"
 
 ## LrexOS モード
 
-ヘッダーの **LrexOS** を押して（または `?mode=lrexos` を付けてページを開いて）、**Run** を押します。ターミナルに `LrexOS v0.5.0` と、プロンプト `lrex:/$` が出ます。`help`（コマンドの一覧が出ます）や `ls /bin` と打ってみてください。LrexOS は、C（SDCC）で書いた、小さな Unix ライクな OS です。シェルは、リダイレクト（`>`）とパイプ（`|`）を使えます。Z80 Lens とは別のプロジェクトで、MIT License です。ソースと操作マニュアルは、[LrexOS のリポジトリ](https://github.com/rex0220/lrexos) にあります。Z80 Lens が使うビルド済みのファイルと、その版・もとのコミットは、[`os/lrexos/`](./os/lrexos/) にあります。
+ヘッダーの **LrexOS** を押して（または `?mode=lrexos` を付けてページを開いて）、**Run** を押します。ターミナルに `LrexOS v0.5.0` と、プロンプト `lrex:/$` が出ます。`help`（コマンドの一覧が出ます）や `ls /bin` と打ってみてください。すぐに試せる、小さなサンプルが 4 本あります。`led` は、<kbd>Ctrl</kbd>+<kbd>C</kbd> を押すまで、LED で数を数えます。`guess` は、思い浮かべた数（0〜255）を、8 回の質問で当てます。`memo buy milk` は、`/home/memo.txt` に 1 行足します（`memo` だけなら、メモを出します）。`primes 1000 | wc` は、1000 までの素数の個数を数えます。LrexOS は、C（SDCC）で書いた、小さな Unix ライクな OS です。シェルは、リダイレクト（`>`）とパイプ（`|`）を使えます。Z80 Lens とは別のプロジェクトで、MIT License です。ソースと操作マニュアルは、[LrexOS のリポジトリ](https://github.com/rex0220/lrexos) にあります。Z80 Lens が使うビルド済みのファイルと、その版・もとのコミットは、[`os/lrexos/`](./os/lrexos/) にあります。
 
 | 部品 | アドレス・ポート |
 | :--- | :--- |

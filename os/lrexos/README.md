@@ -7,7 +7,7 @@ The built files of **LrexOS**, the small Unix-like OS that runs in the LrexOS mo
 | | |
 | :--- | :--- |
 | LrexOS version | 0.5.0 |
-| LrexOS commit | `1eefbd9bce1321a2a58e3320be1500a929343ae5` |
+| LrexOS commit | `b7ab6d2600c21e15a10d8595ac529d4c73e629c1` |
 | Built with | SDCC 4.6.0 (`make dist` in the LrexOS repository) |
 
 | File | Contents |
@@ -40,7 +40,7 @@ The built files of **LrexOS**, the small Unix-like OS that runs in the LrexOS mo
 Z80 Lens の LrexOS モードで動く、小さな Unix ライクな OS **LrexOS** の、ビルド済みのファイルです。ソース・ビルドの方法・操作マニュアルは、LrexOS のリポジトリにあります: <https://github.com/rex0220/lrexos>。
 
 - 版: 0.5.0
-- コミット: `1eefbd9bce1321a2a58e3320be1500a929343ae5`
+- コミット: `b7ab6d2600c21e15a10d8595ac529d4c73e629c1`
 - ビルド: SDCC 4.6.0（LrexOS のリポジトリの `make dist`）
 - ファイル: OS のイメージ（`lrexos.ihx`）、記号の一覧（`lrexos.noi`）、初期 FS（`rootfs.json`。ファイルのパネルの **初期 FS に戻す** で、これに戻ります）、ライセンス（`LICENSE`。MIT。サイトでは `lrexos-LICENSE.txt`）、マニフェスト（`manifest.json`。名前・版・コミット・SDCC の版と、各ファイルの大きさと SHA-256）。
 

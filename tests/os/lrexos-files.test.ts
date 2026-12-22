@@ -80,8 +80,25 @@ describe('Import / Export の往復', () => {
     const second = new LrexosMachine({ hostFs: fs });
     boot(second);
     expect(run(second, 'cat /home/d/r.txt')).toBe(`round trip\n${PROMPT}`);
-    expect(run(second, 'wc /home/readme.txt')).toBe(`      2       9      52 /home/readme.txt\n${PROMPT}`);
+    expect(run(second, 'wc /home/readme.txt')).toBe(`      3      16      94 /home/readme.txt\n${PROMPT}`);
     expect(Array.from(fs.exportImage())).toEqual(Array.from(exported));
+  });
+
+  it('memo で書いたメモが、Export → 初期 FS → Import で戻る（S4b-38）', () => {
+    const machine = new LrexosMachine();
+    boot(machine);
+    expect(run(machine, 'memo buy milk')).toBe(PROMPT);
+    const exported = hostFs(machine).exportImage();
+
+    expect(hostFs(machine).importImage(lrexosKit().createInitialImage())).toEqual({ ok: true });
+    machine.reset();
+    boot(machine);
+    expect(run(machine, 'memo')).toBe(`No memos yet. Try: memo buy milk\n${PROMPT}`);
+
+    expect(hostFs(machine).importImage(exported)).toEqual({ ok: true });
+    machine.reset();
+    boot(machine);
+    expect(run(machine, 'memo')).toBe(`buy milk\n${PROMPT}`);
   });
 
   it('つないだサービスに Import すると、Reset が要る。Reset の後、新しい木で起動する', () => {
