@@ -110,6 +110,16 @@ function carriesOnlyOthers(transfer: DataTransfer | undefined): boolean {
 }
 
 /**
+ * 開いているダイアログ（使い方の案内）の中か、その背景に来た出来事か。背景（後ろのページを覆う幕）に来たものは、
+ * ダイアログの要素そのものに届く。`target` が文字の節のこともあるので、親の要素で見る。
+ */
+function insideOpenDialog(event: Event): boolean {
+  const { target } = event;
+  const element = target instanceof Element ? target : target instanceof Node ? target.parentElement : null;
+  return element !== null && element.closest('dialog[open]') !== null;
+}
+
+/**
  * `target`（ページでは `window`）に落とされたファイルを受ける。戻り値を呼ぶと、受けるのをやめる。
  *
  * ファイルを運んでいるときだけ、ブラウザの既定の動き（ファイルを開く）を止め、中の部品へは伝えない
@@ -117,6 +127,9 @@ function carriesOnlyOthers(transfer: DataTransfer | undefined): boolean {
  * ページのどこに落としても、Intel HEX の読み込みにする）。
  * 中の部品より先に受けるので、捕まえる段階（capture）で受ける。文字などを運んでいるときは何もしない
  * （エディタへの文字のドロップは、今までどおり）。
+ *
+ * 使い方の案内を開いているあいだは、後ろの画面を操作できないので、案内の中と背景に来たファイルは受けない
+ * （ブラウザがファイルを開くのは止める。docs/architecture.md HL-3 (g)）。
  */
 export function listenForFileDrop(target: EventTarget, handlers: FileDropHandlers): () => void {
   // 中の要素に入るたびに dragenter、出るたびに dragleave が来る。数えて、0 になったら運び終わり
@@ -136,6 +149,9 @@ export function listenForFileDrop(target: EventTarget, handlers: FileDropHandler
     }
     event.preventDefault();
     event.stopPropagation();
+    if (insideOpenDialog(event)) {
+      return;
+    }
     setDepth(depth + 1);
   };
   const over = (event: Event): void => {
@@ -147,7 +163,8 @@ export function listenForFileDrop(target: EventTarget, handlers: FileDropHandler
     event.preventDefault();
     event.stopPropagation();
     try {
-      transfer.dropEffect = 'copy';
+      // 案内の中では、既定の動きは止めたまま、「落とせない」と見せる（落としても、`drop` は来ない）。
+      transfer.dropEffect = insideOpenDialog(event) ? 'none' : 'copy';
     } catch {
       // 書けない（凍結した合成の出来事）。既定の動きは止めたので、落とせる場所のまま。
     }
@@ -159,6 +176,10 @@ export function listenForFileDrop(target: EventTarget, handlers: FileDropHandler
       return;
     }
     event.stopPropagation();
+    // 案内に入ったときに数えていないので、出たときも数えない。
+    if (insideOpenDialog(event)) {
+      return;
+    }
     setDepth(depth - 1);
   };
   const drop = (event: Event): void => {
@@ -169,6 +190,9 @@ export function listenForFileDrop(target: EventTarget, handlers: FileDropHandler
     event.preventDefault();
     event.stopPropagation();
     setDepth(0);
+    if (insideOpenDialog(event)) {
+      return;
+    }
     handlers.onDrop(listOf(() => (transfer as { readonly files?: unknown }).files, hexFileOf));
   };
 

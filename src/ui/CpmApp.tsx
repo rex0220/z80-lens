@@ -77,6 +77,8 @@ interface CpmAppProps {
    * 止めず、ほかの OS のモードへは切り替えない。
    */
   readonly modeSwitch?: ModeSwitchControl | undefined;
+  /** ヘッダーの最後（言語の切り替えの後ろ）に置く、使い方の案内のボタン（docs/architecture.md HL-3 (a)）。無ければ、置かない。 */
+  readonly helpControl?: ReactNode;
   /** モードについての知らせ（部品を読めなかったときなど）。ヘッダーの下に出す。 */
   readonly modeNotice?: ReactNode;
 }
@@ -100,6 +102,7 @@ export function CpmApp({
   startupHref,
   sent,
   modeSwitch,
+  helpControl,
   modeNotice,
 }: CpmAppProps) {
   const snapshot = useWorkbench(workbench);
@@ -234,6 +237,7 @@ export function CpmApp({
                 onSelect={switching.select}
               />
               <LangToggle />
+              {helpControl}
             </div>
           </div>
           <ControlPanel workbench={workbench} snapshot={snapshot} />

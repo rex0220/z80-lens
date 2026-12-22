@@ -1,10 +1,18 @@
 import { describe, expect, it } from 'vitest';
 import { HELP_TEXTS } from '../../../src/ui/i18n/help';
 import { LANGS } from '../../../src/ui/i18n';
-import { HELP_SCREEN_ROWS, HELP_TABS, helpLinks, parseHelpText } from '../../../src/ui/model/help';
+import {
+  HELP_SCREEN_ROWS,
+  HELP_TABS,
+  INITIAL_HELP_VIEW,
+  helpLinks,
+  helpTop,
+  parseHelpText,
+} from '../../../src/ui/model/help';
+import type { HelpView } from '../../../src/ui/model/help';
 import type { BoardMode } from '../../../src/ui/model/layout';
 
-// 使い方の案内の、文によらない決まり（docs/architecture.md HL-3 (d)(f)）。
+// 使い方の案内の、文によらない決まり（docs/architecture.md HL-3 (a)(d)(f)）。
 
 const MODES: readonly BoardMode[] = ['standard', 'cpm', 'lrexos'];
 
@@ -66,6 +74,21 @@ describe('タブと行', () => {
     // どの行も、どれかのモードで出す（使わない文を残さない）。
     const shown = new Set(MODES.flatMap((mode) => HELP_SCREEN_ROWS[mode]));
     expect([...shown].sort()).toEqual(Object.keys(HELP_TEXTS.ja.screen.rows).sort());
+  });
+});
+
+describe('案内の状態', () => {
+  it('初めは閉じていて、「はじめに」。読んでいた所は無い', () => {
+    expect(INITIAL_HELP_VIEW).toEqual({ open: false, tab: 'start', place: undefined });
+    expect(helpTop(INITIAL_HELP_VIEW, 'standard', 'ja')).toBe(0);
+  });
+
+  it('モード・言語・タブが、閉じた時と同じときだけ、読んでいた所から', () => {
+    const view: HelpView = { open: true, tab: 'keys', place: { mode: 'cpm', lang: 'ja', tab: 'keys', top: 120 } };
+    expect(helpTop(view, 'cpm', 'ja')).toBe(120);
+    expect(helpTop(view, 'lrexos', 'ja')).toBe(0);
+    expect(helpTop(view, 'cpm', 'en')).toBe(0);
+    expect(helpTop({ ...view, tab: 'start' }, 'cpm', 'ja')).toBe(0);
   });
 });
 

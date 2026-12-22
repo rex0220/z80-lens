@@ -458,6 +458,7 @@ export default defineConfig({
             },
             { name: 'asm80', test: packages('@asm80') },
             { name: 'tiny-basic', test: new RegExp(`${SEP}src${SEP}roms${SEP}basic${SEP}`) },
+            { name: 'help', test: new RegExp(`${SEP}src${SEP}ui${SEP}i18n${SEP}help-`) },
           ],
         },
       },

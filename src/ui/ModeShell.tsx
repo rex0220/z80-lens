@@ -7,10 +7,12 @@ import { LrexosApp } from './LrexosApp';
 import type { Lang } from './i18n';
 import { DEFAULT_COM_NAME } from './model/com-image';
 import type { ComProgram, SentProgram } from './model/com-image';
+import { INITIAL_HELP_VIEW } from './model/help';
 import { recheckFiles, seeFiles } from './model/mode-switch';
 import type { ModeSwitchControl, OsMode, SwitchLoss } from './model/mode-switch';
 import { loadSample, wouldLoseEdits } from './model/sample-choice';
 import type { CpmStartFile, Workbench } from './model/workbench';
+import { HelpButton } from './panels/HelpButton';
 import { ModeNotice } from './panels/ModeNotice';
 import { ModeToggle } from './panels/ModeToggle';
 import type { ModeNoticeKind } from './url-mode';
@@ -177,6 +179,9 @@ function lossOf(view: View): { readonly loss: SwitchLoss; readonly revision: num
  * - 「CP/M へ送る…」（docs/architecture.md S3c-3）: ソースのパネルが作ったプログラムを、A: に入れた状態で
  *   CP/M モードへ入る（入り方は「CP/M」のボタンと同じ）。名前の欄の値は、ここで覚える（ページを開いているあいだ）
  *
+ * - 使い方の案内（docs/architecture.md HL-3 (a)）: 開いているか・選んでいるタブ・読んでいた所を、ここで覚え、
+ *   `?` のボタンを、出している画面に渡す（モードを切り替えて画面を作り直しても、続きから読める）
+ *
  * モードは、URL に書き戻さず、ブラウザにも覚えない。
  */
 export function ModeShell({
@@ -205,6 +210,7 @@ export function ModeShell({
   const [comName, setComName] = useState(DEFAULT_COM_NAME);
   const [switching, setSwitchingView] = useState<Switching>(IDLE);
   const [modeNotice, setModeNotice] = useState(initialModeNotice);
+  const [help, setHelp] = useState(INITIAL_HELP_VIEW);
   // 出している画面と、切り替えの状態。続けて押されたときに、描き直しを待たずに見る（描くための state は、その写し）。
   const current = useRef(view);
   const switchingNow = useRef<Switching>(IDLE);
@@ -458,6 +464,8 @@ export function ModeShell({
   const notice =
     modeNotice === undefined ? null : <ModeNotice kind={modeNotice} onDismiss={() => setModeNotice(undefined)} />;
   const loadingTarget = switching.kind === 'loading' ? switching.target : undefined;
+  // この部品を描き直した時にだけ、新しくなる。連続実行中に、画面がフレームごとに描き直されても、案内は描き直されない。
+  const helpControl = <HelpButton mode={view.mode} view={help} onChange={setHelp} />;
 
   if (view.mode !== 'standard') {
     const confirming = switching.kind === 'confirming' ? switching : undefined;
@@ -487,6 +495,7 @@ export function ModeShell({
           startupHref={view.startupHref}
           sent={view.sent}
           modeSwitch={modeSwitch}
+          helpControl={helpControl}
           modeNotice={notice}
         />
       );
@@ -499,6 +508,7 @@ export function ModeShell({
         onLeave={leaveMode}
         startupHref={view.startupHref}
         modeSwitch={modeSwitch}
+        helpControl={helpControl}
         modeNotice={notice}
         siteBase={siteBase}
       />
@@ -525,6 +535,7 @@ export function ModeShell({
           }}
         />
       }
+      helpControl={helpControl}
       comSend={{
         name: comName,
         onNameChange: setComName,

@@ -523,6 +523,76 @@ describe('listenForFileDrop', () => {
     expect(h.reached).toEqual(['drop']);
   });
 
+  describe('使い方の案内を開いているあいだ（docs/architecture.md HL-3 (g)）', () => {
+    /** ページの中に、開いたダイアログを足す。 */
+    function withDialog(): Harness & { readonly dialog: HTMLDialogElement; readonly text: Text } {
+      const h = harness();
+      const dialog = document.createElement('dialog');
+      const box = document.createElement('p');
+      const text = document.createTextNode('text');
+      box.append(text);
+      dialog.append(box);
+      h.inner.parentElement?.append(dialog);
+      dialog.showModal();
+      return { ...h, dialog, text };
+    }
+
+    /** 出来事を送る先: 背景（ダイアログの要素そのもの）、中の要素、中の文字の節。 */
+    const targets = [
+      ['背景', (h: ReturnType<typeof withDialog>) => h.dialog],
+      ['中の要素', (h: ReturnType<typeof withDialog>) => h.dialog.firstElementChild!],
+      ['中の文字', (h: ReturnType<typeof withDialog>) => h.text],
+    ] as const;
+
+    it.each(targets)('%s に来たファイルは、受けない（ブラウザがファイルを開くのは止め、落とせないと見せる）', (_label, pick) => {
+      const h = withDialog();
+      const target = pick(h);
+      const enter = dragEvent('dragenter', FILES);
+      const over = dragEvent('dragover', FILES);
+      over.dataTransfer.dropEffect = 'copy';
+      const leave = dragEvent('dragleave', FILES);
+      const drop = dragEvent('drop', FILES, [file('a.ihx')]);
+      for (const event of [enter, over, leave, drop]) {
+        target.dispatchEvent(event);
+      }
+      expect([enter, over, drop].map((event) => event.defaultPrevented)).toEqual([true, true, true]);
+      expect(over.dataTransfer.dropEffect).toBe('none');
+      expect(h.dragging).toEqual([]);
+      expect(h.drops).toEqual([]);
+    });
+
+    it('閉じれば、今までどおり受ける（案内の中の出入りを、数に残さない）', () => {
+      const h = withDialog();
+      h.dialog.dispatchEvent(dragEvent('dragenter', FILES));
+      h.dialog.close();
+      h.inner.dispatchEvent(dragEvent('dragenter', FILES));
+      expect(h.dragging).toEqual([true]);
+      h.inner.dispatchEvent(dragEvent('dragleave', FILES));
+      expect(h.dragging).toEqual([true, false]);
+      h.inner.dispatchEvent(dragEvent('drop', FILES, [file('a.ihx')]));
+      expect(h.drops).toEqual([['a.ihx']]);
+    });
+
+    it('運んでいる途中で案内が開いていても、枠を残さない', () => {
+      const h = withDialog();
+      // 案内の外で始まったもの（開く前に入った）。案内の中の出入りでは減らさず、落とすと消す。
+      h.inner.dispatchEvent(dragEvent('dragenter', FILES));
+      h.dialog.dispatchEvent(dragEvent('dragenter', FILES));
+      h.dialog.dispatchEvent(dragEvent('dragleave', FILES));
+      expect(h.dragging).toEqual([true]);
+      h.dialog.dispatchEvent(dragEvent('drop', FILES, [file('a.ihx')]));
+      expect(h.dragging).toEqual([true, false]);
+      expect(h.drops).toEqual([]);
+    });
+
+    it('文字を運んでいるときは、案内の中でも、何もしない', () => {
+      const h = withDialog();
+      const over = dragEvent('dragover', ['text/plain']);
+      h.dialog.dispatchEvent(over);
+      expect(over.defaultPrevented).toBe(false);
+    });
+  });
+
   it('やめると、受けない', () => {
     const h = harness();
     h.stop();

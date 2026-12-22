@@ -60,6 +60,8 @@ interface AppProps {
   readonly onLangChange?: ((lang: Lang) => void) | undefined;
   /** ヘッダーに置く、ボードのモードの切り替え（docs/architecture.md S3b-8 (b)）。無ければ、置かない。 */
   readonly modeControl?: ReactNode;
+  /** ヘッダーの最後（言語の切り替えの後ろ）に置く、使い方の案内のボタン（docs/architecture.md HL-3 (a)）。無ければ、置かない。 */
+  readonly helpControl?: ReactNode;
   /** ヘッダーの下に置く、モードについての知らせの帯。無ければ、置かない。 */
   readonly modeNotice?: ReactNode;
   /** ソースのパネルの「CP/M へ送る…」のつなぎ（docs/architecture.md S3c-3）。無ければ、ボタンを置かない。 */
@@ -76,6 +78,7 @@ export function App({
   startupPendingSampleId,
   onLangChange,
   modeControl,
+  helpControl,
   modeNotice,
   comSend,
 }: AppProps) {
@@ -157,6 +160,7 @@ export function App({
               <LayoutSelect mode="standard" choice={layoutChoice} onChoose={chooseLayout} />
               {modeControl}
               <LangToggle />
+              {helpControl}
             </div>
           </div>
           <ControlPanel workbench={workbench} snapshot={snapshot} />

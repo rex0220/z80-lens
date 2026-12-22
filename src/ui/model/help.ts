@@ -52,6 +52,32 @@ export const HELP_SCREEN_ROWS: Readonly<Record<BoardMode, readonly HelpScreenRow
   ],
 } satisfies Record<BoardMode, readonly HelpScreenRowId[]>);
 
+/** 閉じた時に読んでいた所。 */
+export interface HelpPlace {
+  readonly mode: BoardMode;
+  readonly lang: Lang;
+  readonly tab: HelpTabId;
+  /** 中身の、上からのスクロールの量（px）。 */
+  readonly top: number;
+}
+
+/** 案内の状態。ModeShell が、ページを開いているあいだだけ持つ（docs/architecture.md HL-3 (a)）。 */
+export interface HelpView {
+  readonly open: boolean;
+  /** 選んでいるタブ（閉じても残る）。 */
+  readonly tab: HelpTabId;
+  readonly place: HelpPlace | undefined;
+}
+
+/** 初めの状態。 */
+export const INITIAL_HELP_VIEW: HelpView = Object.freeze({ open: false, tab: 'start', place: undefined });
+
+/** 開いた時の、中身のスクロールの位置。モード・言語・タブのどれかが閉じた時と違えば、中身も違うので、頭から。 */
+export function helpTop(view: HelpView, mode: BoardMode, lang: Lang): number {
+  const { place, tab } = view;
+  return place !== undefined && place.mode === mode && place.lang === lang && place.tab === tab ? place.top : 0;
+}
+
 /** 文の部品。`name` は画面にある名前、`code` は打つ文字と画面に出る文字、`key` はキー。 */
 export interface HelpPart {
   readonly kind: 'text' | 'name' | 'code' | 'key';

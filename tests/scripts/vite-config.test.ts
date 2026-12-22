@@ -155,8 +155,8 @@ describe('LrexOS の著作権の表示（dist/lrexos-LICENSE.txt。docs/architec
 });
 
 describe('まとまりの分け方', () => {
-  it('4 つのまとまり', async () => {
-    expect((await groups()).map((group) => group.name)).toEqual(['react', 'codemirror', 'asm80', 'tiny-basic']);
+  it('5 つのまとまり', async () => {
+    expect((await groups()).map((group) => group.name)).toEqual(['react', 'codemirror', 'asm80', 'tiny-basic', 'help']);
   });
 
   it.each([
@@ -173,9 +173,12 @@ describe('まとまりの分け方', () => {
     ['/p/node_modules/@asm80/core/asm.js', 'asm80'],
     ['/p/src/roms/basic/tiny-basic.ts', 'tiny-basic'],
     ['/p/src/roms/basic/index.ts', 'tiny-basic'],
+    ['/p/src/ui/i18n/help-ja.ts', 'help'],
+    ['/p/src/ui/i18n/help-en.ts', 'help'],
     // Windows の区切り
     ['C:\\p\\node_modules\\react-dom\\index.js', 'react'],
     ['C:\\p\\src\\roms\\basic\\tiny-basic.ts', 'tiny-basic'],
+    ['C:\\p\\src\\ui\\i18n\\help-ja.ts', 'help'],
   ])('%s → %s', async (id, name) => {
     expect(groupOf(await groups(), id)).toBe(name);
   });
@@ -191,6 +194,10 @@ describe('まとまりの分け方', () => {
     '/p/node_modules/schedulers/index.js',
     '/p/node_modules/@asm80x/core/asm.js',
     '/p/src/roms/basic-extra/x.ts',
+    // 案内の文だけを分ける（形と引き方・決まり・画面は、アプリのまとまり）
+    '/p/src/ui/i18n/help.ts',
+    '/p/src/ui/model/help.ts',
+    '/p/src/ui/panels/HelpDialog.tsx',
   ])('%s はアプリのまとまり（どのグループにも入らない）', async (id) => {
     expect(groupOf(await groups(), id)).toBeUndefined();
   });

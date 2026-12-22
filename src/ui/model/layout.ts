@@ -388,23 +388,24 @@ export function gridLines(span: Span): string {
 }
 
 /**
- * 切り替えの行で、キーを押したときに選ぶ置き場所。左右の矢印は、隣へ（端では、反対の端へ回る）。
- * `Home` / `End` は、初めと終わり。ほかのキーと、区画に無い置き場所は `undefined`。
+ * 切り替えの行（タブの並び）で、キーを押したときに選ぶもの。左右の矢印は、隣へ（端では、反対の端へ回る）。
+ * `Home` / `End` は、初めと終わり。ほかのキーと、並びに無いものは `undefined`。
+ * パネルの置き場所と、使い方の案内のタブ（docs/architecture.md HL-3 (d)）で使う。
  */
-export function tabKeyTarget(slots: readonly SlotId[], current: SlotId, key: string): SlotId | undefined {
-  const index = slots.indexOf(current);
+export function tabKeyTarget<T extends string>(tabs: readonly T[], current: T, key: string): T | undefined {
+  const index = tabs.indexOf(current);
   if (index < 0) {
     return undefined;
   }
   switch (key) {
     case 'ArrowRight':
-      return slots[(index + 1) % slots.length];
+      return tabs[(index + 1) % tabs.length];
     case 'ArrowLeft':
-      return slots[(index + slots.length - 1) % slots.length];
+      return tabs[(index + tabs.length - 1) % tabs.length];
     case 'Home':
-      return slots[0];
+      return tabs[0];
     case 'End':
-      return slots[slots.length - 1];
+      return tabs[tabs.length - 1];
     default:
       return undefined;
   }

@@ -52,6 +52,8 @@ interface LrexosAppProps {
   readonly startupHref?: string | undefined;
   /** モードの切り替えの状態と要求（CpmApp と同じ）。 */
   readonly modeSwitch?: ModeSwitchControl | undefined;
+  /** ヘッダーの最後（言語の切り替えの後ろ）に置く、使い方の案内のボタン（docs/architecture.md HL-3 (a)）。無ければ、置かない。 */
+  readonly helpControl?: ReactNode;
   /** モードについての知らせ。ヘッダーの下に出す。 */
   readonly modeNotice?: ReactNode;
   /** サイトの置き場所（`import.meta.env.BASE_URL`。著作権の表示へのリンクに使う）。既定は `/`。 */
@@ -76,6 +78,7 @@ export function LrexosApp({
   onLeave,
   startupHref,
   modeSwitch,
+  helpControl,
   modeNotice,
   siteBase = '/',
 }: LrexosAppProps) {
@@ -235,6 +238,7 @@ export function LrexosApp({
                 onSelect={switching.select}
               />
               <LangToggle />
+              {helpControl}
             </div>
           </div>
           <ControlPanel workbench={workbench} snapshot={snapshot} />
