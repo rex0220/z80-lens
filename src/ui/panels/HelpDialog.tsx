@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef } from 'react';
-import type { KeyboardEvent } from 'react';
+import type { KeyboardEvent, PointerEvent } from 'react';
 import type { Lang } from '../i18n';
 import { HELP_TEXTS } from '../i18n/help';
 import type { HelpRow, HelpSection, HelpTabId, HelpTexts } from '../i18n/help';
@@ -14,11 +14,13 @@ import type { BoardMode } from '../model/layout';
 
 /**
  * ダイアログそのもの。大きさは中身によらない（タブを替えても変わらない）。余白と枠は付けず、中の箱が全体を覆う
- * （背景のクリックは、この要素に届くので、中のクリックと間違えないように）。
+ * （この要素の四角の外が、背景になる）。
  */
 const DIALOG_CLASS =
   'm-auto h-[min(44rem,calc(100dvh-2rem))] max-h-none w-[min(56rem,calc(100vw-2rem))] max-w-none bg-transparent p-0 text-ink backdrop:bg-canvas/80';
-const BOX_CLASS = 'flex h-full flex-col overflow-hidden rounded-lg border border-line bg-panel text-sm leading-relaxed';
+/** 中の箱。ふつうは、はみ出さない（中身だけがスクロールする）。とても低い画面では、箱ごとスクロールする。 */
+const BOX_CLASS =
+  'flex h-full flex-col overflow-x-hidden overflow-y-auto overscroll-contain rounded-lg border border-line bg-panel text-sm leading-relaxed';
 
 const TAB_CLASS = 'rounded px-2.5 py-1 font-semibold whitespace-nowrap';
 const TAB_SELECTED_CLASS = 'bg-raised text-ink shadow-[inset_0_-2px_0_var(--color-accent)]';
@@ -125,28 +127,33 @@ function HelpStart({ start, mode }: { readonly start: HelpTexts['start']; readon
   );
 }
 
-/** 「キー操作」: 3 列の表。幅 40rem より狭ければ、1 行の 3 つの欄を縦に積む。 */
+/**
+ * 「キー操作」: 3 列の表。幅 40rem より狭ければ、1 行の 3 つの欄を縦に積む。`display` を変えると、表として
+ * 読み上げないブラウザがあるので、`role` を書く。列の見出しは、積んだときは見せないが、読み上げには残す。
+ */
 function HelpKeys({ keys }: { readonly keys: HelpTexts['keys'] }) {
   const cell = 'py-1 pr-3 align-top max-sm:block max-sm:p-0';
   return (
-    <table className="w-full border-collapse max-sm:block">
-      <thead className="text-left text-muted max-sm:hidden">
-        <tr>
-          <th className="py-1 pr-3 font-semibold">{keys.columns.where}</th>
-          <th className="py-1 pr-3 font-semibold">{keys.columns.key}</th>
-          <th className="py-1 font-semibold">{keys.columns.action}</th>
+    <table role="table" className="w-full border-collapse max-sm:block">
+      <thead role="rowgroup" className="text-left text-muted max-sm:sr-only">
+        <tr role="row">
+          {[keys.columns.where, keys.columns.key, keys.columns.action].map((name) => (
+            <th key={name} role="columnheader" scope="col" className="py-1 pr-3 font-semibold">
+              {name}
+            </th>
+          ))}
         </tr>
       </thead>
-      <tbody className="max-sm:block">
+      <tbody role="rowgroup" className="max-sm:block">
         {keys.rows.map(({ where, key, action }) => (
-          <tr key={`${where} ${key}`} className="border-t border-raised max-sm:block max-sm:py-1.5">
-            <td className={cell}>
+          <tr key={`${where} ${key}`} role="row" className="border-t border-raised max-sm:block max-sm:py-1.5">
+            <td role="cell" className={cell}>
               <HelpText text={where} />
             </td>
-            <td className={cell}>
+            <td role="cell" className={cell}>
               <HelpText text={key} />
             </td>
-            <td className={cell}>
+            <td role="cell" className={cell}>
               <HelpText text={action} />
             </td>
           </tr>
@@ -192,8 +199,17 @@ interface HelpDialogProps {
   /** 開いた時の、中身のスクロールの位置（px）。後から変えても、動かさない。 */
   readonly startTop: number;
   readonly onTabChange: (tab: HelpTabId) => void;
-  /** 閉じた後に呼ぶ（×・「閉じる」・背景・Escape のどれでも）。`top` は、閉じた時のスクロールの位置。 */
+  /** 閉じたら、すぐに 1 回だけ呼ぶ（×・「閉じる」・背景・Escape のどれでも）。`top` は、その時のスクロールの位置。 */
   readonly onClose: (top: number) => void;
+}
+
+/**
+ * ポインターが、ダイアログの四角の外（背景）にあるか。`target` では見分けない: 指とペンでは、離した出来事が、
+ * 離した所ではなく、押した所の要素に届く。
+ */
+function isOutside(event: PointerEvent<HTMLDialogElement>): boolean {
+  const { left, right, top, bottom } = event.currentTarget.getBoundingClientRect();
+  return event.clientX < left || event.clientX >= right || event.clientY < top || event.clientY >= bottom;
 }
 
 /** 使い方の案内のダイアログ。描かれたら開く。閉じたら `onClose` を呼ぶので、親が外す。 */
@@ -207,6 +223,7 @@ export function HelpDialog({ mode, lang, tab, startTop, onTabChange, onClose }: 
   const top = useRef(startTop);
   // ポインターを押した所も、離した所も、背景だったか。
   const onBackdrop = useRef(false);
+  const finished = useRef(false);
 
   useEffect(() => {
     const element = dialog.current;
@@ -221,7 +238,18 @@ export function HelpDialog({ mode, lang, tab, startTop, onTabChange, onClose }: 
     }
   }, []);
 
-  const close = (): void => dialog.current?.close();
+  /**
+   * 閉じて、その場で親に知らせる。ブラウザの `close` の出来事は、閉じた後の別の仕事として届く。それを待つと、
+   * その間にモードが切り替わったときに、親の状態は開いたままなので、新しい画面で案内がまた開く。
+   */
+  const finish = (): void => {
+    if (finished.current) {
+      return;
+    }
+    finished.current = true;
+    dialog.current?.close();
+    onClose(top.current);
+  };
   const select = (next: HelpTabId): void => {
     if (next !== tab) {
       top.current = 0;
@@ -246,22 +274,24 @@ export function HelpDialog({ mode, lang, tab, startTop, onTabChange, onClose }: 
       ref={dialog}
       aria-labelledby={`${id}title`}
       className={DIALOG_CLASS}
-      onClose={() => onClose(top.current)}
+      // Escape。続けて押したときなど、`cancel` を出さずに閉じるブラウザがあるので、`close` でも受ける。
+      onCancel={finish}
+      onClose={finish}
       onPointerDown={(event) => {
-        onBackdrop.current = event.target === event.currentTarget;
+        onBackdrop.current = isOutside(event);
       }}
       onPointerUp={(event) => {
-        onBackdrop.current &&= event.target === event.currentTarget;
+        onBackdrop.current &&= isOutside(event);
       }}
       onClick={(event) => {
         // 中で押して外で離したクリック（文字を選んだときなど）も、この要素に届く。押した所と離した所で見分ける。
         if (event.target === event.currentTarget && onBackdrop.current) {
-          close();
+          finish();
         }
       }}
     >
       <div className={BOX_CLASS}>
-        <div className="flex items-center justify-between gap-3 py-2 pr-3 pl-4">
+        <div className="flex shrink-0 items-center justify-between gap-3 py-2 pr-3 pl-4">
           <h2 id={`${id}title`} className="m-0 text-base font-bold">
             {texts.titles[mode]}
           </h2>
@@ -269,7 +299,7 @@ export function HelpDialog({ mode, lang, tab, startTop, onTabChange, onClose }: 
             type="button"
             aria-label={texts.close}
             title={texts.close}
-            onClick={close}
+            onClick={finish}
             className="size-7.5 shrink-0 rounded text-lg leading-none text-muted hover:bg-raised hover:text-ink"
           >
             ×
@@ -292,7 +322,11 @@ export function HelpDialog({ mode, lang, tab, startTop, onTabChange, onClose }: 
                 aria-selected={selected}
                 aria-controls={`${id}panel`}
                 tabIndex={selected ? 0 : -1}
-                onClick={() => select(value)}
+                onClick={(event) => {
+                  select(value);
+                  // クリックでボタンにフォーカスが移らないブラウザでも、続けて ← → で替えられるように。
+                  event.currentTarget.focus();
+                }}
                 onKeyDown={(event) => onTabKeyDown(event, value)}
                 className={`${TAB_CLASS} ${selected ? TAB_SELECTED_CLASS : TAB_IDLE_CLASS}`}
               >
@@ -314,7 +348,7 @@ export function HelpDialog({ mode, lang, tab, startTop, onTabChange, onClose }: 
               top.current = event.currentTarget.scrollTop;
             }
           }}
-          className="min-h-0 flex-1 overflow-auto overscroll-contain px-4 py-3 focus-visible:-outline-offset-2!"
+          className="relative min-h-32 flex-1 overflow-auto overscroll-contain px-4 py-3 focus-visible:-outline-offset-2!"
         >
           <HelpContent texts={texts} mode={mode} tab={tab} />
         </div>
@@ -327,7 +361,7 @@ export function HelpDialog({ mode, lang, tab, startTop, onTabChange, onClose }: 
               </a>
             ))}
           </div>
-          <button type="button" onClick={close} className="ml-auto rounded border border-line px-3 py-1 hover:bg-raised">
+          <button type="button" onClick={finish} className="ml-auto rounded border border-line px-3 py-1 hover:bg-raised">
             {texts.close}
           </button>
         </div>

@@ -19,6 +19,17 @@ export function shapeOf(value: unknown, path = ''): string[] {
   return [`${path}: ${typeof value}`];
 }
 
+/** 文の葉（関数は除く）を、パスから引ける形にしたもの。 */
+export function stringsByPath(value: unknown, path = ''): ReadonlyMap<string, string> {
+  if (typeof value === 'string') {
+    return new Map([[path, value]]);
+  }
+  if (typeof value === 'object' && value !== null) {
+    return new Map(Object.entries(value).flatMap(([key, child]) => [...stringsByPath(child, `${path}.${key}`)]));
+  }
+  return new Map();
+}
+
 /** 文の葉（関数は除く）。 */
 export function stringsOf(value: unknown): string[] {
   if (typeof value === 'string') {

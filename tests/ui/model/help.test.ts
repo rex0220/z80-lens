@@ -10,7 +10,8 @@ import {
   parseHelpText,
 } from '../../../src/ui/model/help';
 import type { HelpView } from '../../../src/ui/model/help';
-import type { BoardMode } from '../../../src/ui/model/layout';
+import { MODE_SLOTS } from '../../../src/ui/model/layout';
+import type { BoardMode, SlotId } from '../../../src/ui/model/layout';
 
 // 使い方の案内の、文によらない決まり（docs/architecture.md HL-3 (a)(d)(f)）。
 
@@ -59,19 +60,29 @@ describe('タブと行', () => {
     }
   });
 
-  it.each(MODES)('%s: 「画面の見かた」の行は、重ならない', (mode) => {
-    expect(new Set(HELP_SCREEN_ROWS[mode]).size).toBe(HELP_SCREEN_ROWS[mode].length);
+  it('「画面の見かた」の行と、並べる順（HL-4 (c)）', () => {
+    const last = ['status', 'layout'];
+    const cpu = ['explain', 'flags', 'registers'];
+    const code = ['disassembly', 'memory', 'stack'];
+    expect(HELP_SCREEN_ROWS).toEqual({
+      standard: [...cpu, 'source', ...code, 'terminal', 'devices', 'screen', ...last],
+      cpm: [...cpu, 'terminal', 'disk', ...code, 'devices', ...last],
+      lrexos: [...cpu, 'terminal', 'files', ...code, 'devices', ...last],
+    });
   });
 
-  it('モードによって出す行と、どのモードでも出す行', () => {
-    const only = Object.fromEntries(
-      MODES.map((mode) => [
-        mode,
-        HELP_SCREEN_ROWS[mode].filter((row) => MODES.every((other) => other === mode || !HELP_SCREEN_ROWS[other].includes(row))),
-      ]),
-    );
-    expect(only).toEqual({ standard: ['source', 'screen'], cpm: ['disk'], lrexos: ['files'] });
-    // どの行も、どれかのモードで出す（使わない文を残さない）。
+  it.each(MODES)('%s: 画面にあるパネルのすべてに、行がある', (mode) => {
+    // CPU のパネルは、フラグとレジスタの 2 行。OS のモードのソースは、標準モードへ戻る案内だけなので、行を作らない。
+    const rowsOf = (slot: SlotId): readonly string[] => {
+      if (slot === 'cpu') {
+        return ['flags', 'registers'];
+      }
+      return slot === 'source' && mode !== 'standard' ? [] : [slot];
+    };
+    expect([...HELP_SCREEN_ROWS[mode]].sort()).toEqual([...MODE_SLOTS[mode].flatMap(rowsOf), 'status', 'layout'].sort());
+  });
+
+  it('どの行も、どれかのモードで出す（使わない文を残さない）', () => {
     const shown = new Set(MODES.flatMap((mode) => HELP_SCREEN_ROWS[mode]));
     expect([...shown].sort()).toEqual(Object.keys(HELP_TEXTS.ja.screen.rows).sort());
   });

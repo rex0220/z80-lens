@@ -27,11 +27,11 @@ export const helpEn: HelpTexts = {
   start: {
     intro: {
       standard:
-        'Watch the Z80 CPU work, one instruction at a time. The board starts with a sample that counts on the LEDs. Try these steps in order.',
+        'Watch the Z80 CPU work, one instruction at a time. The board usually starts with the LED counter sample. Try these steps in order.',
       cpm:
-        'CP/M is an operating system from the 1970s that you use by typing. Here, a small CP/M 2.2 compatible system runs on the Z80.',
+        'CP/M is an operating system from the 1970s that you use by typing. Here, a small CP/M 2.2 compatible system runs on the Z80. Each time you close this help, click the terminal before you type.',
       lrexos:
-        'LrexOS is a small Unix-like operating system that runs on the Z80. You type commands to run programs and make files.',
+        'LrexOS is a small Unix-like operating system that runs on the Z80. You type commands to run programs and make files. Each time you close this help, click the terminal before you type.',
     },
     steps: {
       standard: [
@@ -48,7 +48,7 @@ export const helpEn: HelpTexts = {
         {
           action: 'Press [Run]',
           result:
-            'The program keeps running. The [LED] panel in [Devices] counts in binary. Change how fast with [Speed].',
+            'The program keeps running. The [LED] panel (under the [Devices] tab in a wide window) counts in binary. [Speed] sets the speed.',
         },
         {
           action: 'Press [Pause]',
@@ -56,7 +56,7 @@ export const helpEn: HelpTexts = {
         },
         {
           action: 'Choose another program in [Sample]',
-          result: 'It is loaded at once. Press [Step] or [Run] to try it from the beginning.',
+          result: 'Press [Step] or [Run] to try it from the beginning. If you have changed the source, you are asked first.',
         },
         {
           action: 'Change the [Source] and press [Assemble]',
@@ -73,7 +73,7 @@ export const helpEn: HelpTexts = {
         },
         {
           action: 'Type `LED` and press {Enter}',
-          result: 'The [LED] panel in [Devices] counts. Press {Enter} again to stop and return to `A>`.',
+          result: 'The [LED] panel (under the [Devices] tab in a wide window) counts. To stop, go back to the terminal, click it and press {Enter} again. You return to `A>`.',
         },
         {
           action: 'Press [Pause], then press [Step] a few times',
@@ -94,20 +94,20 @@ export const helpEn: HelpTexts = {
           result: 'Answer 8 questions with `y` or `n`, and it finds your number.',
         },
         {
-          action: 'Type `echo Hello > /home/hello.txt`, then type `cat /home/hello.txt`',
+          action: 'Type `echo Hello > /home/hello.txt` and press {Enter}, then type `cat /home/hello.txt` and press {Enter} (if a file with that name already exists, its contents are lost, so use another name)',
           result:
             'The first command makes a file, and the second shows its text, `Hello`. You also find the file in the [Files] panel, under `home`.',
         },
         {
           action: 'Press [Pause], then press [Export] in [Files]',
-          result: 'All the files are saved to your computer as one file. Next time, bring them back with [Import…].',
+          result: 'All the files are downloaded to your computer as one file. Next time, bring them back with [Import…].',
         },
       ],
     },
     notes: [
       'Close this help to try a step. When you open it again, you can read on from the same place.',
       'In a wide window, some panels are behind tabs. If you cannot find a panel, click the tab with its name.',
-      'To see how to start another mode, switch with [Standard], [CP/M] or [LrexOS] at the top right, then open this help.',
+      'To see how to start another mode, switch with [Standard], [CP/M] or [LrexOS] at the top of the page, then open this help.',
     ],
   },
 
@@ -122,12 +122,12 @@ export const helpEn: HelpTexts = {
       flags: {
         name: '[Flags]',
         text:
-          'Marks about the result. For example, `Z` becomes 1 when the result is 0. Point at a flag to see its meaning.',
+          'Flags describe the result of an operation. For example, `Z` becomes 1 when the result is 0. Point at a flag to see its meaning.',
       },
       registers: {
         name: '[Registers]',
         text:
-          'The places inside the CPU that hold values. The ones the last instruction changed are colored. `PC` is the address of the next instruction.',
+          'The places inside the CPU that hold values. Registers changed by the last instruction are colored. `PC` is the address of the next instruction.',
       },
       source: { name: '[Source]', text: 'Where you write a program. [Assemble] loads it onto the board.' },
       disassembly: {
@@ -169,10 +169,10 @@ export const helpEn: HelpTexts = {
             name: 'The history slider',
             text: 'Moves to the point where you drag it. [Go to latest] returns to the newest point.',
           },
-          { name: 'After going back', text: 'Press [Step] or [Run] to go forward again from there.' },
+          { name: 'After going back', text: 'Press [Step] or [Run] to go forward again from there. Until you reach the newest point, this only replays the record, so you cannot type in the terminal.' },
         ],
         note:
-          'You can go back over the last 10,000 instructions (500,000 in LrexOS mode). [Reset] clears the history. The contents of the disks (CP/M) and the files (LrexOS) do not go back.',
+          'You can go back over the last 10,000 instructions (500,000 in LrexOS mode). Pressing [Reset] or turning off [Record history] clears the history. The contents of the disks (CP/M) and the files (LrexOS) do not go back.',
       },
       {
         heading: 'Stop',
@@ -180,7 +180,7 @@ export const helpEn: HelpTexts = {
           {
             name: 'Breakpoint',
             text:
-              'Click a line number in [Source], or the left end of a row in [Disassembly]. After you press [Run], the board stops just before that instruction. Click again to remove it.',
+              'Click the left end of a row in [Disassembly] (or, in Standard mode, a line number in [Source]). After you press [Run], the board stops just before that instruction. If you set it on the instruction where the board is now, the board stops the next time it gets there. Click again to remove it.',
           },
           {
             name: '[Watchpoints]',
@@ -199,7 +199,7 @@ export const helpEn: HelpTexts = {
           {
             name: '[Search]',
             text:
-              'Finds a point in the history, such as "when did this address change?". Choose a condition and press [Find previous] or [Find next] to go there.',
+              'Finds a point in the history, such as "when did the CPU write to this address?". Choose a condition and press [Find previous] or [Find next] to go there.',
           },
         ],
       },
@@ -230,19 +230,19 @@ export const helpEn: HelpTexts = {
           {
             name: 'Disks (CP/M)',
             text:
-              'Lost when you switch modes, or close or reload the page. Keep them with [Save image], and bring them back with [Open image…].',
+              'Lost when you switch modes, or close or reload the page. Keep them with [Save image] (A: and B: are saved separately), and bring them back with [Open image…].',
           },
           {
             name: 'Files (LrexOS)',
             text:
-              'Lost when you switch modes, or close or reload the page. Keep them with [Export], and bring them back with [Import…].',
+              'Lost when you switch modes, or close or reload the page. Press [Pause], keep them with [Export], and bring them back with [Import…].',
           },
           {
             name: 'The board and its history',
             text: 'Lost when you switch modes, or close or reload the page. They cannot be saved.',
           },
         ],
-        note: 'The browser remembers the display language and the [Layout].',
+        note: 'Before you close the page, check that the saved file is on your computer. The browser remembers the display language and the [Layout].',
       },
     ],
   },

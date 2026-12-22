@@ -4,7 +4,7 @@ import type { Lang } from '../../../src/ui/i18n';
 import { HELP_TEXTS } from '../../../src/ui/i18n/help';
 import { parseHelpText } from '../../../src/ui/model/help';
 import type { HelpPart } from '../../../src/ui/model/help';
-import { shapeOf, stringsOf } from '../../helpers/dictionary-shape';
+import { shapeOf, stringsByPath, stringsOf } from '../../helpers/dictionary-shape';
 
 // 使い方の案内の文（docs/architecture.md HL-4・HL-5 (a)）。日英の形、印、画面の名前。
 // 名前が、そのモードの画面に本当に出ているかは tests/ui/panels/help-names.test.tsx、
@@ -25,10 +25,39 @@ const FIXED_NAMES: readonly string[] = [
   'Import…',
 ];
 
-/** その言語の画面の名前になりうる文（辞書の文と、件数の付くウォッチポイントのボタンの、件数の前）。 */
+/** 件数の付くウォッチポイントのボタンの、件数の前。 */
+function watchpointsName(lang: Lang): string {
+  return MESSAGES[lang].watchpointList.toggle('0', '16').replace(/\s*[（(].*$/, '');
+}
+
+/** その言語の画面の名前になりうる文。 */
 function knownNames(lang: Lang): ReadonlySet<string> {
-  const watchpoints = MESSAGES[lang].watchpointList.toggle('0', '16').replace(/\s*[（(].*$/, '');
-  return new Set([...stringsOf(MESSAGES[lang]), ...FIXED_NAMES, watchpoints]);
+  return new Set([...stringsOf(MESSAGES[lang]), ...FIXED_NAMES, watchpointsName(lang)]);
+}
+
+/** 日本語の画面の名前に当たる、英語の画面の名前（辞書の同じ場所にある文。1 つとは限らない）。 */
+function englishNames(name: string): ReadonlySet<string> {
+  const english = stringsByPath(MESSAGES.en);
+  const names = [...stringsByPath(MESSAGES.ja)].flatMap(([path, text]) => (text === name ? [english.get(path)!] : []));
+  return new Set([
+    ...names,
+    ...(FIXED_NAMES.includes(name) ? [name] : []),
+    ...(name === watchpointsName('ja') ? [watchpointsName('en')] : []),
+  ]);
+}
+
+/** 日英の文で、対にならない `[名前]`（順は、言語で違ってよい）。 */
+function unpairedNames(ja: string, en: string): string[] {
+  const rest = partsOf('name', [en]);
+  const alone = partsOf('name', [ja]).filter((name) => {
+    const names = englishNames(name);
+    const index = rest.findIndex((other) => names.has(other));
+    if (index >= 0) {
+      rest.splice(index, 1);
+    }
+    return index < 0;
+  });
+  return [...alone, ...rest];
 }
 
 function partsOf(kind: HelpPart['kind'], texts: readonly string[]): string[] {
@@ -99,6 +128,18 @@ describe('案内の文', () => {
   it.each(LANGS)('%s: [名前] は、どれも画面の辞書の文か、英語のままの名前', (lang) => {
     expect(partsOf('name', stringsOf(HELP_TEXTS[lang])).length).toBeGreaterThan(50);
     expect(unknownNames(lang, stringsOf(HELP_TEXTS[lang]))).toEqual([]);
+  });
+
+  it('[名前] は、日英で同じもの（英語だけ、ほかのボタンやパネルを指していない）', () => {
+    const english = stringsByPath(HELP_TEXTS.en);
+    for (const [path, text] of stringsByPath(HELP_TEXTS.ja)) {
+      expect([path, unpairedNames(text, english.get(path)!)]).toEqual([path, []]);
+    }
+    // 比べ方の空振りを防ぐ。
+    expect(unpairedNames('[メモリ] と [Step]', 'Press [Step] in [Memory]')).toEqual([]);
+    expect(unpairedNames('[Step] を押す', 'Press [Reset]')).toEqual(['Step', 'Reset']);
+    expect(unpairedNames('[メモリ]', '[Registers]')).toEqual(['メモリ', 'Registers']);
+    expect(unpairedNames('[ウォッチポイント] と [Run]', '[Watchpoints]')).toEqual(['Run']);
   });
 
   it('比べ方は、違う名前・ほかの言語の名前・閉じていない印に気づく（空振りを防ぐ）', () => {

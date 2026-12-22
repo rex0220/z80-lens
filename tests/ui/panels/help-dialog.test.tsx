@@ -14,13 +14,16 @@ import * as helpModel from '../../../src/ui/model/help';
 import { HELP_TABS, parseHelpText } from '../../../src/ui/model/help';
 import type { BoardMode } from '../../../src/ui/model/layout';
 import { Workbench } from '../../../src/ui/model/workbench';
+import { HelpDialog } from '../../../src/ui/panels/HelpDialog';
 import { FakeClock } from '../../helpers/fake-clock';
 import { lrexosBench } from '../../helpers/lrexos-workbench';
 
 // 使い方の案内のボタンとダイアログ（docs/architecture.md HL-3 (a)〜(g)・HL-5 (d)(e)）。3 つのモードを、ModeShell で描く。
 //
 // happy-dom の `<dialog>` は、`open` の属性と `close` の出来事だけを持つ。後ろを操作できないこと・Escape・真ん中に
-// 出ることは、本物のブラウザで見る（HL-9）。Escape は、ブラウザがすること（`close()` を呼ぶこと）で表す。
+// 出ることは、本物のブラウザで見る（HL-9）。Escape は、ブラウザがすること（`cancel` を出し、止められなければ
+// `close()` を呼ぶこと）で表す。happy-dom の `close()` は、`close` をその場で出す。本物のブラウザは、後の別の仕事で
+// 出すので、ここでは出さずにためておき、`deliverClose()` で届ける（どのテストも、最後には届ける）。
 
 // 描いた回数を数えるために、印を読む関数だけを、本物を呼ぶ見張りにする。
 vi.mock('../../../src/ui/model/help', async (original) => {
@@ -32,14 +35,41 @@ const KIT = buildCpmKit(CPM_PARTS);
 const MODES: readonly BoardMode[] = ['standard', 'cpm', 'lrexos'];
 const CASES = MODES.flatMap((mode) => LANGS.map((lang) => [mode, lang] as const));
 
+/** ダイアログの四角（テストの中だけの大きさ）。 */
+const RECT = new DOMRect(100, 50, 400, 300);
+
 let consoleError: ReturnType<typeof vi.spyOn>;
+let showModal: ReturnType<typeof vi.spyOn>;
+/** まだ届いていない `close`。 */
+const closing: HTMLDialogElement[] = [];
+
+/** ためておいた `close` を届ける。 */
+function deliverClose(): void {
+  act(() => {
+    for (const element of closing.splice(0)) {
+      element.dispatchEvent(new Event('close'));
+    }
+  });
+}
 
 beforeEach(() => {
   localStorage.clear();
   consoleError = vi.spyOn(console, 'error');
+  showModal = vi.spyOn(HTMLDialogElement.prototype, 'showModal');
+  vi.spyOn(HTMLDialogElement.prototype, 'close').mockImplementation(function (this: HTMLDialogElement) {
+    if (this.open) {
+      this.removeAttribute('open');
+      closing.push(this);
+    }
+  });
+  vi.spyOn(HTMLDialogElement.prototype, 'getBoundingClientRect').mockReturnValue(RECT);
 });
 
 afterEach(() => {
+  // 遅れて届いても、開いているかも、フォーカスも変わらない。
+  const before = [dialogOrNull(), document.activeElement];
+  deliverClose();
+  expect([dialogOrNull(), document.activeElement]).toEqual(before);
   cleanup();
   // React の警告（鍵の重なり・誤った入れ子など）が、1 つも無い。
   expect(consoleError.mock.calls).toEqual([]);
@@ -140,9 +170,14 @@ function scrollTo(top: number): void {
   fireEvent.scroll(content());
 }
 
-/** Escape で閉じる（ブラウザが `close()` を呼ぶ）。 */
+/** Escape で閉じる。`cancel` を止めなければ、ブラウザが `close()` を呼ぶ。 */
 function pressEscape(): void {
-  act(() => dialog().close());
+  const element = dialog();
+  act(() => {
+    if (element.dispatchEvent(new Event('cancel', { cancelable: true }))) {
+      element.close();
+    }
+  });
 }
 
 /** 印を外した文。 */
@@ -181,23 +216,50 @@ describe('開く・閉じる', () => {
     await renderShell(mode, lang);
     const element = open(lang);
     expect(element.open).toBe(true);
+    // 後ろを操作できない開き方（`showModal`）で、1 回だけ（StrictMode が、処理を 2 回行っても）。
+    expect(showModal.mock.contexts).toEqual([element]);
     expect(title()).toBe(HELP_TEXTS[lang].titles[mode]);
     expect(selectedTabs()).toEqual([HELP_TEXTS[lang].tabs.start]);
     expect(document.activeElement).toBe(tab('start', lang));
     expect(within(element).getByRole('tablist').getAttribute('aria-label')).toBe(HELP_TEXTS[lang].tabList);
   });
 
-  const press = (at: Element, release: Element, click: Element): void => {
-    fireEvent.pointerDown(at);
-    fireEvent.pointerUp(release);
-    fireEvent.click(click);
+  it('閉じたことは、その場で 1 回だけ知らせる（遅れて届く `close` では、知らせない）', () => {
+    const onClose = vi.fn();
+    render(
+      <HelpDialog mode="standard" lang="ja" tab="start" startTop={30} onTabChange={vi.fn()} onClose={onClose} />,
+    );
+    pressEscape();
+    expect(onClose.mock.calls).toEqual([[30]]);
+    deliverClose();
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  type Point = readonly [x: number, y: number];
+  const OUTSIDE: Point = [RECT.left - 10, 200];
+  const INSIDE: Point = [300, 200];
+  /** その場所にある要素（背景は、ダイアログの要素そのもの）。 */
+  const elementAt = ([x, y]: Point): Element =>
+    x >= RECT.left && x < RECT.right && y >= RECT.top && y < RECT.bottom ? content() : dialog();
+  /**
+   * マウスで押して、離す。クリックは、押した所と離した所の、両方を含む要素に届く。`captured` は、指とペンの動き:
+   * 離した出来事が、離した所ではなく、押した所の要素に届く。
+   */
+  const press = (from: Point, to: Point, captured = false): void => {
+    const [down, up] = [elementAt(from), elementAt(to)];
+    fireEvent.pointerDown(down, { clientX: from[0], clientY: from[1] });
+    fireEvent.pointerUp(captured ? down : up, { clientX: to[0], clientY: to[1] });
+    fireEvent.click(down === up ? down : dialog(), { clientX: to[0], clientY: to[1] });
   };
-  const inside = (): Element => content().querySelector('code') ?? content();
   const closers: readonly (readonly [string, () => void])[] = [
     ['×', () => fireEvent.click(within(dialog()).getAllByRole('button', { name: '閉じる' })[0]!)],
     ['「閉じる」', () => fireEvent.click(within(dialog()).getByText('閉じる'))],
-    ['背景のクリック', () => press(dialog(), dialog(), dialog())],
+    ['背景のクリック', () => press(OUTSIDE, OUTSIDE)],
     ['Escape', pressEscape],
+    ['`cancel` を出さずにブラウザが閉じたとき', () => {
+      act(() => dialog().close());
+      deliverClose();
+    }],
   ];
 
   it('閉じるボタンは、× と「閉じる」の 2 つ', async () => {
@@ -220,20 +282,63 @@ describe('開く・閉じる', () => {
     expect(dialogOrNull()).toBeNull();
   });
 
-  it('中で押して背景で離しても、背景で押して中で離しても、中のクリックでも、閉じない', async () => {
+  it('中で押して背景で離しても、背景で押して中で離しても（指でも）、中のクリックでも、閉じない', async () => {
     await renderShell();
     const element = open();
-    // 押した所と離した所が違うと、クリックは、両方を含むダイアログそのものに届く。
-    press(inside(), element, element);
+    for (const captured of [false, true]) {
+      press(INSIDE, OUTSIDE, captured);
+      expect(element.open).toBe(true);
+      press(OUTSIDE, INSIDE, captured);
+      expect(element.open).toBe(true);
+    }
+    press(INSIDE, INSIDE);
     expect(element.open).toBe(true);
-    press(element, inside(), element);
+    // 背景で押したまま終わった回の後でも、中のボタンをキーで押すと、そのボタンの動きだけ。
+    press(OUTSIDE, INSIDE);
+    fireEvent.click(tab('screen'));
     expect(element.open).toBe(true);
-    press(inside(), inside(), inside());
-    expect(element.open).toBe(true);
-    // 前の回の、背景で押した印は残らない。
-    press(element, element, element);
+    // 前の回の印は残らない。
+    press(OUTSIDE, OUTSIDE, true);
     expect(dialogOrNull()).toBeNull();
   });
+
+  it.each([
+    ['左の外', [RECT.left - 1, 200], false],
+    ['左の端', [RECT.left, 200], true],
+    ['右の端', [RECT.right - 1, 200], true],
+    ['右の外', [RECT.right, 200], false],
+    ['上の外', [300, RECT.top - 1], false],
+    ['上の端', [300, RECT.top], true],
+    ['下の端', [300, RECT.bottom - 1], true],
+    ['下の外', [300, RECT.bottom], false],
+  ] as const)('四角の%s（%s）を押すと、開いたままか: %s', async (_label, [clientX, clientY], stays) => {
+    await renderShell();
+    const element = open();
+    // 箱の角は丸いので、四角の中でも、ダイアログの要素そのものに届く所がある。要素ではなく、座標で決める。
+    fireEvent.pointerDown(element, { clientX, clientY });
+    fireEvent.pointerUp(element, { clientX, clientY });
+    fireEvent.click(element, { clientX, clientY });
+    expect(dialogOrNull() !== null).toBe(stays);
+  });
+
+  it.each(closers.slice(0, 4))(
+    '%s で閉じた直後、`close` の出来事が届く前にモードが切り替わっても、また開かない',
+    async (_label, close) => {
+      const { finishCpm } = await renderShell();
+      fireEvent.click(screen.getByRole('button', { name: 'CP/M' }));
+      open();
+      close();
+      expect(closing).toHaveLength(1);
+      await finishCpm();
+      expect(document.querySelector('[data-control="title"]')?.textContent).toContain('CP/M');
+      expect(screen.getByRole('button', { name: 'CP/M' }).getAttribute('aria-pressed')).toBe('true');
+      expect(dialogOrNull()).toBeNull();
+      deliverClose();
+      expect(dialogOrNull()).toBeNull();
+      open();
+      expect(title()).toBe(HELP_TEXTS.ja.titles.cpm);
+    },
+  );
 });
 
 describe('タブ', () => {
@@ -257,6 +362,21 @@ describe('タブ', () => {
         names.map((_name, each) => (each === index ? 0 : -1)),
       );
     }
+  });
+
+  it('クリックでボタンにフォーカスが移らないブラウザでも、クリックしたタブから、続けて ← → で替えられる', async () => {
+    await renderShell();
+    open();
+    // `fireEvent.click` は、フォーカスを動かさない。
+    fireEvent.click(tab('time'));
+    expect(document.activeElement).toBe(tab('time'));
+    fireEvent.keyDown(document.activeElement!, { key: 'ArrowRight' });
+    expect(selectedTabs()).toEqual([HELP_TEXTS.ja.tabs.modes]);
+    expect(document.activeElement).toBe(tab('modes'));
+    // 選んでいるタブを押したときも、フォーカスはそのタブへ。
+    content().focus();
+    fireEvent.click(tab('modes'));
+    expect(document.activeElement).toBe(tab('modes'));
   });
 
   it('ほかのキーと、Ctrl・Alt・Shift・⌘ と一緒の矢印では、替えない（既定の動きも止めない）', async () => {
@@ -315,8 +435,16 @@ describe('タブ', () => {
       helpModel.HELP_SCREEN_ROWS.standard.map((id) => plain(HELP_TEXTS.ja.screen.rows[id].name)),
     );
     fireEvent.click(tab('keys'));
-    expect(content().querySelectorAll('th')).toHaveLength(3);
-    expect(content().querySelectorAll('tbody tr')).toHaveLength(keys.rows.length);
+    // 狭い幅で欄を縦に積んでも、表として、見出しも読み上げる（`display` を変えても残る `role`。見出しは隠さない）。
+    const table = within(content()).getByRole('table');
+    const headings = [...table.querySelectorAll('th')];
+    expect(headings.map((each) => each.textContent)).toEqual([keys.columns.where, keys.columns.key, keys.columns.action]);
+    expect(headings.map((each) => [each.getAttribute('role'), each.scope])).toEqual(headings.map(() => ['columnheader', 'col']));
+    expect(table.getAttribute('role')).toBe('table');
+    expect([...table.querySelectorAll('thead, tbody')].map((each) => each.getAttribute('role'))).toEqual(['rowgroup', 'rowgroup']);
+    expect(table.querySelector('thead')?.className).toContain('max-sm:sr-only');
+    expect(table.querySelectorAll('tbody > tr[role="row"]')).toHaveLength(keys.rows.length);
+    expect(table.querySelectorAll('tbody td[role="cell"]')).toHaveLength(keys.rows.length * 3);
     expect(content().querySelectorAll('kbd').length).toBeGreaterThan(keys.rows.length);
   });
 

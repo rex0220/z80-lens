@@ -525,7 +525,7 @@ describe('listenForFileDrop', () => {
 
   describe('使い方の案内を開いているあいだ（docs/architecture.md HL-3 (g)）', () => {
     /** ページの中に、開いたダイアログを足す。 */
-    function withDialog(): Harness & { readonly dialog: HTMLDialogElement; readonly text: Text } {
+    function withDialog(): Harness & { readonly dialog: HTMLDialogElement; readonly text: Text; readonly heard: string[] } {
       const h = harness();
       const dialog = document.createElement('dialog');
       const box = document.createElement('p');
@@ -534,7 +534,11 @@ describe('listenForFileDrop', () => {
       dialog.append(box);
       h.inner.parentElement?.append(dialog);
       dialog.showModal();
-      return { ...h, dialog, text };
+      const heard: string[] = [];
+      for (const type of ['dragenter', 'dragover', 'dragleave', 'drop']) {
+        dialog.addEventListener(type, () => heard.push(type));
+      }
+      return { ...h, dialog, text, heard };
     }
 
     /** 出来事を送る先: 背景（ダイアログの要素そのもの）、中の要素、中の文字の節。 */
@@ -559,6 +563,8 @@ describe('listenForFileDrop', () => {
       expect(over.dataTransfer.dropEffect).toBe('none');
       expect(h.dragging).toEqual([]);
       expect(h.drops).toEqual([]);
+      // 案内の中の要素へも伝えない（数えていないあいだの dragleave だけは、案内の外と同じく、そのまま通す）。
+      expect(h.heard).toEqual(['dragleave']);
     });
 
     it('閉じれば、今までどおり受ける（案内の中の出入りを、数に残さない）', () => {
