@@ -66,6 +66,8 @@ Z80 Lens は、ブラウザで動く Z80 CPU のシミュレーター兼「仮�
 | 画面とキーのパネル | キーのボタンの上で <kbd>Space</kbd> か <kbd>Enter</kbd> | ボードのそのキーを押す |
 | 履歴の検索 | <kbd>Enter</kbd> | 前を探す |
 | URL をコピーの結果 | <kbd>Escape</kbd> | 閉じる（「コピーしました」は自然に消える） |
+| 使い方のダイアログ | <kbd>←</kbd> <kbd>→</kbd> <kbd>Home</kbd> <kbd>End</kbd> | タブを替える（タブにフォーカスがあるあいだだけ） |
+| 使い方のダイアログ | <kbd>Escape</kbd> | 閉じる |
 
 ## URL のパラメーター
 

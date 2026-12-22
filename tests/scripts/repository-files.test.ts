@@ -5,7 +5,10 @@ import { DISK_IMAGE_SIZE, DISK_RECORD_SIZE, DISK_SECTORS_PER_TRACK, DISK_TRACKS 
 import { CPM_PARTS } from '../../src/roms/cpm';
 import { PRESET_PROGRAMS } from '../../src/roms/presets';
 import { SAMPLE_PROGRAMS } from '../../src/roms/samples';
+import type { Lang } from '../../src/ui/i18n';
+import { HELP_TEXTS } from '../../src/ui/i18n/help';
 import { COM_EXTENSION, DEFAULT_COM_NAME } from '../../src/ui/model/com-image';
+import { LREXOS_MANUAL_VERSION, helpLinks, parseHelpText } from '../../src/ui/model/help';
 import { MODE_PARAM } from '../../src/ui/url-mode';
 import { INITIAL_DISK_NAMES } from '../helpers/initial-disk';
 import { codeBlocks, inlineCode, keys, links, sections, tableRows } from '../helpers/markdown';
@@ -68,6 +71,53 @@ describe('README の日英', () => {
 
   it('リンク先が同じ', () => {
     expect(links(README_JA)).toEqual(links(README_EN));
+  });
+});
+
+describe('使い方の案内と README（docs/architecture.md HL-5 (c)）', () => {
+  /** 案内の文を、README の書き方にする。 */
+  const markdownOf = (text: string): string =>
+    parseHelpText(text)
+      .map(({ kind, text: part }) => {
+        switch (kind) {
+          case 'name':
+            return `**${part}**`;
+          case 'code':
+            return `\`${part}\``;
+          case 'key':
+            return `<kbd>${part}</kbd>`;
+          case 'text':
+            return part;
+        }
+      })
+      .join('');
+
+  it.each([
+    ['en', README_EN, 'Keyboard shortcuts'],
+    ['ja', README_JA, 'キーボードの操作'],
+  ] as const)('%s: 「キー操作」の表は、README の表と、行の順も文も同じ', (lang: Lang, text, heading) => {
+    const section = sections(text).find((each) => each.startsWith(`${heading}\n`)) ?? '';
+    const [header, , ...rows] = section.split('\n').filter((line) => line.startsWith('|'));
+    const { columns, rows: keyRows } = HELP_TEXTS[lang].keys;
+    const lineOf = ({ where, key, action }: typeof columns): string => `| ${[where, key, action].map(markdownOf).join(' | ')} |`;
+    expect(rows.length).toBeGreaterThan(10);
+    expect(keyRows.map(lineOf)).toEqual(rows);
+    expect(lineOf(columns)).toBe(header);
+  });
+
+  it('LrexOS の操作マニュアルのリンクは、取り込んでいる版のタグを指す', () => {
+    const manifest = JSON.parse(read('os/lrexos/manifest.json')) as { readonly version?: unknown };
+    expect(LREXOS_MANUAL_VERSION).toBe(manifest.version);
+    expect(helpLinks('ja', 'lrexos').at(-1)?.url).toContain(`/blob/v${LREXOS_MANUAL_VERSION}/`);
+  });
+
+  it.each([
+    ['en', 'README.md'],
+    ['ja', 'README.ja.md'],
+  ] as const)('%s: README のリンクは、その言語の README', (lang, name) => {
+    const { url } = PACKAGE.repository ?? {};
+    const repository = String(url).replace(/^git\+/, '').replace(/\.git$/, '');
+    expect(helpLinks(lang, 'standard')).toEqual([{ label: 'readme', url: `${repository}/blob/main/${name}` }]);
   });
 });
 

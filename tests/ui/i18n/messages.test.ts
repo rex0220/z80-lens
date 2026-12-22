@@ -3,38 +3,9 @@ import { LANG_LABELS, LANG_NAMES, LANGS, MESSAGES, isLang, resolveLang } from '.
 import type { Messages } from '../../../src/ui/i18n';
 import { en } from '../../../src/ui/i18n/en';
 import { ja } from '../../../src/ui/i18n/ja';
+import { shapeOf, stringsOf } from '../../helpers/dictionary-shape';
 
 // 画面の言語の辞書と、言語の決め方（docs/architecture.md S1-3）。
-
-/**
- * 辞書の形: 葉ごとに「パス: 種類」を並べる。文は `string`、関数は引数の数つきで `function/n`。
- * 型の検査に加えて、実行時にも日英の形を比べる（`as` で型をごまかした辞書も見つける）。
- */
-function shapeOf(value: unknown, path = ''): string[] {
-  if (typeof value === 'string') {
-    return [`${path}: string`];
-  }
-  if (typeof value === 'function') {
-    return [`${path}: function/${value.length}`];
-  }
-  if (typeof value === 'object' && value !== null) {
-    return Object.entries(value)
-      .sort(([a], [b]) => a.localeCompare(b))
-      .flatMap(([key, child]) => shapeOf(child, path === '' ? key : `${path}.${key}`));
-  }
-  return [`${path}: ${typeof value}`];
-}
-
-/** 文の葉（関数は除く）。 */
-function stringsOf(value: unknown): string[] {
-  if (typeof value === 'string') {
-    return [value];
-  }
-  if (typeof value === 'object' && value !== null) {
-    return Object.values(value).flatMap(stringsOf);
-  }
-  return [];
-}
 
 describe('辞書', () => {
   it('日英の辞書は、同じ形（キーと、関数の引数の数）', () => {

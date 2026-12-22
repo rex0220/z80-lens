@@ -1,0 +1,113 @@
+import { describe, expect, it } from 'vitest';
+import { LANGS, MESSAGES } from '../../../src/ui/i18n';
+import type { Lang } from '../../../src/ui/i18n';
+import { HELP_TEXTS } from '../../../src/ui/i18n/help';
+import { parseHelpText } from '../../../src/ui/model/help';
+import type { HelpPart } from '../../../src/ui/model/help';
+import { shapeOf, stringsOf } from '../../helpers/dictionary-shape';
+
+// 使い方の案内の文（docs/architecture.md HL-4・HL-5 (a)）。日英の形、印、画面の名前。
+// 名前が、そのモードの画面に本当に出ているかは tests/ui/panels/help-names.test.tsx、
+// 手順が動くことは tests/ui/model/help-steps.test.ts。
+
+/** どちらの言語の画面でも、英語のまま出すボタン・パネルの名前（辞書に無い）。 */
+const FIXED_NAMES: readonly string[] = [
+  'Run',
+  'Pause',
+  'Step Back',
+  'Step',
+  'Reset',
+  'Assemble',
+  'LED',
+  'CP/M',
+  'LrexOS',
+  'Export',
+  'Import…',
+];
+
+/** その言語の画面の名前になりうる文（辞書の文と、件数の付くウォッチポイントのボタンの、件数の前）。 */
+function knownNames(lang: Lang): ReadonlySet<string> {
+  const watchpoints = MESSAGES[lang].watchpointList.toggle('0', '16').replace(/\s*[（(].*$/, '');
+  return new Set([...stringsOf(MESSAGES[lang]), ...FIXED_NAMES, watchpoints]);
+}
+
+function partsOf(kind: HelpPart['kind'], texts: readonly string[]): string[] {
+  return texts.flatMap(parseHelpText).flatMap((part) => (part.kind === kind ? [part.text] : []));
+}
+
+/** `names` のうち、その言語の画面の名前でないもの。 */
+function unknownNames(lang: Lang, texts: readonly string[]): string[] {
+  const known = knownNames(lang);
+  return partsOf('name', texts).filter((name) => !known.has(name));
+}
+
+/** 印として読めずに残った、印の文字のある文。 */
+function brokenMarks(texts: readonly string[]): string[] {
+  return texts.filter((text) => partsOf('text', [text]).some((part) => /[`[\]{}]/.test(part)));
+}
+
+describe('案内の文', () => {
+  it('日英は、同じ形（タブ・節・行・手順の数）', () => {
+    expect(shapeOf(HELP_TEXTS.ja)).toEqual(shapeOf(HELP_TEXTS.en));
+    expect(shapeOf(HELP_TEXTS.en).length).toBeGreaterThan(100);
+  });
+
+  it.each(LANGS)('%s: 空の文と、前後の空白が無い', (lang) => {
+    for (const text of stringsOf(HELP_TEXTS[lang])) {
+      expect(text).not.toBe('');
+      expect(text).toBe(text.trim());
+    }
+  });
+
+  it.each(LANGS)('%s: 閉じていない印が無い', (lang) => {
+    expect(brokenMarks(stringsOf(HELP_TEXTS[lang]))).toEqual([]);
+  });
+
+  it('訳し忘れが無い（日英で同じ文は、キーと、英語のままの名前だけの文）', () => {
+    const english = stringsOf(HELP_TEXTS.en);
+    const same = stringsOf(HELP_TEXTS.ja).filter((text, index) => text === english[index]);
+    const translatable = same.filter((text) =>
+      parseHelpText(text).some(
+        (part) => (part.kind === 'text' && /[^\s+]/.test(part.text)) || (part.kind === 'name' && !FIXED_NAMES.includes(part.text)),
+      ),
+    );
+    expect(translatable).toEqual([]);
+    expect(same).toContain('{F9}');
+  });
+
+  it('英語の文に、日本語の文字が無い', () => {
+    expect(stringsOf(HELP_TEXTS.en).filter((text) => /[\u3000-\u30ff\u4e00-\u9fff\uff00-\uffef]/.test(text))).toEqual([]);
+  });
+
+  it('打つ文字と画面に出る文字・キーは、日英で同じ並び（手順は 1 つずつ比べる）', () => {
+    for (const mode of ['standard', 'cpm', 'lrexos'] as const) {
+      HELP_TEXTS.ja.start.steps[mode].forEach((step, index) => {
+        const other = HELP_TEXTS.en.start.steps[mode][index]!;
+        for (const kind of ['code', 'key'] as const) {
+          expect(partsOf(kind, [other.action])).toEqual(partsOf(kind, [step.action]));
+          expect(partsOf(kind, [other.result])).toEqual(partsOf(kind, [step.result]));
+        }
+      });
+    }
+    // 手順のほかは、文の中の順が言語で違いうるので、そろえて比べる。
+    for (const kind of ['code', 'key'] as const) {
+      const [ja, en] = [HELP_TEXTS.ja, HELP_TEXTS.en].map((texts) => partsOf(kind, stringsOf(texts)).sort());
+      expect(en).toEqual(ja);
+    }
+  });
+
+  it.each(LANGS)('%s: [名前] は、どれも画面の辞書の文か、英語のままの名前', (lang) => {
+    expect(partsOf('name', stringsOf(HELP_TEXTS[lang])).length).toBeGreaterThan(50);
+    expect(unknownNames(lang, stringsOf(HELP_TEXTS[lang]))).toEqual([]);
+  });
+
+  it('比べ方は、違う名前・ほかの言語の名前・閉じていない印に気づく（空振りを防ぐ）', () => {
+    expect(unknownNames('ja', ['[Stepp] と [逆アセンブラ] と [Memory] と [メモリ]'])).toEqual(['Stepp', '逆アセンブラ', 'Memory']);
+    expect(unknownNames('en', ['[Memory], [Watchpoint] and [Watchpoints]'])).toEqual(['Watchpoint']);
+    expect(brokenMarks(['[Step を押す', '`DIR と打つ', '{Enter を押す', '[Step] を押す', '`a[1]`'])).toEqual([
+      '[Step を押す',
+      '`DIR と打つ',
+      '{Enter を押す',
+    ]);
+  });
+});

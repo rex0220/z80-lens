@@ -66,6 +66,8 @@ Everything runs in the browser. There is no server.
 | Screen and keys panel | <kbd>Space</kbd> or <kbd>Enter</kbd> on a key button | Hold that key of the board |
 | History search | <kbd>Enter</kbd> | Find previous |
 | Copy URL result | <kbd>Escape</kbd> | Close ("Copied" goes away by itself) |
+| Help dialog | <kbd>←</kbd> <kbd>→</kbd> <kbd>Home</kbd> <kbd>End</kbd> | Switch tabs (only while a tab has the focus) |
+| Help dialog | <kbd>Escape</kbd> | Close |
 
 ## URL parameters
 

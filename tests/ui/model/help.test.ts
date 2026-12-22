@@ -1,0 +1,87 @@
+import { describe, expect, it } from 'vitest';
+import { HELP_TEXTS } from '../../../src/ui/i18n/help';
+import { LANGS } from '../../../src/ui/i18n';
+import { HELP_SCREEN_ROWS, HELP_TABS, helpLinks, parseHelpText } from '../../../src/ui/model/help';
+import type { BoardMode } from '../../../src/ui/model/layout';
+
+// 使い方の案内の、文によらない決まり（docs/architecture.md HL-3 (d)(f)）。
+
+const MODES: readonly BoardMode[] = ['standard', 'cpm', 'lrexos'];
+
+describe('印の読み方（parseHelpText）', () => {
+  it('名前・打つ文字・キーと、あいだの文に分ける', () => {
+    expect(parseHelpText('[Step] を押し、`DIR` と {Enter} を打つ')).toEqual([
+      { kind: 'name', text: 'Step' },
+      { kind: 'text', text: ' を押し、' },
+      { kind: 'code', text: 'DIR' },
+      { kind: 'text', text: ' と ' },
+      { kind: 'key', text: 'Enter' },
+      { kind: 'text', text: ' を打つ' },
+    ]);
+  });
+
+  it('印だけ・続いた印・印の無い文・空の文', () => {
+    expect(parseHelpText('[Run]')).toEqual([{ kind: 'name', text: 'Run' }]);
+    expect(parseHelpText('{Z}{X}')).toEqual([
+      { kind: 'key', text: 'Z' },
+      { kind: 'key', text: 'X' },
+    ]);
+    expect(parseHelpText('印の無い文')).toEqual([{ kind: 'text', text: '印の無い文' }]);
+    expect(parseHelpText('')).toEqual([]);
+  });
+
+  it('打つ文字の中の、ほかの印と HTML の文字は、ただの文字', () => {
+    expect(parseHelpText('`ls [-1] {a} > <b>`')).toEqual([{ kind: 'code', text: 'ls [-1] {a} > <b>' }]);
+    expect(parseHelpText('<b>&amp;')).toEqual([{ kind: 'text', text: '<b>&amp;' }]);
+  });
+
+  it.each(['[Step', 'Step]', '`DIR', '{Enter', 'Enter}', '[]', '``', '{}'])(
+    '閉じていない印・空の印は、ただの文字のまま残す: %s',
+    (text) => {
+      expect(parseHelpText(text)).toEqual([{ kind: 'text', text }]);
+    },
+  );
+});
+
+describe('タブと行', () => {
+  it('タブは 5 つ。文のあるタブを、1 回ずつ並べる', () => {
+    expect(HELP_TABS).toEqual(['start', 'screen', 'time', 'modes', 'keys']);
+    for (const lang of LANGS) {
+      expect([...HELP_TABS].sort()).toEqual(Object.keys(HELP_TEXTS[lang].tabs).sort());
+    }
+  });
+
+  it.each(MODES)('%s: 「画面の見かた」の行は、重ならない', (mode) => {
+    expect(new Set(HELP_SCREEN_ROWS[mode]).size).toBe(HELP_SCREEN_ROWS[mode].length);
+  });
+
+  it('モードによって出す行と、どのモードでも出す行', () => {
+    const only = Object.fromEntries(
+      MODES.map((mode) => [
+        mode,
+        HELP_SCREEN_ROWS[mode].filter((row) => MODES.every((other) => other === mode || !HELP_SCREEN_ROWS[other].includes(row))),
+      ]),
+    );
+    expect(only).toEqual({ standard: ['source', 'screen'], cpm: ['disk'], lrexos: ['files'] });
+    // どの行も、どれかのモードで出す（使わない文を残さない）。
+    const shown = new Set(MODES.flatMap((mode) => HELP_SCREEN_ROWS[mode]));
+    expect([...shown].sort()).toEqual(Object.keys(HELP_TEXTS.ja.screen.rows).sort());
+  });
+});
+
+describe('くわしい説明へのリンク', () => {
+  it('README は、画面の言語のもの', () => {
+    expect(helpLinks('ja', 'standard')).toEqual([
+      { label: 'readme', url: 'https://github.com/rex0220/z80-lens/blob/main/README.ja.md' },
+    ]);
+    expect(helpLinks('en', 'cpm')).toEqual([
+      { label: 'readme', url: 'https://github.com/rex0220/z80-lens/blob/main/README.md' },
+    ]);
+  });
+
+  it.each(LANGS)('%s: LrexOS の操作マニュアルは、LrexOS モードだけ', (lang) => {
+    expect(helpLinks(lang, 'lrexos').map(({ label }) => label)).toEqual(['readme', 'manual']);
+    expect(helpLinks(lang, 'standard').map(({ label }) => label)).toEqual(['readme']);
+    expect(helpLinks(lang, 'cpm').map(({ label }) => label)).toEqual(['readme']);
+  });
+});
