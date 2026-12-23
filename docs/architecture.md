@@ -15050,7 +15050,8 @@ Codex の差分のレビューの指摘に対応した後、オーナーが v2.1
     Conditional assembly no longer drops lines silently when `.IF` blocks are nested, when a condition uses a name defined on a later line, or when the `.ELSE` side of an `.IFDEF` is assembled. `.IFDEF` and `.IFNDEF` look at the names defined up to that line. A condition that cannot be resolved because its value keeps changing with the size of the lines it controls, and a condition written through a macro argument, are now errors.
     A name that silently had a value other than the one you defined is now an error too: an undefined `X` in `LD A,<X` or `DB <X`, an `EQU` used before its line inside a `.BLOCK`, a name set with `=` or as a label and changed by a later `:=`, `DS N` after `N := N+1`, and an `EQU` that cannot be resolved. If the value happens to be right, the line still assembles. A line whose size, when addresses are assigned, differs from the bytes it emits is an error too, even if nothing follows it. Write `<0x1234` as `LOW(0x1234)`.
     A symbol whose value differs from its definition is an error even if you never use it. `_PC` is reserved. If you use anonymous labels (`:`), avoid defining `ANON_PREV_1` and `ANON_PREV_2` too. These checks ignore extra directive operands that the assembler does not evaluate. If conditional assembly or a clash with an internal name changes the expansion of `%%M` inside a string, the assembler reports an error. You can still use `%%M` in labels.
-* **手元で確かめたこと:** `typecheck`・`lint`・`build`・`check:dist`（14 ファイル）・`build:mcp` は問題なし（警告なし）。テストは 301 ファイルで、14,241 件が通り、1 件を飛ばす。`tiny-basic` のアセンブルの時間は、直す前が 14.8 ms、直した後が 18.2 ms（中央値）。本物のブラウザでは、まだ見ていない。
+* **手元で確かめたこと:** `typecheck`・`lint`・`build`・`check:dist`（14 ファイル）・`build:mcp` は問題なし（警告なし）。テストは 301 ファイルで、14,241 件が通り、1 件を飛ばす。`tiny-basic` のアセンブルの時間は、直す前が 14.8 ms、直した後が 18.2 ms（中央値）。
+* **本物のブラウザで確かめたこと**（2026-12-23。Chrome、`npm run preview`）: `LD A,0b1010` と、`.BLOCK` の中で後ろの `EQU` を使う行のエラーが、正しい行に出る（英語の画面でも）。`17Q`・`17O` に数の色が付き、`0b1010` には付かない。入れ子の `.IF` で組み立てた行と、行番号の対応が正しい。サンプル 11 本がエラー無しでボードに載る。Tiny BASIC・CP/M（`HELLO`）・LrexOS（`ls /bin | wc`）が動く。
 
 ### AN-7. Codex のレビューへの対応
 
@@ -15246,7 +15247,7 @@ AN-10 の方式を中心に、2 つの単位で見てもらった（2026-12-23�
 | B-m04 `.PRAGMA FLOAT` の効く範囲の説明が違う（MCP） | 「どこかにあれば」に直し、AN-5 にも書いた |
 | B Part 2 気づかない変異 4 つ、突き合わせの偏り、ライブラリの前提のテスト | 足した。突き合わせには、`@`、ラベルの後の `:=`、埋める値の無い `DS`、シンボルの比較を加えた |
 
-この対応の中で、もう 1 つ見つけて直した: 命令が 1 行も無いソースで `__2` と `.BLOCK` がぶつかると、ライブラリの内部の誤り（「TypeError: redef is not iterable」）がそのまま出ていた（v2.2.0 も同じ）。**4 回目の対応で変えた所は、まだレビューを受けていない。**
+この対応の中で、もう 1 つ見つけて直した: 命令が 1 行も無いソースで `__2` と `.BLOCK` がぶつかると、ライブラリの内部の誤り（「TypeError: redef is not iterable」）がそのまま出ていた（v2.2.0 も同じ）。4 回目の対応で変えた所は、5 回目のレビュー（AN-13・AN-14）で見てもらった。
 
 ### AN-13. Codex のレビューへの対応（5 回目）
 
