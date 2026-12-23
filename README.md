@@ -80,7 +80,7 @@ Everything runs in the browser. There is no server.
 | `mode` | `?mode=cpm` | Start in CP/M mode (`cpm`) or LrexOS mode (`lrexos`) |
 
 - `code` wins over `sample`. `?code=` is also read.
-- A shared source opens in the editor but is not assembled: press **Assemble** to load it onto the board. A sample (`sample`) opens loaded on the board. Nothing runs until you press **Run**.
+- A shared source opens in the editor but is not assembled: press **Assemble** to load it onto the board. If you press **Run** or **Step** first, a notice tells you that the source is not on the board yet. A sample (`sample`) opens loaded on the board. Opening a link never runs anything.
 - If a link cannot be read when the page opens, a notice says why and a sample opens instead.
 - A shared source can be up to 256 KiB (UTF-8).
 - `mode` is not used when the link also has `code` or `sample`: they open in Standard mode, and a notice says that `mode` was not used. A value that is not known opens Standard mode with a notice. The mode is not written to the URL, and the browser does not remember it.

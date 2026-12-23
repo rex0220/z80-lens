@@ -9,6 +9,7 @@ import { useLayoutChoice } from './hooks/use-layout-choice';
 import { useLayoutFrame } from './hooks/use-layout-frame';
 import { LangContext } from './hooks/use-lang';
 import { useLangState } from './hooks/use-lang-state';
+import { useUnassembledNotice } from './hooks/use-unassembled-notice';
 import { useWorkbench } from './hooks/use-workbench';
 import type { Lang } from './i18n';
 import { isInPast } from './model/history-view';
@@ -28,6 +29,7 @@ import { ScreenPanel } from './panels/ScreenPanel';
 import { BoardMain, BoardPage, Slot, SlotRow } from './panels/Slot';
 import type { ComSendControl } from './panels/ComSendForm';
 import { SourcePanel } from './panels/SourcePanel';
+import { UnassembledNotice } from './panels/UnassembledNotice';
 import { UrlConfirm } from './panels/UrlConfirm';
 import { UrlNotice } from './panels/UrlNotice';
 import type { ShareNotice } from './url-share';
@@ -93,6 +95,8 @@ export function App({
   const closeSampleConfirm = useCallback(() => setPendingSampleId(undefined), []);
   // 開いた後に URL の `#` の後ろが変わったら、`#code=` のソースをエディタに入れる（docs/architecture.md S1-4 (g)）。
   const hashShare = useHashShare(workbench, setNotice, { startupHref, closeOtherConfirm: closeSampleConfirm });
+  // ソースを載せないまま Run か Step を押したことの知らせ（docs/architecture.md NA-2）。
+  const unassembled = useUnassembledNotice(workbench, snapshot);
   // Intel HEX の読み込み（docs/architecture.md S2c1-5）。ボタンからも、ページへのドロップからも。
   const hexLoad = useHexLoad(workbench, snapshot.program);
   const [draggingFile, setDraggingFile] = useState(false);
@@ -163,7 +167,16 @@ export function App({
               {helpControl}
             </div>
           </div>
-          <ControlPanel workbench={workbench} snapshot={snapshot} />
+          <ControlPanel
+            workbench={workbench}
+            snapshot={snapshot}
+            onExecute={unassembled.notePress}
+            notice={
+              unassembled.shown === undefined ? undefined : (
+                <UnassembledNotice board={unassembled.shown} onDismiss={unassembled.dismiss} />
+              )
+            }
+          />
         </header>
 
         {modeNotice}

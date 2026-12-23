@@ -15,6 +15,13 @@ interface ControlPanelProps {
   readonly snapshot: WorkbenchSnapshot;
 }
 
+interface ControlBarProps extends ControlPanelProps {
+  /** Run か Step を押したときに呼ぶ（Step Back では呼ばない）。 */
+  readonly onExecute?: (() => void) | undefined;
+  /** 実行の行の最後（ボタンのすぐ下）に出す知らせ。無ければ、何も置かない。 */
+  readonly notice?: ReactNode;
+}
+
 interface ControlButtonProps {
   readonly onClick: () => void;
   readonly disabled?: boolean;
@@ -98,17 +105,17 @@ const STRIP_STATUS_CLASS = `${STATUS_CLASS} col-start-3 row-start-1`;
  * **流れる部分**（検索・Watchpoint・状態）は、ページと一緒に流れる。置く場所は、箱を作らない `<header>` の中
  * （残す部分が、ページ全体の高さの中で残るように。docs/architecture.md SU1-3 (b)）。
  */
-export function ControlPanel({ workbench, snapshot }: ControlPanelProps) {
+export function ControlPanel({ workbench, snapshot, onExecute, notice }: ControlBarProps) {
   return (
     <>
-      <ControlBar workbench={workbench} snapshot={snapshot} />
+      <ControlBar workbench={workbench} snapshot={snapshot} onExecute={onExecute} notice={notice} />
       <ControlRest workbench={workbench} snapshot={snapshot} />
     </>
   );
 }
 
-/** 残す部分: 実行の行（Run / Pause / Step Back / Step / Reset、速度、過去を表示中のしるし）と、履歴の行。 */
-function ControlBar({ workbench, snapshot }: ControlPanelProps) {
+/** 残す部分: 実行の行（Run / Pause / Step Back / Step / Reset、速度、過去を表示中のしるし、知らせ）と、履歴の行。 */
+function ControlBar({ workbench, snapshot, onExecute, notice }: ControlBarProps) {
   const { running, history } = snapshot;
   const t = useMessages();
   const controls = buildHistoryControls(history, running, t.history);
@@ -121,11 +128,19 @@ function ControlBar({ workbench, snapshot }: ControlPanelProps) {
   const bar = useRef<HTMLDivElement>(null);
   const runRow = useRef<HTMLDivElement>(null);
   useScrollPadding(bar, runRow, !oneScreen);
+  const run = (): void => {
+    onExecute?.();
+    workbench.run();
+  };
+  const step = (): void => {
+    onExecute?.();
+    workbench.step();
+  };
 
   return (
     <div ref={bar} data-control="bar" className={BAR_CLASS}>
       <div ref={runRow} data-control="run" className={RUN_ROW_CLASS}>
-        <ControlButton primary onClick={() => workbench.run()} disabled={running || resetRequired}>
+        <ControlButton primary onClick={run} disabled={running || resetRequired}>
           ▶ Run
         </ControlButton>
         <ControlButton onClick={() => workbench.pause()} disabled={!running}>
@@ -134,7 +149,7 @@ function ControlBar({ workbench, snapshot }: ControlPanelProps) {
         <ControlButton onClick={() => workbench.stepBack()} disabled={!controls.canStepBack}>
           Step Back
         </ControlButton>
-        <ControlButton onClick={() => workbench.step()} disabled={running || resetRequired}>
+        <ControlButton onClick={step} disabled={running || resetRequired}>
           Step
         </ControlButton>
         <ControlButton
@@ -167,6 +182,7 @@ function ControlBar({ workbench, snapshot }: ControlPanelProps) {
             {controls.pastLabel}
           </span>
         )}
+        {notice}
       </div>
 
       {/* 履歴: スライダーの左端がいちばん古い位置、右端が最新。 */}

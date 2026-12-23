@@ -845,6 +845,19 @@ export const en = {
     cancel: 'Cancel',
   },
 
+  /** ソースを載せないまま Run か Step を押したことの知らせ（docs/architecture.md NA-2）。 */
+  unassembled: {
+    /** 知らせの名前（読み上げ）。 */
+    label: 'The source is not on the board',
+    /** ボードに何も載っていないとき（0 バイトのプログラムを含む）。 */
+    empty:
+      'The source is not on the board yet. The board is empty, so only NOPs (instructions that do nothing) run. Press Assemble first.',
+    /** 前に載せたプログラム（アセンブルしたものか Intel HEX）があるとき。HALT で止まっていて何も動かないこともあるので、動くとは言わない。 */
+    loaded:
+      'The source in the editor is not on the board yet. The board still has the program loaded earlier. To run this source, press Assemble first.',
+    dismiss: 'Dismiss',
+  },
+
   /** ソースのパネルの、共有のボタン（docs/architecture.md S1-4 (e)）。 */
   share: {
     button: 'Copy URL',
