@@ -10,7 +10,7 @@ import { isZ80Mnemonic } from '../../assembler';
  *
  * - `'comment'`: `;` から行末まで
  * - `'string'`: `"…"`、または 1 文字の `'A'`
- * - `'number'`: `0x1F`、`$1F`、`1Fh`、`%1010`、`1010b`、10 進数
+ * - `'number'`: `0x1F`、`$1F`、`1Fh`、`%1010`、`1010b`、`17q`、`17o`、10 進数
  * - `'label'`: 行頭のラベル（`LOOP:`。コロンを含む）
  * - `'mnemonic'`: Z80 の命令（`LD`、`DJNZ` など）
  * - `'directive'`: アセンブラへの指示（`ORG`、`EQU`、`DB` など）
@@ -46,7 +46,7 @@ const DIRECTIVES: ReadonlySet<string> = new Set([
   'INCBIN',
 ]);
 
-const NUMBER = /^(?:0x[0-9a-f]+|[0-9][0-9a-f]*h|[01]+b|[0-9]+)$/i;
+const NUMBER = /^(?:0x[0-9a-f]+|[0-9][0-9a-f]*h|[01]+b|[0-7]+[oq]|[0-9]+)$/i;
 
 const isWordStart = (character: string): boolean => /[A-Za-z_.]/.test(character);
 const isWordPart = (character: string): boolean => /[A-Za-z0-9_.]/.test(character);

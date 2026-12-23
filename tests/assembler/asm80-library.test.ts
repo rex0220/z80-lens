@@ -19,8 +19,10 @@ const fileSystem = {
 
 interface DumpRow {
   numline?: number;
+  anonymousLabel?: string;
   addr?: number;
   lens?: unknown[];
+  bytes?: number;
   opcode?: string;
   ifskip?: boolean;
   macro?: string | null;
@@ -316,6 +318,417 @@ describe('@asm80/core: ライブラリが検査しないこと（アダプタが
     ]);
   });
 
+  it('読めない文字の手前で数を読むのをやめ、誤りにせずに別の値にする（アダプタが number-check.ts で断る書き方）', async () => {
+    const values: [string, number][] = [
+      ['0b1010', 0], ['0B1010', 0], ['0b1', 0], ['0b12', 0], ['0o17', 0], ['0O17', 0], ['0q17', 0],
+      ['12B', 1], ['102B', 2], ['78Q', 7], ['18O', 1], ['%1012', 5], ['1.5', 1], ['12abc', 1],
+      ['1b1', 1], ['17Q1', 15], ['0x1O2', 1], ['$12Q', 0x12], ['1h2', 1],
+    ];
+    const result = await compileOk(values.map(([text]) => ` DB ${text}\n`).join(''));
+    expect(result.dump.map((row) => [row.paramstring, row.lens])).toEqual(values.map(([text, value]) => [text, [value]]));
+    // 桁が 1 つも読めないと NaN になる。DB はそのまま返し、LD A は 0 にする。
+    const unread = await compileOk(' DB %2\n LD A,%2\n LD A,$Q\n');
+    expect(unread.dump.map((row) => row.lens)).toEqual([[NaN], [0x3E, 0x00], [0x3E, 0x00]]);
+  });
+
+  it('正しい書き方の数と、印が二重の数（0x1FH・$1FH・%101B）は、正しい値にする', async () => {
+    const result = await compileOk(' DB 1010b,%1010,17O,17q,0x0b,$0b,0BH,0B1H,010,0b,0o,0x1FH,$1FH,%101B\n');
+    expect(result.dump[0]?.lens).toEqual([10, 10, 15, 15, 0x0B, 0x0B, 0x0B, 0xB1, 10, 0, 0, 0x1F, 0x1F, 5]);
+  });
+
+  it('小数は、.PRAGMA FLOAT が無ければ、DF でも切り捨てる。指定は vars の __PRAGMAS に入る', async () => {
+    const plain = await compileOk(' DF 1.5\n');
+    expect(plain.dump[0]?.lens).toEqual([0x00, 0x00, 0x80, 0x3F]); // 1.0
+    expect(plain.vars['__PRAGMAS']).toEqual([]);
+    const float = await compileOk(' .PRAGMA FLOAT\n DF 1.5\n DB 1.5\n');
+    expect(float.vars['__PRAGMAS']).toEqual(['FLOAT']);
+    expect(float.dump.map((row) => row.lens ?? null)).toEqual([null, [0x00, 0x00, 0xC0, 0x3F], [1]]);
+    // 切り捨てるのは、式を計算した後の値。途中は小数のまま。
+    expect((await compileOk(' DB 1.0,1.5*2,1.5+1.5,1.5+1\n')).dump[0]?.lens).toEqual([1, 3, 3, 2]);
+  });
+
+  it('式の中の数の切れ目: 比較の演算子・コメントの後ろも数として読む。% は、数として読めれば 2 進数、読めなければ剰余', async () => {
+    const result = await compileOk('FF EQU 5\n DB 1?<12B,1?<>0b1,5?>3,1/*a*/+12B,17 % 5,17 %FF\n LD A,0X\n');
+    expect(result.dump.slice(1).map((row) => row.lens)).toEqual([[0, 1, 1, 2, 2, 2], [0x3E, 0x00]]);
+    for (const text of ['17 %12', '17 %1010', '1X']) {
+      await expect(compileOk(` DB ${text}\n`)).rejects.toBeDefined();
+    }
+  });
+
+  it('.REPT の回数も同じに読む。展開した最初の行は、.ENDM の行番号の印の行で、飛ばすなら ifskip が付く', async () => {
+    const result = await compileOk(' NOP\n .REPT 102B\n HALT\n .ENDM\n .IF 0\n .REPT 1\n HALT\n .ENDM\n .ENDIF\n');
+    expect(result.dump.filter((row) => row.numline === 4 || row.numline === 8).map((row) => [row.numline, row.line, row.ifskip ?? false])).toEqual([
+      [4, ';rept unroll', false],
+      [4, ' HALT', false],
+      [4, ' HALT', false],
+      [8, ';rept unroll', true],
+      [8, ' HALT', true],
+    ]);
+  });
+
+  it('入れ子の条件を正しく数えない（中の .ENDIF の後ろが、中の条件を引き継ぐ。飛ばした外の .ELSE も落とす）', async () => {
+    const inner = await compileOk(' .IF 1\n .IF 0\n DB 1\n .ENDIF\n DB 2\n .ENDIF\n');
+    expect(inner.dump.map((row) => [row.opcode, row.ifskip ?? false])).toEqual([
+      ['IF', false], ['IF', false], ['DB', true], ['ENDIF', false], ['DB', true], ['ENDIF', false],
+    ]);
+    const outer = await compileOk(' .IF 0\n .IF 1\n DB 1\n .ENDIF\n .ELSE\n DB 2\n .ENDIF\n');
+    expect(outer.dump[5]).toMatchObject({ opcode: 'DB', bytes: 1 });
+    expect(outer.dump[5]?.lens).toBeUndefined();
+    // 飛ばす側の .ERROR も、中の .ENDIF の後ろなら、誤りになる。
+    await expect(compileOk(' .IF 0\n .IF 1\n .ENDIF\n .ERROR "x"\n .ENDIF\n')).rejects.toMatchObject({ error: { msg: '"x"' } });
+  });
+
+  it('1 度飛ばした行の ifskip は、名前が決まって飛ばさなくなっても消えない。番地だけが進む', async () => {
+    const result = await compileOk(' .IF X\n DB 7\n .ENDIF\nX EQU 1\n HALT\n');
+    expect(result.dump[1]).toMatchObject({ opcode: 'DB', ifskip: true, addr: 0 });
+    expect(result.dump.at(-1)).toMatchObject({ opcode: 'HALT', addr: 1 });
+  });
+
+  it('.IFDEF の .ELSE の側を、名前が無いときにも落とす（入れ子でなくても）', async () => {
+    const result = await compileOk(' .IFDEF X\n DB 1\n .ELSE\n DB 2\n .ENDIF\n');
+    expect(result.dump[3]).toMatchObject({ opcode: 'DB', bytes: 1 });
+    expect(result.dump[3]?.lens).toBeUndefined();
+  });
+
+  it('本体が DB だけでも、マクロの呼び出しの行を名前の表と一緒に CPU に渡す', async () => {
+    const z80 = libraryZ80();
+    const lines: unknown[] = [];
+    const watched = Object.create(z80, {
+      parseOpcode: {
+        value: (statement: Record<string, unknown>, vars: Record<string, unknown>, ...rest: unknown[]) => {
+          if (vars['_PC'] === 1) {
+            lines.push(statement['numline']);
+          }
+          return z80.parseOpcode(statement, vars, ...rest);
+        },
+      },
+    }) as LibraryCpu;
+    await compile('W: .MACRO\n DB "%%M"\n .ENDM\n DB 0\n W\n', fileSystem, { assembler: watched });
+    // DB 0 の次に、呼び出しの行（展開後は行番号が無い）、本体の DB の順に渡す。
+    expect(lines.slice(0, 2)).toEqual([undefined, 2]);
+  });
+
+  it('知らない命令の行は、読むときに空の名前の表で、番地を決めるたびに _PC のある表で、CPU の parseOpcode に渡す', async () => {
+    const z80 = libraryZ80();
+    const calls: [boolean, unknown][] = [];
+    const replayed: unknown[] = [];
+    const watched = Object.create(z80, {
+      parseOpcode: {
+        value: (statement: Record<string, unknown>, vars: Record<string, unknown>, parser: { evaluate(text: string, vars: unknown): unknown }, ...rest: unknown[]) => {
+          if (statement['opcode'] !== '-.9') {
+            return z80.parseOpcode(statement, vars, parser, ...rest);
+          }
+          const reading = !Object.hasOwn(vars, '_PC');
+          calls.push([reading, reading ? null : parser.evaluate('$+N', vars)]);
+          // 読むときは、行をそのまま返す。後では null を返すと、行を変えない（バイト数も、最初に返したもの）。
+          return reading ? Object.assign(statement, { bytes: 0, lens: [(final: Record<string, unknown>) => replayed.push(final['N'])] }) : null;
+        },
+      },
+    }) as LibraryCpu;
+    const result = (await compile('N EQU 5\n NOP\n -.9 X ; c\n HALT\n', fileSystem, { assembler: watched })) as CompileResult;
+    expect(calls).toEqual([[true, null], [false, 6], [false, 6], [false, 6], [false, 6]]);
+    expect(replayed).toEqual([5]); // 値の関数は、最後に 1 回だけ、行の順に呼ばれる
+    expect(result.dump.slice(1).map((row) => [row.opcode, row.addr, row.lens])).toEqual([['NOP', 0, [0]], ['-.9', 1, [1]], ['HALT', 1, [0x76]]]);
+  });
+
+  it('知らない命令の行は、読むときも、番地を決めるときも、値を計算するときも、行の順に渡す（番地が同じ行も）', async () => {
+    const z80 = libraryZ80();
+    const calls: string[] = [];
+    const watched = Object.create(z80, {
+      parseOpcode: {
+        value: (statement: Record<string, unknown>, vars: Record<string, unknown>, ...rest: unknown[]) => {
+          if (statement['opcode'] !== '-.9') {
+            return z80.parseOpcode(statement, vars, ...rest);
+          }
+          const name = String((statement['params'] as unknown[])[0]);
+          const isReading = !Object.hasOwn(vars, '_PC');
+          calls.push(`${isReading ? 'read' : 'visit'} ${name} ${String(statement['numline'])}`);
+          return isReading ? Object.assign(statement, { bytes: 0, lens: [() => calls.push(`replay ${name}`) && 0] }) : null;
+        },
+      },
+    }) as LibraryCpu;
+    await compile(' -.9 A\n -.9 B\n NOP\n -.9 C\n', fileSystem, { assembler: watched });
+    const visits = ['visit A 1', 'visit B 2', 'visit C 4'];
+    expect(calls).toEqual(['read A 1', 'read B 2', 'read C 4', ...visits, ...visits, ...visits, ...visits, 'replay A', 'replay B', 'replay C']);
+  });
+
+  it('条件の値は、行を見るたびに params[0] を読んで計算する', async () => {
+    const z80 = libraryZ80();
+    let reads = 0;
+    const watched = Object.create(z80, {
+      parseOpcode: {
+        value: (statement: Record<string, unknown>, ...rest: unknown[]) =>
+          statement['opcode'] === '-.9'
+            ? Object.assign(statement, { opcode: 'IF', params: Object.defineProperty([], 0, { get: () => String(++reads && 1) }) })
+            : z80.parseOpcode(statement, ...rest),
+      },
+    }) as LibraryCpu;
+    await compile(' -.9\n NOP\n ENDIF\n', fileSystem, { assembler: watched });
+    expect(reads).toBe(5);
+  });
+
+  it('.BLOCK の中の名前は、2 パス目の初めに、定義の行の番地になる。= は計算し直さない。抜けると、値が undefined のまま残る', async () => {
+    const forward = await compileOk(' .BLOCK\n NOP\n LD A,V\nV EQU 5\n LD A,V\n .ENDBLOCK\n');
+    expect([forward.dump[2]?.lens, forward.dump[4]?.lens]).toEqual([[0x3E, 3], [0x3E, 5]]);
+    expect((await compileOk(' .BLOCK\n NOP\nV = 5\n LD A,V\n .ENDBLOCK\n')).dump[3]?.lens).toEqual([0x3E, 1]);
+    // ブロックより前の行では、定義の無い名前が誤りにならない。2 回定義した名前は、抜けた後も null で残る。
+    expect((await compileOk(' DB X\n .BLOCK\nX: NOP\n .ENDBLOCK\n')).dump[0]?.lens).toEqual([]);
+    expect((await compileOk('X EQU 5\n .BLOCK\nX := 1\nX := 2\n .ENDBLOCK\n DB X\n')).dump.at(-1)?.lens).toEqual([]);
+    // 外の値が 0 なら、ブロックを抜けたときに無くなる。
+    expect((await compileOk('X: NOP\n DB X\n .BLOCK\nX: NOP\n .ENDBLOCK\n')).dump[1]?.lens).toEqual([]);
+  });
+
+  it('= とラベルは、2 パス目で値を入れ直さない。1 パス目では、定義の行に来ると、値がその行の番地になる', async () => {
+    expect((await compileOk('X = 0\n DB X\nX := 1\n')).dump[1]?.lens).toEqual([1]);
+    const counted = await compileOk(' DB 9,9,9\nN := 1\nN := N+1\n DS N,0\n DB N\n');
+    expect(counted.dump.slice(3).map((row) => row.lens)).toEqual([[0, 0, 0, 0], [2]]);
+  });
+
+  it('途中に計算のある 5 段の EQU は、相互参照の表の値が、null ではなく別の値になる。名前の表の値とは違う', async () => {
+    const result = await compileOk(' LD HL,V0\nV0 EQU V1+1\nV1 EQU V2\nV2 EQU V3\nV3 EQU V4\nV4 EQU 9\n');
+    const { xref } = result as unknown as { xref: Record<string, { value: unknown }> };
+    expect([result.dump[0]?.lens, xref['V0']?.value, result.vars['V0']]).toEqual([[0x21, 1, 0], 1, 10]);
+  });
+
+  it('後ろで定義した、値の決まっていない名前だけの DW は、番地を決めるときに 0 バイトになる', async () => {
+    const result = await compileOk(' .BLOCK\n DW L\nL: NOP\n .ENDBLOCK\n');
+    expect(result.dump.slice(1, 3).map((row) => [row.addr, row.bytes, row.lens])).toEqual([[0, 0, [0, 0]], [0, 1, [0]]]);
+  });
+
+  /**
+   * 名前の表への書き込みを、順に書き出す。`_PC` は番地だけ（`@番地`）、ブロックの配列は `[]`。`only` に当たる名前だけ。
+   * 1 回目のパスは、最初に CPU を呼ぶ行（ここでは、いつも 1 行目の NOP）から。
+   */
+  async function writesOf(source: string, only: RegExp): Promise<string[]> {
+    const z80 = libraryZ80();
+    const writes: string[] = [];
+    let table: object | undefined;
+    const watch = (vars: Record<string, unknown>, name: string, first: unknown): void => {
+      let current = first;
+      const log = (value: unknown): void => {
+        if (only.test(name)) {
+          writes.push(name === '_PC' ? `@${String(value)}` : `${name}=${Array.isArray(value) ? '[]' : String(value)}`);
+        }
+      };
+      log(first);
+      Object.defineProperty(vars, name, { configurable: true, enumerable: true, get: () => current, set: (value) => { current = value; log(value); } });
+    };
+    const watched = Object.create(z80, {
+      parseOpcode: {
+        value: (statement: Record<string, unknown>, vars: Record<string, unknown>, ...rest: unknown[]) => {
+          if (table === undefined && Object.hasOwn(vars, '_PC')) {
+            table = vars;
+            Object.entries(vars).forEach(([name, value]) => watch(vars, name, value));
+            Object.setPrototypeOf(vars, new Proxy({}, { set: (_, name, value) => { watch(vars, String(name), value); return true; } }));
+          }
+          return z80.parseOpcode(statement, vars, ...rest);
+        },
+      },
+    }) as LibraryCpu;
+    const result = (await compile(` NOP\n${source}`, fileSystem, { assembler: watched })) as CompileResult;
+    expect(result.vars).toBe(table); // 表は、初めから終わりまで同じオブジェクト
+    return writes;
+  }
+
+  it('行を見るたびに、番地を _PC に入れる。2 パス目は、飛ばす行と条件の行を除く。パスの初めに __PRAGMAS を入れ直す（1 パス目が 4 回、2 パス目が 1 回）', async () => {
+    const only = /^(?:_PC|__PRAGMAS)$/;
+    const passes = (writes: string[]): string[] => writes.join(' ').split('__PRAGMAS=[]').map((pass) => pass.trim()).slice(1);
+    // 番地は、行を見る前のもの（ORG の行でも）。2 パス目は、行の `addr`（ORG の行では、指定した番地）。
+    const first = '@0 @1 @16 @17 @17 @18 @18 @20 @20 @23 @24 @25';
+    expect(passes(await writesOf(' ORG 10H\nL: NOP\nX EQU 5\n DB X\n ALIGN 2\n DS 2,X\n .BLOCK\n JP L\nY: NOP\n RET\n .ENDBLOCK\n', only))).toEqual(
+      [first, first, first, first, first.replace('@1 ', '@16 ')]);
+    expect(passes(await writesOf(' .IF 1\n DB 1\n .ELSE\n DB 2\n .ENDIF\n RET\n', only))).toEqual([...Array<string>(4).fill('@0 @1 @1 @2 @2 @2 @2'), '@0 @1 @2']);
+    expect(passes(await writesOf(' .DSEG\n DS 3\n .CSEG\n .PHASE 100\n NOP\n .DEPHASE\n RET\n', only))).toEqual(
+      [...Array<string>(4).fill('@0 @1 @0 @3 @1 @100 @101 @2'), '@0 @0 @0 @1 @1 @100 @101 @2']);
+    // マクロ・.REPT を展開した行も、出力の行と同じ数だけ。
+    const macro = 'W: .MACRO N\n DB N\n .ENDM\n W 1\n .REPT 2\n RET\n .ENDM\n';
+    const rows = (await compileOk(` NOP\n${macro}`)).dump.length;
+    expect(passes(await writesOf(macro, only)).map((pass) => pass.split(' ').length)).toEqual(Array(5).fill(rows));
+  });
+
+  it('.BLOCK に入ると「__行番号」に空の配列を入れ、抜けると、開いているブロックを __blocks に入れる（1 パス目だけ）', async () => {
+    const writes = await writesOf(' .BLOCK\n .BLOCK\n .ENDBLOCK\n .ENDBLOCK\n', /^__(?!PRAGMAS)/);
+    const pass = ['__2=[]', '__2/3=[]', '__blocks=[2]', '__blocks=[]'];
+    expect(writes).toEqual([...pass, ...pass, ...pass, ...pass]);
+    // 中で定義した名前は、この配列に足される（`@` は除く）。
+    expect((await compileOk(' .BLOCK\nX: NOP\n@y: NOP\nX2 := 1\n .ENDBLOCK\n')).vars['__1']).toEqual(['X', 'Y', 'X2']);
+  });
+
+  it('名前の値は、定義の行の番地を入れてから、式の値を入れる。2 パス目は、EQU と := だけを入れ直す', async () => {
+    const writes = await writesOf('L: DB 7\nE EQU 5\nA = 6\nS := S0\nS0 EQU 8\n', /^(?:__PRAGMAS|L|E|A|S)$/).catch((thrown: unknown) => thrown);
+    expect(writes).toMatchObject({ error: { msg: 'undefined variable: S0' } }); // := は、値の無い名前を使えない
+    const passes = (await writesOf('L: DB 7\nE EQU 5\nA = 6\nS := A+3\n', /^(?:__PRAGMAS|L|E|A|S)$/)).join(' ').split('__PRAGMAS=[]');
+    // 2 回目からは、前の回の値を 1 度入れ直してから。
+    const again = 'L=1 L=1 E=5 E=2 E=5 A=6 A=2 A=6 S=9 S=2 S=9';
+    expect(passes.slice(1).map((pass) => pass.trim())).toEqual(['L=1 E=2 E=5 A=2 A=6 S=2 S=9', again, again, again, 'E=5 S=9']);
+  });
+
+  it('外の名前には「名前$」を書く。@ を付けた名前は、「名前」の後に「ブロック/名前」も書く。.EXTERN は null だけを書く', async () => {
+    const source = ' .PRAGMA MODULE\nX: NOP\nX := 2\n .EXTERN E\n .BLOCK\nX: NOP\nV EQU W\n@G: NOP\n@W: EQU 3\n .ENDBLOCK\n';
+    const writes = (await writesOf(source, /^(?:__PRAGMAS|_PC|.*[XEVGW]\$?)$/)).join(' ').split('__PRAGMAS=[]')[1]!;
+    expect(writes.trim().split(/ ?@\d+ ?/).filter((row) => row !== '')).toEqual([
+      'X$=1 X=1', 'X=1 X$=2 X=2 X=2', 'E=null', '6/X=2 6/X$=2 X=2', '6/V$=3 V=3 V=null',
+      '6/G=3 6/G$=3 G=3 6/G=3', '6/W=4 6/W$=4 W=4 6/W=4 W=3', 'X=2 V=undefined G=3 W=4',
+    ]);
+  });
+
+  it('外部名には $ や / も入る。ラベル付きの .EXTERN は、EQU と違い、番地の後に所属セグメントも書く', async () => {
+    const source = ' .PRAGMA MODULE\n .BLOCK\nX: .EXTERN\nV EQU W\nW EQU 1\n .ENDBLOCK\n .EXTERN FOO$1\n .EXTERN FOO/BAR';
+    const first = (await writesOf(source, /^(?:__PRAGMAS|[XV](?:\$\$seg)?|FOO.*)$/)).join(' ').split('__PRAGMAS=[]')[1]!;
+    expect(first.trim()).toBe('X=1 X$$seg=CSEG X=null V=1 V=null X=undefined V=undefined FOO$1=null FOO/BAR=null');
+  });
+
+  it('匿名ラベルはデータと EQU の行にも残る。マクロの呼び出しでは展開の印に残る。このうち値を更新するのは NOP だけ', async () => {
+    const { dump, vars } = await compileOk('W: .MACRO\n DB 1\n .ENDM\n: NOP\n: W\n: DB 2\n: X EQU 5');
+    expect(dump.slice(-5).map((row) => [row.addr, row.anonymousLabel, row.remark])).toEqual([
+      [0, 'anon__4', undefined], [1, undefined, '*Macro unroll: : W'], [1, undefined, undefined],
+      [2, 'anon__6', undefined], [3, 'anon__7', undefined],
+    ]);
+    expect(vars['ANON_PREV_1']).toBe(0);
+  });
+
+  it('ORG の後の番地が出力の行と匿名ラベルに残る。.REPT の : は残らない', async () => {
+    const { dump, vars } = await compileOk(': ORG 10H\n NOP\n: .REPT 2\n NOP\n .ENDM');
+    expect(dump[0]?.addr).toBe(16);
+    expect(vars['ANON_PREV_1']).toBe(16);
+    expect(dump[2]).toMatchObject({ numline: 5, line: ';rept unroll', addr: 17 });
+    expect(dump[2]?.anonymousLabel).toBeUndefined();
+  });
+
+  it('ラベルの番地を null にした後、相互参照の表を書き直すのは定数の行だけ', async () => {
+    const z80 = libraryZ80();
+    const writes: string[] = [];
+    let watching = false;
+    const assembler = Object.create(z80, {
+      parseOpcode: {
+        value: (row: Record<string, unknown>, vars: Record<string, unknown>, ...rest: unknown[]) => {
+          if (!watching && Object.hasOwn(vars, '_PC')) {
+            watching = true;
+            const options = rest[1] as { xref: Record<string, unknown> };
+            options.xref = new Proxy(options.xref, {
+              set: (table, name: string, value) => {
+                writes.push(name);
+                table[name] = value;
+                return true;
+              },
+            });
+          }
+          return z80.parseOpcode(row, vars, ...rest);
+        },
+      },
+    }) as LibraryCpu;
+    await compile(' NOP\n .PRAGMA MODULE\n .BLOCK\nX: .EXTERN\nY EQU L\nA := Y\nB: .SET Y\nL: NOP\n .ENDBLOCK', fileSystem, { assembler });
+    expect(writes.slice(0, 8)).toEqual(['X', 'Y', 'Y', 'A', 'A', 'B', 'B', 'L']);
+  });
+
+  it('DS と RMB の引数が 3 個なら、埋める値を読まない', async () => {
+    expect(emitted(await compileOk(' DS 2,UNDEF,ROM\n RMB 3,UNDEF,0\n HALT'))).toEqual([[3, 5, [0x76]]]);
+  });
+
+  it('%%M は呼び出しの位置と行番号で変わる。空行でも行番号は変わる', async () => {
+    const source = 'W: .MACRO\n%%M: DB 1\n .ENDM\n W';
+    expect((await compileOk(source)).vars['M_4S4']).toBe(0);
+    expect((await compileOk('\n' + source)).vars['M_4S5']).toBe(0);
+  });
+
+  it('コロンだけのラベルの行では、命令の関数を呼ぶ直前に、ANON_PREV_1 を書き換える', async () => {
+    const result = await compileOk('ANON_PREV_1 EQU 9\n NOP\n: LD A,ANON_PREV_1\n LD A,ANON_PREV_1\n');
+    expect(result.dump.slice(1).map((row) => row.lens)).toEqual([[0], [0x3E, 1], [0x3E, 1]]);
+    expect(result.vars['ANON_PREV_2']).toEqual(['ANON_PREV_1']);
+  });
+
+  it('.PRAGMA FLOAT は、後ろの行に書いても、飛ばす側に書いても、全部の行に効く', async () => {
+    for (const source of [' .PRAGMA FLOAT\n DF 1.5\n', ' DF 1.5\n .PRAGMA FLOAT\n', ' .IF 0\n .PRAGMA FLOAT\n .ENDIF\n DF 1.5\n']) {
+      expect((await compileOk(source)).dump.find((row) => row.opcode === 'DF')?.lens).toEqual([0, 0, 0xC0, 0x3F]);
+    }
+  });
+
+  it('命令の値を計算する関数は、2 パス目に、名前の表を渡して呼ぶ。行を読んだときの関数を使う命令もある（LD A,(X)）', async () => {
+    const z80 = libraryZ80();
+    const calls: string[] = [];
+    const watched = Object.create(z80, {
+      parseOpcode: {
+        value: (statement: Record<string, unknown>, vars: Record<string, unknown>, ...rest: unknown[]) => {
+          const when = Object.hasOwn(vars, '_PC') ? 'visit' : 'read';
+          const result = z80.parseOpcode(statement, vars, ...rest) as { lens?: unknown[] } | null;
+          result?.lens?.forEach((item, at, lens) => {
+            if (typeof item === 'function') {
+              lens[at] = (table: Record<string, unknown>): unknown => {
+                calls.push(`${when} ${String(table['_PC'])}`);
+                return (item as (table: unknown) => unknown)(table);
+              };
+            }
+          });
+          return result;
+        },
+      },
+    }) as LibraryCpu;
+    const result = (await compile('X EQU 7\n LD A,(X)\n LD A,X\n JP X\n LD (IX+X),X\n NOP\n', fileSystem, { assembler: watched })) as CompileResult;
+    expect(result.dump.slice(1).map((row) => row.lens)).toEqual([[0x3A, 7, 0], [0x3E, 7], [0xC3, 7, 0], [0xDD, 0x36, 7, 7], [0]]);
+    expect([...new Set(calls)]).toEqual(['read 0', 'visit 3', 'visit 5', 'visit 8']);
+  });
+
+  it('式の評価器は、名前を大文字にし、Object.hasOwn で確かめてから読む。レジスタ・演算子・数は、名前として読まない', async () => {
+    let evaluate: ((text: string, table: unknown) => unknown) | undefined;
+    const z80 = libraryZ80();
+    const watched = Object.create(z80, {
+      parseOpcode: {
+        value: (statement: Record<string, unknown>, vars: unknown, parser: { evaluate(text: string, table: unknown): unknown }, ...rest: unknown[]) => {
+          evaluate = (text, table) => parser.evaluate(text, table);
+          return z80.parseOpcode(statement, vars, parser, ...rest);
+        },
+      },
+    }) as LibraryCpu;
+    await compile(' NOP\n', fileSystem, { assembler: watched });
+    const read = (text: string, values: Record<string, unknown>): [unknown, string[]] => {
+      const names: string[] = [];
+      const table = new Proxy({}, {
+        get: (_, name) => values[String(name)],
+        getOwnPropertyDescriptor: (_, name) => {
+          names.push(String(name));
+          return Object.hasOwn(values, name) ? { configurable: true, enumerable: true, writable: true, value: values[String(name)] } : undefined;
+        },
+      });
+      try {
+        return [evaluate!(text, table), names];
+      } catch (thrown) {
+        return [thrown, names];
+      }
+    };
+    const values = { X: 0x1234, Y: 2, _PC: 9 };
+    expect(read('x+Y*2', values)).toEqual([0x1238, ['X', 'Y']]);
+    expect(read('<X+>x', values)).toEqual([0x46, ['X', 'X']]);
+    expect(read('$+*', values)).toEqual([18, ['_PC', '_PC']]);
+    expect(read('LOW(X)+HIGH(X)+$10+10H+"A" /* Z */', values)[1]).toEqual(['X', 'X']);
+    expect(read('X+W+Y', values)).toEqual([{ msg: 'undefined variable: W' }, ['X', 'W']]);
+    // 小数を残す指定も、名前の表から読む。
+    expect([read('3/2', values)[0], read('3/2', { ...values, __PRAGMAS: ['FLOAT'] })[0]]).toEqual([1, 1.5]);
+  });
+
+  it('< と > の後ろの名前は、定義されていなくても誤りにしない（数も名前として読む）', async () => {
+    const result = await compileOk(' LD A,<X\n LD A,>0x1234\n DB <X\n LD A,1+<X\n');
+    expect(result.dump.map((row) => row.lens)).toEqual([[0x3E, 0], [0x3E, 0], [], [0x3E, 0]]);
+    expect((await compileOk('X EQU 0x1234\n DB <X,>X,LOW(X),HIGH(X)\n')).dump[1]?.lens).toEqual([0x34, 0x12, 0x34, 0x12]);
+  });
+
+  it('後ろで定義した名前が 5 段つながると、使った命令は 0 になる。相互参照の表の値が null のまま残る', async () => {
+    const chain = (depth: number): string => Array.from({ length: depth }, (_, at) => `V${at} EQU ${at === depth - 1 ? '9' : `V${at + 1}`}\n`).join('');
+    const xrefValue = (result: CompileResult): unknown => (result as unknown as { xref: Record<string, { value: unknown }> }).xref['V0']?.value;
+    const four = await compileOk(` LD HL,V0\n${chain(4)}`);
+    expect([four.dump[0]?.lens, xrefValue(four)]).toEqual([[0x21, 9, 0], 9]);
+    const five = await compileOk(` LD HL,V0\n${chain(5)}`);
+    expect([five.dump[0]?.lens, xrefValue(five)]).toEqual([[0x21, 0, 0], null]);
+  });
+
+  it('文字列どうしは、比べても等しくならない（AN-5。数を足せば比べられる）', async () => {
+    expect((await compileOk(' DB "A"="A","A"=0x41,"A"+0=0x41\n')).dump[0]?.lens).toEqual([0, 0, 1]);
+  });
+
+  it('名前つきのマクロの引数は、本体の行のどこにあっても、命令の名前の中でも、値に置き換える', async () => {
+    const result = await compileOk('W: .MACRO S\n DS 0\n .ENDM\n W B\n');
+    expect(result.dump.filter((row) => Array.isArray(row.lens)).map((row) => [row.line, row.lens])).toEqual([[' DB 0', [0]]]);
+  });
+
   it('マクロの呼び出しの引数の DUP は、展開する前に置き換える。呼び出しの行は「*Macro unroll:」の行に残る', async () => {
     const result = await compileOk('M1: .MACRO\n BIT %%1,%%2\n .ENDM\n M1 7,1 DUP (2,A) ; note\n NOP\n');
     const index = result.dump.findIndex((row) => typeof row.remark === 'string' && row.remark.startsWith('*Macro unroll:'));
@@ -495,6 +908,26 @@ describe('@asm80/core: CPU の parseOpcode（アダプタが、ライブラリ�
     );
     const pattern = /[0-9]+\s*DUP\s*\(.*\)/i;
     expect(read.filter(([, , paramstring]) => typeof paramstring === 'string' && pattern.test(paramstring))).toEqual([]);
+  });
+
+  it('マクロ本体の行は展開した順に CPU に渡る。DF は疑似命令なので渡らず、未知の名前なら null が返る', async () => {
+    const z80 = libraryZ80();
+    const calls: unknown[][] = [];
+    const assembler = Object.create(z80, {
+      parseOpcode: {
+        value: (row: Record<string, unknown>, vars: Record<string, unknown>, ...rest: unknown[]) => {
+          const parsed = z80.parseOpcode(row, vars, ...rest);
+          if (!Object.hasOwn(vars, '_PC')) {
+            calls.push([row['numline'], row['opcode'], parsed === null]);
+          }
+          return row['opcode'] === '.1F' ? row : parsed;
+        },
+      },
+    }) as object;
+    const source = 'W: .MACRO I\n NOP\n .IF 1\n .ENDM\n W D\n W 1';
+    const result = await compile(source, fileSystem, { assembler }) as CompileResult;
+    expect(calls.filter(([, opcode]) => opcode !== undefined)).toEqual([[5, 'W', true], [6, 'W', true], [2, 'NOP', false], [2, 'NOP', false], [3, '.1F', true]]);
+    expect(result.dump.find((row) => row.opcode === 'DF')?.line).toBe(' .DF 1');
   });
 });
 

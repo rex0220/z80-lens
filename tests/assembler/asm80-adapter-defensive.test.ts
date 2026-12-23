@@ -720,7 +720,7 @@ describe('Asm80Adapter: 命令の行の検査（S2a-12 (j)）', () => {
   it.each([
     { lens: [0x21, 0x45, 0x123], params: ['HL', '0x12345'], value: 291 },
     { lens: [0x3E, -129], params: ['A', '-129'], value: -129 },
-    { lens: [0x3E, 1.5], params: ['A', '1.5'], value: 1.5 },
+    { lens: [0x3E, 1.5], params: ['A', 'X'], value: 1.5 },
     { lens: [0x17E], params: ['A', '5'], value: 382 }, // 下位 8bit なら LD A,(HL) で、形が違う
   ])('1 バイトに収まらない値（$value）のある命令は、見比べずに「Value out of range」にする', async ({ lens, params, value }) => {
     compile.mockResolvedValue(output([row(1, 0, lens, 'LD', params)]));
@@ -945,5 +945,89 @@ describe('Asm80Adapter: ファイルの取り込みの行番号', () => {
   it('ライブラリが行番号を返したら、そちらを使う', async () => {
     includeFails('lib.asm', { numline: 7 });
     expect((await errorOf(' .INCLUDE lib.asm\n')).line).toBe(7);
+  });
+});
+
+describe('Asm80Adapter: 条件の行（AN-8）', () => {
+  const settled = output([row(1, 0, [0x00], 'NOP')]);
+
+  it('条件の行が無いソースは、そのまま渡し、アセンブルは 1 回だけ', async () => {
+    compile.mockResolvedValue(settled);
+    expect((await assembler.assemble('; .IF 1\r\n NOP\n')).ok).toBe(true);
+    expect(compile.mock.calls.map(([source]) => source)).toEqual(['; .IF 1\n NOP\n']);
+  });
+
+  it('書き換えていない条件の行が出力にあれば、入れ子を正しく数えられないので、エラーにする', async () => {
+    for (const opcode of ['IF', 'IFN', 'IFDEF', 'IFNDEF', 'ELSE', 'ENDIF']) {
+      compile.mockResolvedValue(output([row(1, 0, [0x00], 'NOP'), { numline: 2, addr: 1, opcode, params: ['1'], paramstring: '1' }]));
+      expect(await errorOf()).toEqual({
+        line: 2,
+        message: 'IF, IFN, IFDEF, IFNDEF, ELSE and ENDIF cannot be written through a macro argument',
+      });
+    }
+  });
+
+  it('条件の行があれば、出力とエラーの行番号を、元のソースの行番号に戻す', async () => {
+    // 条件の 1 行の前に 2 行、条件の行の前後に 1 行ずつ増えるので、元の 3 行目は 7 行目になる。
+    const source = ' NOP\n .IF 1\n HALT\n .ENDIF\n';
+    compile.mockResolvedValue(output([row(7, 0, [0x300], 'DB', ['X'])]));
+    expect(await errorOf(source)).toEqual({ line: 3, message: expect.stringMatching(/^Value out of range/) });
+    compile.mockRejectedValue({ error: { msg: 'Redefine label L at line 7', s: { numline: 7 } } });
+    expect(await errorOf(source)).toEqual({ line: 3, message: 'Redefine label L at line 3' });
+    compile.mockRejectedValue({ error: { msg: '"at line 7"', s: 'x', wline: { numline: 7 } } });
+    expect(await errorOf(source)).toEqual({ line: 3, message: '"at line 7"' });
+    // `.ERROR` の文は、ソースに書いたものなので、変えない。
+    compile.mockRejectedValue({ error: { msg: 'Redefine label L at line 7', s: { numline: 7, opcode: '.ERROR' } } });
+    expect(await errorOf(source)).toEqual({ line: 3, message: 'Redefine label L at line 7' });
+  });
+
+  it('名前の定義があるのに、名前の表への書き込みを見られなければ、前提と違う出力にする', async () => {
+    const definition = { numline: 1, addr: 0, opcode: 'EQU', label: 'X', params: ['1'], paramstring: '1' };
+    for (const equ of [{}, { params: undefined }, { params: [] }, { params: [1] }, { numline: undefined }, { opcode: undefined }]) {
+      compile.mockReset();
+      compile.mockResolvedValue(output([{ ...definition, ...equ }, row(3, 0, [0x01], 'DB', ['X'])]));
+      expect(await errorOf()).toEqual({ line: undefined, message: 'Unexpected assembler output: the values of names could not be followed' });
+      // CPU に渡る行が無かったのかもしれないので、目印の行を足して、もう 1 回だけ試す。
+      expect(compile.mock.calls.map(([source]) => String(source))).toEqual([' NOP\n', expect.stringMatching(/^ [-.]+\n NOP\n$/)]);
+    }
+  });
+
+  it.each<[string, unknown[][]]>([
+    ['行の数より少ない', [[0], [0, 0]]],
+    ['行の数より多い', [[0, 0], [0, 0, 0]]],
+    ['1 パス目の行の数が違う', [[0, 0, 0], [0, 0]]],
+    ['番地が、出力の行と違う', [[0, 0], [0, 1]]],
+    ['番地が、数でない', [[0, 0], [0, '0']]],
+  ])('名前の表への書き込みが、出力の行と合わなければ、前提と違う出力にする: %s', async (_, passes) => {
+    const rows = [{ numline: 1, addr: 0, opcode: 'EQU', label: 'X', params: ['1'], paramstring: '1' }, row(2, 0, [0x01], 'DB', ['X'])];
+    const assembleWith = async (written: unknown[][]) => {
+      compile.mockImplementation(async (_source: string, _files: unknown, { assembler: cpu }: CallOptions) => {
+        const vars: Record<string, unknown> = { __PRAGMAS: [], _PC: 0 };
+        if (typeof cpu !== 'string') {
+          cpu.parseOpcode({ numline: 1 }, vars, { evaluate: () => 1 });
+        }
+        for (const addresses of written) {
+          vars['__PRAGMAS'] = [];
+          for (const address of addresses) {
+            vars['_PC'] = address;
+            vars['X'] = 1;
+          }
+        }
+        return output(rows);
+      });
+      return assembler.assemble(' NOP\n');
+    };
+    expect((await assembleWith([[0, 0], [0, 0]])).ok).toBe(true);
+    expect(await assembleWith(passes)).toEqual({
+      ok: false,
+      errors: [{ line: undefined, message: 'Unexpected assembler output: the values of names could not be followed' }],
+    });
+  });
+
+  it('番地を決めたときの長さと、出力したバイト数が違えば、その行のエラー', async () => {
+    compile.mockResolvedValue(output([{ ...row(1, 0, [0x01, 0x02], 'DW', ['1']), bytes: 2 }]));
+    expect((await assembler.assemble(' NOP\n')).ok).toBe(true);
+    compile.mockResolvedValue(output([{ ...row(1, 0, [0x01, 0x02], 'DW', ['1']), bytes: 0 }]));
+    expect(await errorOf()).toEqual({ line: 1, message: expect.stringMatching(/^The size of this line cannot be resolved/) });
   });
 });

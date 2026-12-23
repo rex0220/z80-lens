@@ -12,6 +12,7 @@
 
 import { decodeInstruction } from '../core';
 import { formatInstruction } from './disassembler';
+import { parseNumber } from './number-check';
 
 /** 命令の表の `(IX+d)` / `(IY+d)`。 */
 const INDEX_TEMPLATE = /^\((IX|IY)\+d\)$/;
@@ -122,29 +123,6 @@ function isExpression(operand: string): boolean {
   }
   const { balanced, empty } = scanParentheses(operand);
   return balanced && !empty;
-}
-
-/**
- * 数字だけで書いた数（`0x38`・`$38`・`38H`・`%111000`・`111000B`・`70Q`・`70O`・`56`）の値。
- * 式や名前なら undefined。ライブラリが別の値に読む書き方（`0b111000` → 0、`12B` → 1、`78Q` → 7）も
- * undefined にして、合わないことにする。
- */
-function parseNumber(text: string): number | undefined {
-  const upper = text.toUpperCase();
-  let match: RegExpExecArray | null;
-  if ((match = /^0X([0-9A-F]+)$/.exec(upper)) !== null || (match = /^\$([0-9A-F]+)$/.exec(upper)) !== null) {
-    return parseInt(match[1]!, 16);
-  }
-  if ((match = /^([0-9][0-9A-F]*)H$/.exec(upper)) !== null) {
-    return parseInt(match[1]!, 16);
-  }
-  if ((match = /^%([01]+)$/.exec(upper)) !== null || (match = /^([01]+)B$/.exec(upper)) !== null) {
-    return parseInt(match[1]!, 2);
-  }
-  if ((match = /^([0-7]+)[OQ]$/.exec(upper)) !== null) {
-    return parseInt(match[1]!, 8);
-  }
-  return /^[0-9]+$/.test(upper) ? parseInt(upper, 10) : undefined;
 }
 
 /**

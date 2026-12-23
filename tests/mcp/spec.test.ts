@@ -298,7 +298,7 @@ const EXAMPLE_LINES = ASSEMBLER_NOTES.flatMap((note) => [...note.valid, ...note.
 );
 
 /** README の節の、例でないコードの語（説明の中の命令の名前）。 */
-const NOT_EXAMPLES = new Set(['DUP', 'DB', 'DW']);
+const NOT_EXAMPLES = new Set(['DUP', 'DB', 'DW', 'EQU', '=', ':=', '.BLOCK', '.IFDEF', '.IFNDEF']);
 
 function assemblerSection(file: string, heading: string): string {
   const section = sections(readFileSync(path.join(ROOT, file), 'utf8')).find((text) => text.startsWith(`${heading}\n`));

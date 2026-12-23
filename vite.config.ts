@@ -445,6 +445,9 @@ export default defineConfig({
   build: {
     // 同梱したライブラリのライセンスの表記（docs/architecture.md S1-5 (b)）。
     license: { fileName: 'third-party-licenses.md' },
+    // `index` のまとまりが、初めの目安（500 kB）を少し越えたので上げた。警告の目安だけで、できあがるものは
+    // 変わらない（docs/architecture.md の HL-9・AN-6）。
+    chunkSizeWarningLimit: 550,
     rolldownOptions: {
       output: {
         // まとまりに分ける（docs/architecture.md S1-5 (d)）。どれも最初に読む。ライブラリを

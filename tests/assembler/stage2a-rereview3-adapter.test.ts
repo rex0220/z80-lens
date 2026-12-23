@@ -230,7 +230,7 @@ describe('Stage 2a 再レビュー 3 回目: RST と IM の数の書き方', () 
     await expectError(
       ' RST 0b111000\n',
       1,
-      /Operands not understood/,
+      /^Unsupported number "0b111000"\. Write 111000B/,
     );
   });
 
@@ -238,7 +238,7 @@ describe('Stage 2a 再レビュー 3 回目: RST と IM の数の書き方', () 
     await expectError(
       ' RST 0o70\n',
       1,
-      /Operands not understood/,
+      /^Unsupported number "0o70"\. Write 70O/,
     );
   });
 

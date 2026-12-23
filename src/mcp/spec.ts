@@ -75,6 +75,11 @@ export type AssemblerNote = {
 
 export const ASSEMBLER_NOTES: readonly AssemblerNote[] = Object.freeze([
   {
+    rule: 'Write a binary number as 1010B or %1010, and an octal number as 17Q or 17O. A 0b or 0o prefix, a digit outside the base, and a fraction are errors (if the source has .PRAGMA FLOAT anywhere, and no ROUNDFLOAT, a fraction is allowed in DF, DFF and DFZXS data and in the value of EQU, = and :=).',
+    valid: ['LD A,1010B', 'LD A,%1010', 'LD A,17Q'],
+    invalid: ['LD A,0b1010', 'LD A,0o17', 'LD A,12B', 'LD A,1.5'],
+  },
+  {
     rule: 'Write a bit number in decimal, 0-7.',
     valid: ['BIT 7,A'],
     invalid: ['BIT 0x07,A', 'BIT 1+1,A', 'BIT 8,A'],
@@ -251,9 +256,9 @@ export const BOARD_SPEC: JsonObject = Object.freeze({
   },
   assembler: {
     name: 'ASM80',
-    check: 'Z80 Lens reads the bytes ASM80 produces back through the CPU instruction table, and reports a line as an error if they do not match the source.',
+    check: 'Z80 Lens reads the bytes ASM80 produces back through the CPU instruction table, and reports a line as an error if they do not match the source. It also reports a number that ASM80 would read as a different value, and a line where ASM80 would give a name (a label, or one set with EQU, = or :=) a value other than its definition, for example an EQU used before its line inside a .BLOCK. .IFDEF and .IFNDEF look only at the names defined up to that line.',
     notes: ASSEMBLER_NOTES.map((note) => ({ ...note })),
-    errorMessages: `Error messages are in English and say what ASM80 produced, for example "${ASSEMBLER_ERROR_EXAMPLE}".`,
+    errorMessages: `Error messages are in English and say what ASM80 produced or how to write the line, for example "${ASSEMBLER_ERROR_EXAMPLE}".`,
   },
   errorKinds: [...TOOL_ERROR_KINDS],
 });

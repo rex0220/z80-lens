@@ -59,13 +59,15 @@ describe('tokenizeLine', () => {
     ['%1010', 'number:%1010'],
     ['1010b', 'number:1010b'],
     ['0b', 'number:0b'],
+    ['17q', 'number:17q'],
+    ['17O', 'number:17O'],
     ['255', 'number:255'],
     ['0', 'number:0'],
   ])('数値 %s', (literal, expected) => {
     expect(tokens(`        LD   A,${literal}`)).toEqual(['mnemonic:LD', expected]);
   });
 
-  it.each(['0x', '12G', '1F', '$', '$G1', '%', '%12', '2b', '1_000'])(
+  it.each(['0x', '12G', '1F', '$', '$G1', '%', '%12', '2b', '1_000', '0b1010', '0B1010', '0b12', '0o17', '0q17', '12B', '78Q', '%1012', '1.5', '12abc'])(
     '数値の形をしていない %s は、数値にしない',
     (text) => {
       expect(tokens(`        LD   A,${text}`)).toEqual(['mnemonic:LD']);

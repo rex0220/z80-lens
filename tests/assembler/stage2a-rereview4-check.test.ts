@@ -254,7 +254,8 @@ describe('Stage 2a 再レビュー 4 回目: 数値表記の境界', () => {
     // ライブラリは0として読み、RST 0x00になる。
     expect(await libraryBytes(source)).toEqual([0xC7]);
 
-    await expectRejected(source, 1, PRODUCED('RST 0x00'));
+    // 数の書き方の検査が、照合より先に、直し方つきの文にする（AN-3）。
+    await expectRejected(source, 1, 'Unsupported number "0B1". Write 1B or %1 for binary.');
   });
 
   it('0BH は16進の11なのでIMの有効なモードにならない', async () => {

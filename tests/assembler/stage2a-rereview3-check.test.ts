@@ -287,7 +287,8 @@ describe('Stage 2a 再レビュー 3 回目: RST と IM の数の書き方', () 
 
     expect(decoded.info?.mnemonic).toBe('RST 0x00');
 
-    await expectRejected(source, 1, PRODUCED('RST 0x00'));
+    // 数の書き方の検査が、照合より先に、直し方つきの文にする（AN-3）。
+    await expectRejected(source, 1, 'Unsupported number "0b111000". Write 111000B or %111000 for binary.');
   });
 
   it.each([

@@ -88,17 +88,20 @@ Everything runs in the browser. There is no server.
 
 ## Assembler notes
 
-Z80 Lens reads the bytes that ASM80 produces back through the CPU's instruction table, and reports a line as an error if they do not match the source. So some ways of writing are errors, mostly ones that ASM80 would otherwise turn into different bytes without a warning:
+Z80 Lens reads the bytes that ASM80 produces back through the CPU's instruction table, and reports a line as an error if they do not match the source. It also reports a number that ASM80 would read as a different value. So some ways of writing are errors, mostly ones that ASM80 would otherwise turn into different bytes without a warning:
 
 | Write | Not |
 | :--- | :--- |
+| `LD A,1010B`, `LD A,%1010` (binary), `LD A,17Q` (octal) | `LD A,0b1010`, `LD A,0o17`, `LD A,12B`, `LD A,1.5` |
 | `BIT 7,A` (a bit number in decimal, 0–7) | `BIT 0x07,A`, `BIT 1+1,A`, `BIT 8,A` |
 | `DB 3 DUP (1)`, `DW 2 DUP (0x1234)` (`DUP` only as the whole operand list of `DB` / `DW`) | `DB 5,2 DUP (3)`, `DUP` in an instruction or in a macro argument |
 | `RST 38h`, `IM 2` (a number) | `RST 7*8`, `IM 1+1` |
 | `JP 0x1234` (no parentheses around a value) | `JP (0x1234)`, `CALL (0x1234)`, `JR (L1)` |
 | `IN A,(3)`, `OUT (3),A` | `IN A,3`, `OUT 3,A` |
 
-Unbalanced parentheses (`LD A,(`), an empty index offset (`LD A,(IX+)`), and a constant named like a register inside parentheses with spaces (`HL EQU 42`, then `LD A,( HL )`) are errors too. The messages are in English and say what ASM80 produced, for example `Operands not understood (the assembler produced SRL A)`.
+Unbalanced parentheses (`LD A,(`), an empty index offset (`LD A,(IX+)`), and a constant named like a register inside parentheses with spaces (`HL EQU 42`, then `LD A,( HL )`) are errors too. The messages are in English and say what ASM80 produced or how to write the line, for example `Operands not understood (the assembler produced SRL A)`.
+
+A line where ASM80 would give a name (a label, or one set with `EQU`, `=` or `:=`) a value other than its definition is an error too, for example an `EQU` used before its line inside a `.BLOCK`. `.IFDEF` and `.IFNDEF` look only at the names defined up to that line.
 
 ## Intel HEX and C (SDCC)
 
