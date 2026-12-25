@@ -10,6 +10,8 @@ Z80 Lens は、ブラウザで動く Z80 CPU のシミュレーター兼「仮�
 
 **デモ:** <https://rex0220.github.io/z80-lens/>
 
+https://github.com/user-attachments/assets/210562a1-88ce-4052-abf1-112a96944cb0
+
 ## 特徴
 
 - **Z80 の CPU コア**
